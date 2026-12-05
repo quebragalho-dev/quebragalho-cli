@@ -279,3 +279,37 @@ func TestHelpAndCompletionsMentionResume(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitLeadingRootFlagsModel(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		wantModel string
+		wantRest  []string
+		wantCont  string
+	}{
+		{name: "short", args: []string{"-m", "minimax-m4"}, wantModel: "minimax-m4", wantRest: []string{}},
+		{name: "long equals", args: []string{"--model=minimax-m4"}, wantModel: "minimax-m4", wantRest: []string{}},
+		{name: "after dsp-style flags", args: []string{"--continue", "sess_1", "--model", "glm-5.4"}, wantModel: "glm-5.4", wantRest: []string{}, wantCont: "sess_1"},
+		{name: "before subcommand", args: []string{"-m", "x", "--dangerously-skip-permissions"}, wantModel: "x", wantRest: []string{"--dangerously-skip-permissions"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			flags, rest, err := splitLeadingRootFlags(tc.args)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if flags.model != tc.wantModel || flags.continueID != tc.wantCont {
+				t.Fatalf("model = %q continue = %q", flags.model, flags.continueID)
+			}
+			if len(rest) != len(tc.wantRest) || (len(rest) > 0 && rest[0] != tc.wantRest[0]) {
+				t.Fatalf("rest = %v, want %v", rest, tc.wantRest)
+			}
+		})
+	}
+	for _, bad := range [][]string{{"-m"}, {"--model", " "}, {"--model="}} {
+		if _, _, err := splitLeadingRootFlags(bad); err == nil {
+			t.Fatalf("args %v: expected an error", bad)
+		}
+	}
+}
