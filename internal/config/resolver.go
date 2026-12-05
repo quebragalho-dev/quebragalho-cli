@@ -516,12 +516,6 @@ func SetActiveProviderEnv(name string) {
 
 const MaxTurnsEnv = "QG_MAX_TURNS"
 
-func SetMaxTurnsEnv(n int) {
-	if n > 0 {
-		_ = os.Setenv(MaxTurnsEnv, strconv.Itoa(n))
-	}
-}
-
 func applyEnv(cfg *FileConfig, env map[string]string) {
 	activeProvider := strings.TrimSpace(envstr.Value(env, ActiveProviderEnv))
 	if activeProvider != "" {

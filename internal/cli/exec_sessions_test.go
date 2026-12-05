@@ -71,12 +71,12 @@ func TestPreflightRejectsSideSessions(t *testing.T) {
 		t.Fatalf("create side session: %v", err)
 	}
 
-	err := preflightExecSession(execOptions{resumeLatest: true})
+	err := preflightExecSessionWithStore(execOptions{resumeLatest: true}, nil)
 	if err == nil || !strings.Contains(err.Error(), "No QG sessions available to resume") {
-		t.Fatalf("preflightExecSession error = %v, want no resumable sessions", err)
+		t.Fatalf("preflightExecSessionWithStore error = %v, want no resumable sessions", err)
 	}
 
-	err = preflightExecSession(execOptions{resume: "side"})
+	err = preflightExecSessionWithStore(execOptions{resume: "side"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "QG session is not resumable: side") {
 		t.Fatalf("explicit side-session preflight error = %v, want non-resumable rejection", err)
 	}

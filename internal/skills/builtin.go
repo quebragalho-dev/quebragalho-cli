@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"path"
 	"sort"
-	"strings"
 )
 
 //go:embed builtin/*/SKILL.md
@@ -62,8 +61,4 @@ func mergeBuiltins(existing []Skill, keepContent bool) []Skill {
 		return merged[left].Name < merged[right].Name
 	})
 	return merged
-}
-
-func IsBuiltinPath(p string) bool {
-	return strings.HasPrefix(p, "builtin/")
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/quebragalho-dev/quebragalho-cli/internal/envstr"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/oauth"
 )
 
@@ -54,33 +53,7 @@ type tokenFile struct {
 }
 
 func ResolveTokenStorePath(env map[string]string) (string, error) {
-	override := strings.TrimSpace(envstr.Value(env, "QG_MCP_OAUTH_TOKENS_PATH"))
-	if override != "" {
-		if filepath.IsAbs(override) {
-			return filepath.Clean(override), nil
-		}
-		return filepath.Abs(override)
-	}
-
-	configHome := strings.TrimSpace(envstr.Value(env, "XDG_CONFIG_HOME"))
-	if configHome == "" {
-		home := strings.TrimSpace(firstNonEmpty(envstr.Value(env, "HOME"), envstr.Value(env, "USERPROFILE")))
-		var err error
-		if home == "" {
-			home, err = os.UserHomeDir()
-			if err != nil {
-				return "", fmt.Errorf("resolve user home: %w", err)
-			}
-		}
-		configHome = filepath.Join(home, ".config")
-	} else if !filepath.IsAbs(configHome) {
-		resolved, err := filepath.Abs(configHome)
-		if err != nil {
-			return "", err
-		}
-		configHome = resolved
-	}
-	return filepath.Join(configHome, "qg", "mcp-oauth-tokens.json"), nil
+	return resolveMCPConfigPath(env, "QG_MCP_OAUTH_TOKENS_PATH", "mcp-oauth-tokens.json")
 }
 
 func NewTokenStore(options TokenStoreOptions) (*TokenStore, error) {

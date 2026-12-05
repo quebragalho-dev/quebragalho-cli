@@ -74,7 +74,7 @@ func TestLocalTranscribeTransducerArgs(t *testing.T) {
 func TestDetectWhisperArgs(t *testing.T) {
 	dir := writeModelDir(t, "tiny.en-encoder.onnx", "tiny.en-encoder.int8.onnx",
 		"tiny.en-decoder.onnx", "tiny.en-decoder.int8.onnx", "tiny.en-tokens.txt")
-	args, err := detectModelArgs(dir)
+	args, err := detectModelArgsFor(dir, false)
 	if err != nil {
 		t.Fatalf("Whisper detection failed: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestDetectTransducerPrefersConsistentInt8(t *testing.T) {
 		"encoder-epoch-99.onnx", "encoder-epoch-99.int8.onnx",
 		"decoder-epoch-99.onnx", "decoder-epoch-99.int8.onnx",
 		"joiner-epoch-99.onnx", "joiner-epoch-99.int8.onnx", "tokens.txt")
-	args, err := detectModelArgs(dir)
+	args, err := detectModelArgsFor(dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestDetectTransducerPrefersConsistentInt8(t *testing.T) {
 
 func TestDetectTransducerMixedQuantization(t *testing.T) {
 	dir := writeModelDir(t, "encoder.int8.onnx", "decoder.onnx", "joiner.int8.onnx", "tokens.txt")
-	args, err := detectModelArgs(dir)
+	args, err := detectModelArgsFor(dir, false)
 	if err != nil {
 		t.Fatalf("mixed-quantization transducer should be detected, got %v", err)
 	}
@@ -131,7 +131,7 @@ func TestDetectSenseVoiceByDirName(t *testing.T) {
 	for _, f := range []string{"model.int8.onnx", "tokens.txt"} {
 		os.WriteFile(sv+"/"+f, []byte("x"), 0o600)
 	}
-	args, err := detectModelArgs(sv)
+	args, err := detectModelArgsFor(sv, false)
 	if err != nil {
 		t.Fatalf("SenseVoice detection failed: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestDetectSingleFileCTCFamilies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		dir := writeNamedModelDir(t, tc.base, "model.int8.onnx", "tokens.txt")
-		args, err := detectModelArgs(dir)
+		args, err := detectModelArgsFor(dir, false)
 		if err != nil {
 			t.Errorf("%s: detection failed: %v", tc.base, err)
 			continue
@@ -186,7 +186,7 @@ func TestDetectEncoderDecoderFamiliesBeforeWhisper(t *testing.T) {
 	}
 	for _, tc := range cases {
 		dir := writeNamedModelDir(t, tc.base, "encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt")
-		args, err := detectModelArgs(dir)
+		args, err := detectModelArgsFor(dir, false)
 		if err != nil {
 			t.Errorf("%s: detection failed: %v", tc.base, err)
 			continue
@@ -203,7 +203,7 @@ func TestDetectEncoderDecoderFamiliesBeforeWhisper(t *testing.T) {
 
 func TestDetectUnknownFamilyFailsCleanly(t *testing.T) {
 	dir := writeModelDir(t, "some-random-model.onnx", "tokens.txt")
-	_, err := detectModelArgs(dir)
+	_, err := detectModelArgsFor(dir, false)
 	var setupErr *SetupError
 	if !errors.As(err, &setupErr) {
 		t.Fatalf("want a clean *SetupError, got %v", err)

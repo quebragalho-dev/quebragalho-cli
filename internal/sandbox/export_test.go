@@ -35,7 +35,7 @@ func (engine *Engine) writeRoots(workspaceRoot string) []string {
 }
 
 func sandboxEnvironment(policy Policy, backend BackendName, workspaceRoot string) []string {
-	return sandboxEnvironmentForCommandWithSensitiveEnv(nil, policy, backend, workspaceRoot, nil)
+	return sandboxEnvironmentForCommandWithScrubMode(nil, policy, backend, workspaceRoot, true, nil)
 }
 
 func sandboxExecProfile(writeRoots []string, policy Policy, denialTag string) string {

@@ -18,10 +18,6 @@ func KillProcessTree(pid int) error {
 	return killProcessTree(pid, runTaskkill, killRootProcess)
 }
 
-func KillProcessGroup(pid int) error {
-	return KillProcessTree(pid)
-}
-
 func killProcessTree(pid int, killTree, killRoot func(int) error) error {
 	treeErr := killTree(pid)
 	if treeErr == nil {

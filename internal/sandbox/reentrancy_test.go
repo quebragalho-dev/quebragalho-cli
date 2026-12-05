@@ -45,7 +45,7 @@ func TestSandboxEnvironmentMarksSandboxed(t *testing.T) {
 }
 
 func TestSandboxEnvironmentPreservesCallerEnv(t *testing.T) {
-	env := sandboxEnvironmentForCommandWithSensitiveEnv(
+	env := sandboxEnvironmentForCommandWithScrubMode(
 		[]string{
 			"PATH=/custom/bin",
 			"TERM=xterm-256color",
@@ -56,6 +56,7 @@ func TestSandboxEnvironmentPreservesCallerEnv(t *testing.T) {
 		DefaultPolicy(),
 		BackendMacOSSeatbelt,
 		"",
+		true,
 		nil,
 	)
 

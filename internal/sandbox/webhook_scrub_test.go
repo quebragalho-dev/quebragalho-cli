@@ -14,7 +14,7 @@ func TestScrubSensitiveEnvDropsNotifyWebhookURL(t *testing.T) {
 		"HOME=/home/u",
 	}
 
-	got := scrubSensitiveEnv(env)
+	got := scrubSensitiveEnvWithHeuristic(env, true)
 	want := []string{
 		"PATH=/usr/bin",
 		"QG_NOTIFY_WEBHOOK_SUMMARY=nightly audit run",

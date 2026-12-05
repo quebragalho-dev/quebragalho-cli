@@ -442,10 +442,6 @@ func (plan CommandPlan) WriteNetworkDenialReport(blocks []string) error {
 	return nil
 }
 
-func sandboxEnvironmentForCommandWithSensitiveEnv(specEnv []string, policy Policy, backend BackendName, workspaceRoot string, sensitiveEnvKeys []string) []string {
-	return sandboxEnvironmentForCommandWithScrubMode(specEnv, policy, backend, workspaceRoot, true, sensitiveEnvKeys)
-}
-
 func sandboxEnvironmentForCommandWithScrubMode(specEnv []string, policy Policy, backend BackendName, workspaceRoot string, useRedactionHeuristic bool, sensitiveEnvKeys []string) []string {
 	env := cloneStrings(specEnv)
 	if specEnv == nil {
@@ -982,10 +978,6 @@ func regexpQuoteMeta(value string) string {
 		`$`, `\$`,
 	)
 	return replacer.Replace(value)
-}
-
-func scrubSensitiveEnv(env []string, additionalKeys ...string) []string {
-	return scrubSensitiveEnvWithHeuristic(env, true, additionalKeys...)
 }
 
 func scrubSensitiveEnvWithHeuristic(env []string, useRedactionHeuristic bool, additionalKeys ...string) []string {

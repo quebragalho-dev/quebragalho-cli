@@ -140,7 +140,7 @@ func TestScrubSensitiveEnvCoversIssue815TokensAndRedactionKeys(t *testing.T) {
 		"QG_OAUTH_STORAGE=file",
 	}
 
-	scrubbed := scrubSensitiveEnv(inputEnv)
+	scrubbed := scrubSensitiveEnvWithHeuristic(inputEnv, true)
 	got := make(map[string]string, len(scrubbed))
 	for _, entry := range scrubbed {
 		k, v, ok := strings.Cut(entry, "=")
