@@ -13,30 +13,20 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/dictation"
 )
 
-// sttDownloadProgressMsg carries a live download-status line (with a
-// percentage) into the TUI, injected from the download goroutine via
-// runtimeMessageSink.
 type sttDownloadProgressMsg struct{ status string }
 
-// sttDownloadProgressBytesMsg carries the live byte counts of the file being
-// downloaded; the status line renders them as a progress bar.
 type sttDownloadProgressBytesMsg struct {
 	label string
 	done  int64
 	total int64
 }
 
-// dictationDownloadedMsg reports the outcome of an auto-download.
 type dictationDownloadedMsg struct {
 	components dictation.EngineComponents
 	label      string // friendly model name for the ready notice ("" → generic)
 	err        error
 }
 
-// canOfferDownload reports whether a failed build should point the user at the
-// /stt-model download chooser: the failure is a missing-setup error, the user is
-// on the local provider, this platform has a prebuilt engine, and a download
-// root is configured.
 func (d dictationController) canOfferDownload(err error) bool {
 	var setupErr *dictation.SetupError
 	return d.downloadRoot != "" && !d.downloading &&
@@ -45,8 +35,6 @@ func (d dictationController) canOfferDownload(err error) bool {
 		errors.As(err, &setupErr)
 }
 
-// startVariantDownload fetches the sherpa-onnx engine + the chosen model
-// variant, reporting progress live, then persists and applies the resolved paths.
 func (m model) startVariantDownload(v dictation.ModelVariant) (model, tea.Cmd) {
 	if m.dictation.downloading {
 		return m.showTransientNoticeInline("A configuração do ditado já está em andamento.", transientNoticeWarning), nil
@@ -84,8 +72,6 @@ func (m model) startVariantDownload(v dictation.ModelVariant) (model, tea.Cmd) {
 	}
 }
 
-// handleDictationDownloadProgress updates the single live status line (shown in
-// the status bar) — not a new transcript line per update.
 func (m model) handleDictationDownloadProgress(msg sttDownloadProgressMsg) model {
 	if m.dictation.downloading {
 		m.dictation.downloadStatus = msg.status
@@ -109,11 +95,8 @@ func (m model) handleDictationDownloadProgressBytes(msg sttDownloadProgressBytes
 	return m
 }
 
-// downloadBarCells is the fixed width of the download progress bar.
 const downloadBarCells = 20
 
-// renderDownloadBar draws the filled/empty cells for done/total bytes. filled
-// is integer division, so the bar only reads full when done == total.
 func renderDownloadBar(done, total int64) string {
 	filled := 0
 	if total > 0 && done > 0 {
@@ -125,8 +108,6 @@ func renderDownloadBar(done, total int64) string {
 	return strings.Repeat("█", filled) + strings.Repeat("░", downloadBarCells-filled)
 }
 
-// downloadProgressPercent rounds the completion to whole percent, clamped to
-// 0..100.
 func downloadProgressPercent(done, total int64) int64 {
 	if total <= 0 || done <= 0 {
 		return 0
@@ -138,9 +119,6 @@ func downloadProgressPercent(done, total int64) int64 {
 	return pct
 }
 
-// downloadProgressText renders the byte counts as "<label> <bar> <pct>% ·
-// <done>/<total> MB" (withBar) or without the bar for narrow terminals. The
-// numbers, not the status string, are the source.
 func downloadProgressText(label string, done, total int64, withBar bool) string {
 	pct := downloadProgressPercent(done, total)
 	if withBar {
@@ -149,10 +127,6 @@ func downloadProgressText(label string, done, total int64, withBar bool) string 
 	return fmt.Sprintf("%s %d%% · %d/%d MB", label, pct, done>>20, total>>20)
 }
 
-// dictationDownloadBarText is the live download line for the status bar: the
-// byte-count bar while the size is known, else the legacy text status. The
-// bar drops first when the line does not fit width, and the result never
-// wraps (the caller truncates).
 func (m model) dictationDownloadBarText(width int, prefix, btwChip string) string {
 	d := m.dictation
 	if label := strings.TrimSpace(d.downloadLabel); label != "" && d.downloadTotal > 0 {
@@ -164,8 +138,6 @@ func (m model) dictationDownloadBarText(width int, prefix, btwChip string) strin
 	return strings.TrimSpace(d.downloadStatus)
 }
 
-// handleDictationDownloaded persists and applies the downloaded engine, or
-// reports the failure.
 func (m model) handleDictationDownloaded(msg dictationDownloadedMsg) (model, tea.Cmd) {
 	m.dictation.downloading = false
 	m.dictation.downloadStatus = ""
@@ -191,10 +163,6 @@ func (m model) handleDictationDownloaded(msg dictationDownloadedMsg) (model, tea
 	return m.showTransientNoticeInline("Ditado local pronto. Rode /voice para começar a ditar.", transientNoticeSuccess), nil
 }
 
-// applyEngineComponents persists and applies resolved engine/model paths to the
-// live config (shared by a fresh download and the already-installed fast path).
-// Every installed model gets live text (true streaming or rolling), so the
-// live pipeline is always switched on here.
 func (m model) applyEngineComponents(comp dictation.EngineComponents) (model, error) {
 	if path := m.dictation.userConfigPath; path != "" {
 		if _, err := config.SetSTTLocalEngine(path, comp.BinaryPath, comp.OnlineBinaryPath, comp.ModelPath, true); err != nil {
@@ -212,11 +180,6 @@ func (m model) applyEngineComponents(comp dictation.EngineComponents) (model, er
 	return m, nil
 }
 
-// appendDictationNotice appends a transcript notice, suppressing an immediate
-// repeat of the same message — the fix for hammering the dictation gesture against an unusable
-// model (or in voice mode) spamming the identical line on every keypress. It is
-// stateless: it simply skips the append when the message equals the most recent
-// transcript line, so an unrelated line in between lets it show again.
 func (m model) appendDictationNotice(key, text string) model {
 	_ = key
 	if n := len(m.transcript); n > 0 && strings.TrimSpace(m.transcript[n-1].text) == strings.TrimSpace(text) {

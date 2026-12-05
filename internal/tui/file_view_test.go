@@ -16,17 +16,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// activateFileViewForTest puts the drill-in into its live rendering state
-// directly (the production opener is gone): the body, nav bar and key handling
-// all read this state, so render coverage does not need the opener.
 func activateFileViewForTest(m model, path string, mode int) model {
 	m.fileView = fileViewState{active: true, path: path, mode: mode, parentScrollOffset: m.chatScrollOffset}
 	m.chatScrollOffset = 0
 	return m.clearHover()
 }
 
-// TestFileViewExitRestoresScroll: Esc (exitFileView) restores the saved chat
-// scroll position.
 func TestFileViewExitRestoresScroll(t *testing.T) {
 	m := filesPanelTestModel()
 	m.chatScrollOffset = 12
@@ -39,8 +34,6 @@ func TestFileViewExitRestoresScroll(t *testing.T) {
 	}
 }
 
-// TestFileViewEscAndModeKeys: Esc exits the view via the model's key handler;
-// d/f switch modes while the composer is empty and never while typing.
 func TestFileViewEscAndModeKeys(t *testing.T) {
 	m := filesPanelTestModel()
 	m = activateFileViewForTest(m, "web/app.js", fileViewDiff)
@@ -56,7 +49,6 @@ func TestFileViewEscAndModeKeys(t *testing.T) {
 		t.Fatal("d should switch back to diff mode")
 	}
 
-	// With text in the composer, d/f type as normal characters.
 	m.input.SetValue("say")
 	updated, _ = m.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
 	m = updated.(model)
@@ -72,9 +64,6 @@ func TestFileViewEscAndModeKeys(t *testing.T) {
 	}
 }
 
-// TestFileViewDiffBody: diff mode stacks the file's edit cards chronologically
-// with "edit N of M" labels; a file with no recorded edits shows the quiet
-// placeholder.
 func TestFileViewDiffBody(t *testing.T) {
 	m := filesPanelTestModel()
 	m = activateFileViewForTest(m, "internal/tui/sidebar.go", fileViewDiff)
@@ -92,9 +81,6 @@ func TestFileViewDiffBody(t *testing.T) {
 	}
 }
 
-// TestFileViewFullBody: full mode shows the on-disk content with line numbers
-// and marks session-added lines with the gutter marker; a missing file degrades
-// to a readable error line.
 func TestFileViewFullBody(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("let a = 1\nlet untouched = 0\n"), 0o644); err != nil {
@@ -132,9 +118,6 @@ func TestFileViewFullBody(t *testing.T) {
 	}
 }
 
-// TestFileViewNavBarKeepsEscVisibleAtNarrowWidths: the nav bar truncates
-// from the end, so the mode-toggle hint must trail the Esc hint — at 50
-// columns the old "… · esc voltar" order dropped Esc entirely.
 func TestFileViewNavBarKeepsEscVisibleAtNarrowWidths(t *testing.T) {
 	m := filesPanelTestModel()
 	m = activateFileViewForTest(m, "internal/tui/sidebar.go", fileViewDiff)
@@ -146,10 +129,6 @@ func TestFileViewNavBarKeepsEscVisibleAtNarrowWidths(t *testing.T) {
 	}
 }
 
-// TestFileViewSwapsTranscriptBody: while active, transcriptBodyItems returns
-// the file body (a single block) instead of the chat rows, and the pinned
-// title bar swaps to the one-line nav bar — the geometry every frame consumer
-// relies on.
 func TestFileViewSwapsTranscriptBody(t *testing.T) {
 	m := filesPanelTestModel()
 	m = activateFileViewForTest(m, "internal/tui/sidebar.go", fileViewDiff)
@@ -166,14 +145,11 @@ func TestFileViewSwapsTranscriptBody(t *testing.T) {
 		t.Fatalf("nav bar must be exactly one line (title-bar geometry), got %d", lines)
 	}
 
-	// The whole view renders without panicking in both modes and shows the nav.
 	if view := plainRender(t, m.transcriptView()); !strings.Contains(view, "esc voltar") {
 		t.Fatal("transcript view should carry the file nav bar")
 	}
 }
 
-// TestSidebarAgentClickIsIgnoredWithoutRail verifies invisible legacy hit
-// coordinates cannot unexpectedly replace the full-width conversation view.
 func TestSidebarAgentClickIsIgnoredWithoutRail(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
 	if _, err := store.Create(sessions.CreateInput{SessionID: "sess-1"}); err != nil {
@@ -205,9 +181,6 @@ func TestSidebarAgentClickIsIgnoredWithoutRail(t *testing.T) {
 	}
 }
 
-// TestChangedFilesRehydration: a persisted tool-result payload's changedFiles
-// restores onto the rehydrated transcript row, so the FILES panel survives
-// /resume.
 func TestChangedFilesRehydration(t *testing.T) {
 	events := []sessions.Event{{
 		Type:    sessions.EventToolResult,
@@ -226,9 +199,6 @@ func TestChangedFilesRehydration(t *testing.T) {
 	}
 }
 
-// TestResumedFileEditUsesPersistedDisplayPreview keeps the reviewable diff a
-// user saw while the run was live. The provider-facing output is intentionally
-// a short confirmation, so it cannot substitute for the card-only preview.
 func TestResumedFileEditUsesPersistedDisplayPreview(t *testing.T) {
 	preview := "--- a/calculator.go\n+++ b/calculator.go\n@@ -4,1 +4,1 @@\n-oldValue := 1\n+newValue := 2"
 	events := []sessions.Event{{
@@ -273,9 +243,6 @@ func TestFileViewFullBodyTruncatesLongFile(t *testing.T) {
 	}
 }
 
-// TestDetailedTranscriptClosesFileView: entering detailed transcript mode
-// closes an active file drill-in so the full transcript body replaces the file
-// content.
 func TestDetailedTranscriptClosesFileView(t *testing.T) {
 	m := filesPanelTestModel()
 	m.altScreen = true
@@ -301,8 +268,6 @@ func TestDetailedTranscriptClosesFileView(t *testing.T) {
 	}
 }
 
-// TestDetailedTranscriptStaysClosedOnSecondToggle: toggling out and back into
-// detailed mode does not re-open the closed file view.
 func TestDetailedTranscriptStaysClosedOnSecondToggle(t *testing.T) {
 	m := filesPanelTestModel()
 	m.altScreen = true
@@ -322,9 +287,6 @@ func TestDetailedTranscriptStaysClosedOnSecondToggle(t *testing.T) {
 	}
 }
 
-// TestFileViewKeysDeferToBlockingModal: with a permission prompt up, Esc and
-// the d/f shortcuts belong to the prompt — the drill-in must not swallow them
-// (Esc exiting the view instead of reaching the prompt's deny handling).
 func TestFileViewKeysDeferToBlockingModal(t *testing.T) {
 	m := filesPanelTestModel()
 	m = activateFileViewForTest(m, "web/app.js", fileViewDiff)

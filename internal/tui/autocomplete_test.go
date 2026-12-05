@@ -12,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// typeRunes feeds each rune of s through Update as an individual key press,
-// exercising the same recompute-after-input path the real loop uses.
 func typeRunes(t *testing.T, m model, s string) model {
 	t.Helper()
 	for _, r := range s {
@@ -71,7 +69,6 @@ func TestSuggestionsInactiveWithoutSlashOrToken(t *testing.T) {
 		t.Fatal("plain text should not surface suggestions")
 	}
 
-	// A slash followed by a space (an argument has started) drops suggestions.
 	m2 := typeRunes(t, m, "/model ")
 	if m2.suggestionsActive() {
 		t.Fatal("suggestions should clear once an argument is typed")
@@ -89,7 +86,6 @@ func TestTabCyclesSuggestions(t *testing.T) {
 		t.Fatal("Tab should advance the selected suggestion")
 	}
 
-	// Tab past the end wraps to 0.
 	for i := 0; i < len(m.suggestions); i++ {
 		updated, _ = m.Update(testKey(tea.KeyTab))
 		m = updated.(model)
@@ -108,7 +104,6 @@ func TestUpDownMoveSuggestions(t *testing.T) {
 	if m.suggestionIdx != 1 {
 		t.Fatalf("Down should select index 1, got %d", m.suggestionIdx)
 	}
-	// Up from index 0 wraps to the last suggestion.
 	updated, _ = m.Update(testKey(tea.KeyUp))
 	m = updated.(model)
 	updated, _ = m.Update(testKey(tea.KeyUp))
@@ -225,8 +220,6 @@ func TestTabCompletesAfterSelection(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m = typeRunes(t, m, "/s") // ambiguous prefix (stop, search, spec, …)
 
-	// With multiple matches, Tab cycles the highlighted suggestion rather than
-	// completing the input, so the typed prefix stays put.
 	updated, _ := m.Update(testKey(tea.KeyTab))
 	m = updated.(model)
 	if m.input.Value() != "/s" {
@@ -283,7 +276,6 @@ func TestSuggestionsSuppressedDuringModals(t *testing.T) {
 		answer:  func(_ []string, _ bool) {},
 		states:  newAskUserStates(request.Questions),
 	}
-	// Typing while a questionnaire is active feeds the answer field; no overlay.
 	m = typeRunes(t, m, "/mo")
 	if m.suggestionsActive() {
 		t.Fatal("suggestions must stay suppressed while a questionnaire is active")
@@ -308,9 +300,6 @@ func TestSuggestionsSuppressedDuringSpecReview(t *testing.T) {
 func TestSuggestionOverlayRenders(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.width, m.height = 96, 30
-	// The status bar shows the real checkout branch: pin it so a branch name
-	// containing "/model" (e.g. feat/model-picker-redesign) cannot fail the
-	// slash-prefix assertion below.
 	m.gitBranch = "dev"
 	m = typeRunes(t, m, "/mo")
 
@@ -355,8 +344,6 @@ func TestSuggestionOverlayStaysVisibleWhenTranscriptScrolled(t *testing.T) {
 		case strings.Contains(line, "Comandos"):
 			paletteLine = index
 		case strings.Contains(line, "sem modelo"):
-			// The composer rule shows the model; the mode ("auto-approve") is now on
-			// the status line below it, so locate the composer by its model label.
 			composerLine = index
 		}
 	}
@@ -392,9 +379,6 @@ func TestOverlayViewportLinesPreservesTextOutsidePanel(t *testing.T) {
 
 func TestSuggestionOverlayCapsRowsWithoutMoreText(t *testing.T) {
 	m := newModel(context.Background(), Options{})
-	// The header shows the checked-out branch and the working directory, so the
-	// hidden-command check below looks for the palette row, not for the bare
-	// word: a branch or a folder called "fix/compact-x" must not fail it.
 	m.gitBranch = ""
 	m.width, m.height = 96, 30
 	m = typeRunes(t, m, "/")
@@ -810,14 +794,8 @@ func TestFileSuggestionsUseWorkspaceIndexSkipRules(t *testing.T) {
 	}
 }
 
-// TestFileSuggestionsBoundCountsDirectories proves the walk budget counts
-// directory entries (not just files): with a tiny budget, a match that sits
-// behind many directories is never reached, so the per-keystroke walk stays
-// bounded in directory-heavy trees.
 func TestFileSuggestionsBoundCountsDirectories(t *testing.T) {
 	root := t.TempDir()
-	// Many empty directories sort before "zzz" lexically, so WalkDir visits them
-	// first and exhausts the budget before reaching the matching file.
 	for i := 0; i < 50; i++ {
 		if err := os.MkdirAll(filepath.Join(root, "dir"+string(rune('a'+i%26))+string(rune('0'+i/26))), 0o755); err != nil {
 			t.Fatal(err)
@@ -831,11 +809,9 @@ func TestFileSuggestionsBoundCountsDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Budget smaller than the directory count: must bail before the match.
 	if got := suggestionTokens(fileSuggestionsBounded(root, "needle", 5)); contains(got, "@zzz/needle.go") {
 		t.Fatalf("walk should have hit the budget before the deep match, got %v", got)
 	}
-	// Ample budget: the match is reachable.
 	if got := suggestionTokens(fileSuggestionsBounded(root, "needle", maxFileWalk)); !contains(got, "@zzz/needle.go") {
 		t.Fatalf("with an ample budget the match should be found, got %v", got)
 	}

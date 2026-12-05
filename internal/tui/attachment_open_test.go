@@ -15,13 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// attachment_open_test.go covers clicking a composer attachment chip or
-// thumbnail. A plain click opens the original file in the OS viewer; when the
-// original is gone an image falls back to a copy of its bytes, and discarding
-// attachments never removes the user's own file.
-
-// recordAttachmentOpens swaps the OS opener for a recorder and returns the
-// slice that collects every path handed to it.
 func recordAttachmentOpens(t *testing.T) *[]string {
 	t.Helper()
 	var opened []string
@@ -34,8 +27,6 @@ func recordAttachmentOpens(t *testing.T) *[]string {
 	return &opened
 }
 
-// attachmentClickModel builds a vision-capable alt-screen model whose clipboard
-// copies land in the test's own temp dir, never in the developer's config.
 func attachmentClickModel(t *testing.T, root string) model {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -56,8 +47,6 @@ func writeAttachmentPNG(t *testing.T, path string) string {
 	return path
 }
 
-// clickComposer sends a plain left click at (column, row) inside the composer,
-// measured from the content origin, and returns the model plus its command.
 func clickComposer(t *testing.T, m model, column, row int) (model, tea.Cmd) {
 	t.Helper()
 	return clickComposerWithMod(t, m, column, row, 0)
@@ -70,8 +59,6 @@ func clickComposerWithMod(t *testing.T, m model, column, row int, mod tea.KeyMod
 	return updated.(model), cmd
 }
 
-// composerChipCell maps a (column, row) offset inside the composer's content
-// area to absolute screen coordinates, using the same frame as the hit test.
 func composerChipCell(t *testing.T, m model, column, row int) (int, int) {
 	t.Helper()
 	width := m.chatColumnWidth()
@@ -82,8 +69,6 @@ func composerChipCell(t *testing.T, m model, column, row int) (int, int) {
 	return frame.composerRect.x + 2 + column, frame.composerRect.y + row
 }
 
-// clickChipAndRun clicks and, when a command comes back, runs it and feeds its
-// message to Update, as the Bubble Tea loop would.
 func clickChipAndRun(t *testing.T, m model, column, row int) model {
 	t.Helper()
 	next, cmd := clickComposer(t, m, column, row)
@@ -143,7 +128,6 @@ func TestClickOnImageChipOpensOriginalFileWithoutTemp(t *testing.T) {
 	m := attachmentClickModel(t, root)
 	m, _ = m.handleImageCommand(png)
 
-	// "[Image #1]" starts at column 0 of the chip row.
 	m = clickChipAndRun(t, m, 3, 1)
 
 	wantOpenedResolved(t, opened, png)
@@ -161,11 +145,9 @@ func TestClickOnSecondChipAmongSeveralOpensItsOwnFile(t *testing.T) {
 	m, _ = m.handleImageCommand(first)
 	m, _ = m.handleImageCommand(second)
 
-	// "[Image #1] [Image #2]": the second chip starts at column 11.
 	m = clickChipAndRun(t, m, 12, 1)
 	wantOpenedResolved(t, opened, second)
 
-	// Column 10 is the separator between the chips: it opens nothing.
 	if _, cmd := clickComposer(t, m, 10, 1); cmd != nil {
 		t.Fatal("clique no espaço entre chips não deve gerar comando")
 	}
@@ -182,7 +164,6 @@ func TestClickOnVideoChipOpensOriginalGIFNotItsFrames(t *testing.T) {
 		t.Fatalf("setup: GIF de 5 quadros deveria gerar 5 imagens, veio %d", len(m.pendingImages))
 	}
 
-	// "[GIF #1 · 5 quadros]" is the only chip.
 	m = clickChipAndRun(t, m, 3, 1)
 	wantOpenedResolved(t, opened, gifPath)
 }
@@ -216,8 +197,6 @@ func TestClickOnChipRowInNarrowTerminalOpensTruncatedChip(t *testing.T) {
 	}
 
 	innerWidth := m.chatColumnWidth() - 4
-	// The row is cut at the composer edge. Its last visible cell belongs to
-	// the chip that is still partly shown, which must still open.
 	m = clickChipAndRun(t, m, innerWidth-1, 1)
 	wantOpenedResolved(t, opened, paths[2])
 
@@ -235,7 +214,6 @@ func TestClickBesideChipsOnEmptyChipRowDoesNothing(t *testing.T) {
 	m := attachmentClickModel(t, root)
 	m, _ = m.handleImageCommand(png)
 
-	// "[Image #1]" ends at column 9; column 20 is empty space on that row.
 	if _, cmd := clickComposer(t, m, 20, 1); cmd != nil {
 		t.Fatal("clique ao lado dos chips não deve gerar comando")
 	}
@@ -256,10 +234,7 @@ func TestThumbnailClickOpensStagedClipboardCopy(t *testing.T) {
 		t.Fatalf("setup: colagem deveria ter temporário, veio %q", m.pendingImageTemps)
 	}
 
-	// Thumbnail slot 0 occupies columns 2..11 of rows 1..4.
 	m = clickChipAndRun(t, m, 5, 2)
-	// A staged clipboard temp is opened verbatim, not resolved: qg wrote it
-	// itself and never passes it through resolveAttachmentOriginal.
 	wantOpened(t, opened, m.pendingImageTemps[0])
 }
 
@@ -287,8 +262,6 @@ func TestThumbnailModeTextRowDoesNotOpenSingleImage(t *testing.T) {
 	m = attachClipboardSettled(t, m, previewImageBlock(t).Data)
 	m.input.SetValue("hello world")
 
-	// With one thumbnail and no supplemental chip row, the row right under the
-	// thumbnails is the text line and must keep the cursor behaviour.
 	if _, cmd := clickComposer(t, m, 3, attachmentPreviewRows+1); cmd != nil {
 		t.Fatal("linha de texto abaixo das miniaturas não deve abrir anexo")
 	}
@@ -396,8 +369,6 @@ func TestOpenerReceivesExactPathWithSpacesAccentsAndLeadingDash(t *testing.T) {
 	wantOpenedResolved(t, opened, absolute)
 
 	*opened = nil
-	// A relative /image path resolves against the session cwd; the viewer must
-	// still receive the absolute path, which cannot be read as an option.
 	relative := attachmentClickModel(t, dir)
 	relative, _ = relative.handleImageCommand(name)
 	clickChipAndRun(t, relative, 3, 1)
@@ -473,8 +444,6 @@ func TestAttachmentClickBlockedByOverlaysAndModifiers(t *testing.T) {
 	for name, block := range blockers {
 		m := attachmentClickModel(t, root)
 		m, _ = m.handleImageCommand(png)
-		// Take the chip's cell before the overlay covers the composer, then
-		// click that same cell with the overlay up.
 		x, y := composerChipCell(t, m, 3, 1)
 		block(&m)
 		if _, cmd := m.Update(tea.MouseClickMsg(tea.Mouse{Button: tea.MouseLeft, X: x, Y: y})); cmd != nil {
@@ -483,7 +452,6 @@ func TestAttachmentClickBlockedByOverlaysAndModifiers(t *testing.T) {
 	}
 	wantNothingOpened(t, opened)
 
-	// Ctrl+click belongs to the file-link modifier flow, not to attachments.
 	m := attachmentClickModel(t, root)
 	m, _ = m.handleImageCommand(png)
 	if _, cmd := clickComposerWithMod(t, m, 3, 1, tea.ModCtrl); cmd != nil {
@@ -492,9 +460,6 @@ func TestAttachmentClickBlockedByOverlaysAndModifiers(t *testing.T) {
 	wantNothingOpened(t, opened)
 }
 
-// /edit restores the remembered attachments after a real submit. The restored
-// file image must still open its original, so the submit snapshot and the /edit
-// restore both have to carry the origin along with the bytes.
 func TestEditRestoredFileImageOpensItsOriginal(t *testing.T) {
 	root := t.TempDir()
 	png := writeAttachmentPNG(t, filepath.Join(root, "tela.png"))
@@ -539,8 +504,6 @@ func TestEditRestoredFileImageOpensItsOriginal(t *testing.T) {
 	wantOpenedResolved(t, opened, png)
 }
 
-// The staged-attachment slices describe the same entries, so they must agree in
-// length after every kind of staging and every removal.
 func wantAttachmentLockstep(t *testing.T, m model, step string) {
 	t.Helper()
 	n := len(m.pendingImages)
@@ -602,9 +565,6 @@ func TestNewSessionClearsStagedImageOrigins(t *testing.T) {
 	wantAttachmentLockstep(t, next, "após nova sessão")
 }
 
-// A file's content decides that it is an image at attach time, but its name is
-// what the OS viewer acts on. An image with a launcher-like name must never be
-// handed to the viewer: the staged bytes are copied out instead.
 func TestImageWithLauncherExtensionOpensCopyNeverOriginal(t *testing.T) {
 	root := t.TempDir()
 	hta := writeAttachmentPNG(t, filepath.Join(root, "apresentacao.hta"))
@@ -632,8 +592,6 @@ func TestImageWithLauncherExtensionOpensCopyNeverOriginal(t *testing.T) {
 	}
 }
 
-// Extensions are matched case-insensitively, so an upper-case image name opens
-// its original like any other image.
 func TestUppercaseImageExtensionOpensOriginal(t *testing.T) {
 	root := t.TempDir()
 	upper := writeAttachmentPNG(t, filepath.Join(root, "TELA.PNG"))
@@ -644,8 +602,6 @@ func TestUppercaseImageExtensionOpensOriginal(t *testing.T) {
 	wantOpenedResolved(t, opened, upper)
 }
 
-// A symlink named like an image but pointing at a command-style file must not
-// open the target. The check follows the link, so the real name decides.
 func TestSymlinkToCommandFileNeverOpensTarget(t *testing.T) {
 	root := t.TempDir()
 	target := writeAttachmentPNG(t, filepath.Join(root, "x.command"))
@@ -669,8 +625,6 @@ func TestSymlinkToCommandFileNeverOpensTarget(t *testing.T) {
 	}
 }
 
-// A PDF is only opened by a .pdf name. A PDF stored under another name is still
-// attached (by content), but a click warns instead of opening it.
 func TestPDFWithoutPDFExtensionDoesNotOpen(t *testing.T) {
 	root := t.TempDir()
 	bin := writeTestPDF(t, root, "spec.bin", "Design spec body text")
@@ -687,8 +641,6 @@ func TestPDFWithoutPDFExtensionDoesNotOpen(t *testing.T) {
 	}
 }
 
-// An animated GIF with a launcher-like name is attached by content, but the
-// viewer only gets a .gif name; the click warns instead.
 func TestAnimatedGIFWithLauncherExtensionDoesNotOpen(t *testing.T) {
 	root := t.TempDir()
 	gifPath := writeTinyGIF(t, root, "animado.hta", 5)

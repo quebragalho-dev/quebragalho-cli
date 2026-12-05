@@ -1,16 +1,5 @@
 package tui
 
-// A Ctrl+X chord armed before an async prompt must be cancelled when the
-// prompt opens, so the follow-up key reaches the modal instead of resolving
-// a stale leader slash behind it. Each case below fails on the branch without
-// the promptTransition fix (the chord stays armed and the follow-up key opens
-// the model picker behind the card) and passes with it.
-//
-// The last test pins the inverse: with no prompt in between, Ctrl+X followed
-// by the same key keeps opening the model picker.
-//
-// Hermetic: QG_CRED_STORAGE=file, injected clock, no time.Sleep.
-
 import (
 	"context"
 	"testing"
@@ -38,8 +27,6 @@ func armLeaderChord(t *testing.T, m model) (model, int) {
 	return m, m.leaderSeq
 }
 
-// A stale leader timeout (old seq) must be a no-op: the chord is already gone
-// and the modal stays exactly as it was.
 func assertStaleLeaderTickNoop(t *testing.T, m model, oldSeq int) model {
 	t.Helper()
 	updated, _ := m.Update(leaderExpiredMsg{seq: oldSeq})
@@ -125,8 +112,6 @@ func TestLeaderChordCancelledByAsyncSpecReview(t *testing.T) {
 	now := time.Now()
 	m := reproTestModel(t, now)
 	m, oldSeq := armLeaderChord(t, m)
-	// Production opens spec review through the session store; the unit under
-	// fix is promptTransition, the same seam the prompt machine tests use.
 	review := pendingSpecReviewPrompt{SpecID: "s1", SpecTitle: "t", SpecFilePath: "p", RelativePath: "r", DraftSessionID: "d"}
 	if err := m.promptTransition(PromptEvOpenSpecReview, promptArgs{spec: &review}); err != nil {
 		t.Fatalf("open spec review: %v", err)
@@ -190,8 +175,6 @@ func TestLeaderChordCancelledByAsyncPeerApproval(t *testing.T) {
 	}
 }
 
-// With no prompt arriving mid-chord, Ctrl+X followed by m keeps opening the
-// model picker. The cancellation above must not break the plain chord path.
 func TestLeaderChordSlashStillOpensModelPicker(t *testing.T) {
 	now := time.Now()
 	m := reproTestModel(t, now)

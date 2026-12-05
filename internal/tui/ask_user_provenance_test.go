@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// askProvenance records one answer-callback delivery with its provenance
-// flag: human is true only when a person submitted the prompt.
 type askProvenance struct {
 	called  bool
 	answers []string
@@ -23,9 +21,6 @@ func (p *askProvenance) callback(values []string, human bool) {
 	p.human = human
 }
 
-// newProvenanceModel opens an ask_user prompt for the active run and records
-// the delivery. It mirrors newAskUserModel but keeps the human flag that the
-// legacy harness drops.
 func newProvenanceModel(t *testing.T, request agent.AskUserRequest) (model, *askProvenance) {
 	t.Helper()
 	m := newModel(context.Background(), Options{})
@@ -37,8 +32,6 @@ func newProvenanceModel(t *testing.T, request agent.AskUserRequest) (model, *ask
 	return updated.(model), p
 }
 
-// TestAskUserProvenanceEnterPickerIsHuman: Enter on a picker option is a
-// human submit — the gate may trust the answer.
 func TestAskUserProvenanceEnterPickerIsHuman(t *testing.T) {
 	next, p := newProvenanceModel(t, askUserSingle([]string{"Postgres", "SQLite", "MySQL"}, "SQLite"))
 	updated, _ := next.Update(testKey(tea.KeyEnter))
@@ -57,8 +50,6 @@ func TestAskUserProvenanceEnterPickerIsHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceEnterTypedIsHuman: typed text committed with Enter is
-// a human submit.
 func TestAskUserProvenanceEnterTypedIsHuman(t *testing.T) {
 	next, p := newProvenanceModel(t, askUserSingle([]string{"Postgres", "SQLite", "MySQL"}, "SQLite"))
 	for i := 0; i < 2; i++ {
@@ -84,9 +75,6 @@ func TestAskUserProvenanceEnterTypedIsHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceEscWithAnswerIsHuman: Esc after answering commits
-// through the same human submit path — answered entries count, blanks do
-// not unlock anything on their own.
 func TestAskUserProvenanceEscWithAnswerIsHuman(t *testing.T) {
 	next, p := newProvenanceModel(t, askUserTwoQuestions())
 	updated, _ := next.Update(testKey(tea.KeyEnter))
@@ -104,8 +92,6 @@ func TestAskUserProvenanceEscWithAnswerIsHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceStaleRunIsNotHuman: a prompt for a run that is no
-// longer active resolves automatically with nil — never human.
 func TestAskUserProvenanceStaleRunIsNotHuman(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.pending = true
@@ -125,8 +111,6 @@ func TestAskUserProvenanceStaleRunIsNotHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceEmptyQuestionsIsNotHuman: a question-less request
-// resolves automatically with an empty slice — never human.
 func TestAskUserProvenanceEmptyQuestionsIsNotHuman(t *testing.T) {
 	req := agent.AskUserRequest{ToolCallID: "call_empty"}
 	m := newModel(context.Background(), Options{})
@@ -147,8 +131,6 @@ func TestAskUserProvenanceEmptyQuestionsIsNotHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceSettleEndIsNotHuman: settling the run answers a live
-// prompt with nil — an automatic resolution, never human.
 func TestAskUserProvenanceSettleEndIsNotHuman(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	areq := agent.AskUserRequest{Questions: []agent.AskUserQuestion{{Question: "q"}}}
@@ -170,8 +152,6 @@ func TestAskUserProvenanceSettleEndIsNotHuman(t *testing.T) {
 	}
 }
 
-// TestAskUserProvenanceReplaceIsNotHuman: displacing a live prompt with a
-// replacement answers the old one with nil — automatic, never human.
 func TestAskUserProvenanceReplaceIsNotHuman(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	areq := agent.AskUserRequest{Questions: []agent.AskUserQuestion{{Question: "q"}}}

@@ -32,8 +32,6 @@ func acceptCacheWrite(t *testing.T, dir, name, data string) {
 	}
 }
 
-// acceptCacheApprovedPrefix é único: o system já cita "go test" na política de
-// confirmação.
 const acceptCacheApprovedPrefix = "qgaccept probe"
 
 func acceptCacheOutsideSystem(req qgruntime.CompletionRequest, token string) bool {
@@ -45,12 +43,6 @@ func acceptCacheOutsideSystem(req qgruntime.CompletionRequest, token string) boo
 	return false
 }
 
-// Teste-ouro do prefixo pelo caminho real do TUI (composer -> agente ->
-// provider). Dentro da conversa os bytes do system nunca mudam. A aprovação de comando chega no meio do 1º run, como no
-// fluxo real de permissão; depois vêm troca de branch, edição do AGENTS.md e
-// arquivo novo no repomap. system+tools ficam idênticos e cada informação nova
-// chega fora do system e fica no histórico. Depois o contrário: /clear
-// reconstrói o prefixo com o workspace atual.
 func TestAcceptCacheGoldenPrefixTUI(t *testing.T) {
 	acceptCacheHermeticTUI(t)
 	dir := t.TempDir()
@@ -76,8 +68,6 @@ func TestAcceptCacheGoldenPrefixTUI(t *testing.T) {
 	provider := &scriptedProvider{scripts: append([][]qgruntime.StreamEvent{toolCall}, textScripts("a1", "a2", "a3", "a4", "a5", "a6")...)}
 	granted := false
 	provider.beforeCall = func(index int) {
-		// A 1ª chamada pede a ferramenta; a aprovação "sempre" é gravada antes
-		// de o agente montar o 2º request do mesmo run.
 		if index == 0 && !granted {
 			granted = true
 			if _, err := engine.GrantCommandPrefix(sandbox.CommandPrefixInput{ToolName: "exec_command", Prefix: strings.Fields(acceptCacheApprovedPrefix)}); err != nil {
@@ -127,8 +117,6 @@ func TestAcceptCacheGoldenPrefixTUI(t *testing.T) {
 			t.Fatalf("as definições de tools do request %d mudaram", i+2)
 		}
 	}
-	// A aprovação obtida no 1º run chega fora do system até o turno seguinte e
-	// continua no histórico.
 	for _, req := range []int{3, 6} {
 		if !acceptCacheOutsideSystem(reqs[req-1], acceptCacheApprovedPrefix) {
 			t.Fatalf("a aprovação obtida no meio do 1º run não está no sufixo/histórico do request %d", req)

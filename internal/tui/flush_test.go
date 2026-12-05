@@ -13,7 +13,6 @@ import (
 func sizedTestModel(width int) model {
 	m := newModel(context.Background(), Options{})
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
-	// Ack the one-time header print so later settles aren't queued behind it.
 	updated, _ = updated.(model).Update(flushedMsg{})
 	return updated.(model)
 }
@@ -83,10 +82,6 @@ func TestAltScreenSettledCacheRebuildsAfterDoctorStatusUpdate(t *testing.T) {
 		t.Fatal("precondition: settled cache should be populated")
 	}
 
-	// An in-place update to an already-settled doctor row (e.g. a spinner tick)
-	// must invalidate the settled cache, just like toggleTranscriptRow does for
-	// expand/collapse, otherwise the alt-screen view keeps serving the stale
-	// snapshot forever.
 	m = m.setDoctorStatusRow("frame 1")
 	if m.altScreenSettledWidth != 0 {
 		t.Fatal("expected in-place doctor status update to invalidate the settled cache")
@@ -281,13 +276,11 @@ func TestEscCancellationLeavesVisibleMarker(t *testing.T) {
 
 func TestRepeatedProviderToolIDsKeepDistinctRows(t *testing.T) {
 	rows := initialTranscript()
-	// Same provider id in two different runs (Gemini-style) must NOT dedupe.
 	rows = appendTranscriptRow(rows, transcriptRow{kind: rowToolCall, id: "gemini_tool_0", runID: 1, tool: "grep"})
 	rows = appendTranscriptRow(rows, transcriptRow{kind: rowToolCall, id: "gemini_tool_0", runID: 2, tool: "grep"})
 	if countTranscriptRows(rows, rowToolCall) != 2 {
 		t.Fatalf("run-scoped dedup should keep both calls, got %#v", rows)
 	}
-	// And within one run, the ordinal suffix disambiguates repeats.
 	if got := effectiveToolRowID("gemini_tool_0", 2); got != "gemini_tool_0#2" {
 		t.Fatalf("effectiveToolRowID = %q", got)
 	}

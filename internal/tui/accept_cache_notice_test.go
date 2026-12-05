@@ -4,9 +4,6 @@ import (
 	"testing"
 )
 
-// Decisão: o aviso de versão cede espaço, nunca toma o do contexto. Em toda
-// largura em que a linha sem aviso mostra o contexto, a mesma linha com aviso
-// pendente mostra o contexto no mesmo nível, com e sem cache visível.
 func TestAcceptCacheNoticeNeverHidesContext(t *testing.T) {
 	for _, branch := range []string{acceptCacheBranch, "dev"} {
 		for _, cwd := range []string{"/workspace/qg", "/workspace/projects/quebra-galho/cli/internal"} {

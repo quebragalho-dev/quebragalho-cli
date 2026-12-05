@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 )
 
-// O aviso de ferramenta ausente sai como uma frase só: sem o prefixo "Falha ao
-// ler a imagem da área de transferência:" repetindo o que a própria mensagem
-// já diz.
 func TestClipboardToolMissingNoticeHasNoPrefix(t *testing.T) {
 	stubClipboardContent(t, clipboardStub{err: imageinput.ErrClipboardToolMissing})
 
@@ -34,8 +31,6 @@ func TestClipboardToolMissingNoticeHasNoPrefix(t *testing.T) {
 	}
 }
 
-// Os erros reais (que não são instrução de instalação) continuam prefixados,
-// para o usuário saber qual leitura falhou.
 func TestClipboardRealErrorKeepsPrefix(t *testing.T) {
 	stubClipboardContent(t, clipboardStub{err: errClipboardStub{"bytes corrompidos"}})
 

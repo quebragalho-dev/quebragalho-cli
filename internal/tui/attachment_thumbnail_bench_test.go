@@ -11,10 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/termimage"
 )
 
-// screenshotBlock builds a deterministic screenshot-like PNG at the size of a
-// Retina print (3024x1964), the case the paste latency was measured on: flat
-// panels, text-like stripes and a little texture, so the encoded size is in the
-// range a real capture produces.
 func screenshotBlock(tb testing.TB, width, height int) qgruntime.ImageBlock {
 	tb.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
@@ -31,8 +27,6 @@ func screenshotBlock(tb testing.TB, width, height int) qgruntime.ImageBlock {
 			if x < width/12 {
 				c = color.NRGBA{R: 45, G: 45, B: 52, A: 255}
 			}
-			// Low-amplitude texture stands in for antialiasing and photo detail;
-			// without it the capture compresses far below a real 1.5 MB print.
 			state ^= state << 13
 			state ^= state >> 17
 			state ^= state << 5
@@ -50,10 +44,6 @@ func screenshotBlock(tb testing.TB, width, height int) qgruntime.ImageBlock {
 	return qgruntime.ImageBlock{MediaType: "image/png", Data: encoded.Bytes()}
 }
 
-// BenchmarkAttachmentThumbnailTransmit measures what one pasted screenshot costs
-// before its chip can show a preview: decoding it, preparing the thumbnail, and
-// writing the Kitty placement for the composer slot. transmit-bytes is the size
-// of the escape sequence the terminal has to receive.
 func BenchmarkAttachmentThumbnailTransmit(b *testing.B) {
 	block := screenshotBlock(b, 3024, 1964)
 	support := termimage.ImageSupport{Protocol: termimage.ImageProtocolKitty}

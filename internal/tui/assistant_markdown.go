@@ -38,11 +38,6 @@ const (
 	markdownTableAlignRight
 )
 
-// displayWidthMemo caches lipgloss.Width for short strings. Width measurement
-// (grapheme segmentation) repeats thousands of times per streaming frame over
-// the same words, so memoizing the pure function cuts the per-frame cost to a
-// map lookup. Widths never depend on the theme; entries are capped and the
-// whole table is dropped on overflow (still correct, just recomputed).
 const (
 	displayWidthMemoMaxEntries = 4096
 	displayWidthMemoMaxBytes   = 64
@@ -74,10 +69,6 @@ func renderAssistantMarkdownText(text string, proseMeasure int, tableMeasure int
 	return trimMarkdownDisplayBlankEdges(renderAssistantMarkdownTextUntrimmed(text, proseMeasure, tableMeasure, allowHighlight, allowHighlight))
 }
 
-// renderAssistantMarkdownTextUntrimmed is the block renderer without edge
-// trimming. The integral path trims both edges; the incremental head keeps
-// its trailing blanks, because a block that ends the head (e.g. a code
-// block whose last line is blank) still owns them in the whole render.
 func renderAssistantMarkdownTextUntrimmed(text string, proseMeasure int, tableMeasure int, allowHighlight bool, allowBareCode bool) []string {
 	if proseMeasure < 16 {
 		proseMeasure = 16
@@ -96,11 +87,6 @@ func renderAssistantMarkdownTextUntrimmed(text string, proseMeasure int, tableMe
 	}
 
 	lines := []string{}
-	// blankBefore inserts one separator blank line before a block (heading or
-	// paragraph) for vertical breathing room, but never doubles an existing blank
-	// and never leads with one (lines is empty at the top; trimMarkdownDisplay-
-	// BlankEdges strips any leading blank anyway). Lists, code, and tables are left
-	// tight — they don't call it.
 	blankBefore := func() {
 		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
 			lines = append(lines, "")
@@ -163,8 +149,6 @@ func renderAssistantMarkdownTextUntrimmed(text string, proseMeasure int, tableMe
 
 		if heading := markdownHeadingText(trimmed); heading != "" {
 			blankBefore()
-			// Headings are distinguished by weight + underline, not a bright colour —
-			// calm for dark-mode terminals (ink, the body colour, not the lime accent).
 			headingStyle := qgTheme.ink.Bold(true).Underline(true)
 			plain := strings.ReplaceAll(strings.ReplaceAll(heading, "**", ""), "`", "")
 			for _, hl := range wrapPlainText(plain, proseMeasure) {
@@ -219,11 +203,6 @@ func renderAssistantMarkdownTextUntrimmed(text string, proseMeasure int, tableMe
 	return lines
 }
 
-// renderStreamingHeadText renders a stable head for incremental composition:
-// leading blanks trimmed like the integral render, trailing blanks kept
-// because the head's final block still owns them in the whole render. Bare
-// code autodetection stays off: it decides on the whole text, and an
-// isolated head can look like code when the whole does not.
 func renderStreamingHeadText(head string, proseMeasure int, tableMeasure int) []string {
 	return trimMarkdownDisplayLeadingBlankLines(renderAssistantMarkdownTextUntrimmed(head, proseMeasure, tableMeasure, true, false))
 }
@@ -240,12 +219,6 @@ func renderStreamingAssistantMarkdownText(text string, proseMeasure int, tableMe
 	return streamMarkdownCache.render(text, proseMeasure, tableMeasure)
 }
 
-// streamingMarkdownCache renders the streaming answer incrementally. Every
-// frame used to re-parse and re-render the whole accumulated text, so CPU
-// grew with the answer (quadratic over the stream). The closed head of the
-// answer never changes, so it is rendered once and only the open tail is
-// re-rendered per frame. Output is byte-identical to the integral render;
-// see TestStreamingIncrementalMatchesIntegralOnEveryPrefix.
 type streamingMarkdownCache struct {
 	mu           sync.Mutex
 	rawText      string
@@ -261,14 +234,8 @@ type streamingMarkdownCache struct {
 	marker       streamingStyledMemo
 }
 
-// streamingStyledMemoMaxBytes caps each styled-line table by retained bytes.
-// Long wrapped lines with wide runes can reach kilobytes each, so a pure
-// entry count still allows tens of megabytes per table. On overflow the
-// table is dropped (still correct, just recomputed).
 const streamingStyledMemoMaxBytes = 2 * 1024 * 1024
 
-// streamingStyledMemo is one bounded styled-line table with its retained
-// byte count (len(key)+len(value) per entry).
 type streamingStyledMemo struct {
 	lines map[string]string
 	bytes int
@@ -276,9 +243,6 @@ type streamingStyledMemo struct {
 
 var streamMarkdownCache streamingMarkdownCache
 
-// resetStreamingMarkdownCache drops incremental streaming state. Called when
-// the theme changes (highlight colors are baked into rendered lines) and from
-// staticRenderCache.clear so both caches share one invalidation story.
 func resetStreamingMarkdownCache() {
 	streamMarkdownCache.mu.Lock()
 	defer streamMarkdownCache.mu.Unlock()
@@ -295,9 +259,6 @@ func resetStreamingMarkdownCache() {
 	streamMarkdownCache.marker = streamingStyledMemo{}
 }
 
-// streamMemoLine returns the cached styled form of a streaming line, rendering
-// and storing it on miss. The style is a pure function of the line content
-// while the theme stands; theme changes reset the whole cache.
 func streamMemoLine(marker bool, line string, render func() string) string {
 	streamMarkdownCache.mu.Lock()
 	defer streamMarkdownCache.mu.Unlock()
@@ -346,9 +307,6 @@ func (c *streamingMarkdownCache) render(text string, proseMeasure int, tableMeas
 	return append([]string(nil), lines...)
 }
 
-// refresh recomputes from scratch after a reset, a width change, or text that
-// does not extend the last served input. It also resets the resume state,
-// which only survives append-only growth.
 func (c *streamingMarkdownCache) refresh(stable string, proseMeasure int, tableMeasure int) []string {
 	headEnd, tailStart, blanks := splitStreamingMarkdownStable(stable)
 	head := stable[:headEnd]
@@ -374,10 +332,6 @@ func (c *streamingMarkdownCache) refresh(stable string, proseMeasure int, tableM
 	return trimMarkdownDisplayBlankEdges(lines)
 }
 
-// extend re-renders after append-only growth over the last served input. A
-// changed split usually means absorbing complete blocks, but a trailing
-// whitespace-only line that receives text absorbs the phantom blank run and
-// resets the head instead of growing it; that path recomputes from scratch.
 func (c *streamingMarkdownCache) extend(stable string, proseMeasure int, tableMeasure int) ([]string, bool) {
 	headEnd, tailStart, blanks := splitStreamingMarkdownStable(stable)
 	head := stable[:headEnd]
@@ -411,24 +365,14 @@ func (c *streamingMarkdownCache) extend(stable string, proseMeasure int, tableMe
 	return trimMarkdownDisplayBlankEdges(lines), true
 }
 
-// streamingMarkdownRawLines splits normalized text the same way
-// renderAssistantMarkdownText does, so block predicates agree with it.
 func streamingMarkdownRawLines(stable string) []string {
 	return strings.Split(strings.TrimRight(stable, "\n"), "\n")
 }
 
-// streamingMarkdownHeadValid reports whether a split at the end of head is
-// fence-safe. The check must mirror the renderer's block loop, not just
-// toggle on every fence-looking line: a table swallows its rows without
-// fence-checking them, so a fence marker inside a table row opens (or fails
-// to close) differently standalone than in context.
 func streamingMarkdownHeadValid(head string) bool {
 	return streamingMarkdownFenceDepth(strings.Split(head, "\n")) == ""
 }
 
-// streamingMarkdownFenceDepth replays the renderer's fence-relevant block
-// decisions over lines: table rows are consumed without fence checks, every
-// other fence marker toggles. It returns the still-open marker, if any.
 func streamingMarkdownFenceDepth(lines []string) string {
 	open := ""
 	inRows := false
@@ -462,11 +406,6 @@ func streamingMarkdownFenceDepth(lines []string) string {
 	return open
 }
 
-// streamingMarkdownHeadHasProse reports whether head holds a line that can
-// never be code. A head with prose can never flip the whole-text bare-code
-// predicate, so later frames skip that scan while the head stands. The line
-// classification must mirror looksLikeBareCodeBlock: an indented continuation
-// counts as code there, so it must not count as prose here.
 func streamingMarkdownHeadHasProse(head string) bool {
 	for _, line := range streamingMarkdownRawLines(head) {
 		if strings.TrimSpace(line) == "" || looksLikeBareCodeLine(line) || isIndentedCodeContinuation(line) {
@@ -477,13 +416,6 @@ func streamingMarkdownHeadHasProse(head string) bool {
 	return false
 }
 
-// splitStreamingMarkdownStable finds the last blank run in stable text,
-// returning byte offsets: head ends where the run starts, tail starts where
-// it ends, plus the run length in lines. The split is only reusable because
-// head and tail render with bare code autodetection off: that check decides
-// on the whole text, and an isolated piece can look like code when the whole
-// does not. The head also keeps its trailing edge: a final block (e.g. a
-// code block whose last line is blank) still owns those blanks in the whole.
 func splitStreamingMarkdownStable(stable string) (headEnd, tailStart, blanks int) {
 	runStart, runCount := -1, 0
 	lastStart, lastEnd, lastCount := 0, 0, 0
@@ -522,9 +454,6 @@ func splitStreamingMarkdownStable(stable string) (headEnd, tailStart, blanks int
 	return lastStart, lastEnd, lastCount
 }
 
-// trimMarkdownDisplayLeadingBlankLines drops only leading blank lines. The
-// incremental head keeps its trailing blanks: its final block still owns
-// them in the whole render (e.g. a code block whose last line is blank).
 func trimMarkdownDisplayLeadingBlankLines(lines []string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
 		lines = lines[1:]
@@ -535,25 +464,13 @@ func trimMarkdownDisplayLeadingBlankLines(lines []string) []string {
 	return lines
 }
 
-// renderStreamingTail renders the open tail after the last blank run. A
-// single-line prose tail reuses the previous frame's wrap (only words after
-// the last stable line break are re-wrapped); anything else renders
-// integrally, which is cheap because open tails are short.
 func renderStreamingTail(prev *streamingParagraphResume, tail string, proseMeasure int, tableMeasure int) ([]string, *streamingParagraphResume) {
 	if lines, resume, ok := resumeStreamingParagraph(prev, tail, proseMeasure); ok {
 		return lines, resume
 	}
-	// No edge trim here: the tail's leading lines are interior lines of the
-	// whole render (e.g. an empty fenced block or heading the tail opens
-	// with), and the final composition trims the whole edges.
-	// Bare code autodetection stays off for the same reason as the head.
 	return renderAssistantMarkdownTextUntrimmed(tail, proseMeasure, tableMeasure, true, false), nil
 }
 
-// streamingParagraphResume holds one wrapped single-line paragraph tail so
-// the next frame re-wraps only the words after the last stable line break.
-// The resume state never crosses a width change: the render path only resumes
-// on append-only growth at identical measures and resets the state otherwise.
 type streamingParagraphResume struct {
 	tailText   string
 	words      []markdownInlineSegment
@@ -595,13 +512,6 @@ func resumeStreamingParagraph(prev *streamingParagraphResume, tail string, measu
 		}
 		resumeAt = s
 	}
-	// resumeAt is the last line start strictly before the first changed
-	// word. Resuming AT the changed word would keep the previous line as
-	// is, but a word that shrank (a closing bold, italic or code marker)
-	// can now fit at the end of that line, so the rewrap must reconsider
-	// it. A hard-split word starts two visual lines, so resumeAt can
-	// repeat; the first occurrence owns the right prefix (first line uses
-	// it exactly when it is the first emitted line).
 	resumeIndex := 0
 	for resumeIndex < len(prev.lineStarts) && prev.lineStarts[resumeIndex] < resumeAt {
 		resumeIndex++
@@ -612,10 +522,6 @@ func resumeStreamingParagraph(prev *streamingParagraphResume, tail string, measu
 	return lines, &streamingParagraphResume{tailText: tail, words: words, lineStarts: starts, lines: lines}, true
 }
 
-// streamingParagraphLineEligible reports whether a single trimmed line takes
-// the paragraph path in the integral renderer, so resuming its wrap is
-// exact. Block openers (fences, headings, rules, lists, quotes) render
-// through other paths and stay on the integral fallback.
 func streamingParagraphLineEligible(trimmed string) bool {
 	if trimmed == "" {
 		return false
@@ -674,9 +580,6 @@ func renderAssistantMarkdownPlainText(text string, proseMeasure int, tableMeasur
 }
 
 func stripMarkdownRenderControls(text string) string {
-	// renderAssistantMarkdownText embeds markdownBoldStart/markdownBoldEnd
-	// markers for prose text, and highlightCodeAuto embeds ANSI color sequences
-	// for fenced code blocks. Strip everything so clipboard text is pure plain text.
 	return ansi.Strip(text)
 }
 
@@ -696,7 +599,6 @@ func styleAssistantMarkdownLine(line string, base lipgloss.Style) string {
 		text := run.String()
 		switch style {
 		case markdownDisplayBold:
-			// Emphasis is weight-only (no colour) — dark-mode-friendly and calm.
 			builder.WriteString(qgTheme.ink.Bold(true).Render(text))
 		case markdownDisplayCode:
 			builder.WriteString(inlineCodeStyle().Render(text))
@@ -731,12 +633,6 @@ func styleAssistantMarkdownLine(line string, base lipgloss.Style) string {
 			index += len(markdownCodeEnd)
 			continue
 		case line[index] == '\x1b':
-			// Already-styled input (highlighted code, headings, tables) carries real
-			// ANSI. Emit each escape verbatim instead of treating its bytes as runes
-			// and re-Render()ing them: re-wrapping doubles the SGR density and a
-			// flush()/truncate can then slice mid-escape, leaking "[38;2;…" / "[1;4;…"
-			// fragments into the visible text. Mirrors truncateStyledLine. The bold
-			// markers above are matched first, so their semantic style switch is kept.
 			if end := ansiSequenceEnd(line, index); end > index {
 				flush()
 				builder.WriteString(line[index:end])
@@ -1469,11 +1365,6 @@ func wrapMarkdownInlineWithPrefixes(firstPrefix string, continuationPrefix strin
 	return appendWrappedMarkdownWords(nil, words, 0, "", 0, firstPrefix, continuationPrefix, measure, nil)
 }
 
-// appendWrappedMarkdownWords runs the greedy wrap over words[start:] carrying
-// the in-progress line state, so a streaming paragraph resumes where the last
-// frame stopped instead of re-wrapping from scratch. When starts is non-nil it
-// collects the word index starting each emitted visual line, parallel to the
-// returned lines, for the next resume point.
 func appendWrappedMarkdownWords(lines []string, words []markdownInlineSegment, start int, line string, lineWidth int, prefix string, continuationPrefix string, measure int, starts *[]int) []string {
 	available := maxInt(1, measure-cachedDisplayWidth(prefix))
 	lineStart := start

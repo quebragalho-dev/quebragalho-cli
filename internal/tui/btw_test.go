@@ -15,8 +15,6 @@ import (
 func newBTWTestModel(t *testing.T) model {
 	t.Helper()
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
-	// A test that resumes the session takes its presence lease; drop it
-	// before TempDir removal (see releaseSessionLocksUnder).
 	releaseSessionLocksUnder(t, store.RootDir)
 	parent, err := store.Create(sessions.CreateInput{
 		SessionID: "main-session",
@@ -483,9 +481,6 @@ func TestBTWCtrlCDuringRunDoesNotClearDraft(t *testing.T) {
 	}
 }
 
-// A /btw side conversation is isolated from the main session: it gets its
-// own interleave buffer, so a pending instruction of the parent never leaks
-// into the side conversation's provider requests. The parent keeps hers.
 func TestBTWSideConversationStartsWithEmptyInterleaveBuffer(t *testing.T) {
 	m := newBTWTestModel(t)
 	m.interleave.push("MAIN SESSION INSTRUCTION")

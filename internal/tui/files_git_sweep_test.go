@@ -35,11 +35,6 @@ func TestParseGitPorcelain(t *testing.T) {
 	}
 }
 
-// TestParseGitNumstat feeds the exact `git diff --numstat -z` record shapes:
-// plain "added\tdeleted\tpath\0", binary "-\t-\tpath\0", and the rename form
-// "added\tdeleted\t\0preimage\0postimage\0" — the stats must key the postimage
-// (the path porcelain/changedFiles report), which the old newline parser lost
-// (plain --numstat brace-mangles renames, so they never matched a roster path).
 func TestParseGitNumstat(t *testing.T) {
 	out := "12\t3\tweb/app.js\x00" +
 		"-\t-\tassets/logo.png\x00" +
@@ -61,14 +56,11 @@ func TestParseGitNumstat(t *testing.T) {
 	if got := stats["web/my file.js"]; got != [2]int{1, 1} {
 		t.Errorf("path with spaces = %v, want [1 1] (no quoting in -z mode)", got)
 	}
-	// Truncated rename record (missing postimage) must not panic or mis-key.
 	if got := parseGitNumstat("4\t0\t\x00old.go"); len(got) != 0 {
 		t.Errorf("truncated rename record should be dropped, got %v", got)
 	}
 }
 
-// TestGitSweepMergeAndBaseline: the baseline snapshot hides pre-existing dirty
-// paths; live sweeps upsert only new ones; a failed sweep latches unavailable.
 func TestGitSweepMergeAndBaseline(t *testing.T) {
 	m := model{}
 	m = m.handleGitSweepMsg(gitSweepMsg{baseline: true, ok: true, files: []gitSweepFile{{path: "dirty-before.go"}}})
@@ -84,7 +76,6 @@ func TestGitSweepMergeAndBaseline(t *testing.T) {
 		t.Fatalf("only newly dirty paths should merge: %+v", m.gitTouched)
 	}
 
-	// Re-sweep updates stats in place, no duplicate.
 	m = m.handleGitSweepMsg(gitSweepMsg{ok: true, files: []gitSweepFile{{path: "kanban/board.tsx", created: true, adds: 150, dels: 2}}})
 	if len(m.gitTouched) != 1 || m.gitTouched[0].adds != 150 {
 		t.Fatalf("re-sweep should upsert stats: %+v", m.gitTouched)
@@ -100,8 +91,6 @@ func TestGitSweepMergeAndBaseline(t *testing.T) {
 	}
 }
 
-// TestMaybeGitSweepGating: no sweep before the baseline answers, none while one
-// is in flight, and the in-flight flag sets when one is issued.
 func TestMaybeGitSweepGating(t *testing.T) {
 	m := model{cwd: "/tmp"}
 	if _, cmd := m.maybeGitSweep(); cmd != nil {
@@ -117,8 +106,6 @@ func TestMaybeGitSweepGating(t *testing.T) {
 	}
 }
 
-// TestTouchedFilesMergesGitSweep: git-discovered files append below the
-// transcript-derived entries, deduped by path (a tool-result entry wins).
 func TestTouchedFilesMergesGitSweep(t *testing.T) {
 	m := filesPanelTestModel()
 	m.gitTouched = []gitSweepFile{
@@ -147,8 +134,6 @@ func TestTouchedFilesMergesGitSweep(t *testing.T) {
 	}
 }
 
-// TestOpenFileViewGitOnlyFallsBackToFull: a file with no edit cards (git sweep
-// discovery) opens straight on the full-file view instead of an empty diff.
 func TestGitSweepCmdAgainstRealRepo(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
@@ -181,7 +166,6 @@ func TestGitSweepCmdAgainstRealRepo(t *testing.T) {
 		t.Fatalf("baseline should see only the pre-existing dirt: %+v", baseline)
 	}
 
-	// The "agent" now scaffolds via the shell.
 	write("scaffolded.txt", "hello\n")
 	write("tracked.txt", "one\ntwo\nthree\nfour\n")
 
@@ -200,10 +184,6 @@ func TestGitSweepCmdAgainstRealRepo(t *testing.T) {
 		t.Fatalf("tracked.txt numstat = +%d −%d, want +2 −0", f.adds, f.dels)
 	}
 
-	// A rename WITH edits: porcelain reports the new path, and the -z numstat
-	// rename record must resolve to the same (postimage) path so the diffstat
-	// actually attaches — the plain --numstat form brace-mangles the path and
-	// the counts were silently lost.
 	run("add", ".")
 	run("commit", "-q", "-m", "second")
 	run("mv", "tracked.txt", "renamed.txt")
@@ -220,7 +200,6 @@ func TestGitSweepCmdAgainstRealRepo(t *testing.T) {
 		t.Fatalf("renamed file should carry its numstat under the new path, got %+v", renameSweep.files)
 	}
 
-	// Not-a-repo → ok=false (the sweep latches off).
 	if msg := gitSweepCmd(context.TODO(), t.TempDir(), false)().(gitSweepMsg); msg.ok {
 		t.Fatal("a non-repo should report ok=false")
 	}

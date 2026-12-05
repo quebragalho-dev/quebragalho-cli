@@ -24,7 +24,6 @@ func TestBrowserUseBuiltinSkillAppearsAndRunsWithoutUserFile(t *testing.T) {
 		},
 	})
 
-	// Autocomplete surfaces /browser-use without any user skill file.
 	suggestions := m.matchSkillSuggestions("/brow")
 	var found bool
 	for _, s := range suggestions {
@@ -37,7 +36,6 @@ func TestBrowserUseBuiltinSkillAppearsAndRunsWithoutUserFile(t *testing.T) {
 		t.Fatalf("matchSkillSuggestions(/brow) = %#v, want /browser-use", suggestions)
 	}
 
-	// /browser-use runs and expands the built-in skill instructions.
 	next, _, handled := m.handleSkillCommand("/browser-use abrir example.com")
 	if !handled {
 		t.Fatal("/browser-use should be handled as a built-in skill")

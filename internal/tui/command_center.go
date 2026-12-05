@@ -191,9 +191,6 @@ func (m model) setDoctorStatusRow(text string) model {
 	for i := len(m.transcript) - 1; i >= 0; i-- {
 		if m.transcript[i].id == doctorStatusRowID {
 			m.transcript[i] = row
-			// Settled alt-screen rows are cached across frames; force a rebuild
-			// so an in-place update (e.g. the spinner tick) is reflected
-			// immediately instead of serving the stale cached snapshot.
 			if i < m.flushed {
 				m.altScreenSettledWidth = 0
 			}
@@ -221,12 +218,7 @@ func (m model) searchText(query string) string {
 	return zsearch.FormatResult(zsearch.RedactResult(result))
 }
 
-// resumeText is the text fallback for /resume — the no-session "none" message and
-// the store-error message (the interactive picker handles the populated case). It
-// also still backs the stacked-card list rendering as a defensive fallback.
 func (m model) resumeText() string {
-	// Defensive: a model without a session store (some fallback/test paths) must
-	// render a safe message rather than panic on the nil dereference below.
 	if m.sessionStore == nil {
 		return renderCommandOutput(commandOutput{
 			Title:  "Sessões",
@@ -237,8 +229,6 @@ func (m model) resumeText() string {
 			}},
 		})
 	}
-	// Only standalone conversations — not child/spec sub-runs, which an agent
-	// spawns by the dozen and would otherwise flood the picker (the "… N more").
 	sessions, err := m.sessionStore.ListResumable()
 	if err != nil {
 		return renderCommandOutput(commandOutput{
@@ -264,9 +254,6 @@ func (m model) resumeText() string {
 	if limit > 8 {
 		limit = 8
 	}
-	// The list renders as stacked cards (renderSessionsCards); each record is
-	// one session's fields joined by the unit separator so the renderer can
-	// restyle them at the current width. Flow and data are unchanged.
 	records := make([]string, 0, limit+1)
 	for index := 0; index < limit; index++ {
 		session := sessions[index]
@@ -298,10 +285,7 @@ func eventCountLabel(count int) string {
 }
 
 const (
-	// sessionsCardsPrefix marks a resumeText payload that renders as stacked
-	// session cards instead of a plain system note.
-	sessionsCardsPrefix = "\x00sessions\x00"
-	// sessionsCardFieldSep separates the id/age/title/meta fields of one card.
+	sessionsCardsPrefix  = "\x00sessions\x00"
 	sessionsCardFieldSep = "\x1f"
 )
 
@@ -347,13 +331,6 @@ func (defaultModelSwitchCompactionPolicy) BeforeModelSwitch(request modelSwitchC
 
 var modelSwitchCompactionGuard modelSwitchCompactionPolicy = defaultModelSwitchCompactionPolicy{}
 
-// sanitizeCardField strips the card protocol's separator byte and every
-// control rune from user-controlled values (titles can legally contain
-// anything --session-title was given, and a directory name can legally
-// contain an ESC byte on Unix). Line separators and tabs become spaces so
-// words stay apart; the remaining controls — ESC/CSI/OSC initiators, BEL, BS,
-// VT, NEL, NUL — are dropped outright, since any of them can repaint the
-// terminal or shift cells when the value lands in a rendered row.
 func sanitizeCardField(value string) string {
 	var out strings.Builder
 	for _, r := range value {
@@ -368,9 +345,6 @@ func sanitizeCardField(value string) string {
 	return out.String()
 }
 
-// formatDayMonthPT renders a date as day + abbreviated Portuguese month
-// ("5 jun"), the calendar form relativeAge falls back to for sessions older
-// than a month.
 func formatDayMonthPT(t time.Time) string {
 	months := []string{"jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"}
 	m := int(t.Month())
@@ -380,10 +354,6 @@ func formatDayMonthPT(t time.Time) string {
 	return fmt.Sprintf("%d %s", t.Day(), months[m-1])
 }
 
-// relativeAge renders an RFC3339 timestamp as a short age ("há 2 h"), falling
-// back to the month/day this year and the bare date for sessions older than a
-// month, so deep history reads as a calendar date rather than "400d ago"; ""
-// when the timestamp does not parse, so the card simply omits it.
 func relativeAge(timestamp string, now time.Time) string {
 	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(timestamp))
 	if err != nil {
@@ -450,8 +420,6 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 		nextProfile = m.normalizeProfileForProvider(provider)
 	}
 	nextProfile.Model = target.modelID
-	// Reload the credential: a stored-key provider's profile carries an empty APIKey
-	// (the resolver is pure), so without this the rebuilt provider would send no key.
 	nextProfile = m.profileWithCredential(nextProfile)
 	metadata, err := providers.ResolveRuntimeMetadata(nextProfile, providers.Options{})
 	if err != nil {
@@ -479,18 +447,8 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	if persist {
 		persisted, persistErr = m.persistSelectedModel(nextProfile)
 	}
-	// Record the outgoing pair too, not just the destination: otherwise the
-	// model a session started on (never itself the target of a recordRecentModel
-	// call) would silently drop out of "Recent" the moment you switch away from
-	// it once. Recording old-then-new leaves new at the front, with old right
-	// behind it. recordRecentModels batches both into a single normalize+persist
-	// instead of two separate disk writes for this one switch.
 	recent := []config.RecentModelEntry{
 		{Provider: previousProviderName, Model: previousModel},
-		// Record under m.providerName (the same resolved value recentModelPairsForPicker
-		// pins the active row with), not the raw nextProfile.Name: for a provider profile
-		// with no Name set, those two diverge and the pinned active row would fail to
-		// dedupe against the entry just persisted here, showing the same switch twice.
 		{Provider: m.providerName, Model: target.modelID},
 	}
 	if !persist || errors.Is(persistErr, config.ErrLockUnavailable) {
@@ -498,25 +456,16 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	} else {
 		m = m.recordRecentModels(recent...)
 	}
-	// Drop a known-unsupported preference. The ring is authoritative only for
-	// catalog-resolved targets (target.entry non-nil); live-discovered/custom
-	// targets carry no support knowledge, so an explicit preference survives
-	// onto them. resetEffort reports a dropped preference (shown as a reset
-	// to auto).
 	var resetEffort bool
 	m, resetEffort = m.reconcileEffortForModelSwitch(target.reasoningEfforts, target.entry != nil)
 	effortLine := "nível: " + effortDisplayLabel(m.effortDisplay())
 	if resetEffort {
-		// Preference was dropped: show "auto" (model default applies), not a
-		// concrete value that would read as an explicit setting.
 		effortLine += " (preferência sem suporte redefinida)"
 	} else if target.entry != nil {
 		if effective := modelregistry.EffectiveReasoningEffort(*target.entry, m.reasoningEffort); effective != modelregistry.ReasoningEffortNone {
 			effortLine = "nível: " + effortDisplayLabel(string(effective))
 		}
 	}
-	// Compact one-line summary — "<model> · <provider>[ · nível …][ · saved]" —
-	// instead of a multi-line model/provider/api/effort/saved block.
 	summary := target.modelID + " · " + displayValue(nextProfile.Name, string(metadata.ProviderKind))
 	effort := strings.TrimSpace(strings.TrimPrefix(effortLine, "nível: "))
 	if resetEffort {
@@ -527,8 +476,6 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	if persisted {
 		summary += " · salvo"
 	} else if persistErr != nil {
-		// Keep the failure reason (e.g. an unwritable config path) so persistence
-		// problems stay debuggable from the status line.
 		summary += " · não salvo (" + persistErr.Error() + ")"
 	}
 	lines := []string{"Modelo"}
@@ -542,10 +489,6 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	return m, strings.Join(lines, "\n"), true, persistErr
 }
 
-// applySwitchedProvider swaps the live provider/profile/model triple to an
-// already-resolved, already-built target. Shared by the interactive /model
-// command and by resume-from-snapshot restores, so both paths reach the
-// network through the exact same provider construction.
 func (m model) applySwitchedProvider(nextProfile config.ProviderProfile, metadata providers.RuntimeMetadata, nextProvider qgruntime.Provider, modelID string) (model, error) {
 	if nextProvider == nil {
 		return m, errors.New("provedor não pode ser reconstruído nesta sessão")
@@ -553,30 +496,13 @@ func (m model) applySwitchedProvider(nextProfile config.ProviderProfile, metadat
 	m.providerProfile = nextProfile
 	m.provider = nextProvider
 	m.providerName = displayValue(nextProfile.Name, string(metadata.ProviderKind))
-	// Keep sub-agent child processes on the same provider just switched to.
 	config.SetActiveProviderEnv(nextProfile.Name)
 	m.modelName = modelID
 	m.streamUsage = qgruntime.Usage{}
 	m.lastCompletedRate = ""
-	// The usage belongs to the session, not to the model: the meter keeps
-	// showing the last figure against the new model's window, and the next
-	// completed call corrects it. (A compaction before the switch already
-	// zeroed the meter, which stays zero until that next call.)
 	return m, nil
 }
 
-// profileWithCredential fills a profile's APIKey for provider construction the same
-// way the runtime resolves it: a stored key (encrypted credstore), then an env var.
-// The config resolver is pure (no secret I/O), so a stored-key profile carries an
-// empty APIKey until this runs — every place that rebuilds the provider (model
-// switch, provider switch) must call this or the request goes out with no key.
-//
-// A stored OAuth bearer is deliberately NOT copied into APIKey: an inline key makes
-// HasConfiguredCredential true, which strips the OAuth login candidates at build
-// time, so newProvider would construct the client without the bearer resolver and
-// login key — for ChatGPT (Codex) that drops the `chatgpt-account-id` header and
-// token refresh, 401-ing every call. Keyless is the correct shape for a token-login
-// profile; newProvider resolves the login itself.
 func (m model) profileWithCredential(profile config.ProviderProfile) config.ProviderProfile {
 	if strings.TrimSpace(profile.APIKey) == "" {
 		if store, err := m.providerKeyStore(); err == nil {
@@ -589,12 +515,6 @@ func (m model) profileWithCredential(profile config.ProviderProfile) config.Prov
 	return profile
 }
 
-// providerKeyStore opens the credential store co-located with THIS session's
-// config path — the store every TUI write path (SecureProviderProfile capture,
-// rename migration, delete) uses. Reading from the default-path store instead
-// makes a stored key invisible whenever userConfigPath is non-default, so the
-// switch gate rejects a provider whose key is right there beside its config.
-// Ephemeral sessions without a config path fall back to the default store.
 func (m model) providerKeyStore() (*credstore.Store, error) {
 	return providerKeyStoreForPath(m.userConfigPath)
 }
@@ -637,7 +557,6 @@ func (m model) persistSelectedModel(profile config.ProviderProfile) (bool, error
 		return false, err
 	}
 	if !persisted {
-		// Env-derived providers have no config.json row to update.
 		return false, nil
 	}
 	if _, err := config.SetProviderModel(path, name, model); err != nil {
@@ -683,10 +602,6 @@ func (m model) resolveModelSwitchTarget(registry modelregistry.Registry, args st
 	return modelSwitchTarget{}, false
 }
 
-// providerModelSwitchCandidates preserves provider-owned model IDs while
-// accepting an "openai/"-prefixed request for legacy ChatGPT profiles, whose
-// backend publishes bare model IDs (for example, "gpt-5.6-sol"). The alias is
-// deliberately provider-specific — other providers' IDs are passed through.
 func providerModelSwitchCandidates(providerID string, input string) []string {
 	requested := strings.TrimSpace(input)
 	candidates := []string{requested}

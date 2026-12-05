@@ -12,7 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// compactionUsageEvents returns every persisted provider_usage event payload.
 func compactionUsageEvents(t *testing.T, store *sessions.Store, sessionID string) []map[string]any {
 	t.Helper()
 	events, err := store.ReadEvents(sessionID)
@@ -33,7 +32,6 @@ func compactionUsageEvents(t *testing.T, store *sessions.Store, sessionID string
 	return out
 }
 
-// liveUsageReceipts returns the live transcript's model-usage receipt rows.
 func liveUsageReceipts(rows []transcriptRow) []transcriptRow {
 	var out []transcriptRow
 	for _, row := range rows {
@@ -44,8 +42,6 @@ func liveUsageReceipts(rows []transcriptRow) []transcriptRow {
 	return out
 }
 
-// resumedUsageReceipts rehydrates transcript rows from persisted events,
-// like a session resume does, and returns the model-usage receipt rows.
 func resumedUsageReceipts(t *testing.T, store *sessions.Store, sessionID string) []transcriptRow {
 	t.Helper()
 	events, err := store.ReadEvents(sessionID)
@@ -88,9 +84,6 @@ func runCompactCommand(t *testing.T, m model) model {
 	return next
 }
 
-// A manual /compact whose summarizer call reports usage must record it
-// through the agent path: a provider_usage session event with the summary
-// tokens (labeled as compaction) and the cost in the usage tracker.
 func TestCompactRecordsSummarizerUsage(t *testing.T) {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	store := testSessionStore(t)
@@ -180,8 +173,6 @@ func TestCompactRecordsSummarizerUsage(t *testing.T) {
 	}
 }
 
-// When the summarizer provider reports no usage, compaction must leave the
-// session and the tracker untouched (no empty event).
 func TestCompactWithoutProviderUsageRecordsNothing(t *testing.T) {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	store := testSessionStore(t)

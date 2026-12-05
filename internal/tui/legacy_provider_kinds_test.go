@@ -7,11 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 )
 
-// Characterization: ad-hoc descriptors (Transport "") keep the original
-// fallback — "" without formats, the first format otherwise. setupProviderDescriptor
-// (onboarding.go) builds these when the option ID is not in the catalog, and
-// normalizeProfileForProvider (picker.go) / session setup write the result
-// into profile.APIFormat.
 func TestLegacyAdHocDescriptorAPIFormatFallback(t *testing.T) {
 	empty := providercatalog.Descriptor{ID: "custom-x"}
 	if got := providerWizardAPIFormat(empty); got != "" {
@@ -34,8 +29,6 @@ func TestLegacyAdHocDescriptorAPIFormatFallback(t *testing.T) {
 	}
 }
 
-// Characterization: the default arm maps an empty/unknown transport to the
-// lowercased transport string ("" for ad-hoc descriptors), exactly as before.
 func TestLegacyAdHocDescriptorKindDefault(t *testing.T) {
 	if got := providerWizardProviderKind(providercatalog.Descriptor{ID: "custom-x"}); got != "" {
 		t.Fatalf("providerWizardProviderKind(empty transport) = %q, want empty", got)

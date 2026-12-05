@@ -9,7 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// brandMascotEars is the mascot's first cell row, which nothing else draws.
 const brandMascotEars = " ▄▀▀▄▀▀▄            "
 
 func brandTestModel(width, height int, dark, noColor bool) model {
@@ -27,10 +26,6 @@ func TestBrandMascotFirstRowIsTheEars(t *testing.T) {
 	}
 }
 
-// The empty state draws the largest brand art that fits: the welcome card,
-// the mascot beside the one-line wordmark, or just the line. The mascot needs
-// color output, and its outline lets it show on light terminals too; without
-// color the card comes without it.
 func TestEmptyStateBrandTiers(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -73,9 +68,6 @@ func TestEmptyStateBrandTiers(t *testing.T) {
 	}
 }
 
-// A short pane gets smaller art: the tier reads the real terminal height,
-// not the 18-row floor the rest of the startup layout uses. The card needs
-// the mascot's rows, or its text's without color, plus its borders.
 func TestEmptyStateBrandTierFollowsTheHeight(t *testing.T) {
 	cases := []struct {
 		width, height int
@@ -100,9 +92,6 @@ func TestEmptyStateBrandTierFollowsTheHeight(t *testing.T) {
 	}
 }
 
-// In the managed (alt-screen) view the idle shortcut hint sits above the
-// composer and takes a row from the stream area; the brand must count it, or
-// its first line goes under the title bar. An 80×24 terminal keeps the card.
 func TestEmptyStateCountsTheIdleHint(t *testing.T) {
 	m := brandTestModel(80, 24, true, false)
 	m.altScreen = true
@@ -127,8 +116,6 @@ func TestEmptyStateCountsTheIdleHint(t *testing.T) {
 	}
 }
 
-// The empty state, centering gaps included, fits the stream area in both
-// directions, so nothing is cut off or pushed out of view.
 func TestEmptyStateBrandNeverOverflows(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		for _, noColor := range []bool{false, true} {
@@ -159,10 +146,6 @@ func TestEmptyStateBrandNeverOverflows(t *testing.T) {
 	}
 }
 
-// The card is a closed box: every row is as wide as the borders, and the
-// text beside the mascot is the name with its domain, the tagline and the
-// session's details, the branch only when there is one. On a narrow pane
-// long details are cut inside the border.
 func TestBrandCardShowsTheSessionDetails(t *testing.T) {
 	m := brandTestModel(120, 30, true, false)
 	m.cwd = "/workspace/meu-projeto"
@@ -215,8 +198,6 @@ func TestBrandCardShowsTheSessionDetails(t *testing.T) {
 	assertContains(t, plainRender(t, strings.Join(m.brandCard(58), "\n")), "modelo     um-modelo-co…")
 }
 
-// The border takes the accent, and the name is "quebra" in bold ink and
-// "galho" in the bold accent, like the dashboard's Wordmark.
 func TestBrandCardPaintsTheBorderAndTheName(t *testing.T) {
 	requireDiffViewerTrueColor(t)
 	sgr := func(style lipgloss.Style) string {
@@ -235,8 +216,6 @@ func TestBrandCardPaintsTheBorderAndTheName(t *testing.T) {
 	}
 }
 
-// The mascot is a head in profile that faces the card's text on its right:
-// the nose (the shine on it included) is in the right half of the icon.
 func TestBrandMascotArtIsWellFormed(t *testing.T) {
 	if len(brandMascotArt)%2 != 0 {
 		t.Fatalf("mascot has %d pixel rows, want an even count for half blocks", len(brandMascotArt))
@@ -267,8 +246,6 @@ func TestBrandMascotArtIsWellFormed(t *testing.T) {
 	}
 }
 
-// The nose and the eyes are painted near-black instead of left transparent,
-// so they stay dark whatever the terminal background is.
 func TestBrandMascotPaintsItsFeatures(t *testing.T) {
 	joined := strings.Join(brandMascotLines(), "\n")
 	r, g, b := hexToRGB(t, brandMascotColors['K'])

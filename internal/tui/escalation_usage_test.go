@@ -16,13 +16,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usage"
 )
 
-// USAGE FOLLOWS THE SWITCH. exec reassigns its currentModel when the escalation
-// switcher fires; the TUI captured usageModelID once per run and handed the
-// switcher no callback, so every usage event after an escalation was billed to
-// the model the run started on. Both attribution paths are pinned here: the
-// live per-event message, and the per-event record the final response carries
-// for the batch fallback, which must not swing the other way and bill the
-// events before the switch to the escalated model.
 func TestEscalatedRunAttributesUsageToTheModelInForce(t *testing.T) {
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{SessionID: "escalation_usage"})
@@ -30,8 +23,6 @@ func TestEscalatedRunAttributesUsageToTheModelInForce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A catalog model with an upgrade target; the target is whatever the
-	// catalog says, read back from the provider factory rather than assumed.
 	const startModel = "deepseek-v4.1-flash"
 	starting := &scriptedProvider{scripts: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventUsage, Usage: qgruntime.Usage{InputTokens: 10, OutputTokens: 1}},
@@ -103,8 +94,6 @@ func TestEscalatedRunAttributesUsageToTheModelInForce(t *testing.T) {
 	}
 }
 
-// A response built without the per-event record, which is every constructor
-// that predates escalation, still attributes through the run-level model.
 func TestUsageModelIDAtFallsBackToTheRunModel(t *testing.T) {
 	msg := agentResponseMsg{usageModelID: "gpt-4.1", usageEvents: make([]qgruntime.Usage, 2)}
 	for index := range msg.usageEvents {
@@ -121,12 +110,6 @@ func TestUsageModelIDAtFallsBackToTheRunModel(t *testing.T) {
 	}
 }
 
-// AND THE PRICE THAT COMES BACK OUT OF THE SESSION LOG. The live record and the
-// persisted event are two representations of one usage event, and only the
-// first carried the model. `qg usage report` rebuilds cost from the persisted
-// payload, falling back to the session's own model when the event does not name
-// one, so an escalated run was priced end to end at the model it started on.
-// This drives the real persistence path and reconstructs the report from it.
 func TestEscalatedRunPricesPersistedUsageAtEachModel(t *testing.T) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -182,7 +165,6 @@ func TestEscalatedRunPricesPersistedUsageAtEachModel(t *testing.T) {
 		t.Fatalf("SETUP INVALID: no escalation happened (switched to %q)", switchedTo)
 	}
 
-	// Persist through the same path a real run uses, then read the events back.
 	m, rows := m.appendSessionEvents(tailSessionEvents(response))
 	for _, row := range rows {
 		if row.kind == rowError {
@@ -210,15 +192,12 @@ func TestEscalatedRunPricesPersistedUsageAtEachModel(t *testing.T) {
 		t.Fatalf("persisted usage models = %v, want %v", persisted, want)
 	}
 
-	// The report prices from those payloads. Its session metadata names only the
-	// starting model, which is the fallback that used to price both events.
 	metadata := []sessions.Metadata{{SessionID: session.SessionID, ModelID: startModel}}
 	report, err := usage.BuildReport(events, metadata, &registry, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Expected cost comes from the catalog, one completion at each model.
 	expected := 0.0
 	for _, priced := range []struct {
 		modelID string
@@ -234,7 +213,6 @@ func TestEscalatedRunPricesPersistedUsageAtEachModel(t *testing.T) {
 		}
 		expected += cost.TotalCost
 	}
-	// And the wrong answer, for contrast: both events at the starting model.
 	startingOnly := 0.0
 	startingEntry, err := registry.Require(startModel)
 	if err != nil {

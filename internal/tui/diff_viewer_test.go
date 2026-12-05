@@ -212,11 +212,9 @@ func TestDiffViewerSyntaxHighlightsBothChangedSides(t *testing.T) {
 
 	body := diffCardBody(diff, 100, cardRenderOptions{bodyCap: 0})
 	joined := strings.Join(body.lines, "\n")
-	// `func` uses QG's accent and string literals use its green token style.
 	if !strings.Contains(joined, "183;254;96") || !strings.Contains(joined, "52;211;153") {
 		t.Fatalf("diff viewer did not retain Go syntax colors in changed rows:\n%s", joined)
 	}
-	// The exact changed string literal keeps the brighter word-diff background.
 	if !strings.Contains(joined, "46;101;77") || !strings.Contains(joined, "80;45;48") {
 		t.Fatalf("diff viewer lost word-level changed-span emphasis:\n%s", joined)
 	}

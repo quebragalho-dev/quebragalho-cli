@@ -15,7 +15,6 @@ func TestQuestionMarkOpensHelpOnEmptyComposer(t *testing.T) {
 	if !next.helpOverlay {
 		t.Fatal("? on an empty composer should open the help overlay")
 	}
-	// The ? must NOT have been typed into the composer.
 	if next.composerValue() != "" {
 		t.Fatalf("composer should stay empty when ? opens help, got %q", next.composerValue())
 	}
@@ -55,7 +54,6 @@ func TestHelpOverlayClosesOnQuestionMarkAndEsc(t *testing.T) {
 }
 
 func TestHelpOverlaySwallowsOtherKeys(t *testing.T) {
-	// While the overlay is open, an ordinary key must not type into the composer.
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.helpOverlay = true
 	updated, _ := m.Update(testKeyText("x"))
@@ -109,12 +107,6 @@ func TestBuildKeybindingGroupsAreWellFormed(t *testing.T) {
 	}
 }
 
-// #419: the `?` help overlay must render ON TOP of the chat (like the model
-// picker), not REPLACE the whole screen. The old full-screen replace produced
-// only the centered shortcut block on a blank canvas — no title bar, no
-// composer. With the overlay open, surrounding chat chrome that is NOT covered
-// by the centered box (the model title bar at top, the composer at bottom) must
-// still be present alongside "Atalhos de teclado".
 func TestHelpOverlayCompositesOverChatNotReplacingIt(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.width = 100
@@ -128,8 +120,6 @@ func TestHelpOverlayCompositesOverChatNotReplacingIt(t *testing.T) {
 	if !strings.Contains(over, "Atalhos de teclado") {
 		t.Fatalf("help overlay not rendered:\n%s", over)
 	}
-	// Chrome that renders in the baseline (and sits outside the centered overlay
-	// box) must survive behind the overlay. The full-screen replace showed none.
 	for _, marker := range []string{"gpt-4o", "descreva uma tarefa"} {
 		if !strings.Contains(base, marker) {
 			t.Fatalf("precondition: baseline chat should contain %q:\n%s", marker, base)
@@ -140,9 +130,6 @@ func TestHelpOverlayCompositesOverChatNotReplacingIt(t *testing.T) {
 	}
 }
 
-// A populated transcript row also survives behind the overlay (peeking out to
-// the left of the centered box), proving the chat body — not just the chrome —
-// is composited under the overlay rather than discarded.
 func TestHelpOverlayKeepsTranscriptBodyBehindIt(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.width = 120
@@ -155,14 +142,12 @@ func TestHelpOverlayKeepsTranscriptBodyBehindIt(t *testing.T) {
 	if !strings.Contains(view, "Atalhos de teclado") {
 		t.Fatalf("help overlay not rendered:\n%s", view)
 	}
-	// The start of the transcript line peeks to the left of the centered box.
 	if !strings.Contains(view, "hello") {
 		t.Fatalf("#419: transcript body was replaced by the help overlay:\n%s", view)
 	}
 }
 
 func TestCtrlBCtrlECursorNavigationBypass(t *testing.T) {
-	// 1. Empty composer: Ctrl+B should toggle run details, Ctrl+E should toggle mouseReleased.
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.altScreen = true
 	m.width = 120
@@ -188,7 +173,6 @@ func TestCtrlBCtrlECursorNavigationBypass(t *testing.T) {
 		t.Fatal("Ctrl+E on empty composer should toggle mouseReleased")
 	}
 
-	// 2. Non-empty composer: Ctrl+B and Ctrl+E should not toggle state, but act as cursor movement
 	m2 := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m2.altScreen = true
 	m2.width = 120
@@ -215,11 +199,6 @@ func TestCtrlBCtrlECursorNavigationBypass(t *testing.T) {
 	}
 }
 
-// TestRemappedToggleBindingsIgnoreComposerGuard guards against the
-// composer-empty bypass over-applying to a user-remapped, non-conflicting
-// binding: it exists so the default Ctrl+E/Ctrl+B chords (which readline
-// navigation also claims while typing) don't hijack keystrokes mid-sentence,
-// not to block every toggleMouse/toggleSidebar binding while composing.
 func TestRemappedToggleBindingsIgnoreComposerGuard(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.altScreen = true
@@ -227,8 +206,6 @@ func TestRemappedToggleBindingsIgnoreComposerGuard(t *testing.T) {
 	m.height = 40
 	m.transcript = append(m.transcript, transcriptRow{kind: rowToolCall, tool: "read_file", detail: "main.go"})
 	m.keyBindings.toggleMouse = parseBinding("ctrl+m")
-	// Avoid Ctrl+N: idle Ctrl+N is reserved as an emacs menu no-op and never
-	// reaches configurable global bindings.
 	m.keyBindings.toggleSidebar = parseBinding("ctrl+y")
 	if !m.runDetailsAllowed() {
 		t.Fatal("run details should be allowed")
@@ -260,13 +237,6 @@ func TestRemappedToggleBindingsIgnoreComposerGuard(t *testing.T) {
 	}
 }
 
-// TestExplicitDefaultChordConfigStillRequiresEmptyComposer guards against
-// treating "explicitly configured" the same as "genuinely remapped": a user
-// who writes toggleMouse: "ctrl+e" / toggleSidebar: "ctrl+b" in config (the
-// same chord as the built-in default) gets a non-zero parsedBinding, not the
-// isZero() sentinel, so a check that only asked "is this unset" would wrongly
-// let Ctrl+E/Ctrl+B bypass the composer guard again instead of reaching the
-// readline cursor-navigation handlers.
 func TestExplicitDefaultChordConfigStillRequiresEmptyComposer(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.altScreen = true
@@ -299,10 +269,6 @@ func TestExplicitDefaultChordConfigStillRequiresEmptyComposer(t *testing.T) {
 	}
 }
 
-// The pt-BR key labels must keep the key column at the base width so every
-// description that fits in English still fits in Portuguese: at the overlay's
-// full widths (80 and 120 share the capped 76-cell geometry) each fitting row
-// renders whole. Rows the base already truncates stay truncated in both.
 func TestHelpOverlayFittingRowsRenderWholeAtFullWidths(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	whole := []string{

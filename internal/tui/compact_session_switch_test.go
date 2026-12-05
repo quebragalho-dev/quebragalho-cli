@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// /resume must be refused while a compaction is rewriting session state — the
-// late compact result would otherwise overwrite the just-resumed session.
 func TestResumeRefusedDuringCompaction(t *testing.T) {
 	store := testSessionStore(t)
 	active, err := store.Create(sessions.CreateInput{Title: "Active"})
@@ -42,8 +40,6 @@ func TestResumeRefusedDuringCompaction(t *testing.T) {
 	}
 }
 
-// The session picker funnels through handleResumeCommand, so it must be
-// refused during compaction as well.
 func TestSessionPickerResumeRefusedDuringCompaction(t *testing.T) {
 	store := testSessionStore(t)
 	active, err := store.Create(sessions.CreateInput{Title: "Active"})
@@ -58,7 +54,6 @@ func TestSessionPickerResumeRefusedDuringCompaction(t *testing.T) {
 	m.activeSession = active
 	m.compactInFlight = true
 
-	// This is exactly what the picker does at model.go pickerSession case.
 	next, text := m.handleResumeCommand(other.SessionID)
 
 	if next.activeSession.SessionID != active.SessionID {
@@ -70,8 +65,6 @@ func TestSessionPickerResumeRefusedDuringCompaction(t *testing.T) {
 	}
 }
 
-// /rewind must be refused while a compaction is rewriting the session log —
-// the rewind would be undone or applied to a log about to be replaced.
 func TestRewindRefusedDuringCompaction(t *testing.T) {
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{Title: "Rewind me", Cwd: t.TempDir(), ModelID: "gpt-4.1", Provider: "openai"})
@@ -109,8 +102,6 @@ func TestRewindRefusedDuringCompaction(t *testing.T) {
 	}
 }
 
-// End-to-end: a /resume attempted during compaction must not move off session
-// A, so the late compact result for A cannot overwrite a resumed session.
 func TestLateCompactResultCannotReplaceResumedSession(t *testing.T) {
 	store := testSessionStore(t)
 	active, err := store.Create(sessions.CreateInput{Title: "Active"})
@@ -155,8 +146,6 @@ func TestLateCompactResultCannotReplaceResumedSession(t *testing.T) {
 	}
 }
 
-// Listing sessions must keep working during compaction — only switching is
-// refused.
 func TestResumeListStillWorksDuringCompaction(t *testing.T) {
 	store := testSessionStore(t)
 	active, err := store.Create(sessions.CreateInput{Title: "Active"})

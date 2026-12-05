@@ -10,7 +10,6 @@ import (
 
 func TestDroppedAttachmentPath(t *testing.T) {
 	dir := t.TempDir()
-	// A screenshot-style name with spaces.
 	img := filepath.Join(dir, "Screenshot 2026-06-17 at 5.22.03 PM.png")
 	if err := os.WriteFile(img, []byte("\x89PNG\r\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -20,17 +19,13 @@ func TestDroppedAttachmentPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Positives — each must resolve to the image path.
 	positives := map[string]string{
 		"double-quoted drop":  `"` + img + `"`,
 		"single-quoted drop":  `'` + img + `'`,
 		"plain absolute path": img,
 	}
 	if runtime.GOOS != "windows" {
-		// Backslash-escaping of spaces is a Unix terminal drag-drop convention; on
-		// Windows the backslash is the path separator, so this form does not occur.
 		positives["backslash-escaped drop"] = strings.ReplaceAll(img, " ", `\ `)
-		// Browsers and some terminals paste a dropped file as a file:// URI.
 		positives["file URI drop"] = "file://" + strings.ReplaceAll(img, " ", "%20")
 	}
 	for name, in := range positives {
@@ -40,8 +35,6 @@ func TestDroppedAttachmentPath(t *testing.T) {
 		}
 	}
 
-	// Negatives — must NOT be treated as a dropped attachment (so text paste and
-	// real slash-commands are untouched).
 	for name, in := range map[string]string{
 		"real slash command": "/help",
 		"non-existent image": filepath.Join(dir, "nope.png"),

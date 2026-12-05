@@ -434,7 +434,6 @@ func parseCommand(input string) parsedCommand {
 		return parsedCommand{kind: commandEmpty}
 	}
 
-	// "!cmd" is a shell escape (the footer advertises "! bash"): run it directly.
 	if strings.HasPrefix(trimmed, "!") {
 		return parsedCommand{kind: commandBash, text: strings.TrimSpace(trimmed[1:])}
 	}

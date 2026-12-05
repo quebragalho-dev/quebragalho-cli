@@ -74,7 +74,6 @@ func TestLeaderTimeoutClears(t *testing.T) {
 	if next.leaderPending {
 		t.Fatal("matching timeout tick should clear leader-pending")
 	}
-	// Stale tick must not clear a re-armed leader.
 	updated, _ = next.Update(testKeyCtrl('x'))
 	next = updated.(model)
 	updated, _ = next.Update(leaderExpiredMsg{seq: seq})
@@ -159,8 +158,6 @@ func TestLeaderCtrlXCtrlSSendsQueueNow(t *testing.T) {
 	}
 }
 
-// Bare Ctrl+X s must keep running /stop — the Ctrl+S chord is a different
-// key and may not disturb it.
 func TestLeaderBareSStillRunsStop(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -205,7 +202,6 @@ func TestLeaderIgnoredWhenPickerOpen(t *testing.T) {
 		ModelName:    "gpt-4o",
 		ProviderName: "openai",
 	})
-	// Open model picker the normal way.
 	m.input.SetValue("/model")
 	updated, _ := m.handleSubmit()
 	m = updated.(model)
@@ -217,7 +213,6 @@ func TestLeaderIgnoredWhenPickerOpen(t *testing.T) {
 	if next.leaderPending {
 		t.Fatal("Ctrl+X must not arm leader while a picker is open")
 	}
-	// Printable 'm' should filter the picker, not dispatch another /model.
 	updated, _ = next.Update(testKeyText("m"))
 	next = updated.(model)
 	if next.picker == nil {
@@ -238,7 +233,6 @@ func TestLeaderToolsRunsSlash(t *testing.T) {
 		t.Fatal("expected leader cleared after Ctrl+X t")
 	}
 	if !transcriptContains(next.transcript, "Tools") && !transcriptContains(next.transcript, "tool") {
-		// toolsText content varies; at least something was appended.
 		if len(next.transcript) == 0 {
 			t.Fatal("Ctrl+X t should run /tools and append output")
 		}
@@ -297,7 +291,6 @@ func TestLeaderQuestionMarkOpensChordMap(t *testing.T) {
 }
 
 func TestLeaderHelpMatchesKeybindingHelpChrome(t *testing.T) {
-	// Both overlays must use the same transparent, titled frame builder.
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	m.width = 100
 	help := m.renderKeybindingHelpOverlay(100)
@@ -353,7 +346,6 @@ func TestLeaderHelpOverlayClosesOnEsc(t *testing.T) {
 func TestLeaderHelpBindingsCoverEveryMapEntry(t *testing.T) {
 	listed := map[string]bool{}
 	for _, b := range leaderHelpBindings() {
-		// "Ctrl+X m" → last field is the letter (skip the "?" meta row for map check).
 		parts := strings.Fields(b.keys)
 		if len(parts) != 2 || parts[0] != "Ctrl+X" {
 			continue
@@ -364,8 +356,6 @@ func TestLeaderHelpBindingsCoverEveryMapEntry(t *testing.T) {
 		}
 		runes := []rune(letter)
 		if len(runes) != 1 {
-			// Multi-key chords (e.g. "Ctrl+X Ctrl+S") act, they do not
-			// run a leaderCommandByKey command; nothing to cross-check.
 			continue
 		}
 		listed[string(runes[0])] = true
@@ -381,7 +371,6 @@ func TestLeaderHelpBindingsCoverEveryMapEntry(t *testing.T) {
 }
 
 func TestLeaderSecondKeyShiftCapital(t *testing.T) {
-	// Shift+p should map to /plan (capital P), not /provider.
 	m := newModel(context.Background(), Options{ModelName: "gpt-4o"})
 	updated, _ := m.Update(testKeyCtrl('x'))
 	m = updated.(model)
@@ -394,7 +383,6 @@ func TestLeaderSecondKeyShiftCapital(t *testing.T) {
 		t.Fatal("/plan should not open a picker")
 	}
 	if !transcriptContains(next.transcript, "Plan") && !transcriptContains(next.transcript, "plan") {
-		// planText wording may vary; require some transcript growth from /plan.
 		if len(next.transcript) == 0 {
 			t.Fatal("Ctrl+X P should run /plan")
 		}

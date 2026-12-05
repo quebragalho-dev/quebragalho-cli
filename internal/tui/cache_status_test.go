@@ -162,7 +162,6 @@ func TestCacheQuedasCapFive(t *testing.T) {
 	}
 }
 
-// stripANSI remove sequencias de escape para assercao de texto puro.
 func stripANSI(s string) string {
 	var b strings.Builder
 	in := false
@@ -296,9 +295,6 @@ func TestCacheCompactionFlagMotive(t *testing.T) {
 	}
 }
 
-// A resumed session whose last saved event is the summarizer's keeps the
-// main model as the previous call: the next drop must never blame a model
-// switch on a summarizer that never served the conversation.
 func TestCacheResumeTrailingSummarizerKeepsMainModel(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	mainAt := acceptT0
@@ -322,8 +318,6 @@ func TestCacheResumeTrailingSummarizerKeepsMainModel(t *testing.T) {
 	}
 }
 
-// The /usage panel rounds half up like the statusline: a 94.5% session
-// reads 95%, never 94% in green.
 func TestCachePanelRoundsHalfUp(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 10_000, 9_450, 10)
@@ -333,8 +327,6 @@ func TestCachePanelRoundsHalfUp(t *testing.T) {
 	}
 }
 
-// The drop list rounds half up like the statusline: a 78.5% drop reads
-// 79% in both places.
 func TestCacheDropListRoundsHalfUp(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 1000, 1000, 10)

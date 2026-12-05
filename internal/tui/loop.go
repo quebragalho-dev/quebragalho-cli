@@ -32,55 +32,37 @@ const (
 	loopModeSelfPaced                 // model chooses the next wake each iteration
 )
 
-// Safety bounds. A loop is foreground + session-scoped, but these keep a runaway
-// or forgotten loop from burning tokens forever.
 const (
 	loopMinInterval   = 30 * time.Second
 	loopMaxInterval   = 24 * time.Hour
 	loopMaxIterations = 500 // hard ceiling; the loop auto-stops after this many
 
-	// loopMaxAge auto-expires a loop this long after it was created, so a forgotten
-	// loop stops on its own even if it never reaches the iteration cap.
 	loopMaxAge = 24 * time.Hour
 
 	loopSelfPaceMin     = 1 * time.Minute
 	loopSelfPaceMax     = 1 * time.Hour
 	loopSelfPaceDefault = 15 * time.Minute
 
-	// loopDoomThreshold ends a loop after this many consecutive identical final
-	// answers — a self-paced or interval loop that gets stuck repeating the same
-	// no-progress result should stop rather than churn.
 	loopDoomThreshold = 5
 
-	// loopMaxFailures ends a loop after this many consecutive failed iterations, so
-	// a loop whose iterations keep erroring stops instead of churning to the
-	// iteration cap (a failed turn has no final answer, so the doom guard can't see
-	// the lack of progress).
 	loopMaxFailures = 3
 
-	// loopPollInterval is how often the controller checks whether a loop is due.
-	// A loop only fires while idle, so this is a cheap between-turn poll.
 	loopPollInterval = 1 * time.Second
 )
 
-// loopState is one active loop owned by the current session.
 type loopState struct {
-	id        string
-	mode      loopMode
-	prompt    string // the prompt or "/command" re-run each iteration
-	interval  time.Duration
-	iteration int
-	maxIter   int // 0 => loopMaxIterations
-	createdAt time.Time
-	nextRunAt time.Time
-	// lastResult / repeatRun drive doom-loop detection: consecutive identical
-	// final answers past loopDoomThreshold end the loop.
+	id         string
+	mode       loopMode
+	prompt     string // the prompt or "/command" re-run each iteration
+	interval   time.Duration
+	iteration  int
+	maxIter    int // 0 => loopMaxIterations
+	createdAt  time.Time
+	nextRunAt  time.Time
 	lastResult string
 	repeatRun  int
-	// failRun counts consecutive failed iterations; past loopMaxFailures the loop
-	// stops (a failed turn has no final answer for the doom guard to compare).
-	failRun int
-	paused  bool
+	failRun    int
+	paused     bool
 }
 
 func (l *loopState) iterationCap() int {
@@ -90,13 +72,10 @@ func (l *loopState) iterationCap() int {
 	return loopMaxIterations
 }
 
-// due reports whether the loop should fire at now (active, not paused, past its
-// next-run mark).
 func (l *loopState) due(now time.Time) bool {
 	return !l.paused && !l.nextRunAt.IsZero() && !now.Before(l.nextRunAt)
 }
 
-// cadenceText renders the loop's cadence for status lines.
 func (l *loopState) cadenceText() string {
 	if l.mode == loopModeSelfPaced {
 		return "ritmo próprio"
@@ -114,36 +93,19 @@ const (
 	loopActionList                      // list active loops
 )
 
-// loopCommand is the parsed form of a `/loop ...` invocation (the text after the
-// command name).
 type loopCommand struct {
 	action   loopAction
 	targetID string
 	mode     loopMode
 	prompt   string
 	interval time.Duration
-	// note carries a non-fatal advisory (e.g. an interval that was clamped) to
-	// surface back to the user.
-	note string
+	note     string
 }
 
 var loopIntervalRe = regexp.MustCompile(`^(\d+)(s|m|h|d)$`)
 
-// loopControlRe matches a self-paced loop's control line at the start of a line,
-// tolerant of a leading markdown bullet/quote marker and any trailing note after
-// the keyword: "LOOP: DONE", "- loop: continue", "LOOP: CONTINUE 10m — still tidying".
-// The leading ^ anchor keeps a mid-sentence mention ("I'll emit LOOP: DONE when…")
-// from matching; parseLoopControl normalizes CRLF first so `$` can reach line end.
 var loopControlRe = regexp.MustCompile(`(?im)^[^\S\r\n]*(?:[-*>•][^\S\r\n]*)?loop:[^\S\r\n]*(done|continue)\b(?:[^\S\r\n]+(\d+[smhd])\b)?.*$`)
 
-// parseLoopCommand interprets the arguments to `/loop`. Forms:
-//
-//	(empty)                 -> usage/list
-//	list | status          -> list active loops
-//	stop | stop all | stop <id>
-//	<interval> <prompt>     -> fixed-interval loop (e.g. "5m /babysit")
-//	<prompt> every <interval>
-//	<prompt>                -> self-paced loop (no interval)
 func parseLoopCommand(args string) loopCommand {
 	trimmed := strings.TrimSpace(args)
 	if trimmed == "" {
@@ -160,14 +122,11 @@ func parseLoopCommand(args string) loopCommand {
 			if strings.EqualFold(rest, "all") {
 				return loopCommand{action: loopActionStopAll}
 			}
-			// bare "stop" stops all when ambiguous; the caller may special-case a
-			// single active loop.
 			return loopCommand{action: loopActionStop, targetID: ""}
 		}
 		return loopCommand{action: loopActionStop, targetID: strings.TrimSpace(rest)}
 	}
 
-	// Leading interval token: "5m <prompt>".
 	if fields := strings.Fields(trimmed); len(fields) >= 2 {
 		if d, ok := parseLoopInterval(fields[0]); ok {
 			prompt := strings.TrimSpace(trimmed[len(fields[0]):])
@@ -177,19 +136,15 @@ func parseLoopCommand(args string) loopCommand {
 		}
 	}
 
-	// Trailing "every <interval>".
 	if prompt, d, ok := splitTrailingEvery(trimmed); ok {
 		cmd := loopCommand{action: loopActionStart, mode: loopModeFixed, prompt: prompt}
 		cmd.interval, cmd.note = clampLoopInterval(d)
 		return cmd
 	}
 
-	// No interval anywhere -> self-paced.
 	return loopCommand{action: loopActionStart, mode: loopModeSelfPaced, prompt: trimmed}
 }
 
-// splitTrailingEvery matches "<prompt> every <interval>" (the interval must be a
-// real duration token so "check every PR" is not mis-parsed as a cadence).
 func splitTrailingEvery(input string) (string, time.Duration, bool) {
 	fields := strings.Fields(input)
 	if len(fields) < 3 {
@@ -211,7 +166,6 @@ func splitTrailingEvery(input string) (string, time.Duration, bool) {
 	return prompt, d, true
 }
 
-// parseLoopInterval parses a bare "<N><unit>" token (s/m/h/d) into a duration.
 func parseLoopInterval(token string) (time.Duration, bool) {
 	m := loopIntervalRe.FindStringSubmatch(strings.ToLower(strings.TrimSpace(token)))
 	if m == nil {
@@ -230,8 +184,6 @@ func parseLoopInterval(token string) (time.Duration, bool) {
 	return time.Duration(n) * unit, true
 }
 
-// clampLoopInterval bounds an interval to [loopMinInterval, loopMaxInterval] and
-// returns an advisory note when it was adjusted.
 func clampLoopInterval(d time.Duration) (time.Duration, string) {
 	switch {
 	case d < loopMinInterval:
@@ -243,11 +195,8 @@ func clampLoopInterval(d time.Duration) (time.Duration, string) {
 	}
 }
 
-// loopTickMsg is the between-turn poll that fires a due loop while the session is
-// idle. seq invalidates a tick left over from before the loop set changed.
 type loopTickMsg struct{ seq int }
 
-// handleLoopCommand dispatches a parsed `/loop ...` invocation.
 func (m model) handleLoopCommand(args string) (model, tea.Cmd) {
 	cmd := parseLoopCommand(args)
 	switch cmd.action {
@@ -268,17 +217,10 @@ func (m model) handleLoopCommand(args string) (model, tea.Cmd) {
 	return m, nil
 }
 
-// startLoop registers a new loop and (re)starts the idle poll ticker. The first
-// iteration fires on the next idle tick (nextRunAt = now).
 func (m model) startLoop(cmd loopCommand) (model, tea.Cmd) {
 	if reason, ok := m.validateLoopTarget(cmd.prompt); !ok {
 		return m.appendLoopSystem(reason), nil
 	}
-	// A /command loop must be fixed-interval. Self-paced mode drives a free-form
-	// goal through the playbook + LOOP: control line (see firePrompt), which a
-	// custom command's expanded template never carries — so a bare self-paced
-	// /command would silently degrade to adaptive polling with no way to report
-	// done. Require an explicit interval for command loops instead.
 	if cmd.mode == loopModeSelfPaced && strings.HasPrefix(strings.TrimSpace(cmd.prompt), "/") {
 		return m.appendLoopSystem("Um loop de /command precisa de intervalo — ex.: /loop 5m " + strings.Fields(cmd.prompt)[0] + ". O ritmo próprio (sem intervalo) é para uma meta livre."), nil
 	}
@@ -303,7 +245,6 @@ func (m model) startLoop(cmd loopCommand) (model, tea.Cmd) {
 	return m.ensureLoopTick()
 }
 
-// stopLoop stops one loop by id, or the single active loop when the id is omitted.
 func (m model) stopLoop(id string) (model, tea.Cmd) {
 	if len(m.loops) == 0 {
 		return m.appendLoopSystem("Nenhum loop ativo."), nil
@@ -317,8 +258,6 @@ func (m model) stopLoop(id string) (model, tea.Cmd) {
 	if m.findLoop(id) == nil {
 		return m.appendLoopSystem("Nenhum loop " + id + ". " + m.loopListText()), nil
 	}
-	// removeLoop stops the poll ticker; re-arm it so any OTHER loops that remain
-	// keep firing (ensureLoopTick no-ops when this was the last loop).
 	return m.removeLoop(id, "Loop "+id+" parado.").ensureLoopTick()
 }
 
@@ -336,9 +275,6 @@ func (m model) stopAllLoops() (model, tea.Cmd) {
 	return m.appendLoopSystem(fmt.Sprintf("Todos os %d loops parados.", n)), nil
 }
 
-// fireDueLoopIfIdle fires the earliest due loop when the session is idle. Called
-// from the poll tick; a no-op while a turn, modal, or queued user message is
-// pending (the loop simply waits for the next idle tick).
 func (m model) fireDueLoopIfIdle() (model, tea.Cmd) {
 	if m.loopBusy() || len(m.loops) == 0 {
 		return m, nil
@@ -358,10 +294,6 @@ func (m model) fireDueLoopIfIdle() (model, tea.Cmd) {
 	return m.fireLoopPrompt(due.firePrompt())
 }
 
-// firePrompt is the text actually sent for this iteration. A self-paced plain
-// prompt is wrapped in the maintenance playbook so the model knows to do one
-// increment of work and end with a LOOP: control line; a /command or a
-// fixed-interval prompt is sent verbatim.
 func (l *loopState) firePrompt() string {
 	if l.mode == loopModeSelfPaced && !strings.HasPrefix(strings.TrimSpace(l.prompt), "/") {
 		return loopSelfPacePlaybook(l)
@@ -369,12 +301,7 @@ func (l *loopState) firePrompt() string {
 	return l.prompt
 }
 
-// fireLoopPrompt runs a loop's prompt as a turn — a custom /command if it resolves
-// to one, otherwise a plain prompt.
 func (m model) fireLoopPrompt(prompt string) (model, tea.Cmd) {
-	// Scheduled re-fires are automation, not this turn's typed text — even a
-	// /command line re-resolves with an empty human line so stale repo content
-	// can never unlock media spend.
 	if strings.HasPrefix(strings.TrimSpace(prompt), "/") {
 		if next, teaCmd, ok := m.handleUserCommand(prompt, ""); ok {
 			return next, teaCmd
@@ -383,10 +310,6 @@ func (m model) fireLoopPrompt(prompt string) (model, tea.Cmd) {
 	return m.launchSystemPrompt(prompt)
 }
 
-// advanceLoop updates a loop after one of its iterations completes: it folds the
-// result into the failure/no-progress guards, honors a self-paced DONE/next-wake
-// control line, enforces the iteration and age caps, then schedules the next wake
-// (or stops the loop).
 func (m model) advanceLoop(id, finalAnswer string, runErr error) model {
 	l := m.findLoop(id)
 	if l == nil {
@@ -406,8 +329,6 @@ func (m model) advanceLoop(id, finalAnswer string, runErr error) model {
 	}
 	l.lastResult = res
 
-	// Only self-paced iterations run the playbook, so only they can carry a control
-	// line; a failed turn has no trustworthy final answer to read one from.
 	done, wake := false, time.Duration(0)
 	if l.mode == loopModeSelfPaced && runErr == nil {
 		done, wake = parseLoopControl(finalAnswer)
@@ -439,9 +360,6 @@ func (m model) advanceLoop(id, finalAnswer string, runErr error) model {
 	}
 
 	if l.mode == loopModeSelfPaced {
-		// A model-chosen next wake (from the control line) wins; otherwise fall back to
-		// an adaptive cadence that checks back often while work is fresh and settles to
-		// a slow heartbeat as iterations accrue.
 		delay := wake
 		if delay <= 0 {
 			delay = adaptiveSelfPaceDelay(l.iteration)
@@ -453,12 +371,7 @@ func (m model) advanceLoop(id, finalAnswer string, runErr error) model {
 	return m
 }
 
-// parseLoopControl reads a self-paced loop's control signal from the model's final
-// answer. The last control line wins (the model may reference the protocol before
-// emitting it). Returns done=true to stop the loop, or a next-wake hint (0 = none).
 func parseLoopControl(answer string) (done bool, wake time.Duration) {
-	// Normalize CRLF/CR so the line-end anchor can reach `$` (Go's (?m)$ sits right
-	// before `\n`, and the horizontal-whitespace class can't consume a stray `\r`).
 	norm := strings.ReplaceAll(answer, "\r\n", "\n")
 	norm = strings.ReplaceAll(norm, "\r", "\n")
 	matches := loopControlRe.FindAllStringSubmatch(norm, -1)
@@ -477,10 +390,6 @@ func parseLoopControl(answer string) (done bool, wake time.Duration) {
 	return false, 0
 }
 
-// loopSelfPacePlaybook wraps a self-paced loop's goal in the maintenance-loop
-// instructions the model follows each iteration: do one real increment of work,
-// then emit a single control line so the harness knows whether to stop or when to
-// wake next — the self-paced maintenance playbook the feature ships with.
 func loopSelfPacePlaybook(l *loopState) string {
 	var b strings.Builder
 	b.WriteString("You are running in a self-paced maintenance loop (iteration ")
@@ -496,8 +405,6 @@ func loopSelfPacePlaybook(l *loopState) string {
 	return b.String()
 }
 
-// adaptiveSelfPaceDelay picks a self-paced loop's next-wake by iteration: frequent
-// early (work is actively progressing), slowing to a heartbeat as it matures.
 func adaptiveSelfPaceDelay(iteration int) time.Duration {
 	switch {
 	case iteration < 2:
@@ -536,7 +443,6 @@ func (m model) removeLoop(id, note string) model {
 	return m
 }
 
-// ensureLoopTick starts the idle poll ticker if it is not already running.
 func (m model) ensureLoopTick() (model, tea.Cmd) {
 	if m.loopTicking || len(m.loops) == 0 {
 		return m, nil
@@ -552,13 +458,6 @@ func (m model) scheduleLoopTick() tea.Cmd {
 	})
 }
 
-// loopBusy reports whether the session is too busy for a loop to fire — a turn,
-// queued user message, compaction, or ANY blocking modal (permission/askUser/spec
-// review, provider or MCP wizard, MCP manager, or an open picker) is in flight.
-// The modal check is load-bearing: a loop must not launch a run behind an open
-// /resume picker, or that run would complete into whatever session the user then
-// switches to. Mirrors launchQueuedMessageIfReady so loops and queued prompts never
-// collide.
 func (m model) loopBusy() bool {
 	return m.pending || m.exiting || m.compactInFlight || m.hasQueuedMessage() || !m.noBlockingModal()
 }
@@ -568,11 +467,8 @@ func (m model) appendLoopSystem(text string) model {
 	return m
 }
 
-// loopActive reports whether any loop is running (for the footer + leave warning).
 func (m model) loopActive() bool { return len(m.loops) > 0 }
 
-// loopFooterSummary renders the persistent "N loops · next 3:05pm" footer segment,
-// or "" when no loops are active.
 func (m model) loopFooterSummary() string {
 	if len(m.loops) == 0 {
 		return ""
@@ -629,10 +525,6 @@ func loopUsageText() string {
 		"Loops rodam enquanto esta sessão está ociosa e param quando você a fecha."
 }
 
-// validateLoopTarget rejects looping a built-in command or an unresolved custom
-// command — only a prompt or an existing custom /command (.qg/commands/<name>.md)
-// may loop. Resolving custom commands up front stops a typo'd `/loop 5m /nope` from
-// being scheduled and then re-sent as literal text on every tick.
 func (m model) validateLoopTarget(prompt string) (string, bool) {
 	p := strings.TrimSpace(prompt)
 	if p == "" {
@@ -641,7 +533,6 @@ func (m model) validateLoopTarget(prompt string) (string, bool) {
 	if strings.HasPrefix(p, "/") {
 		switch parseCommand(p).kind {
 		case commandPrompt:
-			// A bare "/" or similar that isn't a command — treat as a plain prompt.
 		case commandUnknown:
 			name, _ := splitUserCommand(p)
 			if _, ok := m.lookupUserCommand(name); !ok {
@@ -654,10 +545,6 @@ func (m model) validateLoopTarget(prompt string) (string, bool) {
 	return "", true
 }
 
-// clearLoopsForSessionSwitch drops every active loop and its ticker. Loops belong to
-// the session that created them; carrying them across /new or /resume would fire the
-// old session's prompt into an unrelated conversation. Returns the count cleared so
-// the caller can note it. Pure state reset — no transcript writes.
 func (m model) clearLoopsForSessionSwitch() (model, int) {
 	n := len(m.loops)
 	if n == 0 {
@@ -680,8 +567,6 @@ func truncateLoopPrompt(prompt string) string {
 	return strings.TrimSpace(string(runes[:max])) + "…"
 }
 
-// clampSelfPaceDelay bounds a model-chosen self-paced delay to the self-pace
-// band, defaulting an unset/invalid value.
 func clampSelfPaceDelay(d time.Duration) time.Duration {
 	switch {
 	case d <= 0:
@@ -695,8 +580,6 @@ func clampSelfPaceDelay(d time.Duration) time.Duration {
 	}
 }
 
-// formatLoopDuration renders a duration compactly (90s, 5m, 2h, 1d) for status
-// text, preferring the largest whole unit.
 func formatLoopDuration(d time.Duration) string {
 	switch {
 	case d%(24*time.Hour) == 0 && d >= 24*time.Hour:

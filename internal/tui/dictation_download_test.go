@@ -13,8 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/dictation"
 )
 
-// buildFails returns a controller whose build always fails with a setup error,
-// as if the local engine/model were missing.
 func setupErrController(downloadRoot string) dictationController {
 	return dictationController{
 		cfg:          config.STTConfig{Provider: config.STTProviderLocal},
@@ -59,7 +57,6 @@ func TestDictationNoticeDedupe(t *testing.T) {
 	if n != 1 {
 		t.Errorf("consecutive identical notices should dedupe to 1, got %d", n)
 	}
-	// A different key breaks the dedupe.
 	m = m.appendDictationNotice("other", "another")
 	if !transcriptHasText(m, "another") {
 		t.Error("a different-keyed notice should still show")
@@ -81,8 +78,6 @@ func TestDownloadedBatchModelAppliedToConfig(t *testing.T) {
 	if got.dictation.cfg.LocalBinary != comp.BinaryPath || got.dictation.cfg.LocalOnlineBinary != comp.OnlineBinaryPath || got.dictation.cfg.LocalModelPath != comp.ModelPath {
 		t.Errorf("engine paths not applied: %+v", got.dictation.cfg)
 	}
-	// Every installed model gets live text (true streaming or rolling), so a
-	// batch install switches the live pipeline on too.
 	if !got.dictation.cfg.StreamingEnabled() {
 		t.Error("a batch variant should set streaming on (rolling live text)")
 	}
@@ -100,8 +95,6 @@ func TestDownloadedStreamingModelSetsStreamingOn(t *testing.T) {
 	}
 }
 
-// firstVariantWithStreaming returns the first curated download variant with
-// the given pipeline flag.
 func firstVariantWithStreaming(t *testing.T, streaming bool) dictation.ModelVariant {
 	t.Helper()
 	for _, v := range dictation.ModelVariants() {
@@ -113,7 +106,6 @@ func firstVariantWithStreaming(t *testing.T, streaming bool) dictation.ModelVari
 	return dictation.ModelVariant{}
 }
 
-// savedSTTStreaming reads the persisted config back and reports stt.streaming.
 func savedSTTStreaming(t *testing.T, path string) bool {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -127,9 +119,6 @@ func savedSTTStreaming(t *testing.T, path string) bool {
 	return cfg.STT.Streaming != nil && *cfg.STT.Streaming
 }
 
-// TestInstallEnablesStreamingDownloadPath: installing any variant through the
-// download pipeline switches live text on in memory and persists
-// stt.streaming:true.
 func TestInstallEnablesStreamingDownloadPath(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		variant := firstVariantWithStreaming(t, streaming)
@@ -153,16 +142,12 @@ func TestInstallEnablesStreamingDownloadPath(t *testing.T) {
 	}
 }
 
-// stageInstalledModel fakes an extracted engine + model under root so
-// applyInstalledModel resolves locally without network.
 func stageInstalledModel(t *testing.T, root string, v dictation.ModelVariant) {
 	t.Helper()
 	binDir := filepath.Join(root, "engine-"+dictation.DefaultSherpaVersion+"-"+runtime.GOOS+"-"+runtime.GOARCH, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The engine binaries carry .exe on Windows, where EngineDownloaded looks
-	// for those names.
 	ext := ""
 	if runtime.GOOS == "windows" {
 		ext = ".exe"
@@ -181,8 +166,6 @@ func stageInstalledModel(t *testing.T, root string, v dictation.ModelVariant) {
 	}
 }
 
-// TestInstallEnablesStreamingInstalledPath: picking an already-downloaded
-// model switches live text on in memory and persists stt.streaming:true.
 func TestInstallEnablesStreamingInstalledPath(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		variant := firstVariantWithStreaming(t, streaming)
@@ -208,8 +191,6 @@ func TestInstallEnablesStreamingInstalledPath(t *testing.T) {
 }
 
 func TestSTTDownloadLoadingPickerThenFilled(t *testing.T) {
-	// The chooser opens in a single loading state (no curated-then-swap flicker),
-	// then handleSTTModelsFetched fills it with the fetched list.
 	loading := newSTTDownloadLoadingPicker()
 	if loading.kind != pickerSTTDownload || !loading.loading || len(loading.items) != 0 {
 		t.Fatalf("loading picker = %+v, want an empty, loading STT-download picker", loading)
@@ -231,8 +212,6 @@ func TestSTTDownloadLoadingPickerThenFilled(t *testing.T) {
 }
 
 func TestSTTModelsFetchFailureFallsBackToCurated(t *testing.T) {
-	// A failed fetch with nothing cached falls back to the curated shortlist so the
-	// picker still works offline (never a permanently-empty loading box).
 	m := model{dictation: dictationController{downloadRoot: "/tmp/x"}}
 	m.picker = newSTTDownloadLoadingPicker()
 	m = m.handleSTTModelsFetched(sttModelsFetchedMsg{err: errors.New("offline")})
@@ -251,7 +230,6 @@ func TestSTTDownloadPickerListsVariants(t *testing.T) {
 	if p == nil || p.kind != pickerSTTDownload {
 		t.Fatal("expected an STT download picker")
 	}
-	// Exactly the curated download variants — no dead-end "manual" row.
 	if len(p.items) != len(dictation.ModelVariants()) {
 		t.Errorf("picker has %d items, want %d variants", len(p.items), len(dictation.ModelVariants()))
 	}
@@ -303,7 +281,6 @@ func TestSTTDownloadPickerSenseVoiceAttributionFitsLayout(t *testing.T) {
 		t.Fatal("SenseVoice variant not found")
 	}
 
-	// Render both default (80 cols) and installed/current (92 cols) states.
 	for _, tc := range []struct {
 		name      string
 		width     int

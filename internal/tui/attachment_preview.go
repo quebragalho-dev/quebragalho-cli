@@ -13,17 +13,10 @@ const (
 	attachmentPreviewRows         = 4
 	attachmentPreviewHeightPixels = 64
 	attachmentPreviewMaxImages    = 4
-	// attachmentThumbnailMaxWidth/Height bound the stored preview in device pixels.
-	// A 10x4 cell slot is about 180x144 px on a Retina terminal (cells near 18x36
-	// px), so the preview is sharp there and the Kitty PNG stays small. Pixels
-	// beyond that are wasted: the terminal scales the image to the slot anyway.
-	attachmentThumbnailMaxWidth  = 180
-	attachmentThumbnailMaxHeight = 144
+	attachmentThumbnailMaxWidth   = 180
+	attachmentThumbnailMaxHeight  = 144
 )
 
-// attachmentThumbnailVisible deliberately has a conservative layout gate. The
-// image is an enhancement to the existing attachment chips, not a reason to
-// crowd a narrow or modal surface.
 func (m model) attachmentThumbnailVisible(width int) bool {
 	if len(m.attachmentRenderers) == 0 || !m.altScreen ||
 		m.height < attachmentPreviewRows+10 || width < attachmentPreviewCols+28 {
@@ -82,10 +75,6 @@ func (m model) attachmentComposerPrefixRows(width int) int {
 	return 0
 }
 
-// attachmentImageDraw places one gallery thumbnail inside the reserved top rows
-// of the composer. The position comes from the same footer layout used for mouse
-// input, so it follows sidebar changes and terminal resizes instead of relying on
-// a brittle absolute bottom-right calculation.
 func (m model) attachmentImageDraw(index int) *termimage.ImageDraw {
 	width := m.chatColumnWidth()
 	if !m.attachmentThumbnailVisible(width) || index < 0 || index >= m.attachmentThumbnailSlots(width) ||
@@ -108,9 +97,6 @@ func (m model) attachmentImageDraw(index int) *termimage.ImageDraw {
 	}
 }
 
-// attachmentPreviewSignature is the decoded preview each composer slot shows.
-// Two signatures that differ mean the terminal needs an image write, which the
-// text frame alone does not bring.
 type attachmentPreviewSignature [attachmentPreviewMaxImages]*termimage.Animation
 
 func (m model) attachmentPreviewSignature() attachmentPreviewSignature {
@@ -121,12 +107,6 @@ func (m model) attachmentPreviewSignature() attachmentPreviewSignature {
 	return signature
 }
 
-// attachmentImageFlushCmd asks Bubble Tea for one more write when a slot's
-// preview changed during this Update. The image update rides on the next write
-// Bubble Tea makes, and it makes one only when the text changes. A preview that
-// arrives on an unchanged frame would otherwise wait for the cursor blink. The
-// request is an empty synchronized frame (imageFlushFrame): it draws nothing,
-// no terminal answers it, and it is sent only when some slot can draw an image.
 func (m model) attachmentImageFlushCmd(before attachmentPreviewSignature) tea.Cmd {
 	if m.attachmentPreviewSignature() == before || !m.attachmentImagesSupported() {
 		return nil

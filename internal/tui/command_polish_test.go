@@ -319,9 +319,6 @@ func TestContextAndPermissionsCommandsRenderProductState(t *testing.T) {
 	assertNotContains(t, permissionText, "Permission mode:")
 }
 
-// stubGrantStore is a minimal test double for sandbox.GrantStore. It only
-// implements List, which is enough to exercise the error path of
-// permissionsText().
 type stubGrantStore struct {
 	listErr error
 }

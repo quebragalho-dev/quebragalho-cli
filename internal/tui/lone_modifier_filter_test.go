@@ -7,8 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// loneModifierNULPress is the key press the input decoder builds from the NUL a
-// Windows console reports for a lone Ctrl, Shift or Alt press.
 func loneModifierNULPress() tea.KeyPressMsg {
 	return tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl})
 }
@@ -69,8 +67,6 @@ func TestProgramEventFilterKeepsCtrlSpaceForVoiceModeOffWindows(t *testing.T) {
 	}
 }
 
-// On Windows with voice mode on, the lone-modifier NUL must vanish before
-// Update: typing after it leaves a clean composer and starts no recording.
 func TestWindowsLoneModifierNULWithVoiceModeLeavesComposerAlone(t *testing.T) {
 	m := newModel(context.Background(), Options{ProviderName: "tokenrouter"})
 	m.dictation = batchOnlyController()
@@ -114,8 +110,6 @@ func TestProgramEventFilterKeepsCtrlSpaceOffWindows(t *testing.T) {
 	}
 }
 
-// A Windows console reports the Ctrl of each Ctrl+C as its own NUL first. That
-// NUL must neither type a space into the composer nor cancel the armed exit.
 func TestWindowsCtrlCExitsDespiteLoneModifierNUL(t *testing.T) {
 	var current tea.Model = newModel(context.Background(), Options{ProviderName: "tokenrouter"})
 	filter := programEventFilter("windows")

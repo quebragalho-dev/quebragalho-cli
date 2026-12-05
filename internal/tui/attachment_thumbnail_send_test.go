@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// Enter right after a paste: the preview decode has not run yet. The turn must
-// carry the pasted bytes unchanged, and the preview that finishes later must be
-// dropped rather than stored for an image that is no longer staged.
 func TestAttachmentSendRightAfterPasteKeepsImageBytes(t *testing.T) {
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{{Type: qgruntime.StreamEventDone}}}
 	m := newModel(context.Background(), Options{

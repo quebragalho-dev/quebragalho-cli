@@ -11,9 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 )
 
-// autoCompactCommandModel builds a hermetic session model: an unknown model
-// name resolves through the 200k fallback window, and the config path (when
-// set) is a scratch file the command may persist to.
 func autoCompactCommandModel(t *testing.T, withConfig bool) (model, string) {
 	t.Helper()
 	path := ""
@@ -185,8 +182,6 @@ func TestAutoCompactCommandWithoutConfigPath(t *testing.T) {
 	}
 }
 
-// lastAutoCompactTranscriptText returns the text of the last transcript row
-// for tests that assert on an appended system message.
 func lastAutoCompactTranscriptText(m model) string {
 	if len(m.transcript) == 0 {
 		return ""

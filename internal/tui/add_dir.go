@@ -4,10 +4,6 @@ import (
 	"strings"
 )
 
-// handleAddDirCommand processes "/add-dir [path]". A bare "/add-dir" lists the
-// current write roots; with a path it grants session-scoped write access via
-// the sandbox engine's shared scope, so the policy gate, the OS profile of the
-// next bash command, and the file tools all widen immediately.
 func (m model) handleAddDirCommand(arg string) model {
 	engine := m.agentOptions.Sandbox
 	if engine == nil || engine.Scope() == nil {
@@ -25,9 +21,6 @@ func (m model) handleAddDirCommand(arg string) model {
 	return m.showTransientNoticeInline("Write access added: "+root+" (this session only).", transientNoticeSuccess)
 }
 
-// appendSystemNotice appends a system transcript line and returns the updated
-// model. Shared by the inline command handlers (/add-dir, /image) so notice
-// plumbing lives in one place.
 func (m model) appendSystemNotice(text string) model {
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: text})
 	return m

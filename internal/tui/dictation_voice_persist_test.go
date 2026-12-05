@@ -12,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/dictation"
 )
 
-// voicePersistFactory is the transcriber factory voice-mode tests run with: it
-// makes dictation "available" without exec'ing a real capture tool.
 func voicePersistFactory(config.STTConfig, bool) (Transcriber, bool, error) {
 	return fakeTUITranscriber{}, false, nil
 }
@@ -73,9 +71,6 @@ func readVoicePersistFile(t *testing.T, path string) (voiceMode *bool, theme str
 	return voiceMode, theme, string(data)
 }
 
-// voiceTestFakes wires the capture-program and microphone fakes a model built
-// through newDictationController needs: CI machines have no microphone and may
-// lack the capture program, and /voice must not depend on either.
 func voiceTestFakes(m model) model {
 	m.dictation.lookPath = func(string) (string, error) { return "/usr/bin/arecord", nil }
 	m.dictation.micCheck = func(context.Context) (dictation.MicCheck, error) {
@@ -119,7 +114,6 @@ func TestToggleVoiceModeSavesToUserConfig(t *testing.T) {
 func TestToggleVoiceModeSaveFailureStillFlips(t *testing.T) {
 	dir := t.TempDir()
 	m := voiceTestFakes(newModel(t.Context(), Options{UserConfigPath: dir, BuildDictationTranscriber: voicePersistFactory}))
-	// A directory is not writable as a config file, so the save must fail.
 	on, _ := m.toggleVoiceMode()
 	if !on.dictation.voiceModeEnabled {
 		t.Fatal("voice mode must still flip on when the save fails")
