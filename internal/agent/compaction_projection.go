@@ -27,10 +27,6 @@ type compactionProjection struct {
 	truncated bool
 }
 
-// projectCompactionInput removes reconstructible tool output before the model
-// summary call. It retains a bounded transcript of user intent, assistant
-// decisions, tool actions, and concise errors. Exact durable state is appended
-// separately from the original messages after the summary returns.
 func projectCompactionInput(messages []qgruntime.Message) compactionProjection {
 	sections := make([]string, 0, len(messages))
 	previousSummary := ""
@@ -73,9 +69,6 @@ func projectCompactionInput(messages []qgruntime.Message) compactionProjection {
 				sections = append(sections, fmt.Sprintf("[assistant #%d]\n%s", index, strings.Join(lines, "\n")))
 			}
 		case qgruntime.MessageRoleTool:
-			// New tool-result messages carry the execution status directly, as the
-			// source ToolResult does. Keep the text check for older session history
-			// created before Message exposed IsError.
 			name := toolNameForResult(messages, index)
 			mustPreserve := name == "ask_user" || len(message.ChangedFiles) > 0
 			if !mustPreserve && !message.IsError && !isLikelyToolError(message.Content) {
@@ -115,8 +108,6 @@ func capCompactionBrief(brief string) (string, bool) {
 	}
 	marker := "\n\n...[middle transcript omitted to fit compaction budget]...\n\n"
 	available := compactionBriefMaxBytes - len(marker)
-	// Keep both chronological edges: the oldest material has not necessarily
-	// been summarized before, while the newest material is most actionable.
 	headBytes := available * 2 / 5
 	tailBytes := available - headBytes
 	head := clipPrefixAtBoundary(brief, headBytes)

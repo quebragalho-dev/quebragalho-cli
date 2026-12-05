@@ -8,14 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Compaction preservation.
-//
-// A plain prose summary loses structured state the model needs to keep working:
-// the active plan, loaded deferred-tool schemas, loaded skills, and project
-// instruction blocks. When those turns fall into the elided middle, Compact
-// appends that state to the injected summary as JSON so it survives exactly
-// rather than being paraphrased away.
-
 const (
 	toolNameUpdatePlan = "update_plan"
 	toolNameToolSearch = "tool_search"
@@ -24,15 +16,9 @@ const (
 	toolNameEditFile   = "edit_file"
 )
 
-// maxRecentEdits caps how many edited files are carried across a compaction, and
-// maxEditNoteBytes caps each edit's one-line note, so a long editing run can't
-// bloat the preserved-state block.
 const (
-	maxRecentEdits   = 20
-	maxEditNoteBytes = 160
-	// maxTaskObjectiveBytes keeps the original objective recognizable after
-	// compaction without allowing an unusually large prompt to recreate the
-	// context pressure the compaction just removed.
+	maxRecentEdits        = 20
+	maxEditNoteBytes      = 160
 	maxTaskObjectiveBytes = 512
 )
 
@@ -43,24 +29,10 @@ const (
 	projectInstructionsCloseTag      = "</INSTRUCTIONS>"
 )
 
-// preservedStateLabel heads the preserved-state block. Keep this label stable so
-// summaries created by earlier builds remain parseable; the JSON body may carry
-// more fields than the historical label names.
-//
-// The block body is a single line of JSON (see formatPreservedState): JSON
-// escapes everything, so markdown headings, code fences, or quotes round-trip
-// losslessly across repeated compactions.
 const preservedStateLabel = "## Preserved state (active plan + loaded skills; carried across compaction)"
 
-// maxPreservedSkillBytes caps how much of each loaded skill body is carried
-// across a compaction, so a large skill can't defeat the compaction it is part
-// of. The skill's name and head survive; the model can re-load it in full if it
-// needs the rest.
 const maxPreservedSkillBytes = 2 << 10 // 2 KiB
 
-// extractLatestPlan returns a formatted view of the most recent update_plan tool
-// call in messages, so an in-progress plan survives when its turns are elided by
-// compaction. Returns "" when no plan was issued.
 func extractLatestPlan(messages []qgruntime.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		calls := messages[i].ToolCalls
@@ -76,9 +48,6 @@ func extractLatestPlan(messages []qgruntime.Message) string {
 	return ""
 }
 
-// formatPlanArguments renders an update_plan tool call's JSON arguments
-// ({"plan":[{content,status,...}]}) as terse status-tagged bullet lines. Returns
-// "" on malformed arguments or an empty plan.
 func formatPlanArguments(arguments string) string {
 	plan, ok := parseTaskPlan(arguments)
 	if !ok {
@@ -95,22 +64,11 @@ func formatPlanArguments(arguments string) string {
 	return strings.Join(lines, "\n")
 }
 
-// skillEntry is a named preserved body. It began as loaded-skill state and is
-// reused for loaded tools, project instruction blocks, and recent file edits.
 type skillEntry struct {
 	name string
 	body string
 }
 
-// recentEdits returns files mutated by editing calls in messages
-// — latest note per path, in last-seen order — as skillEntry{name: path, body:
-// note}. After compaction elides the editing turns, this tells the model WHAT it
-// changed in each file (from the tool's result) so it need not re-read to
-// rediscover its own footprint. Capped at maxRecentEdits paths.
-//
-// Ordering is by LAST edit, not first: re-editing a file moves it to the newest
-// position so the tail cap below keeps the file the model most recently touched
-// rather than an earlier, now-stale entry.
 func recentEdits(messages []qgruntime.Message) []skillEntry {
 	pathByID := map[string]string{}
 	noteByPath := map[string]string{}
@@ -157,7 +115,6 @@ func recentEdits(messages []qgruntime.Message) []skillEntry {
 		}
 	}
 
-	// Keep the most recent maxRecentEdits paths (the tail of last-seen order).
 	if len(order) > maxRecentEdits {
 		order = order[len(order)-maxRecentEdits:]
 	}
@@ -168,9 +125,6 @@ func recentEdits(messages []qgruntime.Message) []skillEntry {
 	return entries
 }
 
-// lastSeenOrder dedupes paths keeping each at its LAST occurrence, preserving
-// chronological order otherwise. A re-edited path therefore lands at the newest
-// position rather than staying pinned to where it first appeared.
 func lastSeenOrder(paths []string) []string {
 	lastIdx := make(map[string]int, len(paths))
 	for i, p := range paths {
@@ -185,9 +139,6 @@ func lastSeenOrder(paths []string) []string {
 	return order
 }
 
-// editPathFromArguments pulls the target file path from a write_file/edit_file
-// call's JSON arguments (path/file/file_path/filename aliases). Returns "" on
-// malformed arguments or no path.
 func editPathFromArguments(arguments string) string {
 	var parsed struct {
 		Path     string `json:"path"`
@@ -206,8 +157,6 @@ func editPathFromArguments(arguments string) string {
 	return ""
 }
 
-// editNote reduces an edit tool's result to a single short line (its first
-// non-empty line, byte-capped on a rune boundary) for the preserved summary.
 func editNote(content string) string {
 	for _, line := range strings.Split(content, "\n") {
 		s := strings.TrimSpace(line)
@@ -226,9 +175,6 @@ func editNote(content string) string {
 	return ""
 }
 
-// loadedSkills returns the skills loaded via the skill tool in messages — the
-// latest body per name, in first-seen order — matching each skill tool call to
-// its tool result by id.
 func loadedSkills(messages []qgruntime.Message) []skillEntry {
 	nameByID := map[string]string{}
 	for _, message := range messages {
@@ -272,9 +218,6 @@ func loadedSkills(messages []qgruntime.Message) []skillEntry {
 	return entries
 }
 
-// loadedToolSchemas returns tool_search-loaded schemas from their normal tool
-// result text. ToolResult.Meta is not part of qgruntime.Message history, so the
-// rendered "Loaded N tools" output is the durable transcript format.
 func loadedToolSchemas(messages []qgruntime.Message) []skillEntry {
 	toolSearchIDs := map[string]bool{}
 	for _, message := range messages {
@@ -388,8 +331,6 @@ func projectInstructionBlock(content string) (string, string) {
 	return source, body
 }
 
-// skillNameFromArguments pulls the "name" field from a skill tool call's JSON
-// arguments ({"name":"..."}). Returns "" on malformed arguments.
 func skillNameFromArguments(arguments string) string {
 	var parsed struct {
 		Name  string `json:"name"`
@@ -404,14 +345,8 @@ func skillNameFromArguments(arguments string) string {
 	return strings.TrimSpace(parsed.Skill)
 }
 
-// truncationNote is appended to a capped skill body. Its length is reserved
-// within the byte budget so the result never exceeds maxPreservedSkillBytes.
 const truncationNote = "\n… (truncated; re-load the skill for the full body)"
 
-// capBody truncates an over-long skill body to maxPreservedSkillBytes BYTES,
-// cutting on a UTF-8 rune boundary (never splitting a multibyte rune) and
-// reserving room for the note so the result stays within the byte budget. The
-// note is added only when the body is actually truncated.
 func capBody(body string) string {
 	if len(body) <= maxPreservedSkillBytes {
 		return body
@@ -420,14 +355,12 @@ func capBody(body string) string {
 	if limit < 0 {
 		limit = 0
 	}
-	// Walk back to the start of a rune so a multibyte sequence is never split.
 	for limit > 0 && !utf8.RuneStart(body[limit]) {
 		limit--
 	}
 	return body[:limit] + truncationNote
 }
 
-// preservedState is the JSON shape of the carried-across-compaction block.
 type preservedState struct {
 	Plan                string                 `json:"plan,omitempty"`
 	Task                *preservedTaskState    `json:"task,omitempty"`
@@ -474,13 +407,6 @@ type preservedInstruction struct {
 	Body   string `json:"body"`
 }
 
-// appendPreservedState appends active structured state to a compaction summary
-// as a single JSON block. middle is the slice being summarized away.
-//
-// It is robust across repeated compactions: after the first compaction the state
-// may live only inside the injected summary message, which on a later compaction
-// lands in middle with no real tool calls left to extract. Fresh tool calls and
-// instruction blocks override the carried-forward copy by name/source.
 func appendPreservedState(summary string, middle []qgruntime.Message, taskSnapshot *taskStateSnapshot) string {
 	priorState := parsePreservedStateBlock(latestSummaryContent(middle))
 	task := priorState.Task
@@ -493,9 +419,6 @@ func appendPreservedState(summary string, middle []qgruntime.Message, taskSnapsh
 			Approvals:          mergeBoundedComparable(priorTaskApprovals(priorState.Task), taskSnapshot.Approvals, maxTaskEvidenceEntries),
 			Artifacts:          mergeBoundedComparable(priorTaskArtifacts(priorState.Task), taskSnapshot.Artifacts, maxTaskEvidenceEntries),
 		}
-		// Plan parity corroborates only the mutable task projection. The objective
-		// comes directly from the run prompt and is immutable, so it must survive
-		// even after compaction removes the plan tool call needed for comparison.
 		if taskSnapshot.PlanParity == taskPlanParityMatch {
 			task.Status = taskSnapshot.Status
 			task.Pending = taskSnapshot.Plan.Pending
@@ -515,25 +438,15 @@ func appendPreservedState(summary string, middle []qgruntime.Message, taskSnapsh
 		task.Constraints = mergeBoundedComparable(task.Constraints, freshConstraints, maxTaskConstraints)
 	}
 
-	// Plan: a fresh update_plan in middle is authoritative; otherwise carry the
-	// plan preserved by an earlier compaction.
 	plan := extractLatestPlan(middle)
 	if plan == "" {
 		plan = priorState.Plan
 	}
 
-	// Recent edits: merge edits preserved earlier with fresh write_file/edit_file
-	// results in middle (newer note per path wins AND moves to the newest
-	// position), so the tail cap keeps the files the model most recently touched
-	// across repeated compactions rather than dropping a just-re-edited file.
 	edits := capRecentEdits(mergeRecentEdits(preservedEditsToEntries(priorState.RecentEdits), recentEdits(middle)))
 
-	// Tools: preserve deferred tool_search schemas from the transcript. Fresh
-	// loads override older carried copies by name.
 	tools := mergeSkillEntries(preservedToolsToEntries(priorState.Tools), loadedToolSchemas(middle))
 
-	// Skills: merge skills preserved earlier (older) with fresh loads (newer wins
-	// per name), so a loaded skill survives repeated compactions.
 	skills := mergeSkillEntries(preservedSkillsToEntries(priorState.Skills), loadedSkills(middle))
 
 	instructions := mergeSkillEntries(
@@ -649,12 +562,6 @@ func capTaskObjective(objective string) string {
 	return strings.TrimSpace(objective[:limit]) + suffix
 }
 
-// mergeRecentEdits overlays fresh edits onto edits preserved by an earlier
-// compaction. Unlike mergeSkillEntries (which keeps refreshed entries in their
-// original slot), a path touched again by a fresh edit MOVES to the newest
-// position and takes the fresh note, so capRecentEdits — which keeps only the
-// most-recent tail — never drops a file the model just re-edited. Paths present
-// only in the older set keep their relative order, ahead of the fresh ones.
 func mergeRecentEdits(older, newer []skillEntry) []skillEntry {
 	if len(newer) == 0 {
 		return older
@@ -668,23 +575,18 @@ func mergeRecentEdits(older, newer []skillEntry) []skillEntry {
 		freshBody[e.name] = e.body
 	}
 	merged := make([]skillEntry, 0, len(older)+len(freshOrder))
-	// Older entries that were NOT re-edited keep their position, oldest first.
 	for _, e := range older {
 		if _, refreshed := freshBody[e.name]; refreshed {
 			continue // re-appended at its newest position below
 		}
 		merged = append(merged, e)
 	}
-	// Fresh edits follow, in last-seen order, each carrying the fresh note — so
-	// the most recently touched files sit at the tail the cap preserves.
 	for _, name := range freshOrder {
 		merged = append(merged, skillEntry{name: name, body: freshBody[name]})
 	}
 	return merged
 }
 
-// capRecentEdits bounds the preserved edit list to the most recent maxRecentEdits
-// entries after a merge, so repeated compactions can't grow it without limit.
 func capRecentEdits(entries []skillEntry) []skillEntry {
 	if len(entries) > maxRecentEdits {
 		return entries[len(entries)-maxRecentEdits:]
@@ -703,8 +605,6 @@ func preservedEditsToEntries(edits []preservedEdit) []skillEntry {
 	return entries
 }
 
-// formatPreservedState renders state as the labelled, single-line
-// JSON block. Returns "" when there is nothing to preserve.
 func formatPreservedState(plan string, task *preservedTaskState, edits, tools, skills, instructions []skillEntry) string {
 	if plan == "" && task == nil && len(edits) == 0 && len(tools) == 0 && len(skills) == 0 && len(instructions) == 0 {
 		return ""
@@ -735,7 +635,6 @@ func parsePreservedStateBlock(summaryContent string) preservedState {
 		return preservedState{}
 	}
 	rest := strings.TrimPrefix(summaryContent[idx+len(preservedStateLabel):], "\n")
-	// The JSON is a single line (json.Marshal escapes newlines).
 	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
 		rest = rest[:nl]
 	}
@@ -783,8 +682,6 @@ func preservedInstructionsToEntries(instructions []preservedInstruction) []skill
 	return entries
 }
 
-// latestSummaryContent returns the content of the most recent injected summary
-// message in messages (a user message beginning with summaryLabel), or "".
 func latestSummaryContent(messages []qgruntime.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
@@ -795,9 +692,6 @@ func latestSummaryContent(messages []qgruntime.Message) string {
 	return ""
 }
 
-// mergeSkillEntries overlays newer skill loads onto older preserved entries by
-// name (newer body wins), keeping the older order and appending genuinely-new
-// skills after.
 func mergeSkillEntries(older, newer []skillEntry) []skillEntry {
 	if len(newer) == 0 {
 		return older

@@ -143,8 +143,6 @@ func (r *ImageRenderer) Render(writer io.Writer) error {
 	return r.RenderFrame(writer, writer)
 }
 
-// RenderFrame separates destructive cell erasure from the new image placement,
-// so a text renderer can repaint between them in one synchronized frame.
 func (r *ImageRenderer) RenderFrame(eraseWriter, writer io.Writer) error {
 	if r == nil || writer == nil || eraseWriter == nil {
 		return nil
@@ -237,9 +235,6 @@ func (r *ImageRenderer) Clear(writer io.Writer) error {
 	return r.Render(writer)
 }
 
-// DeleteImages removes known application-owned Kitty image placements even when
-// this renderer no longer considers them active. This is intended for process
-// shutdown and recovery from a previous interrupted render.
 func (r *ImageRenderer) DeleteImages(writer io.Writer, ids ...uint32) error {
 	if r == nil || writer == nil {
 		return nil
