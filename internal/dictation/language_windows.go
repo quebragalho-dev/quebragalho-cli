@@ -9,12 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// procGetUserDefaultLocaleName wraps kernel32's GetUserDefaultLocaleName (not
-// exposed by x/sys/windows itself): it returns names like "pt-BR".
 var procGetUserDefaultLocaleName = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultLocaleName")
 
-// userLocaleName reports the user's default locale name. A variable (not a
-// direct call) so tests can inject values without depending on the machine.
 var userLocaleName func() (string, error) = kernelUserLocaleName
 
 func kernelUserLocaleName() (string, error) {
@@ -32,8 +28,6 @@ func kernelUserLocaleName() (string, error) {
 	return windows.UTF16ToString(buf), nil
 }
 
-// SystemLanguage reports the OS language as an ISO-639-1 code, from the user's
-// default locale name. "" when it cannot be determined.
 func SystemLanguage() string {
 	name, err := userLocaleName()
 	if err != nil {

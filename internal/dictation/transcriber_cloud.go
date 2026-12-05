@@ -14,21 +14,13 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
 )
 
-// CloudConfig configures a batch cloud transcriber. Groq and OpenAI share the
-// OpenAI-compatible /audio/transcriptions multipart endpoint — the design's
-// "each owns its endpoint/model specifics while sharing the request shape"
-// (§6). Key and base URL are resolved by the caller (TUI layer) from
-// config/credstore, keeping this type decoupled and unit-testable.
 type CloudConfig struct {
-	Provider string // ProviderGroq or ProviderOpenAI, for error messages
+	Provider string
 	BaseURL  string // e.g. https://api.groq.com/openai/v1
 	APIKey   string
-	Model    string // e.g. whisper-large-v3-turbo, whisper-1
-	// Language optionally constrains recognition (ISO-639-1). Empty = auto.
+	Model    string
 	Language string
 
-	// HTTPClient is injectable for tests; nil uses providerio's shared,
-	// stall-hardened client.
 	HTTPClient *http.Client
 }
 
@@ -36,7 +28,6 @@ type cloudTranscriber struct {
 	cfg CloudConfig
 }
 
-// NewCloudTranscriber builds a batch transcriber for Groq or OpenAI.
 func NewCloudTranscriber(cfg CloudConfig) (Transcriber, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return nil, &SetupError{
@@ -79,8 +70,6 @@ func (c *cloudTranscriber) Transcribe(ctx context.Context, audio []byte) (string
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		msg := providerio.ClassifiedError(resp.StatusCode, strings.TrimSpace(string(respBody)), c.cfg.APIKey)
-		// A 401/403 is a fixable credential problem: surface it as a typed AuthError
-		// so the TUI can offer an inline key prompt instead of a dead-end message.
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			return "", &AuthError{Provider: c.cfg.Provider, Message: msg}
 		}
@@ -101,10 +90,7 @@ func (c *cloudTranscriber) Transcribe(ctx context.Context, audio []byte) (string
 	return strings.TrimSpace(parsed.Text), nil
 }
 
-// buildMultipart assembles the transcription upload. The file field name and
-// the "model"/"response_format" fields match the OpenAI audio API that Groq
-// mirrors. The filename's extension tells the server the container type —
-// SniffFormat keeps WAV/M4A honest so Termux's AAC uploads work.
+// Groq shares OpenAI's /audio/transcriptions multipart shape (file/model/response_format fields).
 func (c *cloudTranscriber) buildMultipart(audio []byte) ([]byte, string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -132,13 +118,9 @@ func (c *cloudTranscriber) buildMultipart(audio []byte) ([]byte, string, error) 
 	return buf.Bytes(), w.FormDataContentType(), nil
 }
 
-// StreamTranscribe is not supported for the batch cloud providers (Groq has no
-// streaming product; OpenAI batch is one-shot). Streaming uses the dedicated
-// Deepgram/OpenAI-Realtime transcribers instead.
+// Groq has no streaming product; OpenAI batch is one-shot.
 func (c *cloudTranscriber) StreamTranscribe(context.Context, <-chan []byte, func(string, bool)) (string, error) {
 	return "", ErrStreamingUnsupported
 }
 
-// ErrStreamingUnsupported reports that a batch-only Transcriber cannot stream;
-// the caller falls back to the batch pipeline.
 var ErrStreamingUnsupported = errors.New("this transcription provider does not support streaming")

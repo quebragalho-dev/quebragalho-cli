@@ -13,22 +13,18 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
 )
 
-// DeepgramConfig configures the Deepgram streaming transcriber (§6b, default
-// cloud streaming provider). The key is resolved by the caller.
 type DeepgramConfig struct {
 	APIKey     string
-	Model      string // default "nova-3"
+	Model      string
 	Language   string
-	SampleRate int // capture rate; default DefaultSampleRate (16kHz)
-	// BaseURL overrides the wss endpoint (tests point it at a fake server).
-	BaseURL string
+	SampleRate int
+	BaseURL    string
 }
 
 type deepgramTranscriber struct {
 	cfg DeepgramConfig
 }
 
-// NewDeepgramTranscriber builds the Deepgram streaming transcriber.
 func NewDeepgramTranscriber(cfg DeepgramConfig) (Transcriber, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return nil, &SetupError{
@@ -48,7 +44,6 @@ func NewDeepgramTranscriber(cfg DeepgramConfig) (Transcriber, error) {
 	return &deepgramTranscriber{cfg: cfg}, nil
 }
 
-// Transcribe is unsupported — Deepgram is used only on the streaming path here.
 func (d *deepgramTranscriber) Transcribe(context.Context, []byte) (string, error) {
 	return "", ErrStreamingUnsupported
 }
@@ -61,11 +56,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 		HTTPHeader: http.Header{"Authorization": {"Token " + d.cfg.APIKey}},
 	})
 	if err != nil {
-		// Preserve the context.Canceled sentinel (it carries no key) so an
-		// Esc-abort during dial still matches the UI's errors.Is check. Key
-		// on ctx.Err() itself rather than unwrapping err: a cancellation can
-		// surface as a plain transport error (e.g. "closed network
-		// connection") rather than context.Canceled directly.
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -77,8 +67,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 	// so no conversion (unlike sherpa-onnx, which wants float32).
 	writeErrCh := make(chan error, 1)
 	go func() {
-		// Select on ctx.Done() while waiting for the next chunk so a cancelled
-		// session does not leave this goroutine blocked on an open idle channel.
 		for {
 			select {
 			case <-ctx.Done():
@@ -86,8 +74,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 				return
 			case chunk, ok := <-chunks:
 				if !ok {
-					// CloseStream flushes any buffered audio and returns final
-					// results before Deepgram closes the socket.
 					writeErrCh <- conn.Write(ctx, websocket.MessageText, []byte(`{"type":"CloseStream"}`))
 					return
 				}
@@ -99,8 +85,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 		}
 	}()
 
-	// Deepgram results are per-utterance segments, not cumulative: accumulate the
-	// is_final segments and append the current interim to build the full text.
 	var finals []string
 	var interim string
 	compose := func() string {
@@ -109,7 +93,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
-			// A clean close after CloseStream is success, not failure.
 			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 				return compose(), nil
 			}
@@ -120,13 +103,6 @@ func (d *deepgramTranscriber) StreamTranscribe(ctx context.Context, chunks <-cha
 				}
 			default:
 			}
-			// A user abort cancels the streaming context; the UI matches it
-			// with errors.Is(err, context.Canceled), so return the sentinel
-			// itself (it carries no key) instead of a flat redacted string.
-			// Key on ctx.Err() rather than unwrapping err: the writeErrCh
-			// swap above can replace err with a plain transport error (e.g.
-			// "closed network connection") that doesn't itself unwrap to
-			// context.Canceled even though the cancellation is what caused it.
 			if ctx.Err() != nil {
 				return compose(), ctx.Err()
 			}

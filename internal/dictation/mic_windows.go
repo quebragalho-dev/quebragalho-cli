@@ -69,9 +69,8 @@ func winmmStatus(call string, r1 uintptr) error {
 	return nil
 }
 
-// windowsMicStream is one open Windows microphone.
 type windowsMicStream struct {
-	handle uintptr // HWAVEIN
+	handle uintptr
 	event  windows.Handle
 	bufs   [][]byte
 	hdrs   []waveHeader
@@ -117,8 +116,6 @@ func (s *windowsMicStream) shutdown() error {
 	return first
 }
 
-// addBufferLocked hands one header back to the device. The caller must have
-// checked closing; the worker is the only caller.
 func (s *windowsMicStream) addBuffer(i int) {
 	r1, _, _ := winmmAddBuffer.Call(s.handle, uintptr(unsafe.Pointer(&s.hdrs[i])), uintptr(unsafe.Sizeof(s.hdrs[i])))
 	_ = winmmStatus("waveInAddBuffer", r1)
@@ -130,8 +127,6 @@ func (s *windowsMicStream) loop() {
 		if s.closing.Load() {
 			return
 		}
-		// Poll with a short timeout so Close (which sets closing and resets
-		// the device) never waits on a silent microphone.
 		_, _ = windows.WaitForSingleObject(s.event, 100)
 		if s.closing.Load() {
 			return
@@ -162,7 +157,7 @@ func openNativeMic(sampleRate int) (micStream, error) {
 		return nil, fmt.Errorf("nenhum microfone encontrado")
 	}
 	format := waveFormatEx{
-		FormatTag:      1, // PCM
+		FormatTag:      1,
 		Channels:       1,
 		SamplesPerSec:  uint32(sampleRate),
 		AvgBytesPerSec: uint32(sampleRate * 2),
@@ -189,7 +184,6 @@ func openNativeMic(sampleRate int) (micStream, error) {
 		return nil, err
 	}
 	s.handle = handle
-	// 50ms buffers, matching the recorder's chunk size.
 	bufSize := sampleRate * 2 / int(time.Second/chunkInterval)
 	if bufSize <= 0 {
 		bufSize = 1

@@ -14,23 +14,12 @@ import (
 	"strings"
 )
 
-// LocalConfig configures the local sherpa-onnx file transcriber. Every tier
-// (default/standard/high-end, §7) is just a different ModelPath — there are no
-// tier-specific code paths; the model family is detected from the files present.
 type LocalConfig struct {
-	// Binary is the sherpa-onnx executable; looked up on PATH when a bare name.
-	// Empty defaults to "sherpa-onnx-offline" (or "sherpa-onnx" when Online is
-	// true).
-	Binary string
-	// ModelPath is the directory holding the model's .onnx + tokens.txt files
-	// (stt.localModelPath).
+	Binary     string
 	ModelPath  string
 	NumThreads int
-	// Online selects the streaming/online file decoder binary ("sherpa-onnx")
-	// and its model flags instead of "sherpa-onnx-offline".
-	Online bool
+	Online     bool
 
-	// Test seams.
 	runOutput commandOutputRunner
 	tempDir   func() (string, error)
 }
@@ -39,9 +28,6 @@ type localTranscriber struct {
 	cfg LocalConfig
 }
 
-// NewLocalTranscriber builds the local file transcriber. It does not touch the
-// filesystem or PATH until Transcribe runs, so a missing binary/model degrades
-// to a clear setup message at use time (matching internal/lsp).
 func NewLocalTranscriber(cfg LocalConfig) (Transcriber, error) {
 	if strings.TrimSpace(cfg.ModelPath) == "" {
 		return nil, &SetupError{
@@ -87,7 +73,7 @@ func (l *localTranscriber) Transcribe(ctx context.Context, audio []byte) (string
 		return "", fmt.Errorf("staging audio for transcription: %w", err)
 	}
 	path := tmp.Name()
-	defer os.Remove(path) // audio never lingers on disk (§12)
+	defer os.Remove(path)
 	if _, err := tmp.Write(audio); err != nil {
 		tmp.Close()
 		return "", err
@@ -101,8 +87,6 @@ func (l *localTranscriber) Transcribe(ctx context.Context, audio []byte) (string
 	args = append(args, "--num-threads="+strconv.Itoa(effectiveNumThreads(l.cfg.NumThreads)))
 	args = append(args, path)
 
-	// Fail fast if already cancelled; ctx also propagates into the exec below so a
-	// wedged sherpa-onnx-offline is killed on cancel/timeout rather than hanging.
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -127,13 +111,8 @@ func (l *localTranscriber) Transcribe(ctx context.Context, audio []byte) (string
 	return text, nil
 }
 
-// localNumCPU reports the machine's CPU count. A variable (not a direct
-// runtime.NumCPU call) so tests pin it without depending on the host.
 var localNumCPU = runtime.NumCPU
 
-// effectiveNumThreads resolves the --num-threads flag: an explicit
-// stt.numThreads wins, otherwise the engine gets min(4, NumCPU) (at least 1)
-// instead of its single-threaded default.
 func effectiveNumThreads(cfgNum int) int {
 	if cfgNum > 0 {
 		return cfgNum
@@ -148,7 +127,6 @@ func effectiveNumThreads(cfgNum int) int {
 	return n
 }
 
-// detectModelArgs inspects a sherpa-onnx model directory for the offline binary.
 func detectModelArgs(dir string) ([]string, error) {
 	return detectModelArgsFor(dir, false)
 }
@@ -161,7 +139,7 @@ func scanModelDir(dir string) (dirName string, files map[string]string, tokens s
 			Hint: fmt.Sprintf("stt.localModelPath %q não pode ser lido: %v", dir, err),
 		}
 	}
-	files = map[string]string{} // lowercased basename -> absolute path
+	files = map[string]string{}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -179,25 +157,14 @@ func scanModelDir(dir string) (dirName string, files map[string]string, tokens s
 	return strings.ToLower(filepath.Base(dir)), files, tokens, nil
 }
 
-// detectModelArgsFor inspects a sherpa-onnx model directory and builds the
-// family-specific --*=path flags for either sherpa-onnx-offline (online=false)
-// or sherpa-onnx (online=true). tokens.txt is required by every family.
 func detectModelArgsFor(dir string, online bool) ([]string, error) {
 	dirName, files, tokens, err := scanModelDir(dir)
 	if err != nil {
 		return nil, err
 	}
 
-	// Order matters — check the most specific signatures first so a model is
-	// never mis-classified as a family it only partially resembles.
-
-	// Moonshine: preprocessor + encoder + cached/uncached decoders. Its files are
-	// "encode"/"decode" (no trailing "r"), so they never collide with the
-	// "encoder"/"decoder" families below.
 	if pre := findContains(files, "preprocess"); pre != "" {
 		enc := findContains(files, "encode")
-		// "uncached_decode" CONTAINS "cached_decode", so match the cached decoder
-		// as "cached" AND not "uncached" to disambiguate (map order is random).
 		unc := findOnnxMatching(files, "uncached", "")
 		cac := findOnnxMatching(files, "cached", "uncached")
 		if enc != "" && unc != "" && cac != "" {
@@ -211,8 +178,6 @@ func detectModelArgsFor(dir string, online bool) ([]string, error) {
 		}
 	}
 
-	// Transducer (Zipformer/Conformer): encoder + decoder + joiner, matched as a
-	// consistent int8-or-fp32 set (mixing quantizations is invalid).
 	if set := consistentQuantizedSet(files, "encoder", "decoder", "joiner"); set != nil {
 		args := []string{"--encoder=" + set[0], "--decoder=" + set[1], "--joiner=" + set[2], "--tokens=" + tokens}
 		if online {
@@ -223,17 +188,12 @@ func detectModelArgsFor(dir string, online bool) ([]string, error) {
 		return args, nil
 	}
 
-	// Online streaming paraformer ships encoder + decoder without a joiner.
 	if online && nameMatchesFamily(dirName, files, []string{"paraformer"}) {
 		if set := consistentQuantizedSet(files, "encoder", "decoder"); set != nil {
 			return []string{"--paraformer-encoder=" + set[0], "--paraformer-decoder=" + set[1], "--tokens=" + tokens}, nil
 		}
 	}
 
-	// Encoder+decoder families that share Whisper's file shape (encoder + decoder,
-	// no joiner) but need their own flags — FireRedASR-AED, Canary, Cohere. They are
-	// indistinguishable from Whisper by files alone, so disambiguate by name FIRST;
-	// anything unnamed falls through to the Whisper default below.
 	for _, fam := range encoderDecoderFamilies {
 		if nameMatchesFamily(dirName, files, fam.match) {
 			if set := consistentQuantizedSet(files, "encoder", "decoder"); set != nil {
@@ -242,20 +202,10 @@ func detectModelArgsFor(dir string, online bool) ([]string, error) {
 		}
 	}
 
-	// Whisper: encoder + decoder, NO joiner. Sherpa's Whisper files are named
-	// "<model>-encoder.onnx" / "<model>-decoder.onnx" (NOT "whisper-encoder"), so
-	// match on the encoder/decoder roles — a consistent pair — after transducer
-	// (which owns the encoder/decoder/joiner shape) has already been ruled out.
 	if set := consistentQuantizedSet(files, "encoder", "decoder"); set != nil {
 		return []string{"--whisper-encoder=" + set[0], "--whisper-decoder=" + set[1], "--tokens=" + tokens}, nil
 	}
 
-	// Single-model families: one generic model .onnx + tokens, indistinguishable by
-	// file shape, so they are told apart by the model directory/file name. This
-	// covers SenseVoice, Paraformer, and the CTC families (FireRedASR-CTC, NeMo,
-	// TeleSpeech, WeNet, Zipformer-CTC, Dolphin, Omnilingual). Ordered most-specific
-	// first so a compound name (e.g. "fire-red-asr2-ctc") matches its own family
-	// before a generic token in it (e.g. bare "ctc") could steer it elsewhere.
 	if m := singleModelOnnx(files); m != "" {
 		families := singleModelFamilies
 		if online {
@@ -274,12 +224,8 @@ func detectModelArgsFor(dir string, online bool) ([]string, error) {
 	}
 }
 
-// singleModelFamilies maps a model's directory/file-name signature to the
-// sherpa-onnx-offline flag for that single-file family. Each family ships exactly
-// one generic model .onnx (+ tokens), so only the name tells them apart. Ordered
-// so a specific compound name wins before a broader one.
 var singleModelFamilies = []struct {
-	match []string // name substrings (any hit); most-specific spellings first
+	match []string
 	flag  string
 }{
 	{[]string{"fire-red-asr2-ctc", "fire-red-asr-ctc", "fire-red-asr", "firered"}, "--fire-red-asr-ctc"},
@@ -295,8 +241,6 @@ var singleModelFamilies = []struct {
 	{[]string{"paraformer"}, "--paraformer"},
 }
 
-// onlineSingleModelFamilies maps a streaming single-file model's name signature
-// to the sherpa-onnx online binary's flag.
 var onlineSingleModelFamilies = []struct {
 	match []string
 	flag  string
@@ -307,9 +251,6 @@ var onlineSingleModelFamilies = []struct {
 	{[]string{"t-one-ctc", "t_one_ctc"}, "--t-one-ctc-model"},
 }
 
-// encoderDecoderFamilies are offline families shaped like Whisper (an encoder +
-// decoder .onnx, no joiner) but needing their own flags; matched by name before
-// the Whisper fallback claims the shape.
 var encoderDecoderFamilies = []struct {
 	match       []string
 	encoderFlag string
@@ -320,8 +261,6 @@ var encoderDecoderFamilies = []struct {
 	{[]string{"cohere"}, "--cohere-transcribe-encoder", "--cohere-transcribe-decoder"},
 }
 
-// onlineTransducerModelType returns the sherpa-onnx model_type hint for known
-// online transducer models so sherpa-onnx loads the model once instead of twice.
 func onlineTransducerModelType(dirName string) string {
 	if strings.Contains(dirName, "streaming-zipformer-en-kroko") {
 		return "zipformer2"
@@ -329,8 +268,6 @@ func onlineTransducerModelType(dirName string) string {
 	return ""
 }
 
-// nameMatchesFamily reports whether the model directory name or any of its .onnx
-// filenames contain one of the family's signature substrings.
 func nameMatchesFamily(dirName string, files map[string]string, subs []string) bool {
 	for _, sub := range subs {
 		if strings.Contains(dirName, sub) {
@@ -345,16 +282,6 @@ func nameMatchesFamily(dirName string, files map[string]string, subs []string) b
 	return false
 }
 
-// consistentQuantizedSet returns one file per role (in order), preferring an
-// int8 build of each but falling back to fp32 when a role has no int8 file.
-// Returns nil when any role is entirely missing.
-//
-// Models legitimately SHIP mixed quantization — e.g. the x-asr streaming
-// zipformers ship an int8 encoder and joiner with an fp32 decoder — and
-// sherpa-onnx accepts that. So this must NOT require every role to share one
-// quantization; it just needs one file per role, favoring the smaller int8 when
-// a choice exists. (When a model ships both int8 and fp32 for every role, this
-// still picks all-int8, since int8 is available for each.)
 func consistentQuantizedSet(files map[string]string, roles ...string) []string {
 	pick := func(role string, int8Only bool) string {
 		for name, path := range files {
@@ -370,20 +297,18 @@ func consistentQuantizedSet(files map[string]string, roles ...string) []string {
 	}
 	out := make([]string, len(roles))
 	for i, role := range roles {
-		p := pick(role, true) // prefer int8 (smaller, faster)
+		p := pick(role, true)
 		if p == "" {
-			p = pick(role, false) // fall back to fp32 for this role
+			p = pick(role, false)
 		}
 		if p == "" {
-			return nil // this role is genuinely absent
+			return nil
 		}
 		out[i] = p
 	}
 	return out
 }
 
-// findTokensFile returns the model's tokens file. It is usually "tokens.txt",
-// but some families (e.g. Whisper) prefix it as "<model>-tokens.txt".
 func findTokensFile(files map[string]string) string {
 	if p := files["tokens.txt"]; p != "" {
 		return p
@@ -396,8 +321,6 @@ func findTokensFile(files map[string]string) string {
 	return ""
 }
 
-// singleModelOnnx returns the model's single .onnx file (preferring an int8
-// build), for families like SenseVoice/Paraformer that ship exactly one.
 func singleModelOnnx(files map[string]string) string {
 	best := ""
 	for name, path := range files {
@@ -412,9 +335,6 @@ func singleModelOnnx(files map[string]string) string {
 	return best
 }
 
-// findOnnxMatching returns an .onnx file whose name contains `must` and, when
-// `exclude` is non-empty, does NOT contain `exclude` — used to tell the cached
-// from the uncached Moonshine decoder.
 func findOnnxMatching(files map[string]string, must, exclude string) string {
 	for name, path := range files {
 		if !strings.HasSuffix(name, ".onnx") || !strings.Contains(name, must) {
@@ -437,9 +357,6 @@ func findContains(files map[string]string, substr string) string {
 	return ""
 }
 
-// parseSherpaOutput extracts the transcript from sherpa-onnx-offline's output.
-// The binary prints a JSON object with a "text" field (amid diagnostic lines);
-// scan for the first line that parses as such.
 func parseSherpaOutput(out []byte) string {
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		trimmed := bytes.TrimSpace(line)
@@ -464,8 +381,6 @@ func lastLines(out []byte, n int) string {
 	return strings.Join(lines, " | ")
 }
 
-// StreamTranscribe is unsupported directly; live transcription wraps this
-// file transcriber in NewRollingTranscriber.
 func (l *localTranscriber) StreamTranscribe(context.Context, <-chan []byte, func(string, bool)) (string, error) {
 	return "", ErrStreamingUnsupported
 }
