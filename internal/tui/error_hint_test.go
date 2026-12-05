@@ -8,8 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/errhint"
 )
 
-// A hinted error row renders the raw error and the faint one-line next step
-// below it; an unhinted row renders just the error.
 func TestRenderErrorRowShowsHint(t *testing.T) {
 	withHint := renderErrorRow(transcriptRow{
 		kind: rowError,

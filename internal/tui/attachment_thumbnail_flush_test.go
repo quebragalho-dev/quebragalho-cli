@@ -17,8 +17,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/termimage"
 )
 
-// syncTerminal is the program's output in these tests. Bubble Tea writes from
-// its own goroutines, so the buffer is guarded.
 type syncTerminal struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -40,7 +38,6 @@ func (t *syncTerminal) snapshot() string {
 	return t.buf.String()
 }
 
-// messageLog records every message the program delivers to the model.
 type messageLog struct {
 	mu   sync.Mutex
 	msgs []tea.Msg
@@ -64,9 +61,6 @@ func (l *messageLog) since(mark int) []tea.Msg {
 	return append([]tea.Msg(nil), l.msgs[mark:]...)
 }
 
-// quietModel leaves out Init's timers (cursor blink, idle ticks), so the only
-// messages in the program are the ones the test sends and the attachment path
-// causes.
 type quietModel struct {
 	model
 	log *messageLog
@@ -91,10 +85,6 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// TestAttachmentPreviewReachesTerminalWithoutCursorBlink runs a real program
-// with the image output in front of it. The second preview lands on a text frame
-// that did not change, so nothing but the preview's own message can make
-// Bubble Tea write; the transmission must still reach the terminal then.
 func TestAttachmentPreviewReachesTerminalWithoutCursorBlink(t *testing.T) {
 	release := make(chan struct{}, 2)
 	original := decodeAttachmentThumbnail
@@ -118,9 +108,6 @@ func TestAttachmentPreviewReachesTerminalWithoutCursorBlink(t *testing.T) {
 
 	first := previewImageBlock(t)
 	second := solidPNGBlock(t, 9, 7)
-	// transmissions counts the Kitty transmissions of one composer slot. The
-	// ids are per slot, so a retransmission of the first preview cannot stand
-	// in for the second one.
 	transmissions := func(index int) int {
 		pattern := regexp.MustCompile(`\x1b_Ga=T,[^;]*\bi=` + strconv.Itoa(int(attachmentImageID)+index) + `,`)
 		return len(pattern.FindAllStringIndex(terminal.snapshot(), -1))
@@ -159,8 +146,6 @@ func TestAttachmentPreviewReachesTerminalWithoutCursorBlink(t *testing.T) {
 	}
 }
 
-// Only a terminal that draws images gets the flush request. Any other terminal
-// receives no extra byte for a preview.
 func TestAttachmentPreviewFlushRequestOnlyForImageTerminals(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -194,9 +179,6 @@ func TestAttachmentPreviewFlushRequestOnlyForImageTerminals(t *testing.T) {
 	}
 }
 
-// The flush request is written like any other frame: a Sixel preview goes
-// between the start and the end of that synchronized frame, so the flush never
-// lands the image in front of text.
 func TestAttachmentFlushDrawsSixelInsideItsFrame(t *testing.T) {
 	frame := image.NewNRGBA(image.Rect(0, 0, 8, 6))
 	frame.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})

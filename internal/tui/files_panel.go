@@ -1,13 +1,3 @@
-// files_panel.go renders the FILES section of the right context sidebar: the
-// workspace files this session has touched, newest first, with an A/M badge and
-// a +added/−removed diffstat per file, plus a pulsing row for the file whose
-// write is streaming right now. Like the swarm roster (sidebar.go), the touched
-// set is not separate model state — it is recovered on demand from the
-// transcript's tool-result rows (their changedFiles), so it survives resume for
-// free and can never drift from what the chat shows.
-//
-// The same compact rows feed the run-details overlay; selecting a file from a
-// visible transcript card opens the file drill-in (file_view.go).
 package tui
 
 import (
@@ -18,12 +8,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// maxSidebarFiles caps the FILES rows so the section stays a glanceable set,
-// not a scrolling log; older files collapse into a "+N more" trailer.
 const maxSidebarFiles = 6
 
-// touchedFile is one workspace file the session has mutated, aggregated across
-// every tool-result row that touched it.
 type touchedFile struct {
 	path         string
 	adds         int  // total added lines across its diffs
@@ -36,16 +22,6 @@ type touchedFile struct {
 	lastRowIndex int // transcript index of the most recent result touching it
 }
 
-// touchedFiles recovers the session's touched-file roster from the transcript,
-// most recently touched first. Recomputed on demand (the value-receiver model
-// can't persist a registry from View), mirroring swarmSpawnedAgents; the scan is
-// a single pass over the transcript per render, same order as the sidebar's
-// other sections.
-// hasTouchedFiles reports whether touchedFiles would list anything, without
-// building the list. Building it parses the diff of every edit in the session
-// for its line counts, and the composer's idle hint asks the question on every
-// frame (through sidebarHasContent): on a long session the footer alone parsed
-// the whole history once per frame.
 func (m model) hasTouchedFiles() bool {
 	if len(m.gitTouched) > 0 {
 		return true
@@ -76,9 +52,6 @@ func (m model) touchedFiles() []touchedFile {
 			continue
 		}
 		adds, dels := planDiffStat(row.detail)
-		// A multi-file result (apply_patch spanning several files) must not charge
-		// the WHOLE patch's totals to every file it touched — split the diff by its
-		// per-file headers and attribute each file its own counts.
 		var perFile map[string][2]int
 		if len(row.changedFiles) > 1 {
 			perFile = perFileDiffStats(row.detail)
@@ -99,8 +72,6 @@ func (m model) touchedFiles() []touchedFile {
 			}
 			fileAdds, fileDels := adds, dels
 			if perFile != nil {
-				// Headers were found: use this file's own counts. A path the split
-				// couldn't attribute shows 0/0 rather than the inflated patch totals.
 				counts := perFile[path]
 				fileAdds, fileDels = counts[0], counts[1]
 			}
@@ -127,16 +98,9 @@ func (m model) touchedFiles() []touchedFile {
 			files[at].lastRowIndex = i
 		}
 	}
-	// Most recently touched first: the file being worked on now belongs at the
-	// top, like the sidebar's ACTIVITY feed. Sorted by last touch (not reversed
-	// first-seen order): a file touched early and touched again last must list
-	// first. Stable, so same-row files keep their changedFiles order.
 	sort.SliceStable(files, func(i, j int) bool {
 		return files[i].lastRowIndex > files[j].lastRowIndex
 	})
-	// Merge the git sweep's discoveries (bash/subagent mutations that carry no
-	// changedFiles — files_git_sweep.go) below the transcript-derived entries,
-	// skipping paths a tool result already reported.
 	for _, f := range m.gitTouchedFiles() {
 		if _, seen := index[f.path]; seen {
 			continue
@@ -146,12 +110,6 @@ func (m model) touchedFiles() []touchedFile {
 	return files
 }
 
-// perFileDiffStats splits a (possibly multi-file) unified diff into per-path
-// +added/−removed counts, keyed by the workspace-relative path from each
-// section's "+++ b/…" header (the "--- a/…" old side when the new side is
-// /dev/null, i.e. a deletion). Returns nil when the detail carries no file
-// headers at all (write_file/edit_file previews may be bare hunks) — the caller
-// then falls back to whole-detail totals, which are correct for a single file.
 func perFileDiffStats(detail string) map[string][2]int {
 	stats := map[string][2]int{}
 	current, oldPath := "", ""
@@ -176,7 +134,6 @@ func perFileDiffStats(detail string) map[string][2]int {
 				current = oldPath // deletion: charge the removed lines to the old path
 			}
 		case current == "":
-			// Lines before the first header (or in an unattributable section).
 		case strings.HasPrefix(line, "+"):
 			counts := stats[current]
 			counts[0]++
@@ -193,18 +150,10 @@ func perFileDiffStats(detail string) map[string][2]int {
 	return stats
 }
 
-// resultRowCreatedFile reports whether a tool-result row reads as a file
-// creation ("tool result: write_file ok Created x (…)"), so the FILES row can
-// badge it A rather than M. Heuristic on the confirmation text write_file
-// already emits; a miss just shows M, never breaks anything.
 func resultRowCreatedFile(row transcriptRow) bool {
 	return strings.Contains(row.text, " Created ")
 }
 
-// liveEditingPath is the path of the file whose mutating tool call is streaming
-// its arguments RIGHT NOW (the same live write streamingToolCallView previews),
-// or "" when no mutation is in flight. It renders as a pulsing row pinned atop
-// the FILES section.
 func (m model) liveEditingPath() string {
 	if m.streamCallDecoder == nil {
 		return ""
@@ -216,14 +165,11 @@ func (m model) liveEditingPath() string {
 	return ""
 }
 
-// fileHit marks a rendered FILES row (by its ABSOLUTE index inside the rendered
-// sidebar) that is clickable, carrying the file it refers to.
 type fileHit struct {
 	lineOffset int
 	path       string
 }
 
-// sidebarFilesHeader renders the FILES section header with the touched count.
 func (m model) sidebarFilesHeader(width int) string {
 	n := len(m.touchedFiles())
 	if n == 0 {
@@ -232,11 +178,6 @@ func (m model) sidebarFilesHeader(width int) string {
 	return sidebarHeaderWithCount("ARQUIVOS", fmt.Sprintf("%d", n), qgTheme.muted, width)
 }
 
-// sidebarFileLines renders the FILES section body: the live "writing" pulse row
-// first, then the touched files newest-first, capped at maxSidebarFiles with a
-// "+N more" trailer. Returns nil when the session has touched nothing (the
-// caller shows a placeholder). The paired hits slice records each clickable
-// row's index WITHIN the returned lines.
 func (m model) sidebarFileLines(width int) ([]string, []fileHit) {
 	files := m.touchedFiles()
 	live := m.liveEditingPath()
@@ -247,16 +188,11 @@ func (m model) sidebarFileLines(width int) ([]string, []fileHit) {
 	var lines []string
 	var hits []fileHit
 
-	// The file being written this instant: an accent pulse, not yet clickable
-	// (its result row — the diff — doesn't exist until the call completes).
 	if live != "" {
 		lines = append(lines, " "+qgTheme.accent.Render("●")+" "+
 			qgTheme.ink.Render(truncatePathLeft(live, room)))
 	}
 
-	// Filter the live row out FIRST so the "+N more" trailer counts only rows
-	// that could actually render — counting the skipped live entry would inflate
-	// the overflow by one.
 	visible := files[:0:0]
 	for _, f := range files {
 		if f.path != live {
@@ -278,9 +214,6 @@ func (m model) sidebarFileLines(width int) ([]string, []fileHit) {
 	return lines, hits
 }
 
-// renderFileRow renders one touched file: status badge, left-truncated path,
-// and the +/− diffstat, with the selected file carrying an accent marker so the
-// selection reads in the sidebar as well as in the chat tint.
 func (m model) renderFileRow(f touchedFile, room int) string {
 	badge := qgTheme.muted.Render("M")
 	switch {
@@ -291,7 +224,6 @@ func (m model) renderFileRow(f touchedFile, room int) string {
 	case f.created:
 		badge = qgTheme.green.Render("A")
 	}
-	// Reserve the diffstat's width so the path truncates around it.
 	stat := ""
 	if f.adds > 0 || f.dels > 0 {
 		stat = fmt.Sprintf(" +%d −%d", f.adds, f.dels)
@@ -310,8 +242,6 @@ func (m model) renderFileRow(f touchedFile, room int) string {
 	return line
 }
 
-// rowTouchesSelectedFile reports whether a transcript row's mutation touched
-// the currently selected file, so its card renders with the selection tint.
 func (m model) rowTouchesSelectedFile(row transcriptRow) bool {
 	if m.selectedFile == "" || row.kind != rowToolResult {
 		return false
@@ -340,9 +270,6 @@ func (m *model) setSelectedFile(path string) {
 	}
 }
 
-// truncatePathLeft fits a path into room cells by dropping leading components
-// ("internal/tui/sidebar.go" → "…/tui/sidebar.go"), keeping the filename — the
-// part that identifies the file — intact for as long as possible.
 func truncatePathLeft(path string, room int) string {
 	if room <= 0 {
 		return ""
@@ -358,6 +285,5 @@ func truncatePathLeft(path string, room int) string {
 			return candidate
 		}
 	}
-	// Even "…/name" overflows: fall back to a right-truncated basename.
 	return truncateRunes(ellipsis+parts[len(parts)-1], room)
 }

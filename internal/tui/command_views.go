@@ -94,8 +94,6 @@ func (m *model) mcpViewState() MCPViewState {
 	if m.mcpViewStateReady {
 		return m.mcpViewStateCache
 	}
-	// Older tests may construct a zero-value model; keep that path useful, while
-	// production refreshes the cache before any MCP view can render.
 	m.refreshMCPViewState()
 	return m.mcpViewStateCache
 }
@@ -156,8 +154,6 @@ func (m *model) cancelMCPCommand() {
 	}
 }
 
-// applyMCPReconnectResult refreshes the /mcp view after a session-runtime
-// reconnect and reports the outcome in the transcript.
 func (m model) applyMCPReconnectResult(msg mcpReconnectResultMsg) model {
 	m.refreshMCPViewState()
 	if msg.err != nil {
@@ -400,9 +396,6 @@ func (m model) permissionsTextWithStore(store grantLister) string {
 	})
 }
 
-// grantLister is the subset of sandbox.GrantStore used by permissionsText().
-// It exists to let tests inject error-stub stores without reaching for a real
-// filesystem path.
 type grantLister interface {
 	List() ([]sandbox.Grant, error)
 }
@@ -447,9 +440,6 @@ func (m model) modelText(args string) string {
 	})
 }
 
-// avgTurnLatencyText reports the session's rolling average turn wall-time for
-// /context — the "is it slow?" signal a user otherwise can only feel. "n/a" until
-// a turn has completed.
 func (m model) avgTurnLatencyText() string {
 	if m.turnLatencyCount == 0 {
 		return "n/a"
@@ -554,7 +544,6 @@ func contextCompactionStatus(status string) string {
 	}
 }
 
-// onOff renders a boolean preference as "ativado"/"desativado" for config display.
 func onOff(v bool) string {
 	if v {
 		return "ativado"
@@ -585,9 +574,6 @@ func (m model) debugText() string {
 	})
 }
 
-// skillsText is the /skills fallback when NO skills are installed — an install
-// hint. With skills present /skills opens the searchable skill picker instead
-// (see newSkillPicker), matching how /model works.
 func (m model) skillsText() string {
 	return renderCommandOutput(commandOutput{
 		Title:  "Skills",

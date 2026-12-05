@@ -8,9 +8,6 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// systemCommandHeld lê as teclas modificadoras da sessão local pelo
-// CoreGraphics (CGEventSourceFlagsState). Não pede permissão de Monitoramento
-// de Entrada. Falha ao carregar conta como não pressionado.
 var systemCommandHeld = func() bool {
 	cgOnce.Do(loadCGEventSourceFlags)
 	if cgEventSourceFlagsState == nil {

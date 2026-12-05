@@ -20,18 +20,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// Testes de aceitação da visibilidade do cache (statusline e /usage). O uso
-// chega pelo mesmo caminho da execução real (agentUsageMsg em Update); a hora
-// de cada chamada vem do relógio do model (m.now).
-
 const (
 	acceptCacheModelID = "accept-cache-model"
 	acceptCacheOtherID = "accept-cache-other"
 	acceptCacheBranch  = "feature-x"
 )
 
-// Preços BRL por 1M de tokens. Os modelos só existem no catálogo ao vivo,
-// então é a única fonte de preço.
 func acceptCacheTUIModel(t *testing.T, cachedInputPrice string) model {
 	t.Helper()
 	acceptCacheHermeticTUI(t)
@@ -73,8 +67,6 @@ func acceptCacheTrueColor(t *testing.T) {
 
 var acceptSGR = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
 
-// acceptFG devolve "R;G;B" da cor de primeiro plano ativa no início de token
-// dentro da linha crua, ou "" se o token não tiver cor.
 func acceptFG(raw, token string) string {
 	at := strings.Index(raw, token)
 	if at < 0 {
@@ -105,8 +97,6 @@ func acceptRGB(c color.Color) string {
 	return fmt.Sprintf("%d;%d;%d", r>>8, g>>8, b>>8)
 }
 
-// Cores esperadas, aceitando o equivalente do tema quando existe (o qgTheme
-// vence quando tem cor equivalente).
 func acceptGreen() []string { return []string{"123;216;143", acceptRGB(qgTheme.green.GetForeground())} }
 func acceptAmber() []string { return []string{"242;193;78", acceptRGB(qgTheme.amber.GetForeground())} }
 func acceptGray() []string {
@@ -135,7 +125,6 @@ func acceptAnyReason(status string) string {
 
 var acceptT0 = time.Date(2026, 11, 11, 14, 0, 0, 0, time.Local)
 
-// Statusline: antes da 1ª chamada com uso, `cache —` em cinza.
 func TestAcceptCacheStatusDashBeforeFirstUsage(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	acceptCacheTrueColor(t)
@@ -148,9 +137,6 @@ func TestAcceptCacheStatusDashBeforeFirstUsage(t *testing.T) {
 	}
 }
 
-// Hit da sessão = soma(cache lido) / soma(entrada), ponderado por
-// tokens, desde o início da sessão. 97.000/100.000 = 97%. A última chamada
-// sozinha daria 99% e a média simples por chamada, 49%.
 func TestAcceptCacheStatusSessionHitIsTokenWeighted(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 2_000, 0, 10)
@@ -161,9 +147,6 @@ func TestAcceptCacheStatusSessionHitIsTokenWeighted(t *testing.T) {
 	}
 }
 
-// Faixas: ≥95% verde (#7BD88F), 80–94% amarelo (#F2C14E), <80% laranja
-// (#F29B4E). Uma única chamada: é a 1ª da conversa, então nem a de 79% ganha
-// motivo.
 func TestAcceptCacheStatusBands(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -209,8 +192,6 @@ func TestAcceptCacheStatusBands(t *testing.T) {
 	}
 }
 
-// Lado direito, depois do contexto e do branch, como em
-// `● automático · alto │ dev │ 34% · 340k/1M │ cache 97%`.
 func TestAcceptCacheStatusSitsAfterContext(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 340_000, 329_800, 10)
@@ -228,9 +209,6 @@ func TestAcceptCacheStatusSitsAfterContext(t *testing.T) {
 	}
 }
 
-// O cache some primeiro quando estreito, antes do branch. Estreitando a
-// largura, o cache nunca sobrevive ao branch nem ao contexto, e existe uma
-// largura em que o branch ainda aparece e o cache já sumiu.
 func TestAcceptCacheStatusDropsFirstWhenNarrow(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 340_000, 329_800, 10)
@@ -256,8 +234,6 @@ func TestAcceptCacheStatusDropsFirstWhenNarrow(t *testing.T) {
 	}
 }
 
-// Queda (<80%, não é a 1ª chamada) acrescenta ` · <motivo>` em laranja
-// até uma chamada voltar a ≥80%. Cada causa é produzida pela superfície real.
 func TestAcceptCacheDropReasons(t *testing.T) {
 	type cause func(t *testing.T, m model) (model, time.Time, string)
 	after := acceptT0.Add(30 * time.Second)
@@ -283,7 +259,6 @@ func TestAcceptCacheDropReasons(t *testing.T) {
 		{"motivo desconhecido", func(t *testing.T, m model) (model, time.Time, string) {
 			return m, after.Add(time.Minute), acceptCacheModelID
 		}},
-		// "> 5 min": exatamente 5 min ainda não é pausa longa.
 		{"motivo desconhecido", func(t *testing.T, m model) (model, time.Time, string) {
 			return m, after.Add(5 * time.Minute), acceptCacheModelID
 		}},
@@ -319,9 +294,6 @@ func TestAcceptCacheDropReasons(t *testing.T) {
 	}
 }
 
-// /clear abre conversa nova. A 1ª chamada depois dele não ganha
-// motivo de queda e o hit da sessão segue acumulando:
-// (0 + 99.000 + 40.000) / (10.000 + 100.000 + 100.000) = 66%.
 func TestAcceptCacheClearKeepsSessionHitWithoutReason(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 10_000, 0, 10)
@@ -366,11 +338,6 @@ func acceptLineWith(panel string, parts ...string) bool {
 	return false
 }
 
-// /usage, aba Sessão: bloco "Cache desta sessão" com % + `meta 95%`,
-// tokens em pt-BR e economia pelo preço de entrada vs cache lido do catálogo.
-// 83,52M de 87M = 96%. Economia = 83,52M × (1,648 − 0,16995)/1M = R$ 123,45.
-// Sem cache = 87M × 1,648/1M = R$ 143,38 (saída zero: as duas leituras de
-// "sem cache seria" coincidem).
 func TestAcceptCacheUsageSessionBlock(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 1_000_000, 0, 0)
@@ -390,8 +357,6 @@ func TestAcceptCacheUsageSessionBlock(t *testing.T) {
 	}
 }
 
-// Se o catálogo não tiver preço de cache para o modelo, a linha de economia
-// some (nunca inventar preço). O % não depende de preço e continua.
 func TestAcceptCacheUsageOmitsSavingsWithoutCachePrice(t *testing.T) {
 	m := acceptCacheTUIModel(t, "")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 1_000_000, 0, 0)
@@ -405,9 +370,6 @@ func TestAcceptCacheUsageOmitsSavingsWithoutCachePrice(t *testing.T) {
 	}
 }
 
-// "Quedas nesta sessão": HH:MM local, % daquela chamada, motivo; só
-// chamadas <80% que não são a 1ª; no máximo as 5 mais recentes. A chamada de
-// 82% (14:08) não entra.
 func TestAcceptCacheUsageDropsListFiveMostRecent(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 100_000, 0, 10)
@@ -432,8 +394,6 @@ func TestAcceptCacheUsageDropsListFiveMostRecent(t *testing.T) {
 	}
 }
 
-// "Última chamada": `Entrada: 181k · cache lido: 176k (97%) · saída: 2,1k`
-// (o custo só se já existir hoje, então não é travado aqui).
 func TestAcceptCacheUsageLastCallLine(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 181_000, 176_000, 2_100)
@@ -443,7 +403,6 @@ func TestAcceptCacheUsageLastCallLine(t *testing.T) {
 	}
 }
 
-// O painel mantém o que já mostrava antes. Guarda: verde no dev.
 func TestAcceptCacheUsageKeepsTodaysPanel(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 181_000, 176_000, 2_100)
@@ -455,8 +414,6 @@ func TestAcceptCacheUsageKeepsTodaysPanel(t *testing.T) {
 	}
 }
 
-// O resume recompõe o hit a partir dos eventos salvos, se existirem; senão
-// começa do zero. Eventos no formato que o TUI grava (EventUsage).
 func TestAcceptCacheResumeRecomposesSessionHit(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	store := testSessionStore(t)

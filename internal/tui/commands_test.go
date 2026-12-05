@@ -953,8 +953,6 @@ func TestParseImageCommand(t *testing.T) {
 }
 
 func TestInputStyleCommandRemoved(t *testing.T) {
-	// AUDIT-H3: /input-style was an inert stub (registered + in /help + autocompleted,
-	// but only printed "no backend setting yet"). It must no longer be a known command.
 	if got := parseCommand("/input-style"); got.kind != commandUnknown {
 		t.Fatalf("/input-style should be unknown after removal, got kind=%v", got.kind)
 	}
@@ -988,8 +986,6 @@ func TestParseBackgroundTerminalCommands(t *testing.T) {
 	}
 }
 
-// /undo is an alias for /rewind (issue #698): previously it fell through to
-// commandUnknown.
 func TestUndoAliasesRewind(t *testing.T) {
 	rewind, ok := resolveCommand("/rewind")
 	if !ok {
@@ -999,15 +995,12 @@ func TestUndoAliasesRewind(t *testing.T) {
 	if !ok || alias.kind != rewind.kind {
 		t.Fatalf("expected /undo to alias /rewind, got ok=%v command=%#v", ok, alias)
 	}
-	// End-to-end: a typed /undo dispatches to the rewind handler with args intact,
-	// for both the "latest" and numeric-<sequence> forms of the /rewind contract.
 	if parsed := parseCommand("/undo latest"); parsed.kind != commandRewind || parsed.text != "latest" {
 		t.Fatalf("parseCommand(%q) = %#v, want commandRewind with text=latest", "/undo latest", parsed)
 	}
 	if parsed := parseCommand("/undo 123"); parsed.kind != commandRewind || parsed.text != "123" {
 		t.Fatalf("parseCommand(%q) = %#v, want commandRewind with text=123", "/undo 123", parsed)
 	}
-	// Guard: without the alias it would be commandUnknown.
 	if parsed := parseCommand("/undo"); parsed.kind == commandUnknown {
 		t.Fatal("/undo resolved to commandUnknown — the alias is not wired")
 	}
@@ -1074,18 +1067,13 @@ func TestSlashHelpPTDescriptionsFit80Cells(t *testing.T) {
 	if got := byName["/spec"]; got != "Escreve uma spec para revisar antes de editar." {
 		t.Fatalf("/spec description = %q", got)
 	}
-	// The /loop description was shortened once to fit, losing the example.
-	// Any shortening must fail.
 	if got := byName["/loop"]; got != "Repete uma mensagem ou comando em intervalo (ex.: /loop 5m /babysit-prs); sem intervalo roda no próprio ritmo." {
 		t.Fatalf("/loop description = %q", got)
 	}
-	// /copy is short enough to survive the 50-column card,
-	// where the base never cut it.
 	if got := byName["/copy"]; got != "Copia a última resposta." {
 		t.Fatalf("/copy description = %q", got)
 	}
 
-	// Every description must reach the real /help output in full.
 	grouped := formatGroupedCommandHelp()
 	for _, c := range commandDefinitions {
 		if !strings.Contains(grouped, c.description) {
@@ -1093,10 +1081,6 @@ func TestSlashHelpPTDescriptionsFit80Cells(t *testing.T) {
 		}
 	}
 
-	// The /help card truncates each row to width-4 cells, so raw line widths
-	// do not decide what the user sees. Render the real card at 50, 80 and
-	// 120 columns and require the cut set to stay within the base set: a new
-	// cut (a longer description) or a resurrected one fails.
 	for _, width := range []int{50, 80, 120} {
 		plain := plainRender(t, renderCommandCardRow(formatGroupedCommandHelp(), chatWidth(width)))
 		for _, c := range commandDefinitions {
@@ -1109,11 +1093,6 @@ func TestSlashHelpPTDescriptionsFit80Cells(t *testing.T) {
 		}
 	}
 
-	// Each real /help line must fit 80 cells, except the long lines the base
-	// already ships: those must not grow beyond the base width, so a longer
-	// description (a new cut at 80 columns) fails while a shortening (for
-	// example a narrower voiceCaptureUsage from another PR) passes.
-	// A new command with a short description passes without touching this table.
 	for _, c := range commandDefinitions {
 		line := "  " + formatCommandHelpLine(c)
 		w := lipgloss.Width(line)
@@ -1134,9 +1113,6 @@ func TestSlashHelpPTDescriptionsFit80Cells(t *testing.T) {
 	}
 }
 
-// slashHelpOver80BaseWidths pins the rendered /help lines that already exceed
-// 80 cells in the approved base. No new line may join them and no pinned line
-// may change without a deliberate table update.
 var slashHelpOver80BaseWidths = map[string]int{
 	"/selfcorrect": 186,
 	"/loop":        184,
@@ -1156,8 +1132,6 @@ var slashHelpOver80BaseWidths = map[string]int{
 	"/skills":      81,
 }
 
-// slashHelpRenderedRow is the exact row the /help card renders for a command:
-// the card two-tones "label - description" into "label — description".
 func slashHelpRenderedRow(c commandDefinition) string {
 	label := c.usage
 	if len(c.aliases) > 0 {
@@ -1166,9 +1140,6 @@ func slashHelpRenderedRow(c commandDefinition) string {
 	return "  " + label + " — " + c.description
 }
 
-// slashHelpBaseCuts pins, per card width, the commands the base bafc28a0
-// already truncates with "…" in the real /help card. The current cut set must
-// stay within these sets: any newly cut command fails the test.
 var slashHelpBaseCuts = map[int][]string{
 	50:  {"/model", "/stt-model", "/voice", "/plan", "/permissions", "/stop", "/attach", "/sandbox-setup", "/skills", "/usage", "/context", "/image", "/add-dir", "/new", "/btw", "/search", "/resume", "/rename", "/spec", "/init", "/compact", "/autocompact", "/transcript", "/rewind", "/effort", "/style", "/selfcorrect", "/edit", "/export", "/loop", "/goal", "/doctor", "/logout", "/config", "/theme", "/statusline"},
 	80:  {"/voice", "/plan", "/attach", "/skills", "/image", "/add-dir", "/btw", "/search", "/compact", "/rewind", "/effort", "/style", "/selfcorrect", "/loop", "/goal", "/doctor", "/config", "/theme", "/statusline"},

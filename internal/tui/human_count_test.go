@@ -13,8 +13,6 @@ func TestHumanCount(t *testing.T) {
 		{12400, "12.4K"},
 		{200000, "200K"},
 		{999999, "1000K"},
-		// The bug: a million-scale count must switch to an M suffix instead
-		// of continuing to render as "1000K", "1200K", etc.
 		{1_000_000, "1M"},
 		{1_048_576, "1M"},
 		{1_200_000, "1.2M"},

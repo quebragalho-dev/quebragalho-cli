@@ -17,8 +17,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// acceptRoutingProvider responde o sumarizador da compactação (request sem
-// tools) com um roteiro próprio e os requests principais em ordem.
 type acceptRoutingProvider struct {
 	main           [][]qgruntime.StreamEvent
 	summary        []qgruntime.StreamEvent
@@ -65,7 +63,6 @@ func acceptAttrText(text string, usage qgruntime.StreamEvent) []qgruntime.Stream
 	return []qgruntime.StreamEvent{{Type: qgruntime.StreamEventText, Content: text}, usage, {Type: qgruntime.StreamEventDone}}
 }
 
-// acceptLoaderTool devolve o mesmo sinal de carga que o tool_search devolve.
 type acceptLoaderTool struct{}
 
 func (acceptLoaderTool) Name() string        { return "accept_loader" }
@@ -83,7 +80,6 @@ func (acceptLoaderTool) RunWithOptions(context.Context, map[string]any, tools.Ru
 	return tools.Result{Status: tools.StatusOK, Output: "ok", Meta: map[string]string{"load_tools": "mcp__srv__alpha"}}
 }
 
-// acceptDeferredTool se comporta como uma tool MCP: elegível a adiamento.
 type acceptDeferredTool struct{ name string }
 
 func (t acceptDeferredTool) Name() string        { return t.name }
@@ -101,15 +97,11 @@ func (acceptDeferredTool) Deferred() bool { return true }
 
 const acceptAttrModel = "accept-attr-model"
 
-// acceptAttrLiveModel monta o TUI real com catálogo ao vivo precificado e a
-// janela pedida, para a compactação do agente disparar de verdade.
 func acceptAttrLiveModel(t *testing.T, p qgruntime.Provider, registry *tools.Registry, window int, agentOptions agent.Options, compactionModel string) model {
 	t.Helper()
 	return acceptAttrLiveModelWithLimit(t, p, registry, window, agentOptions, compactionModel, 0)
 }
 
-// acceptAttrLiveModelWithLimit é o acceptAttrLiveModel com o
-// preferences.autoCompactLimit da sessão (0 = automático).
 func acceptAttrLiveModelWithLimit(t *testing.T, p qgruntime.Provider, registry *tools.Registry, window int, agentOptions agent.Options, compactionModel string, autoCompactLimit int) model {
 	t.Helper()
 	acceptCacheHermeticTUI(t)
@@ -146,9 +138,6 @@ func acceptAttrStatus(t *testing.T, m model) string {
 	return plainRender(t, m.statusLine(220))
 }
 
-// Decisão: tools do prefixo mudaram e o system não, como quando o modelo
-// carrega uma tool adiada via tool_search, é causa conhecida e tem motivo
-// próprio. "prefixo mudou" fica só para system mudado sem causa conhecida.
 func TestAcceptCacheToolsChangedReason(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -186,10 +175,6 @@ func TestAcceptCacheToolsChangedReason(t *testing.T) {
 	}
 }
 
-// Decisão: a chamada do sumarizador da compactação (sem OnContext) fica fora
-// das estatísticas de cache. Não gera queda, não entra no hit nem na
-// economia e não muda o modelo nem o prefixo anteriores, então a queda da
-// chamada seguinte é atribuída à compactação mesmo com compactionModel.
 func TestAcceptCacheSummarizerOutsideStats(t *testing.T) {
 	for _, tc := range []struct{ name, summaryModel string }{
 		{"sumarizador no modelo principal", ""},
@@ -230,8 +215,6 @@ func TestAcceptCacheSummarizerOutsideStats(t *testing.T) {
 
 var acceptShownPercent = regexp.MustCompile(`cache (\d+)%`)
 
-// A cor segue a porcentagem exibida: quem lê "cache 95%" vê verde e quem lê
-// "cache 80%" vê âmbar, seja qual for a casa decimal escondida.
 func TestAcceptCacheColorMatchesShownPercent(t *testing.T) {
 	acceptCacheTrueColor(t)
 	for _, cached := range []int{9_496, 9_450, 7_996, 5_000} {
@@ -256,8 +239,6 @@ func TestAcceptCacheColorMatchesShownPercent(t *testing.T) {
 	}
 }
 
-// Um evento de uso sem tokens de entrada não diz nada sobre o cache e não
-// pode aparecer em "Quedas nesta sessão" como 0%.
 func TestAcceptCacheZeroInputIsNotADrop(t *testing.T) {
 	m := acceptCacheTUIModel(t, "0.16995")
 	m = acceptCacheCall(m, acceptT0, acceptCacheModelID, 100_000, 97_000, 100)
@@ -268,8 +249,6 @@ func TestAcceptCacheZeroInputIsNotADrop(t *testing.T) {
 	}
 }
 
-// acceptStatusLevels lê quanto de cada elemento a statusline mostra: 0 é
-// ausente e o maior nível é a forma inteira.
 func acceptStatusLevels(status string) map[string]int {
 	levels := map[string]int{"cache": 0, "branch": 0, "cwd": 0, "contexto": 0, "aviso": 0}
 	if strings.Contains(status, "cache ") {
@@ -304,10 +283,6 @@ func acceptStatusLevels(status string) map[string]int {
 	return levels
 }
 
-// Decisão: o cache é o primeiro a ceder. Enquanto ele aparece, nada mais
-// perdeu forma (aviso de versão, cwd, branch, contexto), e estreitar nunca
-// faz algo voltar ou crescer, em toda a faixa de larguras, com e sem aviso de
-// versão e com e sem motivo de queda.
 func TestAcceptCacheYieldsFirstAndNothingReappears(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -356,8 +331,6 @@ func TestAcceptCacheYieldsFirstAndNothingReappears(t *testing.T) {
 	}
 }
 
-// O cache oculto não guarda espaço: fora da linha, o que ele diria
-// (porcentagem e motivo de queda) não muda nada no resto da statusline.
 func TestAcceptCacheHiddenCacheHoldsNoSpace(t *testing.T) {
 	for _, notice := range []bool{false, true} {
 		quiet := acceptCacheTUIModel(t, "0.16995")
@@ -388,8 +361,6 @@ func TestAcceptCacheHiddenCacheHoldsNoSpace(t *testing.T) {
 	}
 }
 
-// Branch curto ("dev", "main") aparece inteiro quando o layout cabe com o
-// cache, como qualquer outro branch.
 func TestAcceptCacheKeepsShortBranch(t *testing.T) {
 	for _, branch := range []string{"dev", "main"} {
 		m := acceptCacheTUIModel(t, "0.16995")
@@ -402,9 +373,6 @@ func TestAcceptCacheKeepsShortBranch(t *testing.T) {
 	}
 }
 
-// Decisão: a chamada do sumarizador fica fora das estatísticas de cache
-// também depois do /resume. A sessão retomada mostra o mesmo hit e o mesmo
-// total de entrada que mostrava ao vivo.
 func TestAcceptCacheResumeKeepsSummarizerOutsideStats(t *testing.T) {
 	for _, tc := range []struct{ name, summaryModel string }{
 		{"sumarizador no modelo principal", ""},

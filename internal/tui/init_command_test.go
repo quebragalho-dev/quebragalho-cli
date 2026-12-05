@@ -14,8 +14,6 @@ func TestInitCommandLaunchesBootstrapRun(t *testing.T) {
 	updated, _ := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 
-	// /init launches a normal agent turn seeded with the AGENTS.md bootstrap
-	// prompt; the prompt lands in the transcript as the user turn.
 	if !transcriptContains(next.transcript, "Generate an AGENTS.md") {
 		t.Fatalf("/init should launch the bootstrap run, got %#v", next.transcript)
 	}

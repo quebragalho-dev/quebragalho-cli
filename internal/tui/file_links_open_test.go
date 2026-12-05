@@ -11,8 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// file_links_open_test.go covers the click half: modifier gating, hit
-// testing, the OS opener mapping and the model-level click behavior.
 func transcriptLineMousePoint(t *testing.T, m model, text string, offset int) (int, int) {
 	t.Helper()
 	line := transcriptSelectableLineContaining(t, m, text)
@@ -27,10 +25,6 @@ func transcriptLineMousePoint(t *testing.T, m model, text string, offset int) (i
 	return line.textStart + index + offset, y
 }
 
-// gateFileLinkOpener swaps the opener for one that records each path and then
-// parks until release runs, the way a busy viewer holds its caller. The wait is
-// capped so a regression that runs the opener inside Update fails the test
-// instead of hanging it.
 func gateFileLinkOpener(t *testing.T) (*[]string, func()) {
 	t.Helper()
 	var opened []string
@@ -53,9 +47,6 @@ func gateFileLinkOpener(t *testing.T) (*[]string, func()) {
 	return &opened, release
 }
 
-// runFileLinkClick resolves a modified click on rows the way Update does, then
-// runs the open command it returns. handled and err follow the old handler
-// contract: err is the opener's failure, if any.
 func runFileLinkClick(rows []transcriptSelectableLine, index int, col int, cwd string, mod tea.KeyMod) (bool, error) {
 	abs, ok := fileLinkClickTarget(rows, index, col, cwd, mod)
 	if !ok {
@@ -164,7 +155,6 @@ func TestFileLinkOpenCommandPerPlatform(t *testing.T) {
 // line containing text, at the given byte offset into the line's plain text.
 func TestFileLinkAtClickWideChars(t *testing.T) {
 	dir := fileLinkTestDir(t, "a.png")
-	// "👀" ocupa 2 células: "ver "(0-3) + "👀"(4-5) + " "(6) = a.png começa na coluna 7.
 	line := "ver 👀 a.png fim"
 	start := strings.Index(line, "a.png")
 	if got := line[start:]; !strings.HasPrefix(got, "a.png") {

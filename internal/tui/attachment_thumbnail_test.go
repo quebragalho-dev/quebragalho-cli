@@ -30,8 +30,6 @@ func solidPNGBlock(t *testing.T, width, height int) qgruntime.ImageBlock {
 	return qgruntime.ImageBlock{MediaType: "image/png", Data: encoded.Bytes()}
 }
 
-// transmittedBytes is what the terminal receives to show a thumbnail in its
-// composer slot: the Kitty placement carrying the PNG.
 func transmittedBytes(t *testing.T, thumb *termimage.Animation) int {
 	t.Helper()
 	renderer := termimage.NewImageRenderer(termimage.ImageSupport{Protocol: termimage.ImageProtocolKitty})
@@ -83,9 +81,6 @@ func TestAttachmentThumbnailExtremeAspectKeepsOnePixel(t *testing.T) {
 	}
 }
 
-// settleThumbnails runs cmd and feeds every message it produces back through
-// Update, the way the program loop delivers batches. Nested batches are flattened
-// because Update batches the thumbnail commands inside other batches.
 func settleThumbnails(t *testing.T, m model, cmd tea.Cmd) model {
 	t.Helper()
 	for _, msg := range collectCmdMessages(cmd) {
@@ -114,16 +109,12 @@ func collectCmdMessages(cmd tea.Cmd) []tea.Msg {
 	return out
 }
 
-// attachClipboardSettled attaches clipboard bytes and waits for the preview
-// decode, so tests see the state the user has once the thumbnail arrives.
 func attachClipboardSettled(t *testing.T, m model, data []byte) model {
 	t.Helper()
 	next, cmd := m.attachClipboardImage(data, "image/png")
 	return settleThumbnails(t, next, cmd)
 }
 
-// thumbnailTestModel is a vision model on a graphics terminal with room for the
-// whole gallery, so every staged image can show its preview.
 func thumbnailTestModel(t *testing.T) model {
 	t.Helper()
 	m := newModel(context.Background(), Options{ModelName: "muse-spark-1.3-contributor"})
@@ -137,8 +128,6 @@ func thumbnailTestModel(t *testing.T) model {
 	return m
 }
 
-// countThumbnailDecodes swaps the decode seam for the test and returns the
-// counter it bumps.
 func countThumbnailDecodes(t *testing.T) *int {
 	t.Helper()
 	count := new(int)
@@ -226,8 +215,6 @@ func TestAttachmentStaleDecodeAfterRemovalIsDropped(t *testing.T) {
 		t.Fatalf("decodes = %d, want the one already in flight", *decodes)
 	}
 
-	// Restoring the same bytes must decode them again instead of waiting on the
-	// dropped marker forever.
 	m.pendingImages = []qgruntime.ImageBlock{block}
 	m.pendingImageLabels = []string{"clipboard"}
 	m.pendingImageTemps = []string{""}
@@ -279,8 +266,6 @@ func TestAttachmentRestoredImagesReuseTheirPreviews(t *testing.T) {
 	m := attachClipboardSettled(t, thumbnailTestModel(t), previewImageBlock(t).Data)
 	preview := m.pendingThumbnail(0)
 
-	// Submitting moves the staged images into lastImages; /retry and /edit put
-	// them back. The ready preview must survive the round trip without a decode.
 	m.lastImages = m.pendingImages
 	m.lastImageLabels = m.pendingImageLabels
 	m.lastImageOrigins = m.pendingImageOrigins
@@ -303,9 +288,6 @@ func TestAttachmentRestoredImagesReuseTheirPreviews(t *testing.T) {
 	}
 }
 
-// Sending clears the pending list without a refresh, so the decode of a sent
-// image can still be in flight when its result arrives. The result must be
-// dropped even though nothing pruned its marker.
 func TestAttachmentDecodeResultAfterSendIsDropped(t *testing.T) {
 	decodes := countThumbnailDecodes(t)
 	m := thumbnailTestModel(t)
@@ -324,7 +306,6 @@ func TestAttachmentDecodeResultAfterSendIsDropped(t *testing.T) {
 		t.Fatalf("result for a sent image was stored: entries=%d", len(m.attachmentThumbs))
 	}
 
-	// /retry restores the same bytes; the dropped marker must not block a decode.
 	m.pendingImages = m.lastImages
 	m.pendingImageLabels = m.lastImageLabels
 	m.pendingImageOrigins = m.lastImageOrigins

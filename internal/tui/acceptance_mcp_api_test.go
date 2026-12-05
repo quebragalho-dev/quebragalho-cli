@@ -1,8 +1,5 @@
 package tui
 
-// The /mcp panel shows each server's live state and offers the matching
-// action.
-
 import (
 	"strings"
 	"testing"
@@ -40,9 +37,7 @@ func TestAcceptanceMCPPanelShowsLiveStatesAndActions(t *testing.T) {
 		"login":  {"⚠", "precisa autenticar"},
 		"broken": {"✘", "falhou", "HTTP 503"},
 		"off":    {"○", "desativado"},
-		// An unconfigured default that fails stays out of the transcript but
-		// shows its reason here.
-		"exa": {"✘", "falhou", "no such host", "padrão"},
+		"exa":    {"✘", "falhou", "no such host", "padrão"},
 	} {
 		line := acceptancePanelServerLine(t, panel, name)
 		for _, fragment := range want {

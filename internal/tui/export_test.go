@@ -1,4 +1,3 @@
-// Test seams: helpers only test code uses, kept out of the production binary.
 package tui
 
 import (
@@ -25,10 +24,6 @@ func completePathQuery(value string, cursorPos int, selectedPath string) (string
 	return completePathQueryWithTrailingSpace(value, cursorPos, selectedPath, true)
 }
 
-// matchCommandSuggestions returns commands whose canonical name or any alias has
-// the typed prefix (case-insensitive), preserving commandDefinitions order and
-// capped at maxCommandSuggestions. A command matched via an alias is still listed
-// by its canonical name (completing always inserts the canonical form).
 func matchCommandSuggestions(token string) []commandSuggestion {
 	return matchCommandSuggestionsWithFilter(token, func(commandDefinition) bool { return true })
 }
@@ -50,8 +45,6 @@ func formatGroupedCommandHelpLines() []string {
 	return lines
 }
 
-// runningPlanModel supplies plan state for tests that exercise contextual
-// details without reviving the former persistent plan presentation.
 func runningPlanModel(t *testing.T, steps int) model {
 	t.Helper()
 	m := newModel(t.Context(), Options{ModelName: "gpt-4"})
@@ -79,9 +72,6 @@ func listCommandNames() []string {
 	return names
 }
 
-// renderImageChips builds a compact "[Image #1] [Image #2]" row for the pending
-// image attachments, or "" when there are none, so the long file name never
-// clutters the input. Kept plain so the renderer can wrap/style it consistently.
 func renderImageChips(labels []string) string {
 	if len(labels) == 0 {
 		return ""
@@ -119,9 +109,6 @@ func (c *staticRenderCache) retainedCharacters() int {
 	return c.retained
 }
 
-// streamingStyledMemoBytes reports retained key+value bytes across both
-// styled-line tables, measured by scanning the maps (not the counter), so a
-// mutant that stops counting still fails while the tables keep growing.
 func streamingStyledMemoBytes() (int, int) {
 	streamMarkdownCache.mu.Lock()
 	defer streamMarkdownCache.mu.Unlock()
@@ -197,8 +184,6 @@ func renderSelectableList(options selectableListOptions) string {
 	return strings.Join(lines, "\n")
 }
 
-// addTokens adds tokens to the running total for the specialist with
-// childSessionID. Unknown specialists are ignored.
 func (t *specialistTracker) addTokens(childSessionID string, tokens int) {
 	for index := range t.specialists {
 		if t.specialists[index].childSessionID == childSessionID {
@@ -208,7 +193,6 @@ func (t *specialistTracker) addTokens(childSessionID string, tokens int) {
 	}
 }
 
-// hasRunning reports whether any tracked specialist is still running.
 func (t *specialistTracker) hasRunning() bool {
 	for index := range t.specialists {
 		if t.specialists[index].status == specialistRunning {
@@ -222,7 +206,6 @@ func borderedBlock(width int, lines []string) string {
 	return styledBlock(width, lines, qgTheme.line)
 }
 
-// tailLines returns the last tailCap content lines, including the in-progress one.
 func (d *streamingDecoder) tailLines() []string {
 	out := append([]string(nil), d.tail...)
 	if len(d.cur) > 0 {
@@ -234,9 +217,6 @@ func (d *streamingDecoder) tailLines() []string {
 	return out
 }
 
-// newSTTDownloadPicker builds the model-download chooser, seeded with the
-// curated shortlist. The full model list from the release is fetched
-// asynchronously and merged in (see fetchSTTModelsCmd / handleSTTModelsFetched).
 func (m model) newSTTDownloadPicker() *commandPicker {
 	return newSTTDownloadPickerFrom(dictation.ModelVariants(), true, m.dictation.downloadRoot, m.engineDownloaded(), m.dictation.cfg.LocalModelPath, m.dictation.lang)
 }
@@ -245,9 +225,6 @@ func toolBodyRendererFor(name string) toolBodyRenderer {
 	return defaultToolBodyRegistry.rendererFor(name)
 }
 
-// renderSelectableSpecialistRow renders a specialist card and marks every line
-// as a clickable specialistCard selectable line carrying the childSessionID.
-// A left-click or Enter on any card line drills into that specialist's subchat.
 func (m model) renderSelectableSpecialistRow(rowIndex int, row transcriptRow, width int, rc rowContext, startBodyY int) (string, []transcriptSelectableLine) {
 	return m.renderSelectableSpecialistRowFn(rowIndex, row, width, rc, startBodyY, m.renderRow)
 }

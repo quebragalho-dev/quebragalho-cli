@@ -13,12 +13,7 @@ import (
 const (
 	terminalSyncStart = "\x1b[?2026h"
 	terminalSyncEnd   = "\x1b[?2026l"
-	// imageFlushFrame is an empty synchronized frame. Writing it makes
-	// imageOutput inject a pending image update inside the transaction, and
-	// no terminal answers it. A focus-mode set would be answered by some
-	// terminals (Ghostty sends a focus report), which reaches the program as a
-	// focus message.
-	imageFlushFrame = terminalSyncStart + terminalSyncEnd
+	imageFlushFrame   = terminalSyncStart + terminalSyncEnd
 )
 
 type terminalOutputFile interface {
@@ -88,9 +83,6 @@ func (o *imageOutput) Write(value []byte) (int, error) {
 		}
 		var rendererErase, rendererUpdate bytes.Buffer
 		if err := renderer.RenderFrame(&rendererErase, &rendererUpdate); err != nil {
-			// Terminal images are decorative. Disable only the failing renderer for
-			// this output session so one bad attachment cannot hide the others
-			// or terminate the interactive shell.
 			o.renderDisabled[index] = true
 			continue
 		}
@@ -101,9 +93,6 @@ func (o *imageOutput) Write(value []byte) (int, error) {
 		return writeChecked(o.output, value)
 	}
 
-	// Bubble Tea encloses supported terminal frames in synchronized-output
-	// markers. Keep the image update inside that same transaction so the
-	// terminal never presents the text frame and image movement separately.
 	syncStart := bytes.LastIndex(value, []byte(terminalSyncStart))
 	syncEnd := bytes.LastIndex(value, []byte(terminalSyncEnd))
 	if syncEnd >= 0 && syncEnd > syncStart || syncStart > syncEnd {
@@ -166,9 +155,6 @@ func writeChecked(writer io.Writer, value []byte) (int, error) {
 	return written, err
 }
 
-// originalBytesWritten maps progress through an expanded synchronized frame
-// back to bytes consumed from the caller's original buffer. Bytes belonging
-// to the injected image update must never be reported as caller bytes.
 func originalBytesWritten(written, prefixLength, injectedLength, originalLength int) int {
 	if written <= 0 {
 		return 0

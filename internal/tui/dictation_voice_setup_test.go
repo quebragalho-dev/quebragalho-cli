@@ -15,10 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/dictation"
 )
 
-// voiceSetupController builds a controller whose transcription backend works,
-// with fakes for the capture-program and microphone checks: no test may
-// depend on programs installed on the machine, on its locale, or on a
-// microphone.
 func voiceSetupController() dictationController {
 	d := batchOnlyController()
 	d.lang = "pt"
@@ -29,8 +25,6 @@ func voiceSetupController() dictationController {
 	return d
 }
 
-// voiceSetupFailBuild marks the backend as missing (a missing local model),
-// the prelude to the first-use panel.
 func voiceSetupFailBuild(d dictationController, downloadRoot string) dictationController {
 	d.downloadRoot = downloadRoot
 	d.build = func(config.STTConfig, bool) (Transcriber, bool, error) {
@@ -39,7 +33,6 @@ func voiceSetupFailBuild(d dictationController, downloadRoot string) dictationCo
 	return d
 }
 
-// defaultVoiceVariant returns the curated model /voice offers by default.
 func defaultVoiceVariant(t *testing.T) dictation.ModelVariant {
 	t.Helper()
 	v, ok := dictation.DefaultVariantFor("pt")
@@ -49,8 +42,6 @@ func defaultVoiceVariant(t *testing.T) dictation.ModelVariant {
 	return v
 }
 
-// openVoicePanel runs /voice against a missing model and returns the open
-// first-use panel.
 func openVoicePanel(t *testing.T, d dictationController) model {
 	t.Helper()
 	m := model{dictation: d}
@@ -61,8 +52,6 @@ func openVoicePanel(t *testing.T, d dictationController) model {
 	return next
 }
 
-// choosePickerRow selects the picker's highlighted row (choosePicker returns
-// tea.Model like Update does).
 func choosePickerRow(t *testing.T, m model, row int) (model, tea.Cmd) {
 	t.Helper()
 	m.picker.selected = row
@@ -74,8 +63,6 @@ func choosePickerRow(t *testing.T, m model, row int) (model, tea.Cmd) {
 	return next, cmd
 }
 
-// 1. A missing capture program blocks /voice on Linux; macOS and Windows
-// record through the system audio API, so the check passes there.
 func TestVoiceSetupCaptureMissingLinux(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	d := voiceSetupController()
@@ -109,8 +96,6 @@ func TestVoiceSetupCaptureSkippedOnNativePlatforms(t *testing.T) {
 	}
 }
 
-// 2. Everything ready: ON, saved, usage + summary in the message, and the
-// microphone check command yields the working-microphone notice.
 func TestVoiceSetupReadyTurnsOn(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
@@ -153,7 +138,6 @@ func TestVoiceSetupReadyTurnsOn(t *testing.T) {
 	}
 }
 
-// 3. Unknown language: Modelo without Idioma.
 func TestVoiceSetupNoLanguageOmitsIdioma(t *testing.T) {
 	d := batchOnlyController() // lang "" and no fakes: both checks skipped
 	next, _ := model{dictation: d}.toggleVoiceMode()
@@ -168,7 +152,6 @@ func TestVoiceSetupNoLanguageOmitsIdioma(t *testing.T) {
 	}
 }
 
-// 4. Missing model with a default: the first-use panel with its three rows.
 func TestVoiceSetupFirstUsePanel(t *testing.T) {
 	variant := defaultVoiceVariant(t)
 	next := openVoicePanel(t, voiceSetupFailBuild(voiceSetupController(), t.TempDir()))
@@ -208,7 +191,6 @@ func TestVoiceSetupFirstUsePanel(t *testing.T) {
 	}
 }
 
-// 5. Panel row 1 with nothing on disk starts the download, like a chooser row.
 func TestVoiceSetupPanelRow1StartsDownload(t *testing.T) {
 	next := openVoicePanel(t, voiceSetupFailBuild(voiceSetupController(), t.TempDir()))
 	after, cmd := choosePickerRow(t, next, 0)
@@ -226,8 +208,6 @@ func TestVoiceSetupPanelRow1StartsDownload(t *testing.T) {
 	}
 }
 
-// 6. Panel row 1 with everything on disk turns voice on through the installed
-// path.
 func TestVoiceSetupPanelRow1InstalledTurnsOn(t *testing.T) {
 	variant := defaultVoiceVariant(t)
 	root := t.TempDir()
@@ -249,9 +229,6 @@ func TestVoiceSetupPanelRow1InstalledTurnsOn(t *testing.T) {
 	}
 }
 
-// 7. Panel row 2 opens the full chooser (loading placeholder with the fetch
-// command when uncached), keeping the flag; a model picked there and finished
-// turns voice on.
 func TestVoiceSetupPanelRow2OpensChooser(t *testing.T) {
 	variant := defaultVoiceVariant(t)
 	root := t.TempDir()
@@ -268,7 +245,6 @@ func TestVoiceSetupPanelRow2OpensChooser(t *testing.T) {
 	if !after.dictation.voiceAfterSetup {
 		t.Error("the auto-enable should stay armed in the chooser")
 	}
-	// The fetched list resolves the default variant; finishing it turns voice on.
 	filled := after.handleSTTModelsFetched(sttModelsFetchedMsg{variants: dictation.ModelVariants()})
 	picked, _ := filled.handleSTTDownloadSelection(variant.ID)
 	if !picked.dictation.voiceModeEnabled {
@@ -276,15 +252,12 @@ func TestVoiceSetupPanelRow2OpensChooser(t *testing.T) {
 	}
 }
 
-// 8. Row 3, Esc and Ctrl+C on the panel stay off, disarm, and download
-// nothing; a later manual download keeps today's text and stays off.
 func TestVoiceSetupPanelRow3ClosesWithoutDownload(t *testing.T) {
 	next := openVoicePanel(t, voiceSetupFailBuild(voiceSetupController(), t.TempDir()))
 	after, _ := choosePickerRow(t, next, 2)
 	if after.dictation.voiceModeEnabled || after.dictation.voiceAfterSetup || after.dictation.downloading {
 		t.Error("row 3 should close with voice off, disarmed, and nothing downloading")
 	}
-	// A later /stt-model download that succeeds shows today's text and stays off.
 	comp := dictation.EngineComponents{BinaryPath: "/x/bin", ModelPath: "/x/model"}
 	done, _ := after.handleDictationDownloaded(dictationDownloadedMsg{components: comp})
 	if done.dictation.voiceModeEnabled {
@@ -346,8 +319,6 @@ func TestVoiceSetupChooserEscClearsFlag(t *testing.T) {
 	}
 }
 
-// 9. No default model (unknown or uncovered language): the full chooser
-// directly, with the pick-a-model notice and the flag armed.
 func TestVoiceSetupNoDefaultOpensChooser(t *testing.T) {
 	for _, lang := range []string{"", "xx"} {
 		t.Run("lang="+lang, func(t *testing.T) {
@@ -370,8 +341,6 @@ func TestVoiceSetupNoDefaultOpensChooser(t *testing.T) {
 	}
 }
 
-// 10. A download that succeeds with the flag turns voice on, saved and with
-// the ready prefix plus the microphone check command.
 func TestVoiceSetupDownloadSuccessEnables(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
@@ -428,7 +397,6 @@ func TestVoiceSetupDownloadSuccessWithoutLabel(t *testing.T) {
 	}
 }
 
-// 11. A failed download stays off, disarms, and keeps today's failure notice.
 func TestVoiceSetupDownloadFailureDisables(t *testing.T) {
 	d := voiceSetupController()
 	d.downloading = true
@@ -443,8 +411,6 @@ func TestVoiceSetupDownloadFailureDisables(t *testing.T) {
 	}
 }
 
-// 12. /voice during a download arms instead of starting a second one; the
-// success then turns voice on.
 func TestVoiceSetupDuringDownloadArms(t *testing.T) {
 	d := voiceSetupController()
 	d.downloading = true
@@ -465,10 +431,6 @@ func TestVoiceSetupDuringDownloadArms(t *testing.T) {
 	}
 }
 
-// 13. Without the flag nothing changes: the ready paths keep today's text
-// and leave voice off (existing tests TestDownloadedBatchModelAppliedToConfig,
-// TestDownloadedStreamingModelSetsStreamingOn and
-// TestInstallEnablesStreamingDownloadPath pin the same behaviour).
 func TestVoiceSetupManualDownloadKeepsTodayBehavior(t *testing.T) {
 	d := voiceSetupController()
 	d.downloading = true
@@ -491,8 +453,6 @@ func TestVoiceSetupManualDownloadKeepsTodayBehavior(t *testing.T) {
 	}
 }
 
-// installedController stages the default model under a temp root so the
-// already-installed path resolves without network.
 func installedController(t *testing.T) dictationController {
 	t.Helper()
 	root := t.TempDir()
@@ -502,8 +462,6 @@ func installedController(t *testing.T) dictationController {
 	return d
 }
 
-// 14. Any other build error (cloud provider without a key) stays off with the
-// error text and no picker.
 func TestVoiceSetupOtherBuildError(t *testing.T) {
 	d := voiceSetupController()
 	d.downloadRoot = t.TempDir()
@@ -523,8 +481,6 @@ func TestVoiceSetupOtherBuildError(t *testing.T) {
 	}
 }
 
-// 15. Mismatch warning: a curated English-only local model with a Portuguese
-// user turns on with the warning; a covering or manual model shows none.
 func TestVoiceSetupMismatchWarning(t *testing.T) {
 	englishOnly := dictation.ModelVariant{}
 	for _, v := range dictation.ModelVariants() {
@@ -563,8 +519,6 @@ func TestVoiceSetupMismatchWarning(t *testing.T) {
 	}
 }
 
-// 16. Microphone results: ok, silent per platform, error, stale drops, and the
-// nil check.
 func TestVoiceSetupMicResults(t *testing.T) {
 	voiceOn := func() model {
 		m := model{dictation: voiceSetupController()}
@@ -619,8 +573,6 @@ func TestVoiceSetupMicResults(t *testing.T) {
 	}
 }
 
-// 17. Progress bar cells, percentage/MB text, legacy fallback, narrow width,
-// and field reset.
 func TestVoiceSetupProgressBarCells(t *testing.T) {
 	full := renderDownloadBar(100, 100)
 	if full != strings.Repeat("█", 20) {
@@ -655,7 +607,6 @@ func TestVoiceSetupProgressBarStatusLine(t *testing.T) {
 	if !strings.Contains(legacy, "Parakeet v3 41% · 190/464 MB") {
 		t.Errorf("unknown-size status = %q, want today's text", legacy)
 	}
-	// A stale label with an unknown size still shows the text status.
 	m.dictation.downloadLabel = "Motor"
 	stale := plainRender(t, m.statusLine(160))
 	if !strings.Contains(stale, "Parakeet v3 41% · 190/464 MB") {
@@ -671,8 +622,6 @@ func TestVoiceSetupProgressBarStatusLine(t *testing.T) {
 		t.Errorf("wide status = %q, want the bar", wide)
 	}
 
-	// Width 60 still fits the short label with the bar: the bar only drops
-	// when the line does not fit.
 	narrow := plainRender(t, m.statusLine(60))
 	for _, want := range []string{"⬇ Parakeet v3", "█", "41% · 190/464 MB"} {
 		if !strings.Contains(narrow, want) {
@@ -683,7 +632,6 @@ func TestVoiceSetupProgressBarStatusLine(t *testing.T) {
 		t.Errorf("fitting status = %q, must stay on one line", narrow)
 	}
 
-	// A longer label overflows width 60 with the bar and keeps the short form.
 	m.dictation.downloadLabel = "Kroko (newest, fastest)"
 	overflowing := plainRender(t, m.statusLine(60))
 	if strings.Contains(overflowing, "█") {
@@ -716,8 +664,6 @@ func TestVoiceSetupProgressFieldsReset(t *testing.T) {
 	}
 }
 
-// TestVoiceSetupProgressBytesMessage wires ProgressBytes through the runtime
-// message sink into the stored byte counts, mapping the engine label.
 func TestVoiceSetupProgressBytesMessage(t *testing.T) {
 	var delivered []tea.Msg
 	m := model{dictation: voiceSetupController()}
@@ -728,10 +674,7 @@ func TestVoiceSetupProgressBytesMessage(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected a download command")
 	}
-	// The command would hit the network; only the ProgressBytes wiring is
-	// under test, exercised below through the handler.
 	_ = cmd
-	// Bytes arriving outside a download are dropped.
 	quiet := m.handleDictationDownloadProgressBytes(sttDownloadProgressBytesMsg{label: "Motor", done: 1, total: 2})
 	if quiet.dictation.downloadLabel != "" {
 		t.Error("byte progress outside a download must be dropped")
@@ -750,8 +693,6 @@ func TestVoiceSetupProgressBytesMessage(t *testing.T) {
 	}
 }
 
-// 18. The chooser puts the user's language first; unknown language keeps
-// today's order.
 func TestVoiceSetupChooserLanguageOrder(t *testing.T) {
 	enOnly := dictation.ModelVariant{ID: "en-stream", Label: "EN", Bytes: 10 << 20, DirName: "model-en-stream", Streaming: true, Recommended: true, Language: "en"}
 	coverPT := dictation.ModelVariant{ID: "multi-big", Label: "Multi", Bytes: 500 << 20, DirName: "model-multi-big", Recommended: true, Languages: []string{"pt", "es"}}
@@ -775,15 +716,12 @@ func TestVoiceSetupChooserLanguageOrder(t *testing.T) {
 	for _, item := range gotUnknown.items {
 		orderUnknown = append(orderUnknown, item.Value)
 	}
-	// Unknown language keeps today's order: recommended first, then
-	// already-installed, then smallest first.
 	wantUnknown := []string{"en-stream", "multi-nocover", "multi-big", "tiny"}
 	if strings.Join(orderUnknown, ",") != strings.Join(wantUnknown, ",") {
 		t.Errorf("unknown-language order = %v, want %v", orderUnknown, wantUnknown)
 	}
 }
 
-// 19. Turning off runs no check and works with no microphone and no model.
 func TestVoiceSetupOffRunsNoCheck(t *testing.T) {
 	d := voiceSetupController()
 	d.voiceModeEnabled = true
@@ -803,12 +741,6 @@ func TestVoiceSetupOffRunsNoCheck(t *testing.T) {
 	}
 }
 
-// 20. Width 80 render of the turn-on message. The message goes through the
-// transcript (a transient notice would truncate it), and the whole text is
-// one transcript row; the width-80 view shows its lead like every other
-// system notice. renderSystemNote truncates long rows with an ellipsis, so
-// the tail is only fully visible on wider terminals — shared rendering left
-// unchanged for all notices (see the report).
 func TestVoiceSetupTurnOnMessageWidth80(t *testing.T) {
 	variant := defaultVoiceVariant(t)
 	m := newModel(t.Context(), Options{BuildDictationTranscriber: voicePersistFactory})
@@ -840,8 +772,6 @@ func TestVoiceSetupTurnOnMessageWidth80(t *testing.T) {
 	}
 }
 
-// 21. No user-visible string in the package may mention docs/dictation.md (a
-// file that does not exist): comments are fine, code strings are not.
 func TestNoDocsDictationMDInUserStrings(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {

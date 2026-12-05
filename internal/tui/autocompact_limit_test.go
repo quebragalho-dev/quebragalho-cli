@@ -10,10 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// A session limit far below the model's window triggers proactive compaction
-// on a conversation the automatic threshold would leave alone; the same
-// conversation without a limit, or with proactive compaction off, never calls
-// the summarizer.
 func TestAutoCompactLimitReachesRunOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

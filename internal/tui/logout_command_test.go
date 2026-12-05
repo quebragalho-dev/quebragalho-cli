@@ -29,8 +29,6 @@ func TestLogoutAppearsInHelp(t *testing.T) {
 	}
 }
 
-// The TUI runs in the alt screen, so the in-app transcript vanishes on quit:
-// the confirmation must be written to the real output after the program exits.
 func TestLogoutPrintsConfirmationAfterProgramExits(t *testing.T) {
 	m := newLogoutTestModel(t, func() (LogoutSummary, error) {
 		return LogoutSummary{Message: "Logged out.\nWarning: QG_API_KEY is still set in your environment and stays active; unset it to fully log out."}, nil

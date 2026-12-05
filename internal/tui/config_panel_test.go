@@ -50,7 +50,6 @@ func findConfigRow(t *testing.T, m model, value string) pickerItem {
 	return pickerItem{}
 }
 
-// /config abre o painel único com as seções da v1 e os valores reais da sessão.
 func TestConfigPanelOpensWithRealValues(t *testing.T) {
 	m := openConfigPanel(t, configPanelTestModel())
 
@@ -101,7 +100,6 @@ func TestConfigPanelOpensWithRealValues(t *testing.T) {
 	}
 }
 
-// A busca do painel filtra por nome e por valor com o applyQuery existente.
 func TestConfigPanelSearchFiltersByNameAndValue(t *testing.T) {
 	m := openConfigPanel(t, configPanelTestModel())
 
@@ -133,7 +131,6 @@ func TestConfigPanelSearchFiltersByNameAndValue(t *testing.T) {
 	}
 }
 
-// Enter em "Resumo ao voltar" alterna na hora e grava no config.
 func TestConfigPanelToggleRecapsPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	m := configPanelTestModel()
@@ -195,7 +192,6 @@ func TestConfigPanelToggleDesktopControlPersistsAndUpdatesRegistry(t *testing.T)
 		t.Fatalf("initial desktop row = %q, want ligado", got)
 	}
 
-	// Turn OFF.
 	updated, cmd := m.chooseConfigRow(findConfigRow(t, m, configRowDesktop))
 	if cmd != nil {
 		t.Fatal("expected desktop toggle without a background command")
@@ -241,7 +237,6 @@ func TestConfigPanelToggleDesktopControlPersistsAndUpdatesRegistry(t *testing.T)
 		t.Fatalf("config file should persist localControl.desktop.enabled=false, got %s", raw)
 	}
 
-	// Turn ON again.
 	updated2, _ := next.chooseConfigRow(findConfigRow(t, next, configRowDesktop))
 	reEnabled := updated2.(model)
 	if !reEnabled.desktopControlEnabled {
@@ -288,7 +283,6 @@ func TestConfigPanelToggleBrowserControlPersistsAndUpdatesRegistry(t *testing.T)
 		t.Fatalf("initial browser row meta = %q, want ligado", row.Meta)
 	}
 
-	// Turn OFF.
 	updated, _ := m.chooseConfigRow(row)
 	next := updated.(model)
 	if next.browserControlEnabled {
@@ -342,7 +336,6 @@ func TestConfigPanelToggleBrowserControlPersistsAndUpdatesRegistry(t *testing.T)
 		t.Fatalf("config file should persist localControl.browser.enabled=false, got %s", raw)
 	}
 
-	// Turn ON again.
 	updated2, _ := next.chooseConfigRow(findConfigRow(t, next, configRowBrowser))
 	reEnabled := updated2.(model)
 	if !reEnabled.browserControlEnabled {
@@ -362,8 +355,6 @@ func TestConfigPanelToggleBrowserControlPersistsAndUpdatesRegistry(t *testing.T)
 	}
 }
 
-// Enter em "Provedor" fecha o painel e abre o mesmo seletor do /model.
-// Enter em "Chave de API" mostra o guia do /provider sem expor a chave.
 func TestConfigPanelProviderRowsDelegate(t *testing.T) {
 	m := openConfigPanel(t, configPanelTestModel())
 
@@ -388,7 +379,6 @@ func TestConfigPanelProviderRowsDelegate(t *testing.T) {
 	}
 }
 
-// Enter em "Tema" fecha o painel e abre o seletor de tema que já existe.
 func TestConfigPanelThemeRowOpensThemePicker(t *testing.T) {
 	m := openConfigPanel(t, configPanelTestModel())
 
@@ -399,7 +389,6 @@ func TestConfigPanelThemeRowOpensThemePicker(t *testing.T) {
 	}
 }
 
-// Enter em "Modo de permissão" (só leitura) mostra o cartão existente.
 func TestConfigPanelPermissionRowShowsCard(t *testing.T) {
 	m := openConfigPanel(t, configPanelTestModel())
 
@@ -413,7 +402,6 @@ func TestConfigPanelPermissionRowShowsCard(t *testing.T) {
 	}
 }
 
-// O painel renderiza em 80 e 120 colunas sem linha maior que a largura.
 func TestConfigPanelRenderWidths(t *testing.T) {
 	for _, width := range []int{80, 120} {
 		m := configPanelTestModel()
@@ -434,7 +422,6 @@ func TestConfigPanelRenderWidths(t *testing.T) {
 	}
 }
 
-// O erro de argumento desconhecido sai como cartão e sugere abrir /config.
 func TestConfigUnknownArgSuggestsPanel(t *testing.T) {
 	m := configPanelTestModel()
 	_, text := m.handleConfigCommand("bogus")

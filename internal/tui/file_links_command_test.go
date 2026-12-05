@@ -8,11 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// file_links_command_test.go cobre o Cmd+clique: o terminal não entrega o
-// Command no protocolo do mouse, então o qg pergunta ao sistema no press
-// esquerdo, e só no Ghostty e em sessão local.
-
-// withCommandHeld troca a consulta do Command pelo valor dado e conta as chamadas.
 func withCommandHeld(t *testing.T, held bool) *int {
 	t.Helper()
 	calls := new(int)
@@ -25,8 +20,6 @@ func withCommandHeld(t *testing.T, held bool) *int {
 	return calls
 }
 
-// withSystemCommand troca só a leitura do sistema, deixando o portão real
-// (SSH, terminal e press esquerdo) em pé.
 func withSystemCommand(t *testing.T, held bool) *int {
 	t.Helper()
 	calls := new(int)
@@ -39,8 +32,6 @@ func withSystemCommand(t *testing.T, held bool) *int {
 	return calls
 }
 
-// cleanSessionEnv zera as variáveis de SSH e de terminal para o teste não
-// depender de onde a suíte roda.
 func cleanSessionEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TERM_PROGRAM", "TERM", "GHOSTTY_RESOURCES_DIR"} {
@@ -48,7 +39,6 @@ func cleanSessionEnv(t *testing.T) {
 	}
 }
 
-// inGhostty põe a sessão no Ghostty (depois de cleanSessionEnv).
 func inGhostty(t *testing.T) {
 	t.Helper()
 	t.Setenv("TERM_PROGRAM", "ghostty")
@@ -96,8 +86,6 @@ func TestPlainClickWithoutCommandKeepsSelection(t *testing.T) {
 	}
 }
 
-// Cmd sobre texto que não é link não abre nada: o comportamento atual (seleção)
-// continua.
 func TestCommandClickOutsideLinkStillSelects(t *testing.T) {
 	dir := fileLinkTestDir(t, "a.png")
 	withCommandHeld(t, true)
@@ -117,8 +105,6 @@ func TestCommandClickOutsideLinkStillSelects(t *testing.T) {
 	}
 }
 
-// Em SSH o teclado é de outra máquina: a consulta do sistema nem acontece, mesmo
-// dentro do Ghostty.
 func TestCommandQueryIsSkippedOverSSH(t *testing.T) {
 	for _, key := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
 		t.Run(key, func(t *testing.T) {
@@ -137,8 +123,6 @@ func TestCommandQueryIsSkippedOverSSH(t *testing.T) {
 	}
 }
 
-// Fora do Ghostty o terminal já abre o link no Cmd+clique: o qg não consulta,
-// para não abrir o arquivo duas vezes.
 func TestCommandQueryIsSkippedOutsideGhostty(t *testing.T) {
 	cases := []struct {
 		name string
@@ -168,7 +152,6 @@ func TestCommandQueryIsSkippedOutsideGhostty(t *testing.T) {
 	}
 }
 
-// Sessão local no Ghostty consulta o sistema uma vez por press esquerdo.
 func TestCommandQueryUsesSystemOnLocalSession(t *testing.T) {
 	cleanSessionEnv(t)
 	inGhostty(t)
@@ -182,8 +165,6 @@ func TestCommandQueryUsesSystemOnLocalSession(t *testing.T) {
 	}
 }
 
-// Tabela da detecção do Ghostty, na ordem: TERM_PROGRAM primeiro, depois a
-// herança de GHOSTTY_RESOURCES_DIR e TERM.
 func TestGhosttyTerminalDetection(t *testing.T) {
 	cases := []struct {
 		name string
@@ -212,7 +193,6 @@ func TestGhosttyTerminalDetection(t *testing.T) {
 	}
 }
 
-// Movimento, rolagem e soltura nunca consultam: só o press esquerdo.
 func TestCommandQueryOnlyOnLeftPress(t *testing.T) {
 	cleanSessionEnv(t)
 	inGhostty(t)
@@ -234,8 +214,6 @@ func TestCommandQueryOnlyOnLeftPress(t *testing.T) {
 	}
 }
 
-// Link quebrado em duas linhas, aberto com Cmd: a janela usa o mesmo
-// modificador efetivo que o Ctrl.
 func TestCommandClickOpensWrappedFileLink(t *testing.T) {
 	dir := fileLinkTestDir(t, filepath.Join("e2e-links", "work", "Gravação de Tela teste.mov"))
 	cleanSessionEnv(t)
@@ -263,8 +241,6 @@ func TestCommandClickOpensWrappedFileLink(t *testing.T) {
 	wantOpened(t, opened, filepath.Join(dir, "e2e-links", "work", "Gravação de Tela teste.mov"))
 }
 
-// O chip de anexo continua abrindo com Cmd: o portão do link só vale para o
-// modificador efetivo, não para a tecla vista pelo chip.
 func TestCommandClickOnChipStillOpensAttachment(t *testing.T) {
 	root := t.TempDir()
 	png := writeAttachmentPNG(t, filepath.Join(root, "tela.png"))

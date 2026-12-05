@@ -35,7 +35,6 @@ func TestAltVProbesClipboardForImage(t *testing.T) {
 	}
 }
 
-// Alt+V não insere texto no composer: como o Ctrl+V, só sonda o clipboard.
 func TestAltVDoesNotPasteTextIntoComposer(t *testing.T) {
 	original := readClipboardContent
 	t.Cleanup(func() { readClipboardContent = original })
@@ -53,8 +52,6 @@ func TestAltVDoesNotPasteTextIntoComposer(t *testing.T) {
 	}
 }
 
-// Alt+V não colide com outro atalho: nem com os reservados, nem com os padrões
-// configuráveis, nem com os Alt+<letra> do composer (Alt+D/B/F).
 func TestAltVHasNoKeybindingConflict(t *testing.T) {
 	v := parseBinding("alt+v")
 	for _, r := range reservedBindings {
@@ -71,8 +68,6 @@ func TestAltVHasNoKeybindingConflict(t *testing.T) {
 			t.Fatalf("Alt+V conflita com padrão configurável %s", d.Label())
 		}
 	}
-	// O composer trata Alt+D (apaga palavra à frente), Alt+B e Alt+F (anda por
-	// palavra): Alt+V precisa continuar livre ali.
 	for _, key := range []tea.KeyMsg{testKeyAlt('d'), testKeyAlt('b'), testKeyAlt('f')} {
 		if keyText(key) == "v" {
 			t.Fatalf("Alt+%s já é usado pelo composer", keyText(key))
@@ -80,8 +75,6 @@ func TestAltVHasNoKeybindingConflict(t *testing.T) {
 	}
 }
 
-// A tecla aparece na ajuda junto do Ctrl+V, dizendo qual serve no Windows
-// Terminal.
 func TestHelpOverlayDocumentsAltV(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	var row string

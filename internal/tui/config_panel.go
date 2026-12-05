@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// configRowValue identifies a /config panel row. It is passed through the
-// generic pickerItem.Value slot so Enter can route back to the setting the
-// row was built from.
 const (
 	configRowProvider    = "provedor"
 	configRowModel       = "modelo"
@@ -31,8 +28,6 @@ const (
 	configRowAPIKey      = "chave-api"
 )
 
-// ligadoDesligado renders a toggle state as "ligado"/"desligado" for the
-// /config panel rows that flip in place (voice mode, recaps).
 func ligadoDesligado(v bool) string {
 	if v {
 		return "ligado"
@@ -40,10 +35,6 @@ func ligadoDesligado(v bool) string {
 	return "desligado"
 }
 
-// newConfigPicker builds the unified /config panel: one searchable list over
-// the generic commandPicker, grouped by section, with the live value of every
-// setting on the right (Meta). It reuses the pickerOverlay frame (92/56,
-// lineStrong, "buscar > " search line, "❯ " marker) instead of a new frame.
 func (m model) newConfigPicker() *commandPicker {
 	permissionLabel, _ := m.modeLabel()
 	items := []pickerItem{
@@ -71,22 +62,16 @@ func (m model) newConfigPicker() *commandPicker {
 	}
 }
 
-// configAutoCompactValue is the one-line panel readout for the auto-compact
-// setting: the short value only, so the row fits narrow overlays.
 func (m model) configAutoCompactValue() string {
 	value, _ := m.autoCompactSummaryParts()
 	return value
 }
 
-// configAPIKeyValue reports whether an API key is configured without ever
-// revealing it: the same apiKeyState readout the old /config card used.
 func (m model) configAPIKeyValue() string {
 	set := strings.TrimSpace(m.providerProfile.APIKey) != "" || m.providerProfile.APIKeyStored
 	return apiKeyState(set)
 }
 
-// configStatuslineValue summarizes the statusline customization without
-// embedding the full layout or command.
 func (m model) configStatuslineValue() string {
 	if m.statuslineCfg.IsCustom() {
 		return "personalizada"
@@ -94,7 +79,6 @@ func (m model) configStatuslineValue() string {
 	return "padrão"
 }
 
-// configMCPValue counts the configured MCP servers for the panel readout.
 func (m model) configMCPValue() string {
 	if n := len(m.mcpViewState().Servers); n > 0 {
 		return pluralCount(n, "server")
@@ -102,8 +86,6 @@ func (m model) configMCPValue() string {
 	return "nenhum"
 }
 
-// refreshConfigPicker rebuilds the open /config panel from the current session
-// state (after an in-place toggle), keeping the search query and selection.
 func (m model) refreshConfigPicker() model {
 	query := ""
 	selected := ""
@@ -123,12 +105,6 @@ func (m model) refreshConfigPicker() model {
 	return m
 }
 
-// chooseConfigRow applies Enter on a /config panel row: the two toggle rows
-// (recaps, voice mode) flip in place and persist; every other row closes the
-// panel and re-dispatches the bare command that already owns that setting, so
-// the existing selector/panel runs unchanged. Closing the follow-up surface
-// with Esc (or applying it) lands back in the chat; reopening the panel is a
-// new /config away.
 func (m model) chooseConfigRow(item pickerItem) (tea.Model, tea.Cmd) {
 	switch strings.TrimSpace(item.Value) {
 	case configRowRecaps:
@@ -164,8 +140,6 @@ func (m model) chooseConfigRow(item pickerItem) (tea.Model, tea.Cmd) {
 		next, cmd := m.toggleVoiceMode()
 		m = next
 		if m.picker != nil && m.picker.kind != pickerConfig {
-			// Enabling voice without a configured backend opens its own
-			// first-use/download panel: leave it up instead of the list.
 			return m, cmd
 		}
 		return m.refreshConfigPicker(), cmd
@@ -174,8 +148,6 @@ func (m model) chooseConfigRow(item pickerItem) (tea.Model, tea.Cmd) {
 	}
 }
 
-// openConfigRowTarget closes the panel and runs the bare command that owns the
-// row's setting, reusing its current handler (picker, panel, or status card).
 func (m model) openConfigRowTarget(item pickerItem) (tea.Model, tea.Cmd) {
 	m.picker = nil
 	var target parsedCommand
@@ -206,8 +178,6 @@ func (m model) openConfigRowTarget(item pickerItem) (tea.Model, tea.Cmd) {
 	return m.dispatchCommand(target)
 }
 
-// renderConfigPickerFooter renders the panel's single footer hint: keys in ink,
-// the rest faint, following the paletteHints pattern.
 func renderConfigPickerFooter(innerWidth int) string {
 	sep := qgTheme.faint.Render(" · ")
 	full := qgTheme.ink.Render("↑/↓") + qgTheme.faint.Render(" mover") + sep +

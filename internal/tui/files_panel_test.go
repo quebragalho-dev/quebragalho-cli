@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// filesPanelTestModel is sidebarTestModel plus a couple of touched files: one
-// created, one edited twice (the second touch most recent).
 func filesPanelTestModel() model {
 	m := sidebarTestModel()
 	m.transcript = append(m.transcript,
@@ -46,16 +44,12 @@ func TestGeneratedTreeSummaryIsVisibleButNotClickable(t *testing.T) {
 	}
 }
 
-// TestTouchedFilesAggregates: the roster is recovered from tool-result rows,
-// newest-touch first, with per-file diffstat totals, edit counts, and the
-// created badge from write_file's confirmation text.
 func TestTouchedFilesAggregates(t *testing.T) {
 	m := filesPanelTestModel()
 	files := m.touchedFiles()
 	if len(files) != 2 {
 		t.Fatalf("expected 2 touched files, got %d: %+v", len(files), files)
 	}
-	// sidebar.go was touched last, so it lists first.
 	if files[0].path != "internal/tui/sidebar.go" {
 		t.Fatalf("most recently touched file should list first, got %q", files[0].path)
 	}
@@ -73,9 +67,6 @@ func TestTouchedFilesAggregates(t *testing.T) {
 	}
 }
 
-// TestSidebarFileLinesRenderAndOverflow: rows carry the badge + left-truncated
-// path + diffstat; beyond maxSidebarFiles the tail collapses into "+N more";
-// hits index only real file rows.
 func TestSidebarFileLinesRenderAndOverflow(t *testing.T) {
 	m := filesPanelTestModel()
 	lines, hits := m.sidebarFileLines(34)
@@ -96,7 +87,6 @@ func TestSidebarFileLinesRenderAndOverflow(t *testing.T) {
 		t.Errorf("first hit should be the newest file, got %q", hits[0].path)
 	}
 
-	// Overflow: 8 distinct files -> maxSidebarFiles rows + a "+2 more" trailer.
 	over := sidebarTestModel()
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
 		over.transcript = append(over.transcript, transcriptRow{
@@ -113,8 +103,6 @@ func TestSidebarFileLinesRenderAndOverflow(t *testing.T) {
 	}
 }
 
-// TestSidebarFilesLivePulseRow: while a mutating tool call streams its args,
-// the file it is writing shows as a pinned (unclickable) pulse row.
 func TestSidebarFilesLivePulseRow(t *testing.T) {
 	m := filesPanelTestModel()
 	m.streamCallName = "write_file"
@@ -130,17 +118,12 @@ func TestSidebarFilesLivePulseRow(t *testing.T) {
 			t.Error("the live row must not be clickable (no result exists yet)")
 		}
 	}
-	// A non-mutating streaming call shows no pulse row.
 	m.streamCallName = "read_file"
 	if m.liveEditingPath() != "" {
 		t.Error("read_file must not read as a live edit")
 	}
 }
 
-// TestSidebarFileSelectablesMatchRenderedRows: the hit offsets computed by
-// sidebarFileSelectables must land exactly on the rendered FILES rows in
-// renderContextSidebar's output — the same invariant the mouse hit-test relies
-// on. Asserted against the real render, not a re-derivation of the math.
 func TestRunDetailsListsTouchedFiles(t *testing.T) {
 	m := filesPanelTestModel()
 	m.runDetailsOpen = true
@@ -152,9 +135,6 @@ func TestRunDetailsListsTouchedFiles(t *testing.T) {
 	}
 }
 
-// TestRowTouchesSelectedFileTint: only tool-result rows whose changedFiles
-// carry the selected path tint, and the render cache key differs across
-// selection states so the tint can't be served stale.
 func TestRowTouchesSelectedFileTint(t *testing.T) {
 	m := filesPanelTestModel()
 	row := m.transcript[len(m.transcript)-1]
@@ -180,8 +160,6 @@ func TestRowTouchesSelectedFileTint(t *testing.T) {
 	}
 }
 
-// TestEscClearsFileSelectionThenNothing: Esc drops an active file selection
-// (before any run-level action) and is consumed doing so.
 func TestEscClearsFileSelectionThenNothing(t *testing.T) {
 	m := filesPanelTestModel()
 	m.selectedFile = "web/app.js"
@@ -203,9 +181,6 @@ func TestTruncatePathLeft(t *testing.T) {
 	}
 }
 
-// TestTouchedFilesPerFileDiffStat: a multi-file result (apply_patch spanning
-// several files) must charge each file its OWN +/- counts from the per-file
-// diff sections — not the whole patch's totals to every file it touched.
 func TestTouchedFilesPerFileDiffStat(t *testing.T) {
 	m := sidebarTestModel()
 	patch := "diff --git a/web/one.js b/web/one.js\n" +
@@ -229,9 +204,6 @@ func TestTouchedFilesPerFileDiffStat(t *testing.T) {
 	}
 }
 
-// TestTouchedFilesRetouchOrdersByLastTouch: touch a, then b, then a again — a
-// must list first. The old "reverse first-seen order" put b first because a's
-// slot kept its original position.
 func TestTouchedFilesRetouchOrdersByLastTouch(t *testing.T) {
 	m := sidebarTestModel()
 	for _, step := range []struct{ id, path string }{
@@ -248,9 +220,6 @@ func TestTouchedFilesRetouchOrdersByLastTouch(t *testing.T) {
 	}
 }
 
-// TestSidebarFileLinesOverflowExcludesLiveRow: when the live-writing file is
-// also a touched file, it renders as the pulse row and is skipped from the
-// list — the "+N more" trailer must not count that skipped entry.
 func TestSidebarFileLinesOverflowExcludesLiveRow(t *testing.T) {
 	m := sidebarTestModel()
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
@@ -259,8 +228,6 @@ func TestSidebarFileLinesOverflowExcludesLiveRow(t *testing.T) {
 			changedFiles: []string{name + ".go"},
 		})
 	}
-	// h.go (a touched file) is ALSO the live write: 7 listable files remain,
-	// 6 render, so the trailer is +1 — not +2 (which counted the skipped live row).
 	m.streamCallName = "edit_file"
 	m.streamCallDecoder = newStreamingDecoder()
 	m.streamCallDecoder.feed(`{"path":"h.go","content":"x`)
@@ -272,8 +239,6 @@ func TestSidebarFileLinesOverflowExcludesLiveRow(t *testing.T) {
 	}
 }
 
-// TestSidebarHasContentForLiveWrite: the sidebar counts an in-flight first
-// write as content, so the FILES pulse is visible before any result row lands.
 func TestSidebarHasContentForLiveWrite(t *testing.T) {
 	m := sidebarTestModel()
 	m.plan.steps = nil // drop the helper's seeded plan: no agents/plan/files now
@@ -288,8 +253,6 @@ func TestSidebarHasContentForLiveWrite(t *testing.T) {
 	}
 }
 
-// TestHasTouchedFilesMatchesTouchedFiles keeps the per-frame existence check in
-// step with the list it stands in for.
 func TestHasTouchedFilesMatchesTouchedFiles(t *testing.T) {
 	cases := map[string]func(*model){
 		"empty":      func(*model) {},

@@ -170,8 +170,6 @@ func TestBatchSixPanelsWidthsAndLiveRefresh(t *testing.T) {
 }
 
 func TestBatchSixModelScopeAndEffortRestart(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	for _, session := range []bool{true, false} {
 		t.Run(strconv.FormatBool(session), func(t *testing.T) {
@@ -322,8 +320,6 @@ func TestBatchSixSearchCanReturnToSessionSelection(t *testing.T) {
 	if len(m.picker.items) == 0 {
 		t.Fatal("search filtered out every model")
 	}
-	// Tab zooms into the marked model's ladder; Esc returns to the palette
-	// with the query and selection intact, and Enter still applies.
 	marked := m.picker.items[m.picker.selected].Value
 	m = batchSixKey(m, tea.KeyTab, "")
 	if m.picker == nil || m.picker.kind != pickerEffort || m.picker.resume == nil {

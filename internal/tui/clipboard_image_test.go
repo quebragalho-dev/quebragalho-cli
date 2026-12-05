@@ -8,7 +8,6 @@ import (
 func TestClipboardImageMsgAttachesImage(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "muse-spark-1.3-contributor"})
 	pngData := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a} // PNG header
-	// muse-spark is vision-capable in the catalog, so the gate passes.
 	updated, _ := m.attachClipboardImage(pngData, "image/png")
 	m2 := updated
 	if len(m2.pendingImages) != 1 {
@@ -23,7 +22,6 @@ func TestClipboardImageMsgAttachesImage(t *testing.T) {
 }
 
 func TestClipboardImageVisionGateRefuses(t *testing.T) {
-	// deepseek-v4-pro is in the catalog and lacks ModelCapabilityVision.
 	m := newModel(context.Background(), Options{ModelName: "deepseek-v4-pro"})
 	pngData := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}
 	updated, _ := m.attachClipboardImage(pngData, "image/png")

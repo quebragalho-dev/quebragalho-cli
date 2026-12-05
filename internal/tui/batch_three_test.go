@@ -15,13 +15,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// The workspace stays out of the title bar; in the empty state only the
-// welcome card shows it.
 func TestBatchThreeWorkspaceOnlyInStatusAndCard(t *testing.T) {
 	m := model{cwd: "/workspace/qg", gitBranch: "feature/user-branch"}
-	// Below the branch gate the branch hides and the reserve keeps counting
-	// it, so the path yields there too: title and card never leak the cwd
-	// at any width, while the statusline only shows it at and above 57.
 	for _, width := range []int{40, 57, 58, 79, 80, 99, 100, 120} {
 		assertNotContains(t, plainRender(t, m.titleBar(width)), m.cwd)
 		if m.emptyStateTier(width) != brandTierCard {
@@ -33,8 +28,6 @@ func TestBatchThreeWorkspaceOnlyInStatusAndCard(t *testing.T) {
 	}
 }
 
-// The pixel wordmark is drawn with half blocks only, so it stays solid in any
-// font that has the block elements (the old QG glyph used the same range).
 func TestBatchThreeSolidWordmark(t *testing.T) {
 	for _, row := range strings.Split(Wordmark(), "\n")[:brandWordmarkSmall.cellRows] {
 		for _, r := range row {
@@ -66,7 +59,6 @@ func TestBatchThreeStatusUsesAPIFacts(t *testing.T) {
 	for _, want := range []string{"alto", "feature/user-branch"} {
 		assertContains(t, status, want)
 	}
-	// Input tokens are zero here, so the meter has nothing to show yet.
 	assertNotContains(t, status, "ctx")
 	n := int64(131072)
 	m.modelPickerLiveByProvider["qg"][0].APIModel.ContextLength = &n
@@ -127,8 +119,6 @@ func TestBatchThreeReceiptPersistsProviderModelAndExactUSD(t *testing.T) {
 	if len(response.usageEvents) != 1 {
 		t.Fatalf("usage snapshots duplicated call: %d", len(response.usageEvents))
 	}
-	// Mirror the production handler: only the tail past write-through
-	// appends is flushed; the rest already reached the log during the run.
 	m, failures := m.appendSessionEvents(tailSessionEvents(response))
 	if len(failures) != 0 {
 		t.Fatalf("persist: %+v", failures)

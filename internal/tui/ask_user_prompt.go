@@ -9,17 +9,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// ask_user_prompt.go drives the interactive ask-user questionnaire that renders in
-// the composer region. A multi-question prompt is a row of tabs (one per question
-// plus a trailing Confirm tab): Tab/Shift+Tab switch questions, answers are given in
-// any order, and Confirm submits them all through the loop's answer channel. A
-// single-select question with options is a picker (↑↓ + Enter, cursor on the
-// recommended option) with a trailing "Digite outra resposta" entry that drops into the
-// composer free-text; a multi-select or open-ended question is plain free-text.
-
 const askUserTypeMyOwnLabel = "Digite outra resposta"
 
-// askUserAnswerState is the per-question state in a multi-question prompt.
 type askUserAnswerState struct {
 	cursor   int    // selector index over [options..., type-my-own]
 	typing   bool   // free-text mode for this question
@@ -28,9 +19,6 @@ type askUserAnswerState struct {
 	answered bool
 }
 
-// newAskUserStates builds the initial per-question state: single-select questions
-// with options open in the picker resting on the recommended option; multi-select
-// and open-ended questions start in free-text.
 func newAskUserStates(questions []agent.AskUserQuestion) []askUserAnswerState {
 	states := make([]askUserAnswerState, len(questions))
 	for index, question := range questions {
@@ -43,8 +31,6 @@ func newAskUserStates(questions []agent.AskUserQuestion) []askUserAnswerState {
 	return states
 }
 
-// recommendedAskUserIndex is the cursor the picker rests on by default: the
-// recommended option when it matches one, else the first option.
 func recommendedAskUserIndex(question agent.AskUserQuestion) int {
 	if question.Recommended == "" {
 		return 0
@@ -57,7 +43,6 @@ func recommendedAskUserIndex(question agent.AskUserQuestion) int {
 	return 0
 }
 
-// askUserSelectableCount is the options count plus the trailing "Digite outra resposta" row.
 func askUserSelectableCount(question agent.AskUserQuestion) int {
 	return len(question.Options) + 1
 }
@@ -75,18 +60,14 @@ func clampAskUserCursor(cursor, n int) int {
 	return cursor
 }
 
-// confirmTabIndex is the index of the trailing Confirm tab (== number of questions).
 func (p *pendingAskUserPrompt) confirmTabIndex() int {
 	return len(p.request.Questions)
 }
 
-// onConfirmTab reports whether the active tab is the Confirm tab.
 func (p *pendingAskUserPrompt) onConfirmTab() bool {
 	return p.active >= len(p.request.Questions)
 }
 
-// activeQuestion returns the active question and its state when the active tab is a
-// question (not the Confirm tab).
 func (p *pendingAskUserPrompt) activeQuestion() (agent.AskUserQuestion, *askUserAnswerState, bool) {
 	if p == nil || p.active < 0 || p.active >= len(p.request.Questions) || p.active >= len(p.states) {
 		return agent.AskUserQuestion{}, nil, false
@@ -94,9 +75,6 @@ func (p *pendingAskUserPrompt) activeQuestion() (agent.AskUserQuestion, *askUser
 	return p.request.Questions[p.active], &p.states[p.active], true
 }
 
-// askUserSwitchTab persists the current question's typed text, moves the active tab
-// to target (wrapping over [0, confirmTab]), and loads the target's typed text into
-// the composer input (or clears it for a picker / the Confirm tab).
 func (m model) askUserSwitchTab(target int) model {
 	pending := m.pendingAskUser
 	if pending == nil {
@@ -121,9 +99,6 @@ func (m model) askUserSwitchTab(target int) model {
 	return m
 }
 
-// moveAskUserTab cycles the active tab by delta (Tab / Shift+Tab). A no-op for a
-// single-question prompt, which has no tab strip / Confirm tab — so Tab can't move
-// it into the hidden Confirm state.
 func (m model) moveAskUserTab(delta int) model {
 	if m.pendingAskUser == nil || len(m.pendingAskUser.request.Questions) <= 1 {
 		return m
@@ -131,7 +106,6 @@ func (m model) moveAskUserTab(delta int) model {
 	return m.askUserSwitchTab(m.pendingAskUser.active + delta)
 }
 
-// moveAskUserCursor moves the option cursor for the active question (picker mode).
 func (m model) moveAskUserCursor(delta int) model {
 	pending := m.pendingAskUser
 	if pending == nil {
@@ -150,9 +124,6 @@ func (m model) moveAskUserCursor(delta int) model {
 	return m
 }
 
-// confirmAskUser handles Enter: on a question it commits the highlighted option or
-// the typed text and advances to the next tab (or switches to free-text when "type
-// your own" is chosen); on the Confirm tab it submits all answers.
 func (m model) confirmAskUser() (tea.Model, tea.Cmd) {
 	pending := m.pendingAskUser
 	if pending == nil {
@@ -168,7 +139,6 @@ func (m model) confirmAskUser() (tea.Model, tea.Cmd) {
 	}
 	cursor := clampAskUserCursor(state.cursor, askUserSelectableCount(question))
 	if cursor >= len(question.Options) {
-		// "Digite outra resposta" — switch this question into free-text.
 		state.typing = true
 		m.input.SetValue(state.typed)
 		return m, nil
@@ -177,9 +147,6 @@ func (m model) confirmAskUser() (tea.Model, tea.Cmd) {
 	return m.afterAskUserAnswer()
 }
 
-// afterAskUserAnswer runs after an answer is committed: a single-question prompt
-// submits immediately (no Confirm step); a multi-question prompt advances to the
-// next tab (landing on Confirm after the last question).
 func (m model) afterAskUserAnswer() (tea.Model, tea.Cmd) {
 	if m.pendingAskUser == nil {
 		return m, nil
@@ -190,7 +157,6 @@ func (m model) afterAskUserAnswer() (tea.Model, tea.Cmd) {
 	return m.advanceAskUserTab(), nil
 }
 
-// recordActiveAnswer commits an answer for the active question.
 func (m model) recordActiveAnswer(answer string) {
 	if _, state, ok := m.pendingAskUser.activeQuestion(); ok {
 		state.answer = answer
@@ -198,8 +164,6 @@ func (m model) recordActiveAnswer(answer string) {
 	}
 }
 
-// advanceAskUserTab moves to the next tab after committing an answer (the Confirm
-// tab follows the last question), so answering straight through lands on Confirm.
 func (m model) advanceAskUserTab() model {
 	if m.pendingAskUser == nil {
 		return m
@@ -207,9 +171,6 @@ func (m model) advanceAskUserTab() model {
 	return m.askUserSwitchTab(m.pendingAskUser.active + 1)
 }
 
-// escapeAskUser handles Esc: from a single-select "Digite outra resposta" it steps back to
-// that question's picker; otherwise it dismisses the questionnaire, delivering
-// whatever has been answered so the agent loop unblocks (unanswered stay empty).
 func (m model) escapeAskUser() (tea.Model, tea.Cmd) {
 	pending := m.pendingAskUser
 	if pending == nil {
@@ -225,8 +186,6 @@ func (m model) escapeAskUser() (tea.Model, tea.Cmd) {
 	return m.submitAskUser()
 }
 
-// submitAskUser delivers the committed answers (one per question, "" for any left
-// unanswered) through the loop's answer channel and restores the composer.
 func (m model) submitAskUser() (tea.Model, tea.Cmd) {
 	pending := m.pendingAskUser
 	if pending == nil {
@@ -236,15 +195,10 @@ func (m model) submitAskUser() (tea.Model, tea.Cmd) {
 	for index, state := range pending.states {
 		answers[index] = state.answer
 	}
-	// A submit only happens on a human keypress (Enter to commit, Esc to
-	// dismiss): the answers witnessed a person, even when some fields
-	// stayed blank. Blank fields fold to nothing downstream.
 	_ = m.promptTransition(PromptEvResolveAskUser, promptArgs{answers: answers, askHuman: true})
 	return m, nil
 }
 
-// askUserTabTitle is the short tab label for a question: its Header if set, else a
-// trimmed-to-fit question, else a positional fallback.
 func askUserTabTitle(question agent.AskUserQuestion, index int) string {
 	if title := strings.TrimSpace(question.Header); title != "" {
 		return title

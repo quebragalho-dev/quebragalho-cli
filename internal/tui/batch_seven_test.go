@@ -19,9 +19,6 @@ func TestBatchSevenDocumentedContext(t *testing.T) {
 			m.modelName = tc.id
 			m.modelPickerLiveByProvider["qg"][0].ID = tc.id
 			m.modelPickerLiveByProvider["qg"][0].APIModel.ID = tc.id
-			// Without a live API window the status shows no context figure
-			// instead of the old fixed guess; the /usage panel below still
-			// reports the documented fallback.
 			assertNotContains(t, plainRender(t, m.statusLine(120)), "ctx")
 			m = batchSixOpen(m, "/usage")
 			assertContains(t, plainRender(t, m.pickerOverlay(120)), tc.want+" tokens")
@@ -146,7 +143,6 @@ func TestBatchSevenRuntimeStreamsBeforeReceipt(t *testing.T) {
 	if !seen || len(response.usageEvents) != 1 {
 		t.Fatalf("stream=%v bills=%d", seen, len(response.usageEvents))
 	}
-	// Same zero-interval tolerance as the live rate above.
 	receipt := plainRender(t, renderCallUsage(response.usageReceiptAt(0), 120))
 	if runtime.GOOS != "windows" || strings.Contains(receipt, "tok/s") {
 		assertContains(t, receipt, "850 tok/s")

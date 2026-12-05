@@ -17,9 +17,6 @@ func (fakeTUITranscriber) StreamTranscribe(context.Context, <-chan []byte, func(
 	return "", nil
 }
 
-// batchOnlyController builds a controller whose recordings take the batch path
-// (streaming disabled), so startDictation returns an unexecuted command instead
-// of exec'ing a real capture tool.
 func batchOnlyController() dictationController {
 	streamOff := false
 	return dictationController{
@@ -37,8 +34,6 @@ func TestToggleVoiceModeFlips(t *testing.T) {
 	if !next.dictation.voiceModeEnabled {
 		t.Fatal("first /voice should enable voice mode")
 	}
-	// The turn-on line carries the usage and the language/model summary as a
-	// durable transcript row (it no longer fits a transient notice).
 	for _, want := range []string{
 		"Modo de voz ligado — " + voiceCaptureUsage + ".",
 		"Modelo: Local (sem modelo).",
@@ -70,7 +65,6 @@ func TestVoiceModeUnavailableWithoutFactory(t *testing.T) {
 
 func TestKeyboardEnhancementsRecorded(t *testing.T) {
 	m := model{dictation: batchOnlyController()}
-	// Flags with the event-types bit unset → not supported.
 	m = m.handleKeyboardEnhancements(tea.KeyboardEnhancementsMsg{Flags: 0})
 	if !m.dictation.eventTypesKnown || m.dictation.eventTypesSupported {
 		t.Error("Flags=0 should be known-but-unsupported")
@@ -148,7 +142,6 @@ func TestVoiceReleaseDuringStartupDefersStop(t *testing.T) {
 	if !next.dictation.voiceStopPending {
 		t.Error("a release during startup should defer the stop")
 	}
-	// When the recording finishes starting, the deferred stop fires.
 	after, _ := next.handleDictationStarted(dictationStartedMsg{})
 	if after.dictation.phase != dictTranscribing {
 		t.Errorf("deferred stop should transition to transcribing (phase=%d)", after.dictation.phase)

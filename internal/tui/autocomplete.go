@@ -14,8 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/workspaceindex"
 )
 
-// commandSuggestion is one row in the slash-command autocomplete overlay: the
-// canonical command name and its short description.
 type commandSuggestion struct {
 	Name    string
 	Desc    string
@@ -23,8 +21,6 @@ type commandSuggestion struct {
 }
 
 const (
-	// maxCommandSuggestions caps command matches kept in memory; rendering still
-	// shows a smaller window so a bare "/" can report the remaining commands.
 	maxCommandSuggestions = 32
 	maxFileSuggestions    = 16
 )
@@ -51,9 +47,6 @@ var fileSuggestionIndexCache = struct {
 	entries map[string]cachedFileSuggestionIndex
 }{entries: map[string]cachedFileSuggestionIndex{}}
 
-// suggestionsActive reports whether the autocomplete overlay should drive key
-// handling. A slash-command palette stays active even with zero matches so the
-// query remains in the palette instead of leaking back into the composer.
 func (m model) suggestionsActive() bool {
 	if m.pendingPermission != nil || m.pendingAskUser != nil || m.pendingSpecReview != nil || m.mcpManager != nil {
 		return false
@@ -74,10 +67,6 @@ func (m *model) clearSuggestions() {
 	m.filePaletteOpen = false
 }
 
-// recomputeSuggestions rebuilds the autocomplete match list from the current
-// input. It only matches a leading slash token (no spaces yet) so suggestions
-// disappear once the user starts typing arguments. Modals suppress matching
-// entirely. The selected index is preserved when still in range, otherwise reset.
 func (m *model) recomputeSuggestions() {
 	m.suggestionScroll.unpin()
 	if m.pendingPermission != nil || m.pendingAskUser != nil || m.pendingSpecReview != nil || m.mcpManager != nil {
@@ -88,12 +77,7 @@ func (m *model) recomputeSuggestions() {
 	value := m.input.Value()
 	m.suggestionsAreSpecialists = false
 
-	// File reference: a trailing "@token" (even mid-prompt) drives a workspace
-	// file picker. Checked before the slash path so "@" is handled distinctly.
 	if query := extractPathQuery(value, m.input.Position()); query != nil {
-		// A LEADING "@token" (the first word of the message) instead offers the
-		// delegatable specialists, so "@explorer" routes to a sub-agent rather than
-		// a file. Mid-message "@token" stays a file reference.
 		if specs := m.leadingSpecialistSuggestions(value, query); len(specs) > 0 {
 			m.commandPaletteOpen = false
 			m.filePaletteOpen = true
@@ -147,13 +131,8 @@ func commandSuggestionsOpen(value string) bool {
 	return trailingSlashToken(value) != ""
 }
 
-// trailingSlashToken returns the trailing whitespace-delimited token when it
-// is a slash command fragment ("/rev" in "check this /rev"). A message can
-// therefore offer skills/commands at any position — the palette keys off the
-// trailing token, not off a leading position.
 func trailingSlashToken(value string) string {
 	if value == "" || strings.HasSuffix(value, " ") || strings.HasSuffix(value, "\t") || strings.HasSuffix(value, "\n") {
-		// An argument has started: the palette closes, like a complete one.
 		return ""
 	}
 	last := value[strings.LastIndexAny(value, " \t\n")+1:]
@@ -163,8 +142,6 @@ func trailingSlashToken(value string) string {
 	return last
 }
 
-// replaceTrailingSlashToken swaps the trailing "/token" word in value for
-// replacement (expected to include a trailing space).
 func replaceTrailingSlashToken(value, replacement string) string {
 	if i := strings.LastIndexAny(value, " \t\n"); i >= 0 {
 		return value[:i+1] + replacement
@@ -223,20 +200,12 @@ func (m model) matchCommandSuggestions(token string) []commandSuggestion {
 	})
 	out = append(out, m.matchUserCommandSuggestions(token)...)
 	out = append(out, m.matchSkillSuggestions(token)...)
-	// Each source caps itself, but the merged list must honor the shared cap too
-	// (three sources could otherwise stack up to ~3x the palette bound).
 	if len(out) > maxCommandSuggestions {
 		out = out[:maxCommandSuggestions]
 	}
 	return out
 }
 
-// matchSkillSuggestions returns installed skills whose slash name has the typed
-// prefix, so skills are discoverable and invocable from the palette like user
-// commands. Precedence (builtin > user command > skill) is enforced here by
-// skipping any skill whose name is claimed by a builtin (or alias) or a user
-// command — unlike the builtin/user pair, a shadowed skill row would be dead at
-// dispatch time, so it must not be advertised at all.
 func (m model) matchSkillSuggestions(token string) []commandSuggestion {
 	prefix := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(token, "/")))
 	if prefix == "" || m.loadSkills == nil {
@@ -244,18 +213,11 @@ func (m model) matchSkillSuggestions(token string) []commandSuggestion {
 	}
 	taken := m.takenSlashNames()
 	var out []commandSuggestion
-	// Read through the loader (not the startup snapshot in agentOptions) so the
-	// palette matches what dispatch will actually resolve — a skill installed or
-	// removed mid-session appears/disappears without a restart.
 	for _, skill := range m.installedSkills() {
 		name := skillSlashName(skill.Name)
 		if name == "" || taken[name] || !strings.HasPrefix(name, prefix) {
 			continue
 		}
-		// Two skills whose names collide after lowercasing (e.g. "Deploy" and
-		// "deploy") map to one slash name; only the first — the one dispatch will
-		// run — may be advertised, or the row's description and the executed
-		// instructions silently diverge.
 		taken[name] = true
 		desc := strings.TrimSpace(skill.Description)
 		if desc == "" {
@@ -271,10 +233,6 @@ func (m model) matchSkillSuggestions(token string) []commandSuggestion {
 	return out
 }
 
-// matchUserCommandSuggestions returns file-sourced /commands whose name has the
-// typed prefix, so user-defined commands appear in the autocomplete menu
-// alongside builtins. Builtins win on a name collision (they are listed first
-// and a builtin name shadows a same-named user command at dispatch time).
 func (m model) matchUserCommandSuggestions(token string) []commandSuggestion {
 	prefix := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(token, "/")))
 	if prefix == "" {
@@ -325,8 +283,6 @@ func commandHasPrefix(command commandDefinition, prefix string) bool {
 	return false
 }
 
-// moveSuggestion advances (delta +1) or rewinds (delta -1) the selected
-// suggestion, wrapping at both ends.
 func (m *model) moveSuggestion(delta int) {
 	m.suggestionScroll.unpin()
 	n := len(m.suggestions)
@@ -336,9 +292,6 @@ func (m *model) moveSuggestion(delta int) {
 	m.suggestionIdx = ((m.suggestionIdx+delta)%n + n) % n
 }
 
-// completeSuggestion replaces the input with the selected suggestion and
-// dismisses the overlay. Required-argument commands stay tight ("/spec") so
-// the rendered argument hint can sit next to the cursor without dead padding.
 func (m model) completeSuggestion() model {
 	if !m.suggestionsActive() || len(m.suggestions) == 0 {
 		return m
@@ -356,8 +309,6 @@ func (m model) completeSuggestion() model {
 		m = m.completeFileSuggestion(chosen, !isDir)
 	default:
 		if m.suggestions[idx].IsSkill {
-			// Skills insert, never submit: keep the prior text and put the
-			// chosen "/skill " at the caret.
 			m.input.SetValue(replaceTrailingSlashToken(m.input.Value(), chosen+" "))
 			m.input.CursorEnd()
 			break
@@ -433,9 +384,6 @@ func fileSuggestionIsDirectory(suggestion commandSuggestion) bool {
 	return suggestion.Desc == "pasta" || strings.HasSuffix(suggestion.Name, "/")
 }
 
-// trailingAtToken returns the file-reference fragment at the end of value: the
-// part AFTER an "@" in the last whitespace-delimited word (empty for a bare "@").
-// ok is false when that word does not start with "@".
 func trailingAtToken(value string) (string, bool) {
 	last := value
 	if i := strings.LastIndexAny(value, " \t\n"); i >= 0 {
@@ -447,7 +395,6 @@ func trailingAtToken(value string) (string, bool) {
 	return last[1:], true
 }
 
-// replaceTrailingAtToken swaps the trailing "@token" word in value for path.
 func replaceTrailingAtToken(value, path string) string {
 	if i := strings.LastIndexAny(value, " \t\n"); i >= 0 {
 		return value[:i+1] + path
@@ -455,11 +402,6 @@ func replaceTrailingAtToken(value, path string) string {
 	return path
 }
 
-// leadingSpecialistSuggestions returns the delegatable specialists matching a
-// LEADING "@token" (the first word of the message), so "@explorer" routes to a
-// sub-agent. A non-leading "@token" stays a file reference, so this returns nil
-// there. Rows reuse commandSuggestion: Name is the "@name" insert text, Desc the
-// specialist's description.
 func (m model) leadingSpecialistSuggestions(value string, query *pathQuery) []commandSuggestion {
 	if query == nil || len(m.agentOptions.Specialists) == 0 {
 		return nil
@@ -489,8 +431,6 @@ func (m model) leadingSpecialistSuggestions(value string, query *pathQuery) []co
 	return out
 }
 
-// completeSpecialistSuggestion replaces the leading "@token" with the chosen
-// "@name " and keeps the composer open so the user can type the task.
 func (m model) completeSpecialistSuggestion(chosen string) model {
 	state := m.fileSuggestionComposerState()
 	query := extractPathQuery(state.text, state.cursor)
@@ -503,12 +443,6 @@ func (m model) completeSpecialistSuggestion(chosen string) model {
 	return m.replaceComposerRangeWithPastePreviews(state, query.StartIndex, query.EndIndex, chosen+" ")
 }
 
-// expandSpecialistMention rewrites a message that begins with "@<specialist> <task>"
-// into an explicit Task-delegation directive for the agent. It returns ok=false
-// unless the first word is "@<known-specialist>" with a task following, so normal
-// prompts and mid-message "@file" references are untouched. Callers keep the
-// user's verbatim "@mention" in the transcript and expand only the agent-facing
-// text.
 func expandSpecialistMention(prompt string, specialists []agent.SpecialistInfo) (string, bool) {
 	trimmed := strings.TrimLeft(prompt, " \t")
 	if !strings.HasPrefix(trimmed, "@") {
@@ -557,20 +491,12 @@ func completePathQueryWithTrailingSpace(value string, cursorPos int, selectedPat
 	return string(out), query.StartIndex + len(replacement)
 }
 
-// maxFileWalk bounds how many filesystem entries the "@file" picker visits per
-// keystroke so a large workspace tree can't stall the TUI.
 const maxFileWalk = 4000
 
-// fileSuggestions lists ranked workspace files and directories for the "@file"
-// picker. The walk skips VCS/dependency directories, is TTL-cached, and is
-// bounded so it stays responsive. Each suggestion's Name is the "@<relpath>"
-// token that completion inserts.
 func fileSuggestions(cwd, partial string) []commandSuggestion {
 	return fileSuggestionsBounded(cwd, partial, maxFileWalk)
 }
 
-// fileSuggestionsBounded is fileSuggestions with an explicit walk budget so the
-// per-keystroke bound is unit-testable without materializing maxFileWalk entries.
 func fileSuggestionsBounded(cwd, partial string, maxVisited int) []commandSuggestion {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
@@ -607,9 +533,6 @@ func buildFileSuggestionsIndex(cwd string, maxVisited int) fileSuggestionIndex {
 		if visited >= maxVisited {
 			return fs.SkipAll
 		}
-		// Count every entry (directories included) so the walk is bounded even in
-		// directory-heavy trees where few entries are files; otherwise a deep tree
-		// could be traversed in full on each keystroke and stall the TUI.
 		visited++
 		if d.IsDir() {
 			if currentPath != cwd && workspaceindex.ShouldSkipDir(d.Name()) {
@@ -628,8 +551,6 @@ func buildFileSuggestionsIndex(cwd string, maxVisited int) fileSuggestionIndex {
 		if relErr != nil {
 			rel = filepath.Base(currentPath)
 		}
-		// Emit forward-slash paths on every platform (filepath.Rel uses "\" on
-		// Windows) so the inserted "@path" token is portable and matchable.
 		rel = filepath.ToSlash(rel)
 		if workspaceindex.ShouldSkipFile(rel) {
 			return nil
@@ -754,9 +675,6 @@ func fuzzySubsequenceGap(value, query string) (int, bool) {
 	return gap, true
 }
 
-// dismissSuggestions clears the overlay without touching the run. Command
-// palette dismissal also clears the leading slash fragment because the palette
-// owns that search text while it is open.
 func (m model) dismissSuggestions() model {
 	if m.suggestionsAreFiles {
 		state := m.fileSuggestionComposerState()
