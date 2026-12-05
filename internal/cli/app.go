@@ -25,6 +25,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/localcontrol"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/mcp"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/mediajobs"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/observability"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/plugins"
@@ -285,7 +286,7 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 	if err != nil {
 		return writeAppError(stderr, err.Error(), 1)
 	}
-	addDirs, theme, allowEscalation := root.addDirs, root.theme, root.allowEscalation
+	addDirs, theme, allowEscalation, modelFlag := root.addDirs, root.theme, root.allowEscalation, root.model
 
 	noBrowser := root.noBrowser || envbool.Parse(os.Getenv("QG_NO_BROWSER"), false)
 	if len(args) == 0 {
@@ -297,9 +298,9 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 			if err != nil {
 				return writeAppError(stderr, err.Error(), 1)
 			}
-			return runInteractiveTUI(stderr, deps, agent.PermissionModeAsk, addDirs, theme, allowEscalation, sessionID, picker)
+			return runInteractiveTUI(stderr, deps, agent.PermissionModeAsk, addDirs, theme, modelFlag, allowEscalation, sessionID, picker)
 		}
-		return runInteractiveTUI(stderr, deps, agent.PermissionModeAsk, addDirs, theme, allowEscalation, "", false)
+		return runInteractiveTUI(stderr, deps, agent.PermissionModeAsk, addDirs, theme, modelFlag, allowEscalation, "", false)
 	}
 
 	forwardsRootFlags := false
@@ -315,6 +316,9 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 	}
 	if root.noBrowser && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
 		return writeAppError(stderr, "--no-browser serve só para o TUI interativo (veja `qg login --help` para a flag de login)", 1)
+	}
+	if root.model != "" && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
+		return writeAppError(stderr, "--model na raiz serve só para o TUI interativo; para execuções únicas use `qg exec -m <modelo>`", 1)
 	}
 	if (root.continueSet || root.resumeSet) && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
 		return writeAppError(stderr, "--continue e --resume servem só para o TUI interativo (sem subcomando); para execuções únicas use `qg exec --resume`", 1)
@@ -332,6 +336,10 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 			skipTheme = more.theme
 		}
 		skipAllowEscalation := more.allowEscalation
+		skipModel := modelFlag
+		if more.model != "" {
+			skipModel = more.model
+		}
 		if noBrowser || more.noBrowser {
 			deps.openBrowser = nil
 		}
@@ -374,9 +382,9 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 			if err != nil {
 				return writeAppError(stderr, err.Error(), 1)
 			}
-			return runInteractiveTUI(stderr, deps, agent.PermissionModeUnsafe, append(append([]string{}, addDirs...), moreDirs...), skipTheme, allowEscalation || skipAllowEscalation, sessionID, picker)
+			return runInteractiveTUI(stderr, deps, agent.PermissionModeUnsafe, append(append([]string{}, addDirs...), moreDirs...), skipTheme, skipModel, allowEscalation || skipAllowEscalation, sessionID, picker)
 		}
-		return runInteractiveTUI(stderr, deps, agent.PermissionModeUnsafe, append(append([]string{}, addDirs...), moreDirs...), skipTheme, allowEscalation || skipAllowEscalation, "", false)
+		return runInteractiveTUI(stderr, deps, agent.PermissionModeUnsafe, append(append([]string{}, addDirs...), moreDirs...), skipTheme, skipModel, allowEscalation || skipAllowEscalation, "", false)
 	case "-h", "--help", "help":
 		if err := writeHelp(stdout); err != nil {
 			return 1
@@ -669,8 +677,8 @@ func fillAppDeps(deps appDeps) appDeps {
 	return deps
 }
 
-func runInteractiveTUI(stderr io.Writer, deps appDeps, permissionMode agent.PermissionMode, addDirs []string, theme string, allowEscalation bool, resumeSessionID string, resumePicker bool) int {
-	return runInteractiveTUIWithSetup(stderr, deps, permissionMode, addDirs, theme, allowEscalation, resumeSessionID, resumePicker)
+func runInteractiveTUI(stderr io.Writer, deps appDeps, permissionMode agent.PermissionMode, addDirs []string, theme string, model string, allowEscalation bool, resumeSessionID string, resumePicker bool) int {
+	return runInteractiveTUIWithSetup(stderr, deps, permissionMode, addDirs, theme, model, allowEscalation, resumeSessionID, resumePicker)
 }
 
 func resolveRootResume(root rootFlags, deps appDeps) (string, bool, error) {
@@ -712,13 +720,22 @@ func validateResumableID(store *sessions.Store, id string) (string, bool, error)
 	return trimmed, false, nil
 }
 
-func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode agent.PermissionMode, addDirs []string, theme string, allowEscalation bool, resumeSessionID string, resumePicker bool) int {
+func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode agent.PermissionMode, addDirs []string, theme string, model string, allowEscalation bool, resumeSessionID string, resumePicker bool) int {
 	workspaceRoot, err := deps.getwd()
 	if err != nil {
 		return writeAppError(stderr, "failed to resolve workspace: "+err.Error(), 1)
 	}
 
-	resolved, err := deps.resolveConfig(workspaceRoot, config.Overrides{})
+	overrides := config.Overrides{}
+	if model != "" {
+		modelRegistry, _ := modelregistry.DefaultRegistry()
+		resolvedModel, notice := resolveSelectedModel(modelRegistry, model)
+		overrides.Provider.Model = resolvedModel
+		if notice != "" {
+			_, _ = fmt.Fprintln(stderr, notice)
+		}
+	}
+	resolved, err := deps.resolveConfig(workspaceRoot, overrides)
 	if err != nil {
 		if errors.Is(err, config.ErrProviderRequiresModel) || !errors.Is(err, config.ErrNoActiveProvider) {
 			return writeAppError(stderr, err.Error(), 1)
@@ -1365,6 +1382,8 @@ Opções:
                                  recente desta pasta; com id: aquela sessão)
       --resume [id]              Retoma sessão (sem id: lista para escolher;
                                  com id: aquela sessão)
+  -m, --model <model>            Abre o TUI neste modelo, só nesta sessão
+                                 (não muda o padrão do config)
       --add-dir <path>           Permite escrita em pasta extra (repetível)
       --allow-escalation         Permite escalar para um modelo
                                  mais forte (escalate_model)
@@ -1432,6 +1451,7 @@ func splitLeadingAddDirFlags(args []string) ([]string, []string, error) {
 type rootFlags struct {
 	addDirs         []string
 	theme           string
+	model           string
 	allowEscalation bool
 	noBrowser       bool
 	continueSet     bool
@@ -1461,6 +1481,13 @@ func splitLeadingRootFlags(args []string) (rootFlags, []string, error) {
 			return rootFlags{}, nil, err
 		}
 		flags.allowEscalation = flags.allowEscalation || allowEscalation
+		model, rest, err := splitLeadingModelFlag(rest)
+		if err != nil {
+			return rootFlags{}, nil, err
+		}
+		if model != "" {
+			flags.model = model
+		}
 		resume, rest, err := splitLeadingResumeFlags(rest)
 		if err != nil {
 			return rootFlags{}, nil, err
@@ -1635,6 +1662,29 @@ func splitLeadingAllowEscalationFlag(args []string) (bool, []string, error) {
 		}
 	}
 	return allow, args, nil
+}
+
+func splitLeadingModelFlag(args []string) (string, []string, error) {
+	model := ""
+	for len(args) > 0 {
+		switch {
+		case args[0] == "-m" || args[0] == "--model":
+			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+				return "", nil, errors.New("--model exige o id de um modelo (veja qg models)")
+			}
+			model = strings.TrimSpace(args[1])
+			args = args[2:]
+		case strings.HasPrefix(args[0], "--model="):
+			model = strings.TrimSpace(strings.TrimPrefix(args[0], "--model="))
+			if model == "" {
+				return "", nil, errors.New("--model exige o id de um modelo (veja qg models)")
+			}
+			args = args[1:]
+		default:
+			return model, args, nil
+		}
+	}
+	return model, args, nil
 }
 
 func splitLeadingThemeFlag(args []string) (string, []string, error) {
