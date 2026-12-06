@@ -191,8 +191,11 @@ func sessionUsageFromEvents(events []sessions.Event) (usage.Normalized, bool, tr
 		if event.Type != sessions.EventUsage {
 			continue
 		}
-		modelID, eventUsage, summarizer, ok := parseUsageEventUsage(event.Payload)
+		modelID, eventUsage, summarizer, warmup, ok := parseUsageEventUsage(event.Payload)
 		if !ok {
+			continue
+		}
+		if warmup {
 			continue
 		}
 		if summarizer {

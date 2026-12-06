@@ -15,6 +15,7 @@ var configRowsPanelLabels = []string{
 	"Modo de permissão",
 	"Controle do computador",
 	"Controle do navegador",
+	"Aquecer cache parado",
 	"Modo de voz",
 	"Modelo de ditado",
 	"Tema",
@@ -94,7 +95,7 @@ func TestConfigPanelFullViewOnTallTerminal(t *testing.T) {
 
 func TestConfigPanelFullViewOnShortTerminal(t *testing.T) {
 	got := renderConfigRowsView(t, 80, 24, 0)
-	for _, want := range []string{"Configurações", "buscar >", "❯ Provedor", "Esc fechar", "↓ mais 8"} {
+	for _, want := range []string{"Configurações", "buscar >", "❯ Provedor", "Esc fechar", "↓ mais 9"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("80x24 view should show %q, got:\n%s", want, got)
 		}

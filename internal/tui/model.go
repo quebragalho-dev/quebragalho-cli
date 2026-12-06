@@ -354,6 +354,8 @@ type model struct {
 	favoriteModels               map[string]bool
 	recentModels                 []config.RecentModelEntry
 	recapsEnabled                bool
+	cacheWarmupEnabled           bool
+	cacheWarmup                  cacheWarmupState
 	localControl                 config.LocalControlConfig
 	desktopControlEnabled        bool
 	browserControlEnabled        bool
@@ -901,10 +903,11 @@ func newModel(ctx context.Context, options Options) model {
 		autoCompactLimit:            options.AutoCompactLimit,
 		statuslineCfg:               options.StatusLine,
 		recapsEnabled:               options.RecapsEnabled,
+		cacheWarmupEnabled:          options.CacheWarmupEnabled,
 		localControl:                options.LocalControl,
 		desktopControlEnabled:       options.LocalControl.DesktopEnabled(),
 		browserControlEnabled:       options.LocalControl.BrowserEnabled(),
-		provider:                    options.Provider,
+		provider:                    cacheWarmupSerializeProvider(options.CacheWarmupEnabled, options.Provider),
 		newProvider:                 options.NewProvider,
 		newTurnSessionProvider:      options.NewTurnSessionProvider,
 		probeProviderHealth:         options.ProbeProviderHealth,
@@ -1133,6 +1136,7 @@ func (m model) noBlockingModal() bool {
 }
 
 func (m model) quit() (tea.Model, tea.Cmd) {
+	m = m.cancelCacheWarmup()
 	m.stopPRWatcher()
 	m.stopAllBackgroundTerminalSessions()
 	m.shutdownLSPManager()
@@ -2426,6 +2430,10 @@ func (m model) updateModel(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var sweepCmd tea.Cmd
 		m, sweepCmd = m.maybeGitSweep()
+		var cacheWarmupCmd tea.Cmd
+		if msg.err == nil && msg.continuation != nil {
+			m, cacheWarmupCmd = m.armCacheWarmup()
+		}
 		var loopTickCmd tea.Cmd
 		if loopID := m.activeLoopID; loopID != "" {
 			m.activeLoopID = ""
@@ -2454,7 +2462,7 @@ func (m model) updateModel(msg tea.Msg) (tea.Model, tea.Cmd) {
 			next, goalCmd = next.launchGoalContinuationIfReady()
 		}
 		prRefreshCmd := next.prRefreshCmd()
-		return next, tea.Batch(pendingClearCmd, titleCmd, recapCmd, sweepCmd, queuedCmd, peerCmd, peerApprovalCmd, loopTickCmd, goalCmd, prRefreshCmd)
+		return next, tea.Batch(pendingClearCmd, titleCmd, recapCmd, sweepCmd, queuedCmd, peerCmd, peerApprovalCmd, loopTickCmd, goalCmd, prRefreshCmd, cacheWarmupCmd)
 	case snapshotWriteFailedMsg:
 		m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowSystem, text: "Não consegui salvar o histórico exato desta conversa; ao retomar, o qg reconstruirá a partir do histórico salvo."})
 		return m, nil
@@ -2464,6 +2472,10 @@ func (m model) updateModel(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleRecapIdle(msg)
 	case recapGeneratedMsg:
 		return m.handleRecapGenerated(msg)
+	case cacheWarmupTickMsg:
+		return m.handleCacheWarmupTick(msg)
+	case cacheWarmupDoneMsg:
+		return m.handleCacheWarmupDone(msg)
 	case compactResultMsg:
 		if !m.compactInFlight {
 			return m, nil
@@ -5101,6 +5113,7 @@ func (m model) launchPromptsInternal(prompts []string, peer *peermsg.InboundMess
 
 func (m model) beginRun(cancel context.CancelFunc) model {
 	m = m.cancelIdleRecap()
+	m = m.cancelCacheWarmup()
 	if m.prepareRunCompletionWarning != nil {
 		m.prepareRunCompletionWarning()
 	}

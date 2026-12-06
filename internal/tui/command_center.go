@@ -490,11 +490,12 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 }
 
 func (m model) applySwitchedProvider(nextProfile config.ProviderProfile, metadata providers.RuntimeMetadata, nextProvider qgruntime.Provider, modelID string) (model, error) {
+	m = m.cancelCacheWarmup()
 	if nextProvider == nil {
 		return m, errors.New("provedor não pode ser reconstruído nesta sessão")
 	}
 	m.providerProfile = nextProfile
-	m.provider = nextProvider
+	m.provider = cacheWarmupSerializeProvider(m.cacheWarmupEnabled, nextProvider)
 	m.providerName = displayValue(nextProfile.Name, string(metadata.ProviderKind))
 	config.SetActiveProviderEnv(nextProfile.Name)
 	m.modelName = modelID

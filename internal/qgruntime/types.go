@@ -172,6 +172,7 @@ type CompletionRequest struct {
 	Tools           []ToolDefinition
 	ReasoningEffort string
 	PromptCacheKey  string
+	MaxTokens       int
 }
 
 type Provider interface {

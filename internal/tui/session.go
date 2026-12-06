@@ -77,6 +77,7 @@ func (m *model) releaseSessionLock() {
 }
 
 func (m model) startNewSession() model {
+	m = m.cancelCacheWarmup()
 	previousID := m.activeSession.SessionID
 	m.releaseSessionLock()
 	m.sessionLock = nil
@@ -292,6 +293,7 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	}
 
 	previousID := m.activeSession.SessionID
+	m = m.cancelCacheWarmup()
 	m.activeSession = *session
 	m.continuation = turnContinuation{}
 	m.resumedExact = false

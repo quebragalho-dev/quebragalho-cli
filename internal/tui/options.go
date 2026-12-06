@@ -45,6 +45,7 @@ type Options struct {
 	FavoriteModels              []string
 	RecentModels                []config.RecentModelEntry
 	RecapsEnabled               bool
+	CacheWarmupEnabled          bool
 	LocalControl                config.LocalControlConfig
 	CompactionModel             string
 	AutoCompactLimit            int

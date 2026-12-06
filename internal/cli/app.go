@@ -971,6 +971,7 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 		FavoriteModels:        resolved.Preferences.FavoriteModels,
 		RecentModels:          resolved.Preferences.RecentModels,
 		RecapsEnabled:         resolved.Preferences.RecapsEnabled(),
+		CacheWarmupEnabled:    resolved.Preferences.CacheWarmupEnabled(),
 		LocalControl:          resolved.LocalControl,
 		CompactionModel:       resolved.Preferences.CompactionModel,
 		AutoCompactLimit:      resolved.Preferences.AutoCompactLimit,

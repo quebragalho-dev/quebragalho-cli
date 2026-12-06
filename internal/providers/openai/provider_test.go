@@ -1569,3 +1569,32 @@ func TestUsageCarriesCallIdentityAndDurationThroughCollector(t *testing.T) {
 		t.Fatalf("call provenance lost: %+v", result.Usage)
 	}
 }
+
+func TestStreamCompletionRequestMaxTokensOverridesProviderDefault(t *testing.T) {
+	t.Parallel()
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode request body: %v", err)
+		}
+		writeSSE(w, `[DONE]`)
+	}))
+	defer server.Close()
+
+	provider, err := New(Options{BaseURL: server.URL + "/", Model: "gpt-test", MaxTokens: 1234})
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	stream, err := provider.StreamCompletion(context.Background(), qgruntime.CompletionRequest{
+		Messages:  []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "hi"}},
+		MaxTokens: 1,
+	})
+	if err != nil {
+		t.Fatalf("StreamCompletion returned error: %v", err)
+	}
+	drain(stream)
+
+	if got := gotBody["max_completion_tokens"]; got != float64(1) {
+		t.Fatalf("max_completion_tokens = %#v, want per-request override 1", got)
+	}
+}

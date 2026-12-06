@@ -3,6 +3,12 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Novidades
+
+- Aquecimento de cache opcional na interface interativa: desligado por padrão, pode ser ativado em `/config` em "Aquecer cache parado". Quando a conversa fica parada depois de uma chamada com bom uso de cache, o qg faz chamadas mínimas a cada 4min30 por até 30 minutos para manter o cache quente. O gasto entra no custo da sessão marcado como aquecimento, nada vira mensagem da conversa, e o recurso para sozinho se o cache não estiver sendo aproveitado, se você digitar, trocar de modelo, compactar ou fechar a sessão.
+
 ## 0.0.24 — 2026-12-06
 
 ### Novidades

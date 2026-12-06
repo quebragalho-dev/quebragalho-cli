@@ -24,6 +24,7 @@ const (
 	configRowStatusline  = "statusline"
 	configRowStyle       = "estilo"
 	configRowRecaps      = "recaps"
+	configRowCacheWarmup = "cache-warmup"
 	configRowMCP         = "mcp"
 	configRowAPIKey      = "chave-api"
 )
@@ -45,6 +46,7 @@ func (m model) newConfigPicker() *commandPicker {
 		{Group: "EXECUÇÃO", Label: "Modo de permissão", Value: configRowPermission, Meta: permissionLabel, Detail: "Shift+Tab alterna"},
 		{Group: "EXECUÇÃO", Label: "Controle do computador", Value: configRowDesktop, Meta: ligadoDesligado(m.desktopControlEnabled)},
 		{Group: "EXECUÇÃO", Label: "Controle do navegador", Value: configRowBrowser, Meta: ligadoDesligado(m.browserControlEnabled)},
+		{Group: "EXECUÇÃO", Label: "Aquecer cache parado", Value: configRowCacheWarmup, Meta: ligadoDesligado(m.cacheWarmupEnabled), Detail: "Desligado por padrão. Envia chamadas mínimas a cada 4min30 enquanto você não digita. Exemplo de custo: cerca de R$ 0,004 com 20 mil tokens, R$ 0,02 com 100 mil ou R$ 0,11 com 500 mil na primeira hora parada em modelos baratos; vale por até 30 minutos parado. Em modelos caros, como o glm-5.4 com 500 mil tokens, pode passar de R$ 4 por hora parada."},
 		{Group: "VOZ", Label: "Modo de voz", Value: configRowVoice, Meta: ligadoDesligado(m.dictation.voiceModeEnabled)},
 		{Group: "VOZ", Label: "Modelo de ditado", Value: configRowSTT, Meta: m.dictation.currentModelLabel()},
 		{Group: "APARÊNCIA", Label: "Tema", Value: configRowTheme, Meta: m.themeDisplayLabel()},
@@ -116,6 +118,20 @@ func (m model) chooseConfigRow(item pickerItem) (tea.Model, tea.Cmd) {
 			m = m.appendSystemNotice("Resumo ao voltar: falha ao salvar: " + err.Error())
 		} else {
 			m = m.showTransientNoticeInline("Resumo ao voltar "+ligadoDesligado(m.recapsEnabled)+".", transientNoticeSuccess)
+		}
+		return m.refreshConfigPicker(), nil
+	case configRowCacheWarmup:
+		m.cacheWarmupEnabled = !m.cacheWarmupEnabled
+		if m.cacheWarmupEnabled {
+			m.provider = serializeStreamProvider(m.provider)
+		} else {
+			m = m.cancelCacheWarmup()
+			m.provider = unserializeStreamProvider(m.provider)
+		}
+		if err := m.persistCacheWarmupEnabled(); err != nil {
+			m = m.appendSystemNotice("Aquecer cache parado: falha ao salvar: " + err.Error())
+		} else {
+			m = m.showTransientNoticeInline("Aquecer cache parado "+ligadoDesligado(m.cacheWarmupEnabled)+".", transientNoticeSuccess)
 		}
 		return m.refreshConfigPicker(), nil
 	case configRowDesktop:
@@ -224,6 +240,14 @@ func (m model) syncBrowserControlTools() {
 		ArtifactsDir: localcontrol.ArtifactsDirFromConfig(m.cwd, m.localControl),
 	})...)
 	m.registry.RegisterBatch(batch)
+}
+
+func (m model) persistCacheWarmupEnabled() error {
+	if strings.TrimSpace(m.userConfigPath) == "" {
+		return nil
+	}
+	_, err := config.SetCacheWarmupEnabled(m.userConfigPath, m.cacheWarmupEnabled)
+	return err
 }
 
 func (m model) persistDesktopControlEnabled() error {

@@ -87,6 +87,7 @@ type PreferencesConfig struct {
 	Theme            string             `json:"theme,omitempty"`
 	ResponseStyle    string             `json:"responseStyle,omitempty"`
 	Recaps           *bool              `json:"recaps,omitempty"`
+	CacheWarmup      *bool              `json:"cacheWarmup,omitempty"`
 	CompactionModel  string             `json:"compactionModel,omitempty"`
 	AutoCompactLimit int                `json:"autoCompactLimit,omitempty"`
 }
@@ -100,6 +101,10 @@ const MaxRecentModels = 5
 
 func (p PreferencesConfig) RecapsEnabled() bool {
 	return p.Recaps == nil || *p.Recaps
+}
+
+func (p PreferencesConfig) CacheWarmupEnabled() bool {
+	return p.CacheWarmup != nil && *p.CacheWarmup
 }
 
 type KeyBindingDef string

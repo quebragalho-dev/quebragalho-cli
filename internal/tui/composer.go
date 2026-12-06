@@ -304,6 +304,7 @@ func (m model) composerPositionAtVisualCell(x int, y int, width int) (int, bool)
 
 func (m model) applyComposerKey(msg tea.KeyMsg) (model, bool) {
 	state := m.currentComposerState()
+	beforeText := state.text
 	switch {
 	case keyIs(msg, tea.KeyEnter) && (keyAlt(msg) || keyShift(msg)):
 		m = m.insertComposerTextWithPastePreview(state, "\n", "")
@@ -398,6 +399,9 @@ func (m model) applyComposerKey(msg tea.KeyMsg) (model, bool) {
 		m.clearSuggestions()
 	} else {
 		m.recomputeSuggestions()
+	}
+	if m.composerValue() != beforeText {
+		m = m.cancelCacheWarmup()
 	}
 	return m, true
 }

@@ -366,7 +366,7 @@ func (m model) completeSetup() (tea.Model, tea.Cmd) {
 		config.SetActiveProviderEnv(result.Provider.Name)
 		if m.newProvider != nil {
 			if provider, providerErr := m.newProvider(result.Provider); providerErr == nil {
-				m.provider = provider
+				m.provider = cacheWarmupSerializeProvider(m.cacheWarmupEnabled, provider)
 			}
 		}
 	}

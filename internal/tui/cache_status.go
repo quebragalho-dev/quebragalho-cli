@@ -33,6 +33,8 @@ type cacheStatusData struct {
 	hit      float64
 	showDrop bool
 	reason   string
+	warm     bool
+	warming  bool
 }
 
 func cacheHitPercent(hit float64) int {
@@ -88,6 +90,11 @@ func cacheStatusSegment(data cacheStatusData) (string, int) {
 	if data.showDrop && strings.TrimSpace(data.reason) != "" {
 		seg += cacheOrange.Render(" · " + strings.TrimSpace(data.reason))
 	}
+	if data.warming {
+		seg += qgTheme.muted.Render(" · aquecendo")
+	} else if data.warm {
+		seg += qgTheme.muted.Render(" · quente")
+	}
 	return seg, lipgloss.Width(seg)
 }
 
@@ -110,7 +117,7 @@ func (m model) cacheStatusData() cacheStatusData {
 	if input <= 0 {
 		return cacheStatusData{}
 	}
-	data := cacheStatusData{hasData: true, hit: float64(cached) / float64(input)}
+	data := cacheStatusData{hasData: true, hit: float64(cached) / float64(input), warm: m.cacheWarmup.warm, warming: m.cacheWarmup.inFlight}
 	if last := m.cacheCalls[len(m.cacheCalls)-1]; last.input > 0 &&
 		float64(last.cached)/float64(last.input) < cacheMissThreshold &&
 		len(m.cacheDrops) > 0 {
@@ -212,7 +219,7 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 		if event.Type != sessions.EventUsage {
 			continue
 		}
-		modelID, eventUsage, summarizer, ok := parseUsageEventUsage(event.Payload)
+		modelID, eventUsage, summarizer, warmup, ok := parseUsageEventUsage(event.Payload)
 		if !ok {
 			continue
 		}
@@ -220,7 +227,7 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 		if err != nil {
 			continue
 		}
-		if !summarizer {
+		if !summarizer && !warmup {
 			m.cacheCalls = append(m.cacheCalls, cacheCall{
 				modelID: modelID,
 				input:   normalized.InputTokens,
@@ -238,7 +245,7 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 			m.unpricedTokens += normalized.TotalTokens
 			continue
 		}
-		if summarizer {
+		if summarizer || warmup {
 			continue
 		}
 		m.lastCacheModel = modelID
@@ -249,7 +256,7 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 	return m
 }
 
-func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, bool, bool) {
+func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, bool, bool, bool) {
 	var call struct {
 		Input      *int   `json:"promptTokens"`
 		Output     *int   `json:"completionTokens"`
@@ -258,9 +265,10 @@ func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, boo
 		Reasoning  int    `json:"reasoningTokens"`
 		Model      string `json:"model"`
 		Summarizer bool   `json:"summarizer"`
+		Warmup     bool   `json:"cacheWarmup"`
 	}
 	if json.Unmarshal(payload, &call) != nil || call.Input == nil || call.Output == nil {
-		return "", qgruntime.Usage{}, false, false
+		return "", qgruntime.Usage{}, false, false, false
 	}
 	return call.Model, qgruntime.Usage{
 		InputTokens:       *call.Input,
@@ -268,7 +276,7 @@ func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, boo
 		CachedInputTokens: call.Cached,
 		CacheWriteTokens:  call.CacheWrite,
 		ReasoningTokens:   call.Reasoning,
-	}, call.Summarizer, true
+	}, call.Summarizer, call.Warmup, true
 }
 
 func (m model) cacheSessionLines() []string {

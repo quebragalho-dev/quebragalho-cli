@@ -417,6 +417,7 @@ func (m model) handleCompactCommand(args string) (model, string, tea.Cmd) {
 	if m.sessionCompactor == nil && !m.hasSessionBackedCompactor() {
 		return m, m.compactText(true), nil
 	}
+	m = m.cancelCacheWarmup()
 	m.compactInFlight = true
 	m.compactFrame = 0
 	return m, m.compactText(true), tea.Batch(m.runCompact(), m.spinner.Tick)
@@ -475,6 +476,7 @@ func (m model) handleRewindCommand(args string) (model, string) {
 	if err != nil {
 		return m, "Rewind\n" + err.Error()
 	}
+	m = m.cancelCacheWarmup()
 	m.continuation = turnContinuation{}
 	if m.sessionStore != nil && m.activeSession.SessionID != "" {
 		_ = m.sessionStore.InvalidateContinuation(m.activeSession.SessionID)

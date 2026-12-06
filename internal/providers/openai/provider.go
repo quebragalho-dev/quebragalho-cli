@@ -428,8 +428,12 @@ func (provider *Provider) openAIRequest(request qgruntime.CompletionRequest) cha
 		// which silently zeroes token accounting.
 		StreamOptions: &streamOptions{IncludeUsage: true},
 	}
-	if provider.maxTokens > 0 {
-		mapped.MaxCompletionTokens = provider.maxTokens
+	maxTokens := provider.maxTokens
+	if request.MaxTokens > 0 {
+		maxTokens = request.MaxTokens
+	}
+	if maxTokens > 0 {
+		mapped.MaxCompletionTokens = maxTokens
 	}
 	// reasoning_effort is only valid for reasoning models; callers gate it against
 	// the model's capabilities, so an empty value (the default for non-reasoning

@@ -297,6 +297,14 @@ func SetRecapsEnabled(path string, enabled bool) (FileConfig, error) {
 	})
 }
 
+func SetCacheWarmupEnabled(path string, enabled bool) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		v := enabled
+		cfg.Preferences.CacheWarmup = &v
+		return nil
+	})
+}
+
 func SetDesktopControlEnabled(path string, enabled bool) (FileConfig, error) {
 	return setLocalControlToggle(path, func(lc *LocalControlConfig) {
 		lc.Desktop.Enabled = enabled
