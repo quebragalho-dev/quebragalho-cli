@@ -68,6 +68,94 @@ func TestServicesDiscoverAndDeliverAcceptedMessage(t *testing.T) {
 	}
 }
 
+func TestSendMessageCarriesInReplyTo(t *testing.T) {
+	root := t.TempDir()
+	transport := newMemoryTransport()
+	receiver := newStartedService(t, root, transport, 9104, Identity{
+		SessionID: "receiver-session", Name: "reviewer", PermissionClass: PermissionPrompting,
+	})
+	sender := newStartedService(t, root, transport, 9103, Identity{
+		SessionID: "sender-session", Name: "builder", PermissionClass: PermissionPrompting,
+	})
+	received := make(chan InboundMessage, 1)
+	receiver.mu.Lock()
+	receiver.handler = func(message InboundMessage) bool { received <- message; return true }
+	receiver.mu.Unlock()
+	replyTo := "0123456789abcdef0123456789abcdef"
+
+	result, err := sender.SendWithOptions(context.Background(), "reviewer", "answer", "ok", SendOptions{InReplyTo: replyTo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != DeliveryAccepted {
+		t.Fatalf("status = %q", result.Status)
+	}
+	select {
+	case message := <-received:
+		if message.InReplyTo != replyTo {
+			t.Fatalf("in-reply-to = %q, want %q", message.InReplyTo, replyTo)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for reply message")
+	}
+}
+
+func TestSendMessageRejectsInvalidInReplyTo(t *testing.T) {
+	root := t.TempDir()
+	transport := newMemoryTransport()
+	sender := newStartedService(t, root, transport, 9105, Identity{SessionID: "sender", Name: "sender"})
+	for _, id := range []string{"not-a-message-id", "0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef0123456789abcde", "0123456789abcdef0123456789abcdef0"} {
+		if _, err := sender.SendWithOptions(context.Background(), "receiver", "answer", "ok", SendOptions{InReplyTo: id}); err == nil || !strings.Contains(err.Error(), "in_reply_to") {
+			t.Fatalf("SendWithOptions(%q) error = %v", id, err)
+		}
+	}
+}
+
+func TestInboundMessageRejectsInvalidInReplyTo(t *testing.T) {
+	root := t.TempDir()
+	transport := newMemoryTransport()
+	receiver := newStartedService(t, root, transport, 9107, Identity{SessionID: "receiver", Name: "receiver", PermissionClass: PermissionPrompting})
+	sender := newStartedService(t, root, transport, 9106, Identity{SessionID: "sender", Name: "sender", PermissionClass: PermissionPrompting})
+
+	conn, err := transport.Dial(context.Background(), receiver.Self().Endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	from := sender.Self()
+	frame := sendFrame{
+		Version: ProtocolVersion, Type: "message", ID: "0123456789abcdef0123456789abcdef", From: from,
+		To: receiver.Self().SessionID, Summary: "answer", Body: "ok", HopChain: []string{from.Ref}, InReplyTo: "not-a-message-id",
+	}
+	if err := json.NewEncoder(conn).Encode(frame); err != nil {
+		t.Fatal(err)
+	}
+	var response responseFrame
+	if err := decodeFrame(conn, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Status != DeliveryRefused || !strings.Contains(response.Error, "in_reply_to") {
+		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestDuplicateDetectionIncludesInReplyTo(t *testing.T) {
+	now := time.Unix(1000, 0)
+	service := &Service{now: func() time.Time { return now }, guards: make(map[string]*senderGuard)}
+	sender := Peer{Endpoint: "memory:sender"}
+	first := "0123456789abcdef0123456789abcdef"
+	second := "fedcba0987654321fedcba0987654321"
+	if reason := service.admitMessage(sender, "ok", first, []string{"11111111"}, "22222222"); reason != "" {
+		t.Fatal(reason)
+	}
+	if reason := service.admitMessage(sender, "ok", second, []string{"11111111"}, "22222222"); reason != "" {
+		t.Fatalf("same body answering another message was deduplicated: %q", reason)
+	}
+	if reason := service.admitMessage(sender, "ok", second, []string{"11111111"}, "22222222"); !strings.Contains(reason, "duplicate") {
+		t.Fatalf("same body and same in-reply-to reason = %q", reason)
+	}
+}
+
 func TestFreshSessionIsDiscoverableBeforeItsFirstPrompt(t *testing.T) {
 	root := t.TempDir()
 	transport := newMemoryTransport()
@@ -542,16 +630,16 @@ func TestDuplicateAttemptsConsumeRateCapacityWithoutRefreshingActivity(t *testin
 	now := time.Unix(1000, 0)
 	service := &Service{now: func() time.Time { return now }, guards: make(map[string]*senderGuard)}
 	sender := Peer{Endpoint: "memory:sender"}
-	if reason := service.admitMessage(sender, "same", []string{"11111111"}, "22222222"); reason != "" {
+	if reason := service.admitMessage(sender, "same", "", []string{"11111111"}, "22222222"); reason != "" {
 		t.Fatal(reason)
 	}
 	activity := service.guards[sender.Endpoint].lastActivity
 	for range int(peerBucketCapacity) - 1 {
-		if reason := service.admitMessage(sender, "same", []string{"11111111"}, "22222222"); !strings.Contains(reason, "duplicate") {
+		if reason := service.admitMessage(sender, "same", "", []string{"11111111"}, "22222222"); !strings.Contains(reason, "duplicate") {
 			t.Fatalf("reason = %q", reason)
 		}
 	}
-	if reason := service.admitMessage(sender, "different", []string{"11111111"}, "22222222"); !strings.Contains(reason, "rate limit") {
+	if reason := service.admitMessage(sender, "different", "", []string{"11111111"}, "22222222"); !strings.Contains(reason, "rate limit") {
 		t.Fatalf("reason = %q", reason)
 	}
 	if !service.guards[sender.Endpoint].lastActivity.Equal(activity) {
@@ -702,7 +790,7 @@ func TestSenderGuardEvictsLeastRecentlyAcceptedSender(t *testing.T) {
 	for index := range peerMaxTrackedSenders {
 		service.guards[fmt.Sprint(index)] = &senderGuard{lastActivity: now.Add(time.Duration(index) * time.Second)}
 	}
-	if reason := service.admitMessage(Peer{Endpoint: "new"}, "body", []string{"11111111"}, "22222222"); reason != "" {
+	if reason := service.admitMessage(Peer{Endpoint: "new"}, "body", "", []string{"11111111"}, "22222222"); reason != "" {
 		t.Fatal(reason)
 	}
 	if _, exists := service.guards["0"]; exists {

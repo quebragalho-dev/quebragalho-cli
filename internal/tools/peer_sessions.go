@@ -10,7 +10,7 @@ import (
 
 type peerSessionService interface {
 	List(context.Context) ([]peermsg.Peer, error)
-	Send(context.Context, string, string, string) (peermsg.SendResult, error)
+	SendWithOptions(context.Context, string, string, string, peermsg.SendOptions) (peermsg.SendResult, error)
 }
 
 func NewPeerSessionTools(service peerSessionService) []Tool {
@@ -66,6 +66,11 @@ func newSendSessionMessageTool(service peerSessionService, deferred bool) sendSe
 						Type:        "string",
 						Description: "Plain-text message content.",
 						MaxLength:   intPtr(64 * 1024),
+					},
+					"in_reply_to": {
+						Type:        "string",
+						Description: "Optional message id being answered, exactly as shown in the incoming message's message-id attribute.",
+						MaxLength:   intPtr(32),
 					},
 				},
 				Required:             []string{"to", "summary", "message"},
@@ -130,7 +135,11 @@ func (tool sendSessionMessageTool) Run(ctx context.Context, args map[string]any)
 	if err != nil {
 		return errorResult("Error: send_message: " + err.Error())
 	}
-	result, err := tool.service.Send(ctx, to, summary, message)
+	inReplyTo, err := stringArgWithEmpty(args, "in_reply_to", "", false, true)
+	if err != nil {
+		return errorResult("Error: send_message: " + err.Error())
+	}
+	result, err := tool.service.SendWithOptions(ctx, to, summary, message, peermsg.SendOptions{InReplyTo: inReplyTo})
 	if err != nil {
 		return errorResult("Error: send_message: " + err.Error())
 	}

@@ -3,6 +3,12 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Novidades
+
+- Mensagens entre sessões do qg agora podem ser marcadas como resposta a uma mensagem anterior: a sessão que recebe vê o identificador da pergunta, e respostas iguais a perguntas diferentes não são descartadas como repetidas.
+
 ## 0.0.23 — 2026-12-03
 
 ### Novidades

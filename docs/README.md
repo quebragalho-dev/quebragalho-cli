@@ -14,6 +14,7 @@ QG.
 ## Automation And Integrations
 
 - [Stream-JSON protocol](STREAM_JSON_PROTOCOL.md)
+- [Cross-session messaging](CROSS_SESSION.md)
 - [GitHub Action](GITHUB_ACTION.md)
 - [Specialists](SPECIALISTS.md)
 - [Extending QG](EXTENDING.md)
