@@ -329,3 +329,37 @@ printf '%s' '{"activeProvider":"cmd","providers":[{"name":"cmd","provider":"open
 		t.Fatalf("launched on %q at %q, want the flag model %q on the provider command's profile", launched.ModelName, launched.ProviderName, rootFlagModel)
 	}
 }
+
+func TestRootModelFlagIsReportedWhenTheCredentialFallbackSwitchesProvider(t *testing.T) {
+	isolateCLIUserState(t)
+	cwd := t.TempDir()
+	store := resumeTestStore(t, cwd)
+	var stderr bytes.Buffer
+	var launched tui.Options
+	exitCode := runWithDeps([]string{"-m", rootFlagModel, "--continue", "sess_ok_1"}, &bytes.Buffer{}, &stderr, appDeps{
+		getwd: func() (string, error) { return cwd, nil },
+		resolveConfig: func(_ string, overrides config.Overrides) (config.ResolvedConfig, error) {
+			withoutCredential := config.ProviderProfile{Name: "openai", ProviderKind: config.ProviderKindOpenAI, APIKeyEnv: "QG_TEST_MISSING_KEY", Model: overrides.ActiveProviderModel}
+			fallback := config.ProviderProfile{Name: "qg", APIKey: "fixture", Model: "configured-default"}
+			return config.ResolvedConfig{Provider: withoutCredential, ActiveProvider: withoutCredential.Name, Providers: []config.ProviderProfile{withoutCredential, fallback}}, nil
+		},
+		newSessionStore: func() *sessions.Store { return store },
+		newProvider:     func(config.ProviderProfile) (qgruntime.Provider, error) { return cliFakeProvider{}, nil },
+		runTUI: func(_ context.Context, options tui.Options) int {
+			launched = options
+			return exitSuccess
+		},
+	})
+	if exitCode != exitSuccess {
+		t.Fatalf("exit = %d, stderr = %s", exitCode, stderr.String())
+	}
+	if launched.ProviderName != "qg" {
+		t.Fatalf("ProviderName = %q, want the qg credential fallback", launched.ProviderName)
+	}
+	if !strings.Contains(stderr.String(), "--model ignorado") {
+		t.Fatalf("stderr = %q: the fallback dropped -m without telling the operator", stderr.String())
+	}
+	if launched.ResumeKeepsFlagModel {
+		t.Fatal("ResumeKeepsFlagModel = true: the resume would keep a model the operator never got")
+	}
+}

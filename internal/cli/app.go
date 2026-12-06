@@ -791,7 +791,12 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 	}
 
 	var onboarding bool
+	flagProvider := resolved.Provider.Name
 	resolved, onboarding = resolveInteractiveSetup(resolved)
+	if model != "" && resolved.Provider.Name != flagProvider {
+		_, _ = fmt.Fprintf(stderr, "[qg] --model ignorado: o provedor %s está sem credencial e o qg abriu em %s\n", flagProvider, resolved.Provider.Name)
+		model = ""
+	}
 
 	scope, err := sandbox.NewScope(workspaceRoot, append(append([]string{}, resolved.Sandbox.AdditionalWriteRoots...), addDirs...))
 	if err != nil {

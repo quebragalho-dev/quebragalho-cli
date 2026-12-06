@@ -206,6 +206,7 @@ func TestResumeDropsTheWireRecordedOnAnotherProvider(t *testing.T) {
 	}{
 		{"same provider keeps the wire", "provider-a", true, "", true},
 		{"flag model on another provider", "provider-b", true, "", false},
+		{"distinct case-variant provider", "Provider-A", true, "", false},
 		{"recorded provider gone", "provider-b", false, configPath, false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

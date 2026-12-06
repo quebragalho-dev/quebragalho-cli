@@ -428,7 +428,7 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 		}
 	}
 	filtered := sessions.FilterContinuationForModel(sessions.RepairOrphanToolCalls(snap.Messages), snap.ModelID, effectiveModel)
-	if recorded := strings.TrimSpace(snap.Provider); recorded != "" && !strings.EqualFold(recorded, strings.TrimSpace(m.providerName)) {
+	if recorded := strings.TrimSpace(snap.Provider); recorded != "" && recorded != strings.TrimSpace(m.providerName) {
 		filtered = sessions.FilterContinuationForProviderSwitch(filtered)
 	}
 	if m.hasPostCompactTokens {
