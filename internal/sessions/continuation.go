@@ -253,6 +253,10 @@ func FilterContinuationForModel(messages []qgruntime.Message, fromModel, toModel
 	if strings.TrimSpace(fromModel) == strings.TrimSpace(toModel) {
 		return deepCopyMessages(messages)
 	}
+	return FilterContinuationForProviderSwitch(messages)
+}
+
+func FilterContinuationForProviderSwitch(messages []qgruntime.Message) []qgruntime.Message {
 	out := deepCopyMessages(messages)
 	if len(out) > 0 && out[0].Role == qgruntime.MessageRoleSystem {
 		out = out[1:]

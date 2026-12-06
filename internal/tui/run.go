@@ -92,9 +92,7 @@ func Run(ctx context.Context, options Options) int {
 			return 1
 		}
 	} else if options.ShowResumePicker {
-		if picker := initialModel.newSessionPicker(); picker != nil {
-			initialModel.picker = picker
-		}
+		initialModel, _ = initialModel.openSessionPicker()
 	}
 	// Apply the terminal-native system default at the real interactive entry point.
 	// Constructing a model alone is also useful to tests and non-TUI helpers, and

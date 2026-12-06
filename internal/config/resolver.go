@@ -120,7 +120,10 @@ func Resolve(options ResolveOptions) (ResolvedConfig, error) {
 	statusLine, statusLineWarnings := cfg.StatusLine.Adjusted()
 	cfg.StatusLine = statusLine
 
-	providers, active, err := normalizeProviders(cfg.Providers, cfg.ActiveProvider, options.Env)
+	providers, active, err := normalizeProvidersWithOptions(cfg.Providers, cfg.ActiveProvider, normalizeOptions{
+		defaultModels: true,
+		activeModel:   strings.TrimSpace(options.Overrides.ActiveProviderModel),
+	}, options.Env)
 	if err != nil {
 		return ResolvedConfig{Providers: providers}, err
 	}
@@ -836,6 +839,7 @@ func unionStrings(base []string, extra []string) []string {
 
 type normalizeOptions struct {
 	defaultModels bool
+	activeModel   string
 }
 
 func normalizeProviders(providers []ProviderProfile, activeName string, envMaps ...map[string]string) ([]ProviderProfile, ProviderProfile, error) {
@@ -873,6 +877,9 @@ func normalizeProvidersWithOptions(providers []ProviderProfile, activeName strin
 				return nil, ProviderProfile{}, err
 			}
 			continue
+		}
+		if options.activeModel != "" && next.Name == activeName {
+			next.Model = options.activeModel
 		}
 		normalized = append(normalized, next)
 		if next.Name == activeName {

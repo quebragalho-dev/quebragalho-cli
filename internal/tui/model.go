@@ -5481,6 +5481,7 @@ func (m model) choosePicker() (tea.Model, tea.Cmd) {
 		// item.Value is the chosen session id; handleResumeCommand hydrates it and
 		// rebuilds the transcript (returning "" on success, an error note on failure).
 		text := ""
+		m.resumeKeepsFlagModel = picker.keepsFlagModel
 		m, text = m.handleResumeCommand(item.Value)
 		if text != "" {
 			m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: text})

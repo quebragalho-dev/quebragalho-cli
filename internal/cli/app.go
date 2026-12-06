@@ -726,11 +726,6 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 		return writeAppError(stderr, "failed to resolve workspace: "+err.Error(), 1)
 	}
 
-	resolved, err := deps.resolveConfig(workspaceRoot, config.Overrides{})
-	if model != "" && (errors.Is(err, config.ErrNoActiveProvider) || (err == nil && !config.HasProviderProfile(resolved.Provider))) {
-		_, _ = fmt.Fprintln(stderr, "[qg] --model ignorado: nenhum provedor ativo ainda. Conclua a configuração inicial e rode de novo com -m")
-		model = ""
-	}
 	overrides := config.Overrides{}
 	if model != "" {
 		modelRegistry, _ := modelregistry.DefaultRegistry()
@@ -738,12 +733,15 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 			return writeAppError(stderr, entry.ID+" não é um modelo de conversa (tipo "+entry.Type.DisplayName()+"); escolha um modelo da lista do /model", 1)
 		}
 		resolvedModel, notice := resolveSelectedModel(modelRegistry, model)
-		overrides.Provider.Model = resolvedModel
-		overrides.ActiveProvider = resolved.ActiveProvider
+		overrides.ActiveProviderModel = resolvedModel
 		if notice != "" {
 			_, _ = fmt.Fprintln(stderr, notice)
 		}
-		resolved, err = deps.resolveConfig(workspaceRoot, overrides)
+	}
+	resolved, err := deps.resolveConfig(workspaceRoot, overrides)
+	if model != "" && (errors.Is(err, config.ErrNoActiveProvider) || (err == nil && !config.HasProviderProfile(resolved.Provider))) {
+		_, _ = fmt.Fprintln(stderr, "[qg] --model ignorado: nenhum provedor ativo ainda. Conclua a configuração inicial e rode de novo com -m")
+		model = ""
 	}
 	if err != nil {
 		if errors.Is(err, config.ErrProviderRequiresModel) || !errors.Is(err, config.ErrNoActiveProvider) {

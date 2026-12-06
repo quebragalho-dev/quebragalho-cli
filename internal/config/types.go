@@ -343,6 +343,7 @@ type ResolveOptions struct {
 
 type Overrides struct {
 	ActiveProvider      string
+	ActiveProviderModel string
 	Providers           []ProviderProfile
 	Provider            ProviderProfile
 	MaxTurns            int

@@ -1247,6 +1247,47 @@ func TestResolveAllowsNoConfiguredProviders(t *testing.T) {
 	}
 }
 
+func TestResolveAppliesActiveProviderModel(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		userConfig string
+		untouched  string
+	}{
+		{"active provider set", `{"activeProvider":"p","providers":[
+			{"name":"p","provider":"openai-compatible","baseURL":"https://p.example/v1","apiKey":"k","model":"m"},
+			{"name":"q","provider":"openai-compatible","baseURL":"https://q.example/v1","apiKey":"k","model":"n"}]}`, "q"},
+		{"single provider without activeProvider", `{"providers":[
+			{"name":"p","provider":"openai-compatible","baseURL":"https://p.example/v1","apiKey":"k","model":"m"}]}`, ""},
+		{"active provider without a model", `{"activeProvider":"p","providers":[
+			{"name":"p","provider":"openai-compatible","baseURL":"https://p.example/v1","apiKey":"k"}]}`, ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			resolved, err := Resolve(ResolveOptions{
+				UserConfigPath: writeConfig(t, testCase.userConfig),
+				Env:            map[string]string{},
+				Overrides:      Overrides{ActiveProviderModel: "chosen"},
+			})
+			if err != nil {
+				t.Fatalf("Resolve() error = %v", err)
+			}
+			if resolved.ActiveProvider != "p" || resolved.Provider.Model != "chosen" {
+				t.Fatalf("active %q on model %q, want p on chosen", resolved.ActiveProvider, resolved.Provider.Model)
+			}
+			if providerByName(t, resolved.Providers, "p").Model != "chosen" {
+				t.Fatalf("the active provider's entry must carry the chosen model too: %#v", resolved.Providers)
+			}
+			if testCase.untouched != "" && providerByName(t, resolved.Providers, testCase.untouched).Model != "n" {
+				t.Fatalf("provider %s must keep its own model: %#v", testCase.untouched, resolved.Providers)
+			}
+		})
+	}
+
+	resolved, err := Resolve(ResolveOptions{Env: map[string]string{}, Overrides: Overrides{ActiveProviderModel: "chosen"}})
+	if err != nil || HasProviderProfile(resolved.Provider) || len(resolved.Providers) != 0 {
+		t.Fatalf("without a configured provider nothing may be synthesized: err = %v, resolved = %#v", err, resolved)
+	}
+}
+
 func TestResolveRejectsActiveProviderWithoutConfiguredProfiles(t *testing.T) {
 	path := writeConfig(t, `{"activeProvider":"ghost","providers":[]}`)
 

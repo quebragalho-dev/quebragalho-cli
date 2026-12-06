@@ -99,7 +99,8 @@ type commandPicker struct {
 	// voiceFirstUse marks the /voice first-use panel (same pickerSTTDownload
 	// kind as the model chooser, told apart by this flag), so dismissing it
 	// can cancel the voice-mode auto-enable.
-	voiceFirstUse bool
+	voiceFirstUse  bool
+	keepsFlagModel bool
 }
 
 // wrappedHeader returns the picker's header lines wrapped for innerWidth

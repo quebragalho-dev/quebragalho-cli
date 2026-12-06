@@ -309,6 +309,8 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	if args == "" {
 		return m, m.resumeText()
 	}
+	keepModel := m.resumeKeepsFlagModel
+	m.resumeKeepsFlagModel = false
 	// A running compaction replaces activeSession, sessionEvents and the
 	// transcript wholesale when its result lands; switching session now would
 	// let that late result overwrite the resumed one. Same reason /retry,
@@ -417,7 +419,7 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		goalMatch := snap.GoalKey == goalKeyForSession(*session)
 		switch sessions.DecideResumeVerdict(snap, nil, fresh, goalMatch) {
 		case sessions.ContExact:
-			m = m.loadExactSnapshot(session, snap, &resumeWarnings)
+			m = m.loadExactSnapshot(session, snap, keepModel, &resumeWarnings)
 		default:
 			m = m.setReconstructedContinuation(events, "A conversa mudou desde o último salvamento; retomada com o histórico salvo.")
 		}
@@ -472,7 +474,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	// batch — scrollable, selectable, and O(1) for every later frame.
 	m.resetFlushFrontier("· retomada ·")
 	m = m.syncPeerIdentity()
-	m.resumeKeepsFlagModel = false
 	return m, ""
 }
 
@@ -490,11 +491,10 @@ func snapForBackfill(c turnContinuation) *sessions.ContinuationSnapshot {
 // snapshot. The model switch goes through the same core path as /model, so
 // the provider is really rebuilt; an unknown model keeps the current one
 // with a warning. The effort is restored even when the model is unchanged.
-func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.ContinuationSnapshot, resumeWarnings *[]string) model {
+func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.ContinuationSnapshot, keepModel bool, resumeWarnings *[]string) model {
 	m.continuation = turnContinuation{}
 	m.resumedExact = false
 	effectiveModel := m.modelName
-	keepModel := m.resumeKeepsFlagModel
 	if recorded := strings.TrimSpace(snap.ModelID); keepModel && recorded != "" && !strings.EqualFold(recorded, effectiveModel) {
 		*resumeWarnings = append(*resumeWarnings, fmt.Sprintf("sessão retomada no modelo %s (de --model), em vez do modelo gravado %s", effectiveModel, recorded))
 	}
@@ -536,6 +536,9 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 		}
 	}
 	filtered := sessions.FilterContinuationForModel(sessions.RepairOrphanToolCalls(snap.Messages), snap.ModelID, effectiveModel)
+	if recorded := strings.TrimSpace(snap.Provider); recorded != "" && !strings.EqualFold(recorded, strings.TrimSpace(m.providerName)) {
+		filtered = sessions.FilterContinuationForProviderSwitch(filtered)
+	}
 	if m.hasPostCompactTokens {
 		m.postCompactTokens = compactedContextTokens(filtered, m.sessionEvents, m.postCompactTokens)
 	}
@@ -1045,10 +1048,13 @@ func eventsHaveResumableContent(events []sessions.Event) bool {
 // openSessionPicker opens the /resume picker; ok is false when there is nothing to
 // resume (the caller then falls back to the text list / "none" message).
 func (m model) openSessionPicker() (model, bool) {
+	keepsFlagModel := m.resumeKeepsFlagModel
+	m.resumeKeepsFlagModel = false
 	picker := m.newSessionPicker()
 	if picker == nil {
 		return m, false
 	}
+	picker.keepsFlagModel = keepsFlagModel
 	m.picker = picker
 	return m, true
 }

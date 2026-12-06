@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,8 +21,8 @@ const rootFlagModel = "deepseek-v4.1-flash"
 
 func configHonoringModelOverride(overrides config.Overrides) config.ResolvedConfig {
 	resolved := usableResolvedConfig(3)
-	if overrides.Provider.Model != "" {
-		resolved.Provider.Model = overrides.Provider.Model
+	if overrides.ActiveProviderModel != "" {
+		resolved.Provider.Model = overrides.ActiveProviderModel
 	}
 	return resolved
 }
@@ -242,5 +243,89 @@ func TestRootModelFlagStillShowsHelp(t *testing.T) {
 				t.Fatalf("help does not mention --model: %s", stdout.String())
 			}
 		})
+	}
+}
+
+func TestRootModelFlagResolvesTheConfigOnce(t *testing.T) {
+	for _, testCase := range []struct {
+		name      string
+		args      []string
+		fresh     bool
+		wantModel string
+	}{
+		{"with the flag", []string{"-m", rootFlagModel}, false, rootFlagModel},
+		{"fresh install", []string{"-m", rootFlagModel}, true, ""},
+		{"without the flag", nil, false, "muse-spark-1.3-contributor"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			isolateCLIUserState(t)
+			resolves := 0
+			var launched tui.Options
+			exitCode := runWithDeps(testCase.args, &bytes.Buffer{}, &bytes.Buffer{}, appDeps{
+				getwd: func() (string, error) { return t.TempDir(), nil },
+				resolveConfig: func(_ string, overrides config.Overrides) (config.ResolvedConfig, error) {
+					resolves++
+					if testCase.fresh {
+						return config.ResolvedConfig{}, nil
+					}
+					return configHonoringModelOverride(overrides), nil
+				},
+				runTUI: func(_ context.Context, options tui.Options) int {
+					launched = options
+					return exitSuccess
+				},
+			})
+			if exitCode != exitSuccess || resolves != 1 {
+				t.Fatalf("exit = %d resolves = %d, want 0 and the config resolved once", exitCode, resolves)
+			}
+			if launched.ModelName != testCase.wantModel {
+				t.Fatalf("ModelName = %q, want %q", launched.ModelName, testCase.wantModel)
+			}
+		})
+	}
+}
+
+func TestRootModelFlagRunsTheProviderCommandOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the provider command script is POSIX-shell based")
+	}
+	isolateCLIUserState(t)
+	runs := filepath.Join(t.TempDir(), "runs")
+	script := filepath.Join(t.TempDir(), "provider.sh")
+	body := `#!/bin/sh
+echo run >> "$QG_TEST_RUNS"
+if [ "$(wc -l < "$QG_TEST_RUNS" | tr -d ' ')" -gt 1 ]; then echo 'second run refused' >&2; exit 1; fi
+printf '%s' '{"activeProvider":"cmd","providers":[{"name":"cmd","provider":"openai-compatible","baseURL":"https://cmd.example/v1","apiKey":"sk-command","model":"gpt-command"}]}'
+`
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QG_TEST_RUNS", runs)
+	t.Setenv("QG_PROVIDER_COMMAND", script)
+
+	var stderr bytes.Buffer
+	var launched tui.Options
+	exitCode := runWithDeps([]string{"-m", rootFlagModel}, &bytes.Buffer{}, &stderr, appDeps{
+		getwd: func() (string, error) { return t.TempDir(), nil },
+		newProvider: func(config.ProviderProfile) (qgruntime.Provider, error) {
+			return cliFakeProvider{}, nil
+		},
+		runTUI: func(_ context.Context, options tui.Options) int {
+			launched = options
+			return exitSuccess
+		},
+	})
+	if exitCode != exitSuccess {
+		t.Fatalf("exit = %d, stderr = %s", exitCode, stderr.String())
+	}
+	log, err := os.ReadFile(runs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(log), "run\n"); got != 1 {
+		t.Fatalf("the provider command ran %d times, want 1", got)
+	}
+	if launched.ModelName != rootFlagModel || launched.ProviderName != "cmd" {
+		t.Fatalf("launched on %q at %q, want the flag model %q on the provider command's profile", launched.ModelName, launched.ProviderName, rootFlagModel)
 	}
 }
