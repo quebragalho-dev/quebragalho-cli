@@ -2,8 +2,10 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,6 +17,176 @@ func sizedTestModel(width int) model {
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 	updated, _ = updated.(model).Update(flushedMsg{})
 	return updated.(model)
+}
+
+func sizedAltScreenTestModel(width int) model {
+	m := newModel(context.Background(), Options{AltScreen: true, Cwd: "/work/qg"})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+	return updated.(model)
+}
+
+func altScreenExploreCacheModel(t *testing.T) model {
+	t.Helper()
+	m := sizedAltScreenTestModel(100)
+	m.transcript = appendRow(m.transcript, rowUser, "explore o código")
+	for index := 0; index < 70; index++ {
+		id := fmt.Sprintf("explore-%02d", index)
+		m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowToolCall, id: id, tool: "read_file", detail: fmt.Sprintf("file-%02d.go", index)})
+		m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowToolResult, id: id, tool: "read_file", status: tools.StatusOK, detail: "contents"})
+	}
+	m, _ = m.settleTranscript()
+	if m.altScreenSettledFrontier == m.flushed {
+		t.Fatalf("precondition: safe frontier reached flushed frontier %d", m.flushed)
+	}
+	if len(m.altScreenSettledItems) == 0 {
+		t.Fatal("precondition: settled cache is empty")
+	}
+	return m
+}
+
+func altScreenSpecialistSummaryModel(t *testing.T) model {
+	t.Helper()
+	m := sizedAltScreenTestModel(100)
+	started := time.Unix(1_790_000_000, 0)
+	m.specialists.start("alpha", "inspect the implementation", "child-alpha", started)
+	info := specialistInfo{name: "alpha", description: "inspect the implementation", childSessionID: "child-alpha", status: specialistRunning, startedAt: started}
+	m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowSpecialist, specialistInfo: &info})
+	m.transcript = appendRow(m.transcript, rowSystem, "after specialists")
+	m, _ = m.settleTranscript()
+	m.altScreenSettledWidth = 0
+	m, _ = m.settleTranscript()
+	if len(m.altScreenSettledItems) == 0 {
+		t.Fatal("precondition: settled cache is empty")
+	}
+	return m
+}
+
+func TestAltScreenDetailedIdleDoesNotRebuildSettledCache(t *testing.T) {
+	m := altScreenExploreCacheModel(t)
+	m.transcriptDetailed = true
+	m, _ = m.settleTranscript()
+	detailed := m.altScreenSettledDetailed
+	if detailed == nil {
+		t.Fatal("precondition: detailed snapshot is nil")
+	}
+	first := &m.altScreenSettledItems[0]
+	m, _ = m.settleTranscript()
+	if m.altScreenSettledDetailed != detailed || &m.altScreenSettledItems[0] != first {
+		t.Fatal("idle detailed settle rebuilt the settled cache")
+	}
+}
+
+func TestAltScreenDetailedIdleReusesDetailedItems(t *testing.T) {
+	m := altScreenExploreCacheModel(t)
+	m.transcriptDetailed = true
+	width := m.chatColumnWidth()
+	first := m.transcriptBodyItems(width, "", true)
+	second := m.transcriptBodyItems(width, "", true)
+	if len(first) == 0 || len(second) == 0 {
+		t.Fatal("precondition: detailed items are empty")
+	}
+	if &first[0] != &second[0] {
+		t.Fatal("idle detailed view rebuilt its items instead of reusing the snapshot")
+	}
+}
+
+func TestAltScreenSpecialistProgressDoesNotRebuildSettledCache(t *testing.T) {
+	m := altScreenSpecialistSummaryModel(t)
+	first := &m.altScreenSettledItems[0]
+	m.specialists.incrementToolCount("child-alpha")
+	m.specialists.setCurrentTool("child-alpha", "read_file", "internal/handler.go")
+	m, _ = m.settleTranscript()
+	if &m.altScreenSettledItems[0] != first {
+		t.Fatal("specialist progress rebuilt the settled cache")
+	}
+}
+
+func TestAltScreenDetailedSnapshotKeysTranscriptVersion(t *testing.T) {
+	m := altScreenExploreCacheModel(t)
+	m.transcriptDetailed = true
+	width := m.chatColumnWidth()
+	first := m.transcriptBodyItems(width, "", true)
+	m.transcript = appendRow(m.transcript, rowAssistant, "done")
+	m, _ = m.settleTranscript()
+	second := m.transcriptBodyItems(width, "", true)
+	if len(first) == 0 || len(second) == 0 {
+		t.Fatal("precondition: detailed items are empty")
+	}
+	if &first[0] == &second[0] {
+		t.Fatal("detailed snapshot reused items after the transcript version changed")
+	}
+}
+
+func TestAltScreenSettledCacheRefreshesSpecialistSummary(t *testing.T) {
+	m := altScreenSpecialistSummaryModel(t)
+	before := stripANSI(m.transcriptView())
+	if !strings.Contains(before, "1 running · 0 done") {
+		t.Fatalf("precondition: running summary missing from frame:\n%s", before)
+	}
+	m.specialists.complete("child-alpha", specialistCompleted, 0, "", time.Unix(1_790_000_010, 0))
+	m, _ = m.settleTranscript()
+	after := stripANSI(m.transcriptView())
+	if !strings.Contains(after, "0 running · 1 done") {
+		t.Fatalf("settled specialist summary did not refresh:\n%s", after)
+	}
+}
+
+func TestAltScreenSettledCacheRebuildsAfterThemeChange(t *testing.T) {
+	applyTheme(themeDark, true)
+	defer applyTheme(themeDark, true)
+	m := altScreenSpecialistSummaryModel(t)
+	summaryLine := func(view string) string {
+		for _, line := range strings.Split(view, "\n") {
+			if strings.Contains(line, "specialists") {
+				return line
+			}
+		}
+		return ""
+	}
+	before := summaryLine(m.transcriptView())
+	if before == "" {
+		t.Fatal("precondition: specialist summary missing")
+	}
+	m.themeMode = themeMode("dracula")
+	applyTheme(m.themeMode, true)
+	m, _ = m.settleTranscript()
+	after := summaryLine(m.transcriptView())
+	if before == after {
+		t.Fatal("settled specialist summary kept the previous theme after a theme change")
+	}
+	if stripANSI(before) != stripANSI(after) {
+		t.Fatal("theme refresh changed the specialist summary text")
+	}
+}
+
+func TestAltScreenLiveToolCallUsesFlushBoundarySpacing(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%v", cached), func(t *testing.T) {
+			m := sizedAltScreenTestModel(80)
+			m.transcript = appendRow(m.transcript, rowUser, "pergunta")
+			m, _ = m.settleTranscript()
+			if cached {
+				m.altScreenSettledWidth = 0
+				m, _ = m.settleTranscript()
+			}
+			m.pending = true
+			m.activeRunID = 1
+			m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowToolCall, id: "call-1", tool: "read_file", detail: "handler.go", runID: 1})
+			m, _ = m.settleTranscript()
+			callIndex := len(m.transcript) - 1
+			items := m.buildTranscriptBodyItems(m.chatColumnWidth(), "", false)
+			for index, item := range items {
+				if item.rowIndex != callIndex {
+					continue
+				}
+				if index > 0 && items[index-1].kind == transcriptBodyItemSeparator {
+					t.Fatalf("live tool call gained a blank line at the flush boundary")
+				}
+				return
+			}
+			t.Fatalf("live tool call row %d not rendered", callIndex)
+		})
+	}
 }
 
 func TestSettledRowsAdvanceFrontierAndLeaveLiveView(t *testing.T) {
@@ -32,6 +204,51 @@ func TestSettledRowsAdvanceFrontierAndLeaveLiveView(t *testing.T) {
 	view := viewString(next.View())
 	if strings.Contains(view, "hello there") || strings.Contains(view, "noted") {
 		t.Fatalf("flushed rows must not re-render in the live view, got %q", view)
+	}
+}
+
+func TestSafeAltScreenSettledFrontierDoesNotSplitToolDependencies(t *testing.T) {
+	rows := []transcriptRow{
+		{kind: rowWelcome},
+		{kind: rowUser, text: "inspect"},
+		{kind: rowToolCall, id: "call_1", tool: "read_file", detail: "handler.go"},
+		{kind: rowToolResult, id: "call_1", tool: "read_file", status: tools.StatusOK, detail: "contents"},
+		{kind: rowSystem, text: "after"},
+	}
+	if got := safeAltScreenSettledFrontier(rows, 3); got != 2 {
+		t.Fatalf("frontier inside a call/result dependency = %d, want 2", got)
+	}
+}
+
+func TestSafeAltScreenSettledFrontierDoesNotSplitPermissionDecisions(t *testing.T) {
+	rows := []transcriptRow{
+		{kind: rowWelcome},
+		{kind: rowUser, text: "inspect"},
+		{kind: rowToolCall, id: "call_1", tool: "exec_command", detail: "go test ./..."},
+		{kind: rowPermission, id: "call_1", tool: "exec_command"},
+		{kind: rowPermission, id: "call_1", tool: "exec_command"},
+		{kind: rowToolResult, id: "call_1", tool: "exec_command", status: tools.StatusOK, detail: "ok"},
+		{kind: rowSystem, text: "after"},
+	}
+	for _, frontier := range []int{3, 4, 5} {
+		if got := safeAltScreenSettledFrontier(rows, frontier); got != 2 {
+			t.Fatalf("frontier %d inside a permission/decision dependency moved to %d, want 2", frontier, got)
+		}
+	}
+}
+
+func TestSafeAltScreenSettledFrontierBacksUpExploreGroupDependencies(t *testing.T) {
+	rows := []transcriptRow{
+		{kind: rowWelcome},
+		{kind: rowUser, text: "inspect"},
+		{kind: rowToolCall, id: "call_1", tool: "read_file", detail: "handler.go"},
+		{kind: rowToolResult, id: "call_1", tool: "read_file", status: tools.StatusOK, detail: "contents"},
+		{kind: rowToolCall, id: "call_2", tool: "grep", detail: "handler", arg: "handler"},
+		{kind: rowToolResult, id: "call_2", tool: "grep", status: tools.StatusOK, detail: "matches"},
+		{kind: rowSystem, text: "after"},
+	}
+	if got := safeAltScreenSettledFrontier(rows, 4); got != 2 {
+		t.Fatalf("frontier inside an explore group = %d, want 2", got)
 	}
 }
 

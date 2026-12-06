@@ -3,6 +3,13 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Novidades
+
+- Documentos do Word e do Excel no chat: dá para arrastar, colar ou anexar com `/image` arquivos `.docx` e `.xlsx`; o qg extrai o texto no próprio programa, incluindo tabelas, planilhas, datas e o valor salvo das fórmulas, e mostra o anexo como `[Doc #N]`. Arquivos protegidos por senha, corrompidos ou grandes demais são recusados com explicação.
+- Mensagens entre sessões do qg agora podem ser marcadas como resposta a uma mensagem anterior: a sessão que recebe vê o identificador da pergunta, e respostas iguais a perguntas diferentes não são descartadas como repetidas.
+
 ## 0.0.23 — 2026-12-03
 
 ### Novidades

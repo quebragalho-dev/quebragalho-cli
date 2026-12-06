@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"testing"
+
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 )
 
 func TestClipboardImageMsgAttachesImage(t *testing.T) {
@@ -18,6 +20,35 @@ func TestClipboardImageMsgAttachesImage(t *testing.T) {
 	}
 	if len(m2.pendingImageLabels) != 1 || m2.pendingImageLabels[0] != "clipboard" {
 		t.Errorf("expected label 'clipboard', got %v", m2.pendingImageLabels)
+	}
+}
+
+func TestClipboardImageAPIVisionCapabilityAllowsPaste(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"minimax-m4","capabilities":{"tools":true,"vision":true,"reasoning":true},"input_modalities":null}`)
+	m := newModel(context.Background(), Options{ModelName: "minimax-m4", ProviderName: "qg"})
+	m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{
+		"qg": {{ID: "minimax-m4", APIModel: info}},
+	}
+
+	updated, _ := m.attachClipboardImage([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, "image/png")
+	got := updated
+	defer got.discardPendingImageTemps()
+	if len(got.pendingImages) != 1 {
+		t.Fatalf("API vision=true should accept pasted image, got %d pending", len(got.pendingImages))
+	}
+}
+
+func TestClipboardImageAPIVisionFalseRefusesPaste(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"gpt-5-api-text","capabilities":{"tools":true,"vision":false,"reasoning":true},"input_modalities":null}`)
+	m := newModel(context.Background(), Options{ModelName: "gpt-5-api-text", ProviderName: "qg"})
+	m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{
+		"qg": {{ID: "gpt-5-api-text", APIModel: info}},
+	}
+
+	updated, _ := m.attachClipboardImage([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, "image/png")
+	got := updated
+	if len(got.pendingImages) != 0 {
+		t.Fatalf("API vision=false should refuse pasted image, got %d pending", len(got.pendingImages))
 	}
 }
 

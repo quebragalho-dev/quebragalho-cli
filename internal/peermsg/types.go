@@ -61,6 +61,7 @@ type Peer struct {
 
 type InboundMessage struct {
 	ID               string
+	InReplyTo        string
 	From             Peer
 	Body             string
 	Summary          string
@@ -71,16 +72,17 @@ type InboundMessage struct {
 }
 
 type sendFrame struct {
-	Version  int            `json:"version"`
-	Type     string         `json:"type"`
-	ID       string         `json:"id"`
-	From     Peer           `json:"from"`
-	To       string         `json:"to"`
-	Summary  string         `json:"summary"`
-	Body     string         `json:"body"`
-	HopChain []string       `json:"hopChain,omitempty"`
-	OrigID   string         `json:"origMessageId,omitempty"`
-	Status   DeliveryStatus `json:"status,omitempty"`
+	Version   int            `json:"version"`
+	Type      string         `json:"type"`
+	ID        string         `json:"id"`
+	InReplyTo string         `json:"inReplyTo,omitempty"`
+	From      Peer           `json:"from"`
+	To        string         `json:"to"`
+	Summary   string         `json:"summary"`
+	Body      string         `json:"body"`
+	HopChain  []string       `json:"hopChain,omitempty"`
+	OrigID    string         `json:"origMessageId,omitempty"`
+	Status    DeliveryStatus `json:"status,omitempty"`
 }
 
 type responseFrame struct {
@@ -89,6 +91,10 @@ type responseFrame struct {
 	ID      string         `json:"id"`
 	Status  DeliveryStatus `json:"status"`
 	Error   string         `json:"error,omitempty"`
+}
+
+type SendOptions struct {
+	InReplyTo string
 }
 
 type SendResult struct {

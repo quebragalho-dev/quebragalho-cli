@@ -1,7 +1,7 @@
 package tools
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,11 +9,20 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 )
 
 const readFileByteChunkMax = 64 * 1024
 
+var readFileScanBufferPool = sync.Pool{
+	New: func() any {
+		buffer := make([]byte, 32*1024)
+		return &buffer
+	},
+}
+
+// readFileLinePrefixSeparator follows the line number on every read_file line.
 const readFileLinePrefixSeparator = "→"
 
 type readFileTool struct {
@@ -124,7 +133,7 @@ func (tool readFileTool) run(args map[string]any, options RunOptions, directBudg
 		return errorResult("Error reading file " + requestedPath + ": " + err.Error())
 	}
 
-	stats, err := scanReadFileStats(absolutePath)
+	stats, err := scanReadFileStatsWithRange(absolutePath, startLine, readRangeEndOrdinal(startLine, endLine, maxLines))
 	if err != nil {
 		return errorResult("Error reading file " + relativePath + ": " + err.Error())
 	}
@@ -150,7 +159,7 @@ func (tool readFileTool) run(args map[string]any, options RunOptions, directBudg
 	if directBudget {
 		maxBytes = readOutputBudgetBytes
 	}
-	result := renderReadFileRange(absolutePath, relativePath, stats.lines, startLine, endLine, maxLines, maxBytes)
+	result := renderReadFileRange(absolutePath, relativePath, stats, startLine, endLine, maxLines, maxBytes)
 	if result.Status == StatusOK && result.Meta["truncation_reason"] != "byte_budget" {
 		seenStart, seenEnd := renderedReadRange(stats.lines, startLine, endLine, maxLines)
 		if options.deferFileObservation {
@@ -186,7 +195,8 @@ func renderedReadRange(total, start, end, maxLines int) (int, int) {
 	return start, end
 }
 
-func renderReadFileRange(absolutePath string, relativePath string, total int, startLine int, endLine int, maxLines int, maxBytes int) Result {
+func renderReadFileRange(absolutePath string, relativePath string, stats readFileStats, startLine int, endLine int, maxLines int, maxBytes int) Result {
+	total := stats.lines
 	if startLine > total {
 		return okResult(fmt.Sprintf("File: %s\n(offset %d is past the end of the file, which has %d lines)", relativePath, startLine, total))
 	}
@@ -225,7 +235,7 @@ func renderReadFileRange(absolutePath string, relativePath string, total int, st
 		budgetedOutput.WriteString("\n")
 	}
 	budgetedOutput.WriteString("\n")
-	if err := appendReadFileRange(budgetedOutput, absolutePath, startLine, selectedLines); err != nil {
+	if err := appendReadFileRange(budgetedOutput, absolutePath, startLine, stats.rangeStart, stats.rangeEnd); err != nil {
 		return errorResult("Error reading file " + relativePath + ": " + err.Error())
 	}
 	if truncated {
@@ -256,13 +266,19 @@ func renderReadFileRange(absolutePath string, relativePath string, total int, st
 }
 
 type readFileStats struct {
-	lines int
-	bytes int
-	hash  string
-	info  os.FileInfo
+	lines      int
+	bytes      int
+	hash       string
+	info       os.FileInfo
+	rangeStart int64
+	rangeEnd   int64
 }
 
 func scanReadFileStats(path string) (readFileStats, error) {
+	return scanReadFileStatsWithRange(path, 1, 0)
+}
+
+func scanReadFileStatsWithRange(path string, startLine int, endOrdinal int64) (readFileStats, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return readFileStats{}, err
@@ -270,28 +286,97 @@ func scanReadFileStats(path string) (readFileStats, error) {
 	defer file.Close()
 
 	hasher := sha256.New()
-	reader := bufio.NewReader(file)
+	bufferPtr := readFileScanBufferPool.Get().(*[]byte)
+	buffer := *bufferPtr
+	defer readFileScanBufferPool.Put(bufferPtr)
 	lines := 0
-	bytes := 0
+	totalBytes := 0
+	lastByte := byte(0)
+	rangeStart := int64(-1)
+	rangeEnd := int64(-1)
+	if startLine == 1 {
+		rangeStart = 0
+	}
+	linesSeen := int64(0)
+	offset := int64(0)
 	for {
-		raw, _, err := readRawLine(reader)
+		n, err := file.Read(buffer)
+		if n > 0 {
+			chunk := buffer[:n]
+			_, _ = hasher.Write(chunk)
+			newlines := bytes.Count(chunk, []byte{'\n'})
+			if rangeStart < 0 {
+				needed := int64(startLine - 1)
+				if linesSeen+int64(newlines) >= needed {
+					if index := nthNewlineIndex(chunk, int(needed-linesSeen)); index >= 0 {
+						rangeStart = offset + int64(index) + 1
+					}
+				}
+			}
+			if rangeEnd < 0 && endOrdinal > 0 && linesSeen+int64(newlines) >= endOrdinal {
+				if index := nthNewlineIndex(chunk, int(endOrdinal-linesSeen)); index >= 0 {
+					rangeEnd = offset + int64(index) + 1
+				}
+			}
+			linesSeen += int64(newlines)
+			lines += newlines
+			totalBytes += n
+			offset += int64(n)
+			lastByte = chunk[n-1]
+		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return readFileStats{}, err
 		}
-		if _, err := hasher.Write(raw); err != nil {
-			return readFileStats{}, err
+		if n == 0 {
+			break
 		}
-		bytes += len(raw)
+	}
+	if totalBytes == 0 {
+		lines = 1
+	} else if lastByte != '\n' {
 		lines++
 	}
-	if lines == 0 {
-		lines = 1
+	if rangeStart >= 0 && rangeEnd < 0 {
+		rangeEnd = int64(totalBytes)
+	}
+	if rangeEnd < rangeStart {
+		rangeStart = -1
+		rangeEnd = -1
 	}
 	info, _ := file.Stat()
-	return readFileStats{lines: lines, bytes: bytes, hash: hex.EncodeToString(hasher.Sum(nil)), info: info}, nil
+	return readFileStats{lines: lines, bytes: totalBytes, hash: hex.EncodeToString(hasher.Sum(nil)), info: info, rangeStart: rangeStart, rangeEnd: rangeEnd}, nil
+}
+
+func nthNewlineIndex(chunk []byte, ordinal int) int {
+	position := 0
+	for ; ordinal > 0; ordinal-- {
+		index := bytes.IndexByte(chunk[position:], '\n')
+		if index < 0 {
+			return -1
+		}
+		position += index + 1
+	}
+	return position - 1
+}
+
+func readRangeEndOrdinal(startLine int, endLine int, maxLines int) int64 {
+	endOrdinal := int64(0)
+	if endLine != 0 {
+		if endLine < startLine {
+			endLine = startLine
+		}
+		endOrdinal = int64(endLine)
+	}
+	if maxLines > 0 {
+		limited := int64(startLine) + int64(maxLines) - 1
+		if endOrdinal == 0 || limited < endOrdinal {
+			endOrdinal = limited
+		}
+	}
+	return endOrdinal
 }
 
 func renderReadFileBytes(path, relativePath string, total, requestedStart, limit int) (Result, int, int) {
@@ -335,38 +420,74 @@ func renderReadFileBytes(path, relativePath string, total, requestedStart, limit
 	return Result{Status: StatusOK, Output: output, Meta: map[string]string{"next_byte_offset": strconv.Itoa(end)}}, start, end
 }
 
-func appendReadFileRange(output *outputBudgetBuilder, path string, startLine int, selectedLines int) error {
+func appendReadFileRange(output *outputBudgetBuilder, path string, startLine int, rangeStart int64, rangeEnd int64) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 
-	reader := bufio.NewReader(file)
-	lineNumber := 1
-	emitted := 0
-	for emitted < selectedLines {
-		raw, ended, err := readRawLine(reader)
-		if err == io.EOF {
-			raw = nil
-			ended = false
-		} else if err != nil {
+	first := true
+	lineNumber := startLine
+	writeLine := func(raw []byte, ended bool) {
+		if !first {
+			output.WriteString("\n")
+		}
+		first = false
+		output.WriteString(strconv.Itoa(lineNumber))
+		output.WriteString(readFileLinePrefixSeparator)
+		output.WriteString(string(trimLineBreak(raw, ended)))
+		lineNumber++
+	}
+	if rangeStart < 0 {
+		return nil
+	}
+	if rangeEnd == rangeStart {
+		writeLine(nil, false)
+		return nil
+	}
+
+	bufferPtr := readFileScanBufferPool.Get().(*[]byte)
+	buffer := *bufferPtr
+	defer readFileScanBufferPool.Put(bufferPtr)
+	var pending []byte
+	position := rangeStart
+	for position < rangeEnd {
+		want := int64(len(buffer))
+		if remaining := rangeEnd - position; remaining < want {
+			want = remaining
+		}
+		n, err := file.ReadAt(buffer[:want], position)
+		if n > 0 {
+			chunk := buffer[:n]
+			start := 0
+			for start < len(chunk) {
+				index := bytes.IndexByte(chunk[start:], '\n')
+				if index < 0 {
+					pending = append(pending, chunk[start:]...)
+					break
+				}
+				end := start + index + 1
+				if len(pending) == 0 {
+					writeLine(chunk[start:end], true)
+				} else {
+					pending = append(pending, chunk[start:end]...)
+					writeLine(pending, true)
+					pending = nil
+				}
+				start = end
+			}
+			position += int64(n)
+		}
+		if err != nil && err != io.EOF {
 			return err
 		}
-
-		if lineNumber >= startLine {
-			if emitted > 0 {
-				output.WriteString("\n")
-			}
-			output.WriteString(strconv.Itoa(lineNumber))
-			output.WriteString(readFileLinePrefixSeparator)
-			output.WriteString(string(trimLineBreak(raw, ended)))
-			emitted++
-		}
-		if err == io.EOF {
+		if n == 0 {
 			break
 		}
-		lineNumber++
+	}
+	if len(pending) > 0 {
+		writeLine(pending, false)
 	}
 	return nil
 }

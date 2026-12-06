@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
 func largeSessionEvents(turns int) []sessions.Event {
@@ -301,6 +302,123 @@ func TestLargeSessionViewMatchesFullLayout(t *testing.T) {
 	}
 }
 
+func TestLargeSessionStaleSettledCacheMatchesFullLayout(t *testing.T) {
+	m := largeSessionModel(t, 40)
+	for index := 0; index < 8; index++ {
+		m.transcript = append(m.transcript,
+			transcriptRow{kind: rowUser, text: fmt.Sprintf("pergunta extra %d", index)},
+			transcriptRow{kind: rowToolCall, id: fmt.Sprintf("stale-call-%d", index), tool: "read_file", detail: "internal/server/handler.go"},
+			transcriptRow{kind: rowToolResult, id: fmt.Sprintf("stale-call-%d", index), tool: "read_file", status: "ok", detail: "File: internal/server/handler.go (3 lines)\n\n1→package server\n2→\n3→func handler() {}"},
+			transcriptRow{kind: rowReasoning, text: fmt.Sprintf("raciocínio extra %d", index)},
+			transcriptRow{kind: rowAssistant, text: fmt.Sprintf("resposta extra %d", index)},
+		)
+	}
+	m, _ = m.settleTranscript()
+	if m.altScreenSettledFrontier == m.flushed {
+		t.Fatalf("precondition: cache frontier %d already caught up to flushed frontier %d", m.altScreenSettledFrontier, m.flushed)
+	}
+	width := m.chatColumnWidth()
+	_, maxOffset := m.chatScrollMetrics()
+	for _, offset := range []int{0, maxOffset / 2, maxOffset} {
+		m.chatScrollOffset = offset
+		header, footer := m.pinnedTitleBar(width), m.footerView(width)
+		fresh := m
+		fresh.altScreenSettledWidth = 0
+		freshItems := fresh.transcriptBodyItems(width, "", false)
+		want := fresh.scrollableTranscriptLayoutView(header, layoutTranscriptBodyItems(freshItems), footer, width, "")
+		if got := m.transcriptView(); got != want {
+			t.Fatalf("offset=%d: stale-cache frame differs from the full layout\nwant:\n%s\n\ngot:\n%s", offset, want, got)
+		}
+	}
+}
+
+func TestAltScreenBatchedSettledCacheMatchesFullLayoutLongRun(t *testing.T) {
+	m := newModel(context.Background(), Options{AltScreen: true, Cwd: "/work/qg"})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = next.(model)
+	m.transcript = appendRow(m.transcript, rowUser, "execute uma exploração longa")
+	m, _ = m.settleTranscript()
+	assertSame := func(step int) {
+		unbatched := m
+		unbatched.altScreenSettledWidth = 0
+		unbatched.altScreenSettledItems = nil
+		unbatched.altScreenSettledFrontier = 0
+		_, maxOffset := m.chatScrollMetrics()
+		wantTotal, wantMaxOffset := unbatched.chatScrollMetrics()
+		if gotTotal, gotMaxOffset := m.chatScrollMetrics(); gotTotal != wantTotal || gotMaxOffset != wantMaxOffset {
+			t.Fatalf("step %d: batched scroll metrics=(%d,%d), full-layout metrics=(%d,%d)", step, gotTotal, gotMaxOffset, wantTotal, wantMaxOffset)
+		}
+		offsets := []int{0}
+		if maxOffset/2 != 0 {
+			offsets = append(offsets, maxOffset/2)
+		}
+		if maxOffset != 0 && maxOffset != maxOffset/2 {
+			offsets = append(offsets, maxOffset)
+		}
+		for _, offset := range offsets {
+			scrolled := m
+			scrolled.chatScrollOffset = offset
+			reference := unbatched
+			reference.chatScrollOffset = offset
+			want := reference.transcriptView()
+			if got := scrolled.transcriptView(); got != want {
+				t.Fatalf("step %d offset %d: batched settled cache frame differs from the full-layout frame (cache=%d flushed=%d reference=%d)\nwant:\n%s\n\ngot:\n%s", step, offset, m.altScreenSettledFrontier, m.flushed, unbatched.altScreenSettledFrontier, want, got)
+			}
+		}
+	}
+	assertSame(-1)
+	m.altScreenSettledWidth = 0
+	m, _ = m.settleTranscript()
+	for step := 0; step < 180; step++ {
+		toolName := "exec_command"
+		if step >= 55 && step < 145 {
+			toolName = "read_file"
+			if step%2 == 1 {
+				toolName = "grep"
+			}
+		}
+		if step == 10 || step == 11 || step == 150 || step == 151 {
+			m.transcript = appendTranscriptRow(m.transcript, transcriptRow{
+				kind: rowSpecialist,
+				specialistInfo: &specialistInfo{
+					name:           fmt.Sprintf("worker-%03d", step),
+					description:    "inspect the implementation",
+					childSessionID: fmt.Sprintf("child-%03d", step),
+					status:         specialistCompleted,
+					tokenCount:     100 + step,
+				},
+			})
+		} else {
+			id := fmt.Sprintf("long-run-%03d", step)
+			m.transcript = appendTranscriptRow(m.transcript, transcriptRow{
+				kind:   rowToolCall,
+				id:     id,
+				tool:   toolName,
+				detail: fmt.Sprintf("internal/server/handler_%03d.go", step),
+				arg:    fmt.Sprintf("pattern-%03d", step),
+			})
+			m.transcript = appendTranscriptRow(m.transcript, transcriptRow{
+				kind:   rowToolResult,
+				id:     id,
+				tool:   toolName,
+				status: tools.StatusOK,
+				detail: fmt.Sprintf("output for step %03d\nwith a second line", step),
+			})
+		}
+		m, _ = m.settleTranscript()
+		assertSame(step)
+	}
+	if m.altScreenSettledFrontier == m.flushed {
+		t.Fatalf("test did not exercise a stale cache: cache=%d flushed=%d", m.altScreenSettledFrontier, m.flushed)
+	}
+	if m.altScreenSettledFrontier <= 2 {
+		t.Fatalf("test did not exercise a cache frontier inside the long turn: cache=%d", m.altScreenSettledFrontier)
+	}
+	if m.flushed < 2*altScreenSettledRebuildBatch {
+		t.Fatalf("test did not cross two rebuild batches: flushed=%d", m.flushed)
+	}
+}
+
 func BenchmarkLargeSessionLiveTurn(b *testing.B) {
 	for _, turns := range []int{50, 200, 800} {
 		base := largeSessionModel(b, turns)
@@ -328,6 +446,30 @@ func BenchmarkLargeSessionLiveTurn(b *testing.B) {
 	}
 }
 
+func BenchmarkLargeSessionResumeRebuild(b *testing.B) {
+	for _, turns := range []int{200, 800} {
+		events := largeSessionEvents(turns)
+		b.Run(fmt.Sprintf("turns=%d", turns), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				m := newModel(context.Background(), Options{Cwd: "/work/qg"})
+				m.altScreen = true
+				next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+				m = next.(model)
+				rows := initialTranscript()
+				rows = appendTranscriptRowsDedup(rows, transcriptRowsFromSessionEvents(events))
+				m.transcript = rows
+				m.resetFlushFrontier("")
+				m, _ = m.settleTranscript()
+				_ = m.View()
+			}
+		})
+	}
+}
+
+// BenchmarkLargeSessionEvents reports the cost of one user event on a resumed
+// session of growing size. Each op is one Update plus the View Bubble Tea draws
+// after it. The cost must stay flat as the session grows.
 func BenchmarkLargeSessionEvents(b *testing.B) {
 	for _, turns := range []int{50, 200, 800} {
 		base := largeSessionModel(b, turns)

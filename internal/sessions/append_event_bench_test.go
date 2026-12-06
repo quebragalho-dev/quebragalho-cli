@@ -38,6 +38,43 @@ func BenchmarkAppendEventSessionLogNoFsync(b *testing.B) {
 	}
 }
 
+func BenchmarkReadEventsSessionLog(b *testing.B) {
+	for _, eventCount := range benchPreexistingCounts[1:] {
+		b.Run(fmt.Sprintf("events_%d", eventCount), func(b *testing.B) {
+			root := realDiskBenchDir(b)
+			home := filepath.Join(root, "home")
+			b.Setenv("HOME", home)
+			b.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			b.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+			b.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+			store := NewStore(StoreOptions{RootDir: filepath.Join(root, "sessions")})
+			session, err := store.Create(CreateInput{SessionID: fmt.Sprintf("qg_read_bench_%d", eventCount), Title: "read benchmark", Cwd: "/home/user/workspace/project", ModelID: "claude-sonnet-4-6", Provider: "anthropic"})
+			if err != nil {
+				b.Fatalf("Create session: %v", err)
+			}
+			cycle := realisticTurnEventsForBench()
+			seed := make([]AppendEventInput, eventCount)
+			for i := range seed {
+				seed[i] = cycle[i%len(cycle)]
+			}
+			if _, err := store.AppendEvents(session.SessionID, seed); err != nil {
+				b.Fatalf("seed events: %v", err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				events, err := store.ReadEvents(session.SessionID)
+				if err != nil {
+					b.Fatalf("ReadEvents: %v", err)
+				}
+				if len(events) != eventCount {
+					b.Fatalf("ReadEvents returned %d events, want %d", len(events), eventCount)
+				}
+			}
+		})
+	}
+}
+
 func runAppendEventBenchmark(
 	b *testing.B,
 	initialEvents int,

@@ -107,7 +107,11 @@ func (m model) openAttachment(chip attachmentChip) (model, tea.Cmd) {
 			return m, nil
 		}
 		doc := m.pendingDocuments[chip.index]
-		return m.openOriginalFile("o PDF", doc.label, doc.path, pdfOriginalExt)
+		noun := "o documento"
+		if attachmentExt(doc.path) == ".pdf" {
+			noun = "o PDF"
+		}
+		return m.openOriginalFile(noun, doc.label, doc.path, documentOriginalExt)
 	}
 	return m, nil
 }
@@ -164,7 +168,9 @@ func attachmentExt(path string) string {
 
 func imageOriginalExt(ext string) bool { return droppableImageExts[ext] }
 func gifOriginalExt(ext string) bool   { return ext == ".gif" }
-func pdfOriginalExt(ext string) bool   { return ext == ".pdf" }
+func documentOriginalExt(ext string) bool {
+	return ext == ".pdf" || ext == ".docx" || ext == ".xlsx"
+}
 func videoOriginalExt(ext string) bool { return media.VideoExtensions[ext] }
 
 type attachmentOpenFailedMsg struct {

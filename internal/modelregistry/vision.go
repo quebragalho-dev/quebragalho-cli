@@ -2,12 +2,29 @@ package modelregistry
 
 import "strings"
 
+type VisionEvidence struct {
+	Vision          *bool
+	InputModalities []string
+}
+
 func SupportsVision(registry Registry, modelID string) bool {
-	if registry.SupportsCapability(modelID, ModelCapabilityVision) {
-		return true
+	return SupportsVisionWithEvidence(registry, modelID, VisionEvidence{})
+}
+
+func SupportsVisionWithEvidence(registry Registry, modelID string, evidence VisionEvidence) bool {
+	if evidence.Vision != nil {
+		return *evidence.Vision
 	}
-	if _, known := registry.Get(modelID); known {
+	if len(evidence.InputModalities) > 0 {
+		for _, modality := range evidence.InputModalities {
+			if strings.EqualFold(strings.TrimSpace(modality), "image") {
+				return true
+			}
+		}
 		return false
+	}
+	if entry, known := registry.Resolve(modelID); known {
+		return entry.Supports(ModelCapabilityVision)
 	}
 	return VisionCapableByName(modelID)
 }

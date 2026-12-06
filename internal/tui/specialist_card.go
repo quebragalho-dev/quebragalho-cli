@@ -36,6 +36,7 @@ type specialistInfo struct {
 
 type specialistTracker struct {
 	specialists []specialistInfo
+	revision    int
 }
 
 func (t *specialistTracker) start(name, description, childSessionID string, now time.Time) {
@@ -48,6 +49,7 @@ func (t *specialistTracker) start(name, description, childSessionID string, now 
 			t.specialists[index].completedAt = time.Time{}
 			t.specialists[index].exitCode = 0
 			t.specialists[index].errorMsg = ""
+			t.revision++
 			return
 		}
 	}
@@ -58,6 +60,7 @@ func (t *specialistTracker) start(name, description, childSessionID string, now 
 		status:         specialistRunning,
 		startedAt:      now,
 	})
+	t.revision++
 }
 
 func (t *specialistTracker) complete(childSessionID string, status specialistStatus, exitCode int, errorMsg string, now time.Time) {
@@ -67,6 +70,7 @@ func (t *specialistTracker) complete(childSessionID string, status specialistSta
 			t.specialists[index].exitCode = exitCode
 			t.specialists[index].errorMsg = errorMsg
 			t.specialists[index].completedAt = now
+			t.revision++
 			return
 		}
 	}
@@ -93,12 +97,14 @@ func (t *specialistTracker) setCurrentTool(childSessionID, toolName, detail stri
 
 func (t *specialistTracker) clear() {
 	t.specialists = nil
+	t.revision++
 }
 
 func (t *specialistTracker) reconcileSessionID(oldID, newID string) {
 	for index := range t.specialists {
 		if t.specialists[index].childSessionID == oldID {
 			t.specialists[index].childSessionID = newID
+			t.revision++
 			return
 		}
 	}

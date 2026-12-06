@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
 func TestModelContextWindowUsesCachedCatalog(t *testing.T) {
@@ -37,6 +39,7 @@ func TestModelSupportsVisionTUIChecksDiscoveredBeforeHeuristic(t *testing.T) {
 	m := model{
 		modelName:    "gpt-5-text-only",
 		modelCatalog: registry,
+		providerName: "custom",
 		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
 			"custom": {{ID: "gpt-5-text-only", InputModalities: []string{"text"}}},
 		},
@@ -47,6 +50,79 @@ func TestModelSupportsVisionTUIChecksDiscoveredBeforeHeuristic(t *testing.T) {
 	}
 }
 
+func TestModelSupportsVisionTUIUsesAPIVisionCapability(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"minimax-m4","capabilities":{"tools":true,"vision":true,"reasoning":true},"input_modalities":null}`)
+	m := model{
+		modelName:    "minimax-m4",
+		providerName: "qg",
+		modelCatalog: mustTestModelRegistry(t, testModelEntry("custom-known", 12345, []modelregistry.ModelCapability{modelregistry.ModelCapabilityChat})),
+		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
+			"qg": {{ID: "minimax-m4", APIModel: info}},
+		},
+	}
+
+	if !m.modelSupportsVisionTUI() {
+		t.Fatal("API vision capability must allow image input")
+	}
+}
+
+func TestModelSupportsVisionTUIAPIVisionFalseOverridesHeuristic(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"gpt-5-api-text","capabilities":{"tools":true,"vision":false,"reasoning":true},"input_modalities":null}`)
+	m := model{
+		modelName:    "gpt-5-api-text",
+		providerName: "qg",
+		modelCatalog: mustTestModelRegistry(t, testModelEntry("custom-known", 12345, []modelregistry.ModelCapability{modelregistry.ModelCapabilityChat})),
+		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
+			"qg": {{ID: "gpt-5-api-text", APIModel: info}},
+		},
+	}
+
+	if m.modelSupportsVisionTUI() {
+		t.Fatal("API vision=false must refuse image input even when the name heuristic guesses vision")
+	}
+}
+
+func TestModelSupportsVisionTUIUsesAPIInputModalities(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"api-modalities-only","input_modalities":["text","image"]}`)
+	m := model{
+		modelName:    "api-modalities-only",
+		providerName: "qg",
+		modelCatalog: mustTestModelRegistry(t, testModelEntry("custom-known", 12345, []modelregistry.ModelCapability{modelregistry.ModelCapabilityChat})),
+		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
+			"qg": {{ID: "api-modalities-only", APIModel: info}},
+		},
+	}
+
+	if !m.modelSupportsVisionTUI() {
+		t.Fatal("API input_modalities containing image must allow image input")
+	}
+}
+
+func TestModelSupportsVisionTUINoAPIInformationFallsBackToName(t *testing.T) {
+	info := decodeTestAPIModel(t, `{"id":"minimax-m3","capabilities":{"tools":true,"reasoning":true},"input_modalities":null}`)
+	m := model{
+		modelName:    "minimax-m3",
+		providerName: "qg",
+		modelCatalog: mustTestModelRegistry(t, testModelEntry("custom-known", 12345, []modelregistry.ModelCapability{modelregistry.ModelCapabilityChat})),
+		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
+			"qg": {{ID: "minimax-m3", APIModel: info}},
+		},
+	}
+
+	if !m.modelSupportsVisionTUI() {
+		t.Fatal("missing API vision information must fall back to the name heuristic")
+	}
+}
+
+func decodeTestAPIModel(t *testing.T, payload string) *qgaccount.ModelInfo {
+	t.Helper()
+	var info qgaccount.ModelInfo
+	if err := json.Unmarshal([]byte(payload), &info); err != nil {
+		t.Fatalf("decode API model fixture: %v", err)
+	}
+	return &info
+}
+
 func TestModelSupportsVisionTUIFallsBackWhenLiveMetadataOmitsModalities(t *testing.T) {
 	registry := mustTestModelRegistry(t, testModelEntry("custom-known", 12345, []modelregistry.ModelCapability{
 		modelregistry.ModelCapabilityChat,
@@ -54,6 +130,7 @@ func TestModelSupportsVisionTUIFallsBackWhenLiveMetadataOmitsModalities(t *testi
 	m := model{
 		modelName:    "gpt-5.6-sol",
 		modelCatalog: registry,
+		providerName: "chatgpt",
 		modelPickerLiveByProvider: map[string][]providermodeldiscovery.Model{
 			"chatgpt": {{ID: "gpt-5.6-sol"}},
 		},

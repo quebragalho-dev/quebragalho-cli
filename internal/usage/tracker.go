@@ -216,7 +216,7 @@ func Normalize(usage qgruntime.Usage) (Normalized, qgruntime.Usage, error) {
 		CacheWriteTokens:  cacheWriteTokens,
 		OutputTokens:      outputTokens,
 		ReasoningTokens:   reasoningTokens,
-		TotalTokens:       inputTokens + outputTokens,
+		TotalTokens:       saturatingAdd(inputTokens, outputTokens),
 	}
 	return normalized, qgruntime.Usage{
 		InputTokens:       inputTokens,
@@ -255,22 +255,30 @@ func FormatCacheEfficiency(summary Summary) string {
 }
 
 func addUsageToSummary(summary *Summary, usage Normalized) {
-	summary.InputTokens += usage.InputTokens
-	summary.CachedInputTokens += usage.CachedInputTokens
-	summary.CacheWriteTokens += usage.CacheWriteTokens
-	summary.OutputTokens += usage.OutputTokens
-	summary.ReasoningTokens += usage.ReasoningTokens
-	summary.TotalTokens += usage.TotalTokens
+	summary.InputTokens = saturatingAdd(summary.InputTokens, usage.InputTokens)
+	summary.CachedInputTokens = saturatingAdd(summary.CachedInputTokens, usage.CachedInputTokens)
+	summary.CacheWriteTokens = saturatingAdd(summary.CacheWriteTokens, usage.CacheWriteTokens)
+	summary.OutputTokens = saturatingAdd(summary.OutputTokens, usage.OutputTokens)
+	summary.ReasoningTokens = saturatingAdd(summary.ReasoningTokens, usage.ReasoningTokens)
+	summary.TotalTokens = saturatingAdd(summary.TotalTokens, usage.TotalTokens)
 }
 
 func addUsageToModel(summary *ModelSummary, usage Normalized) {
 	summary.RecordCount++
-	summary.InputTokens += usage.InputTokens
-	summary.CachedInputTokens += usage.CachedInputTokens
-	summary.CacheWriteTokens += usage.CacheWriteTokens
-	summary.OutputTokens += usage.OutputTokens
-	summary.ReasoningTokens += usage.ReasoningTokens
-	summary.TotalTokens += usage.TotalTokens
+	summary.InputTokens = saturatingAdd(summary.InputTokens, usage.InputTokens)
+	summary.CachedInputTokens = saturatingAdd(summary.CachedInputTokens, usage.CachedInputTokens)
+	summary.CacheWriteTokens = saturatingAdd(summary.CacheWriteTokens, usage.CacheWriteTokens)
+	summary.OutputTokens = saturatingAdd(summary.OutputTokens, usage.OutputTokens)
+	summary.ReasoningTokens = saturatingAdd(summary.ReasoningTokens, usage.ReasoningTokens)
+	summary.TotalTokens = saturatingAdd(summary.TotalTokens, usage.TotalTokens)
+}
+
+func saturatingAdd(a, b int) int {
+	maxInt := int(^uint(0) >> 1)
+	if a >= maxInt || b >= maxInt || a > maxInt-b {
+		return maxInt
+	}
+	return a + b
 }
 
 func addCostToSummary(summary *Summary, cost modelregistry.CostBreakdown) {

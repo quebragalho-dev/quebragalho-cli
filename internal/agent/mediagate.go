@@ -84,7 +84,7 @@ func stripMediaAccent(r rune) rune {
 }
 
 var mediaNegations = map[string]bool{
-	"nao": true, "nem": true, "nunca": true, "evite": true, "sem": true,
+	"nao": true, "nem": true, "nunca": true, "jamais": true, "jamas": true, "evite": true, "sem": true,
 	"exceto": true, "except": true, "menos": true, "salvo": true,
 	"don't": true, "not": true, "without": true, "never": true, "avoid": true,
 }

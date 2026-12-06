@@ -32,6 +32,7 @@ type execSpecDraftRun struct {
 	mcpRuntime         mcpToolRuntime
 	registry           *tools.Registry
 	modelRegistry      modelregistry.Registry
+	modelDiscovery     *execModelDiscovery
 	resolved           config.ResolvedConfig
 	runMetadata        execRunMetadata
 	provider           qgruntime.Provider
@@ -104,7 +105,7 @@ func runExecSpecDraft(run execSpecDraftRun) int {
 	result, err := agent.Run(runCtx, run.prompt, run.provider, agent.Options{
 		MaxTurns:         run.resolved.MaxTurns,
 		BetweenTurns:     mcpBetweenTurns(run.mcpRuntime),
-		ContextWindow:    resolveAgentContextWindow(runCtx, run.modelRegistry, run.resolved.Provider),
+		ContextWindow:    resolveAgentContextWindow(runCtx, run.modelRegistry, run.resolved.Provider, run.modelDiscovery),
 		AutoCompactLimit: run.resolved.Preferences.AutoCompactLimit,
 		SessionID:        draftSession.SessionID,
 		SessionTitle:     run.sessionTitle,

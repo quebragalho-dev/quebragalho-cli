@@ -111,6 +111,10 @@ chave de API, use Tab nessa tela. Nas próximas vezes, `qg` abre direto no chat.
 | `/permissions` | Conferir as permissões da sessão. |
 | `/help` | Ver os outros comandos. |
 
+Também dá para anexar imagens e documentos com `/image <arquivo>` ou arrastando
+o arquivo para o terminal: PDF, DOCX e XLSX têm o texto extraído e entram como
+`[Doc #N]` na próxima mensagem.
+
 Para voltar a uma conversa depois de fechar o terminal, anote o id mostrado
 na saída (`Para continuar: qg --continue <id>`):
 

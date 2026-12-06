@@ -157,7 +157,7 @@ func shellGuidanceForGOOS(goos string) string {
 func shellGuidanceForRuntime(shell shellRuntime) string {
 	if shell.GOOS == "windows" && shell.Kind == shellKindPowerShell {
 		guidance := "Uses PowerShell syntax on Windows; prefer cwd/workdir over Set-Location when changing directories. Examples: Get-ChildItem -Force; Get-ChildItem -Recurse -Filter *.go; Get-ChildItem -Recurse | Select-String -Pattern 'TODO'; Get-Process | Where-Object { $_.ProcessName -like '*node*' }; $env:NAME='value'; @'\nprint('hello')\n'@ | python -. Do not invoke Git-for-Windows MSYS/Cygwin executables (bash, sh, grep.exe, sed.exe, head.exe, and similar) inside the restricted sandbox; prefer PowerShell cmdlets or native QG tools."
-		return guidance + legacyPowerShellChainGuidance(shell)
+		return guidance + legacyPowerShellChainGuidance(shell) + " " + windowsSandboxNativeRedirectHint
 	}
 	if shell.GOOS == "windows" {
 		return "Uses " + shell.Syntax + " syntax on Windows because PowerShell was unavailable; prefer cwd/workdir over cd when changing directories. To include | & > < or other metacharacters in an argument value, wrap the value in double quotes (e.g. --jq \".a | b\"); single quotes do not protect metacharacters in cmd.exe. MSYS/Cygwin coreutils on PATH (Git for Windows usr\\bin) are not sandbox-compatible; prefer native QG file tools."
@@ -176,7 +176,7 @@ func HostShellEnvironmentGuidance() string {
 func hostShellEnvironmentGuidanceForRuntime(shell shellRuntime) string {
 	if shell.GOOS == "windows" && shell.Kind == shellKindPowerShell {
 		guidance := "Shell syntax: PowerShell for exec_command/bash tools. Use PowerShell cmdlets and pipelines (Get-ChildItem, Get-Content, Select-String, Select-Object), use $env:NAME='value' for environment variables, and prefer the workdir/cwd argument over Set-Location. Do not invoke Git-for-Windows MSYS binaries (bash, sh, grep.exe, sed.exe, head.exe, and similar) inside the restricted sandbox; use native PowerShell cmdlets or QG tools instead, or sandbox_permissions require_escalated only when host-level execution is truly required."
-		return guidance + legacyPowerShellChainGuidance(shell)
+		return guidance + legacyPowerShellChainGuidance(shell) + " " + windowsSandboxNativeRedirectHint
 	}
 	if shell.GOOS == "windows" {
 		return "Shell syntax: Windows cmd.exe syntax for exec_command/bash tools because PowerShell is unavailable. To put | & > < etc inside an arg value, use double quotes around the value, not single quotes. Do not invoke Git-for-Windows MSYS binaries inside the restricted sandbox; use native QG tools instead. Prefer the workdir/cwd argument over cd."
@@ -460,6 +460,13 @@ func detectShellOutputIssueForRuntime(output string, shell shellRuntime, exitCod
 	if wslServiceDeniedInOutput(lower) {
 		return windowsMsysSandboxIssue("WSL bash could not connect to the WSL service under QG's Windows sandbox (Bash/Service/CreateInstance/E_ACCESSDENIED).")
 	}
+	if windowsSandboxNativeRedirectDenied(lower) {
+		return &shellIssue{
+			Kind:       windowsSandboxNativeRedirectKind,
+			Message:    "A native command could not redirect stderr inside QG's Windows sandbox (access denied on the .NET redirection pipe).",
+			Suggestion: windowsSandboxNativeRedirectHint,
+		}
+	}
 	if shell.Kind == shellKindCmd && (strings.Contains(lower, "the syntax of the command is incorrect") ||
 		strings.Contains(lower, "is not recognized as an internal or external command")) {
 		return &shellIssue{
@@ -473,6 +480,10 @@ func detectShellOutputIssueForRuntime(output string, shell shellRuntime, exitCod
 	}
 	return nil
 }
+
+const windowsSandboxNativeRedirectKind = "windows_sandbox_native_redirect"
+
+const windowsSandboxNativeRedirectHint = "With the sandbox on, drop 2>&1 or 2> from native commands; qg already captures stderr."
 
 const windowsSandboxStartupKind = "windows_sandbox_startup"
 
@@ -523,6 +534,10 @@ func msysRuntimeFailedInOutput(lower string) bool {
 		strings.Contains(lower, "msys-2.0.dll") ||
 		strings.Contains(lower, "cygwin1.dll") ||
 		strings.Contains(lower, "[main]")
+}
+
+func windowsSandboxNativeRedirectDenied(lower string) bool {
+	return strings.Contains(lower, `\\.\pipe\local\dotnet_`) && strings.Contains(lower, "denied")
 }
 
 func wslServiceDeniedInOutput(lower string) bool {

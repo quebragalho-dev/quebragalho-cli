@@ -275,17 +275,23 @@ type model struct {
 	chatScrollOffset                int
 	chatBodyLines                   int
 
-	flushed                  int
-	flushedAny               bool
-	flushedPreviousKind      rowKind
-	flushedHavePreviousKind  bool
-	flushQueue               []string
-	printInFlight            bool
-	headerPrinted            bool
-	altScreenSettledItems    []transcriptBodyItem
-	altScreenSettledWidth    int
-	altScreenSettledFrontier int
-	altScreenSettledDetailed *transcriptDetailedSnapshot
+	flushed                                  int
+	flushedAny                               bool
+	flushedPreviousKind                      rowKind
+	flushedHavePreviousKind                  bool
+	flushQueue                               []string
+	printInFlight                            bool
+	headerPrinted                            bool
+	altScreenSettledItems                    []transcriptBodyItem
+	altScreenSettledWidth                    int
+	altScreenSettledFrontier                 int
+	altScreenSettledRebuildBase              int
+	altScreenSettledPreviousKind             rowKind
+	altScreenSettledHavePreviousKind         bool
+	altScreenSettledSpecialistSummaryEmitted bool
+	altScreenSettledSpecialistRevision       int
+	altScreenSettledThemeRevision            int
+	altScreenSettledDetailed                 *transcriptDetailedSnapshot
 
 	lastPrompt        string
 	lastPrompts       []string

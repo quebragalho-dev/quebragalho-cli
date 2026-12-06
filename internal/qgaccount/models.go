@@ -1,6 +1,7 @@
 package qgaccount
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -34,6 +35,28 @@ type ModelCapabilities struct {
 	Tools     bool `json:"tools"`
 	Vision    bool `json:"vision"`
 	Reasoning bool `json:"reasoning"`
+	VisionSet bool `json:"-"`
+}
+
+func (capabilities *ModelCapabilities) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	var wire struct {
+		Tools     bool  `json:"tools"`
+		Vision    *bool `json:"vision"`
+		Reasoning bool  `json:"reasoning"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	capabilities.Tools = wire.Tools
+	capabilities.Reasoning = wire.Reasoning
+	if wire.Vision != nil {
+		capabilities.Vision = *wire.Vision
+		capabilities.VisionSet = true
+	}
+	return nil
 }
 
 type ModelOffer struct {

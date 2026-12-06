@@ -29,9 +29,9 @@ type FileDiff struct {
 func boundedFileDiff(path, oldText, newText string, oldExists, newExists bool) (FileDiff, bool) {
 	if !filepath.IsAbs(path) || (!oldExists && !newExists) ||
 		(oldExists == newExists && oldText == newText) ||
+		len(oldText) > maxToolPreviewBytes || len(newText) > maxToolPreviewBytes ||
 		!utf8.ValidString(oldText) || !utf8.ValidString(newText) ||
-		unsafeDiffText(oldText) || unsafeDiffText(newText) ||
-		len(oldText) > maxToolPreviewBytes || len(newText) > maxToolPreviewBytes {
+		unsafeDiffText(oldText) || unsafeDiffText(newText) {
 		return FileDiff{}, false
 	}
 	return FileDiff{Path: path, OldExists: oldExists, NewExists: newExists, OldText: oldText, NewText: newText}, true
@@ -86,7 +86,7 @@ func isDiffCredentialIgnorable(r rune) bool {
 
 func boundedUnifiedDiff(path, oldContent, newContent string) string {
 	diff := udiff.Unified(path, path, oldContent, newContent)
-	if diff == "" || !utf8.ValidString(diff) || unsafeDiffText(diff) || len(diff) > maxToolPreviewBytes {
+	if diff == "" || len(diff) > maxToolPreviewBytes || !utf8.ValidString(diff) || unsafeDiffText(diff) {
 		return ""
 	}
 	return diff

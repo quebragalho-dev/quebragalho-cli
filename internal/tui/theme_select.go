@@ -74,6 +74,7 @@ func ApplyUpdatePromptTheme(flagTheme, savedTheme, qgThemeEnv string) themeMode 
 func applyTheme(mode themeMode, terminalDark bool) themeMode {
 	resolved, theme := themeForMode(mode, terminalDark)
 	qgTheme = theme
+	themeRevision++
 	rebuildStreamingFadePalette()
 	clearWorkingLabelCache()
 	if defaultRenderCache != nil {

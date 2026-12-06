@@ -177,7 +177,7 @@ var commandDefinitions = []commandDefinition{
 		name:        "/image",
 		usage:       "/image <path> | clear",
 		group:       commandGroupSession,
-		description: "Anexa imagem local ou PDF à próxima mensagem. /image clear remove os anexos pendentes.",
+		description: "Anexa imagem ou documento (PDF, DOCX, XLSX). /image clear limpa anexos.",
 		kind:        commandImage,
 	},
 	{

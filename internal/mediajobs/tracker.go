@@ -97,6 +97,7 @@ type job struct {
 	lastProgEv  int
 	lastGood    time.Time
 	downloading bool
+	canceling   bool
 	done        bool
 	cancel      context.CancelFunc
 	tempPath    string
@@ -307,19 +308,35 @@ func (t *Tracker) Cancel(ctx context.Context, id string) error {
 		t.mu.Unlock()
 		return fmt.Errorf("%w (job %s)", ErrJobAlreadyReady, id)
 	}
+	entry.canceling = true
+	t.mu.Unlock()
+
+	err = t.gateway.CancelVideo(ctx, id)
+	if err != nil {
+		t.mu.Lock()
+		if current, ok := t.jobs[id]; ok && !current.done {
+			current.canceling = false
+		}
+		t.mu.Unlock()
+		return err
+	}
+	t.mu.Lock()
+	entry, ok = t.jobs[id]
+	if !ok || entry.done {
+		t.mu.Unlock()
+		return nil
+	}
+	if entry.downloading {
+		entry.canceling = false
+		t.mu.Unlock()
+		return fmt.Errorf("%w (job %s)", ErrJobAlreadyReady, id)
+	}
 	entry.done = true
 	cancel := entry.cancel
+	delete(t.jobs, id)
 	t.mu.Unlock()
 
 	cancel()
-	err = t.gateway.CancelVideo(ctx, id)
-	t.mu.Lock()
-	delete(t.jobs, id)
-	t.mu.Unlock()
-	if err != nil {
-		t.emit(t.eventFor(entry, EventFailed, fmt.Sprintf("Não foi possível cancelar o vídeo (job %s): %v.", id, err)))
-		return err
-	}
 	t.emit(t.eventFor(entry, EventCancelled, fmt.Sprintf("Geração do vídeo cancelada (job %s); a reserva foi devolvida.", id)))
 	return nil
 }
@@ -447,6 +464,10 @@ func (t *Tracker) pollOnce(ctx context.Context, id string) bool {
 		t.mu.Unlock()
 		return false
 	}
+	if entry.canceling {
+		t.mu.Unlock()
+		return true
+	}
 	t.mu.Unlock()
 
 	status, progress, err := t.gateway.VideoStatus(ctx, id)
@@ -458,18 +479,23 @@ func (t *Tracker) pollOnce(ctx context.Context, id string) bool {
 
 func (t *Tracker) noteFailure(ctx context.Context, id string, err error) bool {
 	var permanent *PermanentError
-	if errors.As(err, &permanent) {
-		t.finishWith(id, EventFailed, fmt.Sprintf("O gateway recusou o vídeo (job %s): %v. Nada foi cobrado; a reserva voltou ao saldo.", id, err))
-		return false
-	}
+	isPermanent := errors.As(err, &permanent)
 	t.mu.Lock()
 	entry, ok := t.jobs[id]
 	if !ok || entry.done {
 		t.mu.Unlock()
 		return false
 	}
+	if entry.canceling {
+		t.mu.Unlock()
+		return true
+	}
 	patient := time.Since(entry.lastGood) < t.giveUpAfter
 	t.mu.Unlock()
+	if isPermanent {
+		t.finishWith(id, EventFailed, fmt.Sprintf("O gateway recusou o vídeo (job %s): %v. Nada foi cobrado; a reserva voltou ao saldo.", id, err))
+		return false
+	}
 	if patient {
 		return true
 	}
@@ -499,6 +525,10 @@ func (t *Tracker) applyStatus(id, status string, progress int) bool {
 	if !ok || entry.done {
 		t.mu.Unlock()
 		return false
+	}
+	if entry.canceling {
+		t.mu.Unlock()
+		return true
 	}
 	entry.lastGood = time.Now()
 	entry.status = normalized

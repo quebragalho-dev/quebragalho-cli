@@ -13,6 +13,7 @@ import (
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/envstr"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodelcatalog"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
@@ -250,11 +251,13 @@ func parseModelsResponse(body []byte) ([]Model, error) {
 			discoveryContainsFold(item.SupportedParameters, "reasoning_effort") ||
 			discoveryContainsFold(item.SupportedParameters, "include_reasoning")
 		efforts := reasoningEfforts(item)
+		var inputModalities []string
 		var info *qgaccount.ModelInfo
 		decoded := new(qgaccount.ModelInfo)
 		if json.Unmarshal(apiModels[index], decoded) == nil {
 			decoded.ID = id
 			info = decoded
+			inputModalities = append([]string{}, decoded.InputModalities...)
 			reasoning = reasoning || decoded.Capabilities.Reasoning
 			toolCall = toolCall || decoded.Capabilities.Tools
 		}
@@ -267,6 +270,7 @@ func parseModelsResponse(body []byte) ([]Model, error) {
 			Reasoning:              reasoning || len(efforts) > 0,
 			ReasoningEfforts:       efforts,
 			DefaultReasoningEffort: strings.TrimSpace(item.DefaultReasoning),
+			InputModalities:        inputModalities,
 			Source:                 "live",
 		})
 	}
@@ -277,6 +281,33 @@ func parseModelsResponse(body []byte) ([]Model, error) {
 		return nil, fmt.Errorf("models endpoint returned no model ids")
 	}
 	return models, nil
+}
+
+func SupportsVision(registry modelregistry.Registry, modelID string, models []Model) bool {
+	target := strings.TrimSpace(modelID)
+	for _, model := range models {
+		if strings.EqualFold(strings.TrimSpace(model.ID), target) {
+			return modelregistry.SupportsVisionWithEvidence(registry, modelID, VisionEvidence(model))
+		}
+	}
+	return modelregistry.SupportsVision(registry, modelID)
+}
+
+func VisionEvidence(model Model) modelregistry.VisionEvidence {
+	evidence := modelregistry.VisionEvidence{
+		InputModalities: append([]string{}, model.InputModalities...),
+	}
+	if model.APIModel == nil {
+		return evidence
+	}
+	if len(evidence.InputModalities) == 0 {
+		evidence.InputModalities = append([]string{}, model.APIModel.InputModalities...)
+	}
+	if model.APIModel.Capabilities.VisionSet || model.APIModel.Capabilities.Vision {
+		vision := model.APIModel.Capabilities.Vision
+		evidence.Vision = &vision
+	}
+	return evidence
 }
 
 func reasoningEfforts(item modelsResponseItem) []string {

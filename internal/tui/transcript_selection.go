@@ -198,22 +198,24 @@ func (m model) transcriptBodyItems(width int, emptyOverlay string, detailed bool
 	if m.altScreen && !m.fileView.active && !m.pending && m.pendingSpecReview == nil &&
 		len(m.queuedMessages) == 0 &&
 		m.flushedAny && m.flushed == len(m.transcript) &&
-		m.altScreenSettledWidth == width && m.altScreenSettledFrontier == m.flushed {
-		if !detailed {
+		m.altScreenSettledWidth == width {
+		if detailed {
+			if m.altScreenSettledDetailed != nil {
+				return m.settledDetailedItems(width, emptyOverlay)
+			}
+		} else if m.altScreenSettledFrontier == m.flushed {
 			return m.altScreenSettledItems
-		}
-		if m.altScreenSettledDetailed != nil {
-			return m.settledDetailedItems(width, emptyOverlay)
 		}
 	}
 	return m.buildTranscriptBodyItems(width, emptyOverlay, detailed)
 }
 
 func (m model) settledDetailedItems(width int, emptyOverlay string) []transcriptBodyItem {
-	if items, ok := m.altScreenSettledDetailed.load(); ok {
+	version := len(m.transcript)
+	if items, ok := m.altScreenSettledDetailed.load(version, width); ok {
 		return items
 	}
-	return m.altScreenSettledDetailed.store(m.buildTranscriptBodyItems(width, emptyOverlay, true))
+	return m.altScreenSettledDetailed.store(m.buildTranscriptBodyItems(width, emptyOverlay, true), version, width)
 }
 
 func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed bool) []transcriptBodyItem {
@@ -244,9 +246,10 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 		}
 		useSettledCache := m.altScreen && !detailed &&
 			m.altScreenSettledWidth == width &&
-			m.altScreenSettledFrontier == m.flushed
+			m.altScreenSettledFrontier <= m.flushed
 		if useSettledCache {
 			items = m.altScreenSettledItems[:len(m.altScreenSettledItems)]
+			startIdx = m.altScreenSettledFrontier
 		} else if m.altScreen && !detailed {
 			startIdx = 0
 		}
@@ -256,23 +259,37 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			renderRowFn = transcriptRowDispatchFn(m.renderTranscriptDetailedRow)
 		}
 		if startIdx > 0 {
-			previousKind, havePreviousKind = m.flushedPreviousKind, m.flushedHavePreviousKind
+			if useSettledCache {
+				previousKind, havePreviousKind = m.altScreenSettledPreviousKind, m.altScreenSettledHavePreviousKind
+			} else {
+				previousKind, havePreviousKind = m.flushedPreviousKind, m.flushedHavePreviousKind
+			}
 		} else {
 			previousKind, havePreviousKind = previousVisibleTranscriptKind(m.transcript, startIdx, rc)
 		}
-		specialistSummaryEmitted := false
+		if useSettledCache {
+			shownAny = m.altScreenSettledHavePreviousKind
+		}
+		flushedAny := m.flushedAny
+		if m.altScreen && !detailed && startIdx == 0 {
+			flushedAny = false
+		}
+		specialistSummaryEmitted := useSettledCache && m.altScreenSettledSpecialistSummaryEmitted
+		liveRowSeen := false
 		for index := startIdx; index < len(m.transcript); index++ {
 			row := m.transcript[index]
 			if row.kind == rowWelcome || rc.skip(row) {
 				continue
 			}
+			firstVisibleLiveRow := useSettledCache && m.flushedAny && index >= m.flushed && !liveRowSeen
+			separatorShownAny := shownAny && !firstVisibleLiveRow
 			if isSuccessfulExploreResult(row) {
 				groupRows, groupIndices, nextIndex := collectExploreResultGroup(m.transcript, index, rc)
 				if len(groupRows) > 0 {
-					if (shownAny || m.flushedAny) && startsTurn(row.kind) {
+					if (separatorShownAny || flushedAny) && startsTurn(row.kind) {
 						items = append(items, transcriptBlankBodyItem())
 					}
-					if shownAny && havePreviousKind && needsSeparatorBeforeToolCard(previousKind, row.kind) {
+					if separatorShownAny && havePreviousKind && needsSeparatorBeforeToolCard(previousKind, row.kind) {
 						items = append(items, transcriptBlankBodyItem())
 					}
 					firstRowIndex := groupIndices[0]
@@ -302,24 +319,27 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 					shownAny = true
 					previousKind = row.kind
 					havePreviousKind = true
+					if firstVisibleLiveRow {
+						liveRowSeen = true
+					}
 					index = nextIndex - 1
 					continue
 				}
 			}
-			if (shownAny || m.flushedAny) && startsTurn(row.kind) {
+			if (separatorShownAny || flushedAny) && startsTurn(row.kind) {
 				if havePreviousKind && shouldRuleBeforeTurn(previousKind, row.kind) {
 					items = append(items, transcriptRuleBodyItem(contentWidth, gutter))
 				} else {
 					items = append(items, transcriptBlankBodyItem())
 				}
 			}
-			if (shownAny || (m.flushedAny && havePreviousKind)) && previousKind == rowUser && row.kind == rowReasoning {
+			if (separatorShownAny || (flushedAny && havePreviousKind)) && previousKind == rowUser && row.kind == rowReasoning {
 				items = append(items, transcriptBlankBodyItem())
 			}
-			if shownAny && havePreviousKind && needsSeparatorBeforeToolCard(previousKind, row.kind) {
+			if separatorShownAny && havePreviousKind && needsSeparatorBeforeToolCard(previousKind, row.kind) {
 				items = append(items, transcriptBlankBodyItem())
 			}
-			if shownAny && havePreviousKind && row.kind == rowReasoning && isToolCardKind(previousKind) {
+			if separatorShownAny && havePreviousKind && row.kind == rowReasoning && isToolCardKind(previousKind) {
 				items = append(items, transcriptBlankBodyItem())
 			}
 			if row.kind == rowSpecialist && !specialistSummaryEmitted {
@@ -359,6 +379,9 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			shownAny = true
 			previousKind = row.kind
 			havePreviousKind = true
+			if firstVisibleLiveRow {
+				liveRowSeen = true
+			}
 		}
 	}
 

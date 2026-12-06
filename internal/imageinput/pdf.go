@@ -49,7 +49,8 @@ func isPDF(data []byte) bool {
 }
 
 func IsProbablyDocumentPath(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".pdf")
+	ext := filepath.Ext(path)
+	return strings.EqualFold(ext, ".pdf") || strings.EqualFold(ext, ".docx") || strings.EqualFold(ext, ".xlsx")
 }
 
 func LooksLikeDocumentFile(path string, workspaceRoot string) bool {
@@ -58,21 +59,31 @@ func LooksLikeDocumentFile(path string, workspaceRoot string) bool {
 		resolved = filepath.Join(workspaceRoot, resolved)
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxDocumentBytes {
 		return false
 	}
 	file, err := os.Open(resolved)
 	if err != nil {
 		return false
 	}
-	defer file.Close()
-
 	header := make([]byte, len(pdfMagic))
-	n, err := io.ReadFull(file, header)
-	if err != nil && n < len(pdfMagic) {
+	n, readErr := io.ReadFull(file, header)
+	_ = file.Close()
+	if readErr != nil && n < len(pdfMagic) {
 		return false
 	}
-	return isPDF(header)
+	if isPDF(header) {
+		return true
+	}
+	if !isZipContainer(header) {
+		return false
+	}
+	data, err := readDocumentBytes(path, workspaceRoot)
+	if err != nil {
+		return false
+	}
+	_, err = openOfficePackage(data)
+	return err == nil
 }
 
 func LoadDocument(path string, workspaceRoot string, opts DocumentOptions) (Document, error) {
@@ -80,10 +91,38 @@ func LoadDocument(path string, workspaceRoot string, opts DocumentOptions) (Docu
 	if err != nil {
 		return Document{}, err
 	}
-	if !isPDF(data) {
+	if isPDF(data) {
+		return loadPDFDocument(path, data, opts)
+	}
+	if isZipContainer(data) {
+		pkg, err := openOfficePackage(data)
+		if err != nil {
+			return Document{}, err
+		}
+		switch pkg.kind {
+		case officePackageDOCX:
+			return extractDOCX(pkg)
+		case officePackageXLSX:
+			return extractXLSX(pkg)
+		}
+	}
+	if isOLE2Container(data) {
+		if isEncryptedOfficeContainer(data) {
+			return Document{}, fmt.Errorf("%s is password-protected; encrypted Office documents are not supported", path)
+		}
+		return Document{}, fmt.Errorf("%s is a legacy .doc/.xls file; only DOCX and XLSX are supported", path)
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".pdf" {
 		return Document{}, fmt.Errorf("%s is not a PDF (expected a %%PDF- file)", path)
 	}
+	if ext == ".docx" || ext == ".xlsx" {
+		return Document{}, fmt.Errorf("%s is not a valid Office document (expected a zip-based DOCX or XLSX file)", path)
+	}
+	return Document{}, fmt.Errorf("%s is not a supported document (PDF, DOCX or XLSX)", path)
+}
 
+func loadPDFDocument(path string, data []byte, opts DocumentOptions) (Document, error) {
 	useExternal := !opts.disableExternalTools
 
 	var images []qgruntime.ImageBlock

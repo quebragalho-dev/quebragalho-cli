@@ -320,16 +320,25 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 		effectiveDeferThreshold = 0
 	}
 	registerToolSearchIfEligible(registry, effectiveDeferThreshold, permissionMode, options.enabledTools, options.disabledTools)
+	modelDiscovery := &execModelDiscovery{profile: resolved.Provider}
 	images, err := resolveExecImages(options.imagePaths, workspaceRoot)
 	if err != nil {
 		return writeExecFormatUsageError(stdout, stderr, options.outputFormat, err.Error())
 	}
 	images = append(images, streamImages...)
-	if len(images) > 0 && !modelregistry.SupportsVision(modelRegistry, resolved.Provider.Model) {
-		if _, err := fmt.Fprintf(stderr, "Model %s does not support image input; ignoring %d image(s).\n", resolved.Provider.Model, len(images)); err != nil {
-			return exitCrash
+	if len(images) > 0 {
+		vision := false
+		if entry, known := modelRegistry.Resolve(resolved.Provider.Model); known {
+			vision = entry.Supports(modelregistry.ModelCapabilityVision)
+		} else {
+			vision = providermodeldiscovery.SupportsVision(modelRegistry, resolved.Provider.Model, modelDiscovery.get(context.Background()))
 		}
-		images = nil
+		if !vision {
+			if _, err := fmt.Fprintf(stderr, "Model %s does not support image input; ignoring %d image(s).\n", resolved.Provider.Model, len(images)); err != nil {
+				return exitCrash
+			}
+			images = nil
+		}
 	}
 	runReasoningEffort := options.reasoningEffort
 	if options.useSpec && options.specReasoningEffort != "" {
@@ -386,6 +395,7 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 			mcpRuntime:         mcpRuntime,
 			registry:           registry,
 			modelRegistry:      modelRegistry,
+			modelDiscovery:     modelDiscovery,
 			resolved:           resolved,
 			runMetadata:        runMetadata,
 			provider:           provider,
@@ -516,7 +526,7 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 	agentOptions := agent.Options{
 		MaxTurns:             resolved.MaxTurns,
 		BetweenTurns:         mcpBetweenTurns(mcpRuntime),
-		ContextWindow:        resolveAgentContextWindow(runCtx, modelRegistry, resolved.Provider),
+		ContextWindow:        resolveAgentContextWindow(runCtx, modelRegistry, resolved.Provider, modelDiscovery),
 		AutoCompactLimit:     resolved.Preferences.AutoCompactLimit,
 		DeferThreshold:       effectiveDeferThreshold,
 		Specialists:          specialistRuntime.specialistInfos(),
@@ -1038,35 +1048,53 @@ func modelContextWindow(registry modelregistry.Registry, modelID string) int {
 	return 0
 }
 
-func resolveAgentContextWindow(ctx context.Context, registry modelregistry.Registry, profile config.ProviderProfile) int {
+type execModelDiscovery struct {
+	profile config.ProviderProfile
+	models  []providermodeldiscovery.Model
+	loaded  bool
+}
+
+func (discovery *execModelDiscovery) get(ctx context.Context) []providermodeldiscovery.Model {
+	if !discovery.loaded {
+		discovery.models = discoveredCatalogModels(ctx, discovery.profile)
+		discovery.loaded = true
+	}
+	return discovery.models
+}
+
+func resolveAgentContextWindow(ctx context.Context, registry modelregistry.Registry, profile config.ProviderProfile, discovery *execModelDiscovery) int {
 	if window := modelContextWindow(registry, profile.Model); window > 0 {
 		return window
 	}
-	if window := discoveredModelContextWindow(ctx, profile); window > 0 {
+	if window := discoveredModelContextWindow(discovery.get(ctx), profile.Model); window > 0 {
 		return window
 	}
 	return modelregistry.AgentContextWindow(0)
 }
 
-func discoveredModelContextWindow(ctx context.Context, profile config.ProviderProfile) int {
-	descriptor, ok := providercatalog.Get(strings.TrimSpace(profile.CatalogID))
-	if !ok {
-		return 0
-	}
-	authed := discoveryCredentialProfile(profile)
-	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	models, err := providermodeldiscovery.DiscoverCatalog(dctx, descriptor, authed, providermodeldiscovery.Options{})
-	if err != nil {
-		return 0
-	}
-	target := strings.TrimSpace(profile.Model)
+func discoveredModelContextWindow(models []providermodeldiscovery.Model, modelID string) int {
+	target := strings.TrimSpace(modelID)
 	for _, model := range models {
 		if strings.EqualFold(strings.TrimSpace(model.ID), target) && model.ContextWindow > 0 {
 			return model.ContextWindow
 		}
 	}
 	return 0
+}
+
+func discoveredCatalogModels(ctx context.Context, profile config.ProviderProfile) []providermodeldiscovery.Model {
+	descriptor, ok := providercatalog.Get(strings.TrimSpace(profile.CatalogID))
+	if !ok {
+		return nil
+	}
+	authed := discoveryCredentialProfile(profile)
+	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	models, err := providermodeldiscovery.DiscoverCatalog(dctx, descriptor, authed, providermodeldiscovery.Options{})
+	if err != nil {
+		return nil
+	}
+	return models
 }
 
 func forwardedReasoningEffort(registry modelregistry.Registry, modelID string, requested string) string {

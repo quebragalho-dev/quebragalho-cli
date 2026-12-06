@@ -18,7 +18,7 @@ import (
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/media"
-	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/termimage"
 	_ "golang.org/x/image/webp"
@@ -64,7 +64,7 @@ func droppedAttachmentPath(content, cwd string) (string, bool) {
 		return "", false
 	}
 	ext := strings.ToLower(filepath.Ext(s))
-	if droppableImageExts[ext] || media.IsVideoPath(s) || ext == ".pdf" || imageinput.LooksLikeDocumentFile(s, cwd) {
+	if droppableImageExts[ext] || media.IsVideoPath(s) || ext == ".pdf" || ext == ".docx" || ext == ".xlsx" || imageinput.LooksLikeDocumentFile(s, cwd) {
 		return s, true
 	}
 	return "", false
@@ -103,25 +103,7 @@ func (m model) modelSupportsVisionTUI() bool {
 	if trimmed == "" {
 		return false
 	}
-	if entry, known := m.modelCatalog.Resolve(trimmed); known {
-		return entry.Supports(modelregistry.ModelCapabilityVision)
-	}
-	for _, models := range m.modelPickerLiveByProvider {
-		for _, dm := range models {
-			if strings.EqualFold(strings.TrimSpace(dm.ID), trimmed) {
-				if len(dm.InputModalities) == 0 {
-					continue
-				}
-				for _, modality := range dm.InputModalities {
-					if strings.EqualFold(strings.TrimSpace(modality), "image") {
-						return true
-					}
-				}
-				return false // found the model in discovered list, no image modality
-			}
-		}
-	}
-	return modelregistry.VisionCapableByName(trimmed)
+	return providermodeldiscovery.SupportsVision(m.modelCatalog, trimmed, m.discoveredModelsForActiveProvider())
 }
 
 func (m model) attachClipboardImage(data []byte, mediaType string) (model, tea.Cmd) {
@@ -220,7 +202,7 @@ func (m model) attachClipboardFiles(paths []string) (model, tea.Cmd) {
 	case attached > 0:
 	case videoFailed:
 	default:
-		m = m.appendImageNotice("Nenhum arquivo copiado pôde ser anexado — o qg anexa imagens, PDFs e vídeos.")
+		m = m.appendImageNotice("Nenhum arquivo copiado pôde ser anexado — o qg anexa imagens, documentos e vídeos.")
 	}
 	if len(cmds) == 0 {
 		return m, nil
@@ -232,7 +214,7 @@ func (m model) handleImageCommand(arg string) (model, tea.Cmd) {
 	trimmed := strings.TrimSpace(arg)
 	switch {
 	case trimmed == "":
-		return m.appendImageNotice("Usage: /image <path>  (image or PDF; or /image clear)"), nil
+		return m.appendImageNotice("Usage: /image <path>  (image, PDF, DOCX or XLSX; or /image clear)"), nil
 	case strings.EqualFold(trimmed, "clear"):
 		m.discardPendingImageTemps()
 		m.cancelPendingVideoExtractions()

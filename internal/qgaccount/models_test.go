@@ -2,6 +2,7 @@ package qgaccount
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -257,5 +258,31 @@ func TestModelsParsesMediaTypesAndPricing(t *testing.T) {
 	}
 	if got := ImageModels(nil); len(got) != 0 {
 		t.Fatalf("ImageModels(nil) = %+v, want empty", got)
+	}
+}
+
+func TestModelCapabilitiesTracksVisionPresence(t *testing.T) {
+	cases := []struct {
+		name       string
+		payload    string
+		wantSet    bool
+		wantVision bool
+	}{
+		{name: "explicit true", payload: `{"id":"m","capabilities":{"vision":true}}`, wantSet: true, wantVision: true},
+		{name: "explicit false", payload: `{"id":"m","capabilities":{"vision":false}}`, wantSet: true, wantVision: false},
+		{name: "missing", payload: `{"id":"m","capabilities":{"tools":true}}`, wantSet: false, wantVision: false},
+		{name: "null value", payload: `{"id":"m","capabilities":{"vision":null}}`, wantSet: false, wantVision: false},
+		{name: "null capabilities", payload: `{"id":"m","capabilities":null}`, wantSet: false, wantVision: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var info ModelInfo
+			if err := json.Unmarshal([]byte(tc.payload), &info); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if info.Capabilities.VisionSet != tc.wantSet || info.Capabilities.Vision != tc.wantVision {
+				t.Fatalf("vision presence = set:%v value:%v, want set:%v value:%v", info.Capabilities.VisionSet, info.Capabilities.Vision, tc.wantSet, tc.wantVision)
+			}
+		})
 	}
 }

@@ -81,3 +81,39 @@ func writeBenchLines(tb testing.TB, path string, lines int, line func(int) strin
 		}
 	}
 }
+
+func BenchmarkEditFileLargeSmallReplacement(b *testing.B) {
+	root := b.TempDir()
+	path := filepath.Join(root, "large.txt")
+	const lines = 20_000
+	writeBenchLines(b, path, lines, func(i int) string {
+		if i == lines/2 {
+			return "line-target abcdefghijklmnopqrstuvwxyz 0123456789\n"
+		}
+		return fmt.Sprintf("line-%06d abcdefghijklmnopqrstuvwxyz 0123456789\n", i)
+	})
+	original, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tool := NewScopedEditFileTool(root, nil)
+	args := map[string]any{
+		"path":       "large.txt",
+		"old_string": "line-target abcdefghijklmnopqrstuvwxyz 0123456789",
+		"new_string": "line-edited abcdefghijklmnopqrstuvwxyz 0123456789",
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		if err := os.WriteFile(path, original, 0o644); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		result := tool.Run(context.Background(), args)
+		if result.Status != StatusOK {
+			b.Fatalf("edit status=%s output=%s", result.Status, result.Output)
+		}
+	}
+}

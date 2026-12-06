@@ -459,3 +459,38 @@ func TestDetectShellOutputIssueSignatureOmitsCommandText(t *testing.T) {
 		t.Fatalf("expected real MSYS output to still be flagged, got %#v", issue)
 	}
 }
+
+func TestDetectShellOutputIssueFlagsSandboxNativeRedirectDenied(t *testing.T) {
+	output := `ResourceUnavailable: ... Program 'cmd.exe' failed to run: Access to the path '\\.\pipe\LOCAL\dotnet_c2b1b1e0a97a439abb62744d36c05720' is denied.`
+	for _, shell := range []shellRuntime{windowsPowerShellShell(), windowsCmdShell()} {
+		issue := detectShellOutputIssueForRuntime(output, shell, 1, true)
+		if issue == nil || issue.Kind != "windows_sandbox_native_redirect" {
+			t.Fatalf("expected native-redirect hint for %s shell, got %#v", shell.Executable, issue)
+		}
+		if !strings.Contains(issue.Suggestion, "2>&1") || !strings.Contains(issue.Suggestion, "captures stderr") {
+			t.Fatalf("native-redirect hint must tell the model to drop the redirect: %#v", issue)
+		}
+	}
+	for _, harmless := range []string{
+		`Access to the path 'C:\logs\out.txt' is denied.`,
+		`Program 'cmd.exe' failed to run: Access to the path '\\.\pipe\LOCAL\dotnet_c2b1b1e0a97a439abb62744d36c05720' was blocked by policy.`,
+		`Program 'cmd.exe' failed to run: the pipe handle is invalid.`,
+	} {
+		if issue := detectShellOutputIssueForRuntime(harmless, windowsPowerShellShell(), 1, true); issue != nil {
+			t.Fatalf("expected no hint for lookalike output %q, got %#v", harmless, issue)
+		}
+	}
+}
+
+func TestWindowsSandboxRedirectGuidanceDropsStderrRedirect(t *testing.T) {
+	for _, guidance := range []string{shellGuidanceForRuntime(windowsPowerShellShell()), hostShellEnvironmentGuidanceForRuntime(windowsPowerShellShell())} {
+		if !strings.Contains(guidance, "With the sandbox on") || !strings.Contains(guidance, "2>&1") {
+			t.Fatalf("windows PowerShell guidance must carry the sandbox redirect rule, got %q", guidance)
+		}
+	}
+	for _, guidance := range []string{shellGuidanceForRuntime(windowsCmdShell()), hostShellEnvironmentGuidanceForRuntime(windowsCmdShell())} {
+		if strings.Contains(guidance, "With the sandbox on") {
+			t.Fatalf("windows cmd guidance must not carry the PowerShell redirect rule, got %q", guidance)
+		}
+	}
+}

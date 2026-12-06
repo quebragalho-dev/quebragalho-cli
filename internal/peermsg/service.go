@@ -54,11 +54,12 @@ const (
 type inboundContextKey struct{}
 
 type senderGuard struct {
-	tokens       float64
-	lastRefill   time.Time
-	lastBody     string
-	lastBodyAt   time.Time
-	lastActivity time.Time
+	tokens        float64
+	lastRefill    time.Time
+	lastBody      string
+	lastInReplyTo string
+	lastBodyAt    time.Time
+	lastActivity  time.Time
 }
 
 type outstandingMessage struct {
@@ -491,6 +492,10 @@ func (service *Service) registeredPeer(claimed Peer) (Peer, error) {
 }
 
 func (service *Service) Send(ctx context.Context, to, summary, body string) (SendResult, error) {
+	return service.SendWithOptions(ctx, to, summary, body, SendOptions{})
+}
+
+func (service *Service) SendWithOptions(ctx context.Context, to, summary, body string, options SendOptions) (SendResult, error) {
 	body = normalizeBody(body)
 	summary = normalizeSummary(summary)
 	if body == "" {
@@ -501,6 +506,9 @@ func (service *Service) Send(ctx context.Context, to, summary, body string) (Sen
 	}
 	if summary == "" {
 		return SendResult{}, errors.New("peer messaging: summary is required")
+	}
+	if options.InReplyTo != "" && !validMessageID(options.InReplyTo) {
+		return SendResult{}, errors.New("peer messaging: in_reply_to must be a 32-character lowercase hex message id")
 	}
 	peers, err := service.List(ctx)
 	if err != nil {
@@ -523,14 +531,15 @@ func (service *Service) Send(ctx context.Context, to, summary, body string) (Sen
 		return SendResult{}, err
 	}
 	frame := sendFrame{
-		Version:  ProtocolVersion,
-		Type:     "message",
-		ID:       id,
-		From:     self,
-		To:       peer.SessionID,
-		Summary:  summary,
-		Body:     body,
-		HopChain: hopChain,
+		Version:   ProtocolVersion,
+		Type:      "message",
+		ID:        id,
+		InReplyTo: options.InReplyTo,
+		From:      self,
+		To:        peer.SessionID,
+		Summary:   summary,
+		Body:      body,
+		HopChain:  hopChain,
 	}
 	service.mu.Lock()
 	service.pruneOutstandingLocked(service.now())
@@ -647,6 +656,11 @@ func (service *Service) handleConn(conn net.Conn) {
 		return
 	}
 	frame.From = trustedSender
+	if frame.InReplyTo != "" && !validMessageID(frame.InReplyTo) {
+		response.Error = "peer messaging: invalid in_reply_to message id"
+		_ = json.NewEncoder(conn).Encode(response)
+		return
+	}
 	if len(frame.Body) == 0 || len(frame.Body) > maxMessageBytes {
 		response.Error = "peer messaging: invalid message size"
 		_ = json.NewEncoder(conn).Encode(response)
@@ -675,7 +689,7 @@ func (service *Service) handleConn(conn net.Conn) {
 		_ = json.NewEncoder(conn).Encode(response)
 		return
 	}
-	if reason := service.admitMessage(frame.From, body, frame.HopChain, self.Ref); reason != "" {
+	if reason := service.admitMessage(frame.From, body, frame.InReplyTo, frame.HopChain, self.Ref); reason != "" {
 		response.Error = "peer messaging: message dropped: " + reason
 		_ = json.NewEncoder(conn).Encode(response)
 		return
@@ -694,6 +708,7 @@ func (service *Service) handleConn(conn net.Conn) {
 	}
 	message := InboundMessage{
 		ID:               frame.ID,
+		InReplyTo:        frame.InReplyTo,
 		From:             frame.From,
 		Body:             body,
 		Summary:          normalizeSummary(frame.Summary),
@@ -874,7 +889,7 @@ func (service *Service) inboundDecision(sender, receiver PermissionClass) (Deliv
 	}
 }
 
-func (service *Service) admitMessage(sender Peer, body string, chain []string, selfRef string) string {
+func (service *Service) admitMessage(sender Peer, body string, inReplyTo string, chain []string, selfRef string) string {
 	if len(chain) > peerMaxChainLength {
 		return "relay chain is too long"
 	}
@@ -915,11 +930,12 @@ func (service *Service) admitMessage(sender Peer, body string, chain []string, s
 		return "sender exceeded the peer message rate limit"
 	}
 	guard.tokens--
-	if guard.lastBody == body && now.Sub(guard.lastBodyAt) < peerDedupWindow {
+	if guard.lastBody == body && guard.lastInReplyTo == inReplyTo && now.Sub(guard.lastBodyAt) < peerDedupWindow {
 		return "duplicate of a recent message from this sender"
 	}
 	guard.lastActivity = now
 	guard.lastBody = body
+	guard.lastInReplyTo = inReplyTo
 	guard.lastBodyAt = now
 	return ""
 }
@@ -976,6 +992,18 @@ func validateHopChain(chain []string) error {
 		}
 	}
 	return nil
+}
+
+func validMessageID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, char := range id {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func terminalDeliveryStatus(status DeliveryStatus) bool {

@@ -387,6 +387,7 @@ func buildSystemThemeForTerminal(terminalDark bool) tuiTheme {
 }
 
 var qgTheme = buildTheme(darkPalette)
+var themeRevision int
 
 func (t tuiTheme) onPanel(style lipgloss.Style) lipgloss.Style {
 	return style.Background(t.bgPanel)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 )
 
@@ -76,6 +77,68 @@ func TestParseModelsResponseCapturesContextAndFree(t *testing.T) {
 	}
 	if byID["nvidia/nemotron-3-ultra:free"].Description != "Nemotron (free)" {
 		t.Fatalf("free model description = %q, want annotated free label", byID["nvidia/nemotron-3-ultra:free"].Description)
+	}
+}
+
+func TestParseModelsResponsePreservesVisionInputMetadata(t *testing.T) {
+	models, err := parseModelsResponse([]byte(`{
+		"data": [
+			{"id":"minimax-m4","capabilities":{"tools":true,"vision":true,"reasoning":true},"input_modalities":null},
+			{"id":"api-image-modalities","capabilities":{"tools":true,"reasoning":true},"input_modalities":["text","image"]}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("parseModelsResponse: %v", err)
+	}
+	byID := map[string]Model{}
+	for _, model := range models {
+		byID[model.ID] = model
+	}
+	if minimax := byID["minimax-m4"]; minimax.APIModel == nil || !minimax.APIModel.Capabilities.Vision {
+		t.Fatalf("minimax-m4 API vision capability lost: %+v", minimax)
+	}
+	if imageModel := byID["api-image-modalities"]; !discoveryContainsFold(imageModel.InputModalities, "image") {
+		t.Fatalf("input_modalities lost: %+v", imageModel)
+	}
+}
+
+func TestSupportsVisionUsesModelsResponseMetadata(t *testing.T) {
+	models, err := parseModelsResponse([]byte(`{
+		"data": [
+			{"id":"minimax-m4","capabilities":{"tools":true,"vision":true,"reasoning":true},"input_modalities":null},
+			{"id":"gpt-5-api-text","capabilities":{"tools":true,"vision":false,"reasoning":true},"input_modalities":null},
+			{"id":"api-image-modalities","capabilities":{"tools":true,"reasoning":true},"input_modalities":["text","image"]},
+			{"id":"gpt-5-modalities-text","capabilities":{"tools":true,"reasoning":true},"input_modalities":["text"]},
+			{"id":"gpt-5-conflicting","capabilities":{"tools":true,"vision":false,"reasoning":true},"input_modalities":["text","image"]},
+			{"id":"minimax-m3","capabilities":{"tools":true,"reasoning":true},"input_modalities":null},
+			{"id":"totally-unknown","capabilities":{"tools":true,"reasoning":true},"input_modalities":null}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("parseModelsResponse: %v", err)
+	}
+	registry, err := modelregistry.NewRegistry(nil)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	cases := []struct {
+		modelID string
+		want    bool
+	}{
+		{modelID: "minimax-m4", want: true},
+		{modelID: "gpt-5-api-text", want: false},
+		{modelID: "api-image-modalities", want: true},
+		{modelID: "gpt-5-modalities-text", want: false},
+		{modelID: "gpt-5-conflicting", want: false},
+		{modelID: "minimax-m3", want: true},
+		{modelID: "totally-unknown", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.modelID, func(t *testing.T) {
+			if got := SupportsVision(registry, tc.modelID, models); got != tc.want {
+				t.Fatalf("SupportsVision(%q) = %v, want %v", tc.modelID, got, tc.want)
+			}
+		})
 	}
 }
 

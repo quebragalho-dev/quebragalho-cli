@@ -143,24 +143,29 @@ func (l *transcriptSettledLayout) measure(items []transcriptBodyItem, cache *tra
 }
 
 type transcriptDetailedSnapshot struct {
-	mu    sync.Mutex
-	built bool
-	items []transcriptBodyItem
+	mu      sync.Mutex
+	built   bool
+	version int
+	width   int
+	items   []transcriptBodyItem
 }
 
-func (s *transcriptDetailedSnapshot) load() ([]transcriptBodyItem, bool) {
+func (s *transcriptDetailedSnapshot) load(version int, width int) ([]transcriptBodyItem, bool) {
 	if s == nil {
 		return nil, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.items[:len(s.items):len(s.items)], s.built
+	if !s.built || s.version != version || s.width != width {
+		return nil, false
+	}
+	return s.items[:len(s.items):len(s.items)], true
 }
 
-func (s *transcriptDetailedSnapshot) store(items []transcriptBodyItem) []transcriptBodyItem {
+func (s *transcriptDetailedSnapshot) store(items []transcriptBodyItem, version int, width int) []transcriptBodyItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.built {
+	if !s.built || s.version != version || s.width != width {
 		stored := make([]transcriptBodyItem, len(items))
 		copy(stored, items)
 		layout := newTranscriptSettledLayout(len(stored))
@@ -168,6 +173,8 @@ func (s *transcriptDetailedSnapshot) store(items []transcriptBodyItem) []transcr
 			stored[index].settled = layout
 		}
 		s.items = stored
+		s.version = version
+		s.width = width
 		s.built = true
 	}
 	return s.items[:len(s.items):len(s.items)]

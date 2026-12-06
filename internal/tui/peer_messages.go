@@ -238,8 +238,12 @@ func (m model) launchQueuedPeerIfReady() (model, tea.Cmd) {
 
 func (m model) launchPeerMessage(message peermsg.InboundMessage) (model, tea.Cmd) {
 	from := peerDisplayName(message.From)
-	prompt := fmt.Sprintf("<cross-session-message from=\"%s\" message-id=\"%s\">\n%s\n</cross-session-message>\n\n%s",
-		html.EscapeString(from), html.EscapeString(message.ID), html.EscapeString(message.Body), peerTurnMessageGuidance)
+	attributes := fmt.Sprintf("from=\"%s\" message-id=\"%s\"", html.EscapeString(from), html.EscapeString(message.ID))
+	if message.InReplyTo != "" {
+		attributes += fmt.Sprintf(" in-reply-to=\"%s\"", html.EscapeString(message.InReplyTo))
+	}
+	prompt := fmt.Sprintf("<cross-session-message %s>\n%s\n</cross-session-message>\n\n%s",
+		attributes, html.EscapeString(message.Body), peerTurnMessageGuidance)
 	return m.launchPromptInternal(prompt, &message)
 }
 
