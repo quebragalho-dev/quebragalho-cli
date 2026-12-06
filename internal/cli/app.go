@@ -793,7 +793,12 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 	var onboarding bool
 	flagProvider := resolved.Provider.Name
 	resolved, onboarding = resolveInteractiveSetup(resolved)
-	if model != "" && resolved.Provider.Name != flagProvider {
+	switch {
+	case model == "":
+	case onboarding:
+		_, _ = fmt.Fprintln(stderr, "[qg] --model ignorado: o qg abre a configuração inicial primeiro. Conclua e rode de novo com -m")
+		model = ""
+	case resolved.Provider.Name != flagProvider:
 		_, _ = fmt.Fprintf(stderr, "[qg] --model ignorado: o provedor %s está sem credencial e o qg abriu em %s\n", flagProvider, resolved.Provider.Name)
 		model = ""
 	}
