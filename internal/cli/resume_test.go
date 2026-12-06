@@ -307,7 +307,7 @@ func TestSplitLeadingRootFlagsModel(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range [][]string{{"-m"}, {"--model", " "}, {"--model="}} {
+	for _, bad := range [][]string{{"-m"}, {"--model", " "}, {"--model="}, {"-m", "--continue"}, {"-m", "-p"}, {"-m", "--dangerously-skip-permissions"}, {"--model=-p"}} {
 		if _, _, err := splitLeadingRootFlags(bad); err == nil {
 			t.Fatalf("args %v: expected an error", bad)
 		}

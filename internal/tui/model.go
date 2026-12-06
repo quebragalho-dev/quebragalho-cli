@@ -126,6 +126,7 @@ type model struct {
 	// same session is refused instead of corrupting the log. Released on
 	// session switch, /new and quit; a killed process loses it automatically.
 	sessionLock          *sessions.SessionLock
+	resumeKeepsFlagModel bool
 	peerService          *peermsg.Service
 	peerInbox            []peermsg.InboundMessage
 	peerApprovalQueue    []peermsg.InboundMessage
@@ -1437,6 +1438,7 @@ func newModel(ctx context.Context, options Options) model {
 		gitBranch:                   gitBranch(cwd),
 		providerName:                options.ProviderName,
 		modelName:                   options.ModelName,
+		resumeKeepsFlagModel:        options.ResumeKeepsFlagModel,
 		modelCatalog:                modelCatalog,
 		providerProfile:             options.ProviderProfile,
 		favoriteModels:              favoriteModelSet(options.FavoriteModels),

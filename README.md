@@ -124,6 +124,9 @@ qg --resume <id>         # aquela sessão
 O retorno volta exatamente aonde estava: a conversa, o modelo e o esforço
 são restaurados e o turno seguinte continua do histórico real, sem resumo.
 
+Para retomar em outro modelo, junte `-m` (`qg -m <modelo> --continue <id>`):
+o modelo pedido vence o gravado na sessão, e o qg avisa da troca ao abrir.
+
 Nos painéis de modelo e esforço, Enter salva a escolha como padrão, `s` aplica
 só na sessão e Esc cancela. Use Shift+Tab para alternar o modo de permissão.
 

@@ -317,7 +317,7 @@ func runWithDeps(args []string, stdout io.Writer, stderr io.Writer, deps appDeps
 	if root.noBrowser && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
 		return writeAppError(stderr, "--no-browser serve só para o TUI interativo (veja `qg login --help` para a flag de login)", 1)
 	}
-	if root.model != "" && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
+	if root.model != "" && !acceptsRootModelFlag(args[0]) {
 		return writeAppError(stderr, "--model na raiz serve só para o TUI interativo; para execuções únicas use `qg exec -m <modelo>`", 1)
 	}
 	if (root.continueSet || root.resumeSet) && args[0] != "--dangerously-skip-permissions" && args[0] != "--skip-permissions-unsafe" {
@@ -726,16 +726,25 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 		return writeAppError(stderr, "failed to resolve workspace: "+err.Error(), 1)
 	}
 
+	resolved, err := deps.resolveConfig(workspaceRoot, config.Overrides{})
+	if model != "" && (errors.Is(err, config.ErrNoActiveProvider) || (err == nil && !config.HasProviderProfile(resolved.Provider))) {
+		_, _ = fmt.Fprintln(stderr, "[qg] --model ignorado: nenhum provedor ativo ainda. Conclua a configuração inicial e rode de novo com -m")
+		model = ""
+	}
 	overrides := config.Overrides{}
 	if model != "" {
 		modelRegistry, _ := modelregistry.DefaultRegistry()
+		if entry, _, ok := modelRegistry.ResolveWithFallback(model); ok && !entry.ConversationUsable() {
+			return writeAppError(stderr, entry.ID+" não é um modelo de conversa (tipo "+entry.Type.DisplayName()+"); escolha um modelo da lista do /model", 1)
+		}
 		resolvedModel, notice := resolveSelectedModel(modelRegistry, model)
 		overrides.Provider.Model = resolvedModel
+		overrides.ActiveProvider = resolved.ActiveProvider
 		if notice != "" {
 			_, _ = fmt.Fprintln(stderr, notice)
 		}
+		resolved, err = deps.resolveConfig(workspaceRoot, overrides)
 	}
-	resolved, err := deps.resolveConfig(workspaceRoot, overrides)
 	if err != nil {
 		if errors.Is(err, config.ErrProviderRequiresModel) || !errors.Is(err, config.ErrNoActiveProvider) {
 			return writeAppError(stderr, err.Error(), 1)
@@ -1045,6 +1054,7 @@ func runInteractiveTUIWithSetup(stderr io.Writer, deps appDeps, permissionMode a
 		STT:                       resolved.STT,
 		ResumeSessionID:           resumeSessionID,
 		ShowResumePicker:          resumePicker,
+		ResumeKeepsFlagModel:      model != "" && (resumeSessionID != "" || resumePicker),
 		BuildDictationTranscriber: newDictationTranscriberFactory(resolved, userConfigPath),
 		STTDownloadRoot:           sttDownloadRoot,
 		STTKeyStatus:              newSTTKeyStatus(resolved, userConfigPath),
@@ -1648,6 +1658,14 @@ func isRootSubcommand(token string) bool {
 	return false
 }
 
+func acceptsRootModelFlag(next string) bool {
+	switch next {
+	case "--dangerously-skip-permissions", "--skip-permissions-unsafe", "-h", "--help", "help":
+		return true
+	}
+	return false
+}
+
 func splitLeadingAllowEscalationFlag(args []string) (bool, []string, error) {
 	allow := false
 	for len(args) > 0 {
@@ -1667,21 +1685,23 @@ func splitLeadingAllowEscalationFlag(args []string) (bool, []string, error) {
 func splitLeadingModelFlag(args []string) (string, []string, error) {
 	model := ""
 	for len(args) > 0 {
+		value := ""
 		switch {
 		case args[0] == "-m" || args[0] == "--model":
-			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			if len(args) < 2 {
 				return "", nil, errors.New("--model exige o id de um modelo (veja qg models)")
 			}
-			model = strings.TrimSpace(args[1])
+			value = args[1]
 			args = args[2:]
 		case strings.HasPrefix(args[0], "--model="):
-			model = strings.TrimSpace(strings.TrimPrefix(args[0], "--model="))
-			if model == "" {
-				return "", nil, errors.New("--model exige o id de um modelo (veja qg models)")
-			}
+			value = strings.TrimPrefix(args[0], "--model=")
 			args = args[1:]
 		default:
 			return model, args, nil
+		}
+		model = strings.TrimSpace(value)
+		if model == "" || flagValueLooksLikeOption(model) {
+			return "", nil, errors.New("--model exige o id de um modelo (veja qg models)")
 		}
 	}
 	return model, args, nil

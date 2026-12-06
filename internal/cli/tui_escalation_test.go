@@ -18,8 +18,8 @@ func captureTUIOptions(t *testing.T, args ...string) tui.Options {
 	workspace := t.TempDir()
 	exitCode := runWithDeps(args, &stdout, &stderr, appDeps{
 		getwd: func() (string, error) { return workspace, nil },
-		resolveConfig: func(string, config.Overrides) (config.ResolvedConfig, error) {
-			return usableResolvedConfig(3), nil
+		resolveConfig: func(_ string, overrides config.Overrides) (config.ResolvedConfig, error) {
+			return configHonoringModelOverride(overrides), nil
 		},
 		runTUI: func(_ context.Context, options tui.Options) int {
 			captured = options

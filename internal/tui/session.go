@@ -472,6 +472,7 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	// batch — scrollable, selectable, and O(1) for every later frame.
 	m.resetFlushFrontier("· retomada ·")
 	m = m.syncPeerIdentity()
+	m.resumeKeepsFlagModel = false
 	return m, ""
 }
 
@@ -493,11 +494,15 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 	m.continuation = turnContinuation{}
 	m.resumedExact = false
 	effectiveModel := m.modelName
+	keepModel := m.resumeKeepsFlagModel
+	if recorded := strings.TrimSpace(snap.ModelID); keepModel && recorded != "" && !strings.EqualFold(recorded, effectiveModel) {
+		*resumeWarnings = append(*resumeWarnings, fmt.Sprintf("sessão retomada no modelo %s (de --model), em vez do modelo gravado %s", effectiveModel, recorded))
+	}
 	// Restore the recorded PROVIDER first: a model from another family only
 	// resolves against the profile that recorded it. A recorded provider
 	// that is not saved in the user config keeps the session on the current
 	// provider, with a pt-BR warning listing recorded × current.
-	if recorded := strings.TrimSpace(snap.Provider); recorded != "" && !strings.EqualFold(recorded, strings.TrimSpace(m.providerName)) {
+	if recorded := strings.TrimSpace(snap.Provider); !keepModel && recorded != "" && !strings.EqualFold(recorded, strings.TrimSpace(m.providerName)) {
 		restored, warn, ok := m.restoreSnapshotProvider(recorded)
 		if !ok {
 			*resumeWarnings = append(*resumeWarnings, warn)
@@ -506,7 +511,7 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 			effectiveModel = m.modelName
 		}
 	}
-	if target := strings.TrimSpace(snap.ModelID); target != "" && !strings.EqualFold(target, effectiveModel) {
+	if target := strings.TrimSpace(snap.ModelID); !keepModel && target != "" && !strings.EqualFold(target, effectiveModel) {
 		restored, warn, ok := m.restoreSnapshotModel(target)
 		if !ok {
 			*resumeWarnings = append(*resumeWarnings, warn)
