@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	MetadataFile = "metadata.json"
-	EventsFile   = "events.jsonl"
+	MetadataFile    = "metadata.json"
+	EventsFile      = "events.jsonl"
+	CachePrefixFile = "cache_prefix.json"
 )
 
 type EventType string
@@ -860,6 +861,49 @@ func (store *Store) readMetadata(sessionID string) (Metadata, error) {
 		return Metadata{}, fmt.Errorf("invalid qg session metadata %s: %w", sessionID, err)
 	}
 	return session, nil
+}
+
+func (store *Store) WriteCachePrefixSnapshot(sessionID string, data []byte) error {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return fmt.Errorf("invalid qg session id %q", sessionID)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(data, &object); err != nil {
+		return fmt.Errorf("invalid qg cache prefix snapshot: %w", err)
+	}
+	path := filepath.Join(store.sessionPath(sessionID), CachePrefixFile)
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".cache-prefix-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create qg cache prefix snapshot temp file: %w", err)
+	}
+	tmp := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("close qg cache prefix snapshot temp file: %w", err)
+	}
+	if err := writeFileSync(tmp, data, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("write qg cache prefix snapshot: %w", err)
+	}
+	if err := fsutil.RenameWithRetry(tmp, path, nil); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace qg cache prefix snapshot: %w", err)
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("sync qg cache prefix snapshot dir: %w", err)
+	}
+	return nil
+}
+
+func (store *Store) ReadCachePrefixSnapshot(sessionID string) ([]byte, error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return nil, fmt.Errorf("invalid qg session id %q", sessionID)
+	}
+	data, err := os.ReadFile(filepath.Join(store.sessionPath(sessionID), CachePrefixFile))
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (store *Store) writeMetadata(session Metadata) error {

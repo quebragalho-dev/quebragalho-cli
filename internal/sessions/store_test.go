@@ -934,3 +934,24 @@ func TestWriteFileSyncRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreCachePrefixSnapshotIsOverwrittenAtomically(t *testing.T) {
+	store := NewStore(StoreOptions{RootDir: t.TempDir()})
+	session, err := store.Create(CreateInput{SessionID: "cache_sidecar", Title: "cache", Cwd: "/repo", ModelID: "m", Provider: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteCachePrefixSnapshot(session.SessionID, []byte(`{"chainHash":"first","messages":[{}]}`)); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if err := store.WriteCachePrefixSnapshot(session.SessionID, []byte(`{"chainHash":"second","messages":[{},{}]}`)); err != nil {
+		t.Fatalf("second write: %v", err)
+	}
+	data, err := store.ReadCachePrefixSnapshot(session.SessionID)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(data), "second") || strings.Contains(string(data), "first") {
+		t.Fatalf("sidecar was not overwritten: %s", data)
+	}
+}

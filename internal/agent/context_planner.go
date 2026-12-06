@@ -7,17 +7,20 @@ import (
 )
 
 type contextPlannerConfig struct {
-	contextWindow  int
-	promptCacheKey string
-	promptParts    systemPromptParts
+	contextWindow      int
+	promptCacheKey     string
+	promptParts        systemPromptParts
+	initialCachePrefix CachePrefixSnapshot
 }
 
 type contextPlanner struct {
-	config          contextPlannerConfig
-	previousPrefix  prefixFingerprint
-	hasPrevious     bool
-	toolSnapshotKey string
-	toolSnapshot    []qgruntime.ToolDefinition
+	config              contextPlannerConfig
+	previousPrefix      prefixFingerprint
+	hasPrevious         bool
+	previousCachePrefix CachePrefixSnapshot
+	hasPreviousCache    bool
+	toolSnapshotKey     string
+	toolSnapshot        []qgruntime.ToolDefinition
 }
 
 type contextPlan struct {
@@ -27,7 +30,12 @@ type contextPlan struct {
 }
 
 func newContextPlanner(config contextPlannerConfig) *contextPlanner {
-	return &contextPlanner{config: config}
+	planner := &contextPlanner{config: config}
+	if config.initialCachePrefix.Version != 0 && config.initialCachePrefix.ChainHash != "" {
+		planner.previousCachePrefix = config.initialCachePrefix
+		planner.hasPreviousCache = true
+	}
+	return planner
 }
 
 func (planner *contextPlanner) Plan(messages []qgruntime.Message, toolDefs []qgruntime.ToolDefinition, reasoningEffort string) contextPlan {
@@ -60,6 +68,14 @@ func (planner *contextPlanner) plan(messages []qgruntime.Message, toolDefs []qgr
 		previous = &planner.previousPrefix
 	}
 	breakdown.PrefixInvalidationReason = explainPrefixChange(previous, fingerprint)
+	breakdown.CachePrefix = BuildCachePrefixSnapshot(request.Messages, request.Tools, fingerprint.SystemPromptHash, breakdown.PrefixToolsHash)
+	if planner.hasPreviousCache {
+		breakdown.CachePrefixDiff = DiffCachePrefixSnapshots(planner.previousCachePrefix, breakdown.CachePrefix)
+	} else {
+		breakdown.CachePrefixDiff = CachePrefixDiff{State: "initial", Index: -1}
+	}
+	planner.previousCachePrefix = breakdown.CachePrefix
+	planner.hasPreviousCache = true
 	planner.previousPrefix = fingerprint
 	planner.hasPrevious = true
 	return contextPlan{

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usage"
@@ -318,5 +319,146 @@ func TestCacheDropListRoundsHalfUp(t *testing.T) {
 	}
 	if strings.Contains(panel, "78%") {
 		t.Fatalf("a queda de 78,5%% nao pode truncar para 78%%:\n%s", panel)
+	}
+}
+
+func TestDecideCacheDropReasonUsesMessageChainEvidence(t *testing.T) {
+	base := cacheDropInputs{prevModel: "a", curModel: "a", prevTools: "t1", curTools: "t1", prevSystem: "s1", curSystem: "s1"}
+	changed := base
+	changed.prefixState = "changed"
+	changed.prefixPart = "message"
+	changed.prefixIndex = 2
+	changed.prefixField = "tool_calls"
+	if got := decideCacheDropReason(changed); got != "prefixo mudou na mensagem 2 (campo tool_calls)" {
+		t.Fatalf("motivo com quebra de mensagem = %q", got)
+	}
+	appendOnly := base
+	appendOnly.prefixState = "appended"
+	if got := decideCacheDropReason(appendOnly); got != "o prefixo não mudou: perda do fornecedor" {
+		t.Fatalf("motivo append-only = %q", got)
+	}
+	unchanged := base
+	unchanged.prefixState = "unchanged"
+	if got := decideCacheDropReason(unchanged); got != "o prefixo não mudou: perda do fornecedor" {
+		t.Fatalf("motivo unchanged = %q", got)
+	}
+}
+
+func TestCacheResumeLoadsPrefixSnapshotWithoutContent(t *testing.T) {
+	m := acceptCacheTUIModel(t, "0.16995")
+	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
+	if _, err := store.Create(sessions.CreateInput{SessionID: "cache_resume", Title: "cache", Cwd: "/repo", ModelID: "m", Provider: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	m.sessionStore = store
+	m.activeSession.SessionID = "cache_resume"
+	sidecar := `{"version":1,"systemHash":"sys","toolsHash":"tools","chainHash":"chain","messages":[{"hash":"h1","chainHash":"c1","role":"user","size":11,"fields":{"content":"f1"}}]}`
+	if err := store.WriteCachePrefixSnapshot("cache_resume", []byte(sidecar)); err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"promptTokens":1000,"completionTokens":10,"cachedInputTokens":900,"model":"kimi-k3.1-pro","cache_prefix":{"version":1,"systemHash":"sys","toolsHash":"tools","chainHash":"chain","messageCount":1}}`)
+	m = m.seedUsageFromSessionEvents([]sessions.Event{{Type: sessions.EventUsage, CreatedAt: acceptT0.Format(time.RFC3339), Payload: payload}})
+	if !m.hasLastCachePrefix || m.lastCachePrefix.ChainHash != "chain" || len(m.lastCachePrefix.Messages) != 1 {
+		t.Fatalf("snapshot retomado ausente: %#v", m.lastCachePrefix)
+	}
+	if strings.Contains(string(payload), `"messages"`) {
+		t.Fatal("evento de usage não pode duplicar entradas de mensagens")
+	}
+}
+
+func TestCacheReceiptSnapshotMetadataContainsNoContent(t *testing.T) {
+	m := newModel(context.Background(), Options{})
+	m = recordCacheTestUsageParts(m, 1000, 990, "kimi-k3.1-pro", "t1", "s1")
+	receipt := transcriptRow{kind: rowSystem, tool: "model-usage", meta: map[string]string{
+		"model":               "kimi-k3.1-pro",
+		"cache_prefix_state":  "changed",
+		"cache_prefix_part":   "message",
+		"cache_prefix_index":  "1",
+		"cache_prefix_role":   "user",
+		"cache_prefix_field":  "content",
+		"cache_prefix_system": "s1",
+		"cache_prefix_tools":  "t1",
+	}}
+	updated, _ := m.recordUsageEvent("kimi-k3.1-pro", qgruntime.Usage{InputTokens: 1000, CachedInputTokens: 100, OutputTokens: 10}, receipt)
+	if len(updated.cacheDrops) != 1 || updated.cacheDrops[0].reason != "prefixo mudou na mensagem 1 (campo content)" {
+		t.Fatalf("queda com evidência = %#v", updated.cacheDrops)
+	}
+	for key, value := range receipt.meta {
+		if strings.Contains(value, "first task") || strings.Contains(key, "first task") {
+			t.Fatalf("metadata vazou conteúdo: %#v", receipt.meta)
+		}
+	}
+}
+
+func TestCacheUsageSnapshotDiffProducesProviderLossOrMessageEvidence(t *testing.T) {
+	m := newModel(context.Background(), Options{})
+	messages := []qgruntime.Message{
+		{Role: qgruntime.MessageRoleSystem, Content: "system stable"},
+		{Role: qgruntime.MessageRoleUser, Content: "first task"},
+	}
+	snap1 := agent.BuildCachePrefixSnapshot(messages, nil, "sys", "tools")
+	record := func(input, cached int, snapshot agent.CachePrefixSnapshot) {
+		receipt := transcriptRow{kind: rowSystem, tool: "model-usage", meta: map[string]string{
+			"model":               "kimi-k3.1-pro",
+			"cache_prefix_tools":  "tools",
+			"cache_prefix_system": "sys",
+		}, cachePrefixSnapshot: snapshot, hasCachePrefixSnapshot: true}
+		updated, _ := m.recordUsageEvent("kimi-k3.1-pro", qgruntime.Usage{InputTokens: input, CachedInputTokens: cached, OutputTokens: 10}, receipt)
+		m = updated
+	}
+	record(1000, 990, snap1)
+	appendedMessages := append(append([]qgruntime.Message(nil), messages...), qgruntime.Message{Role: qgruntime.MessageRoleAssistant, Content: "answer"})
+	record(1000, 100, agent.BuildCachePrefixSnapshot(appendedMessages, nil, "sys", "tools"))
+	if len(m.cacheDrops) != 1 || m.cacheDrops[0].reason != "o prefixo não mudou: perda do fornecedor" {
+		t.Fatalf("append-only drop = %#v", m.cacheDrops)
+	}
+	mutated := append([]qgruntime.Message(nil), messages...)
+	mutated[1].Content = "mutated task"
+	record(1000, 100, agent.BuildCachePrefixSnapshot(mutated, nil, "sys", "tools"))
+	if len(m.cacheDrops) != 2 || m.cacheDrops[1].reason != "prefixo mudou na mensagem 1 (campo content)" {
+		t.Fatalf("mutated drop = %#v", m.cacheDrops)
+	}
+}
+
+func TestCachePrefixDetailOverridesGenericSystemAndToolsReason(t *testing.T) {
+	in := cacheDropInputs{
+		prevModel: "a", curModel: "a",
+		prevTools: "t1", curTools: "t2", prevSystem: "s1", curSystem: "s2",
+		prefixState: "changed", prefixPart: "tools", prefixIndex: -1, prefixField: "definition",
+	}
+	if got := decideCacheDropReason(in); got != "prefixo mudou nas ferramentas (campo definition)" {
+		t.Fatalf("detalhe de tools = %q", got)
+	}
+	in.prefixPart, in.prefixField = "system", "content"
+	if got := decideCacheDropReason(in); got != "prefixo mudou no sistema (campo content)" {
+		t.Fatalf("detalhe de system = %q", got)
+	}
+	in.gapLong = true
+	if got := decideCacheDropReason(in); got != "pausa longa" {
+		t.Fatalf("pausa continua tendo precedência: %q", got)
+	}
+}
+
+func TestCacheIdenticalPrefixHighHitProducesNoDrop(t *testing.T) {
+	m := newModel(context.Background(), Options{})
+	messages := []qgruntime.Message{{Role: qgruntime.MessageRoleSystem, Content: "system"}, {Role: qgruntime.MessageRoleUser, Content: "task"}}
+	snapshot := agent.BuildCachePrefixSnapshot(messages, nil, "sys", "tools")
+	for i := 0; i < 2; i++ {
+		receipt := transcriptRow{kind: rowSystem, tool: "model-usage", meta: map[string]string{"model": "kimi-k3.1-pro", "cache_prefix_tools": "tools", "cache_prefix_system": "sys"}, cachePrefixSnapshot: snapshot, hasCachePrefixSnapshot: true}
+		updated, _ := m.recordUsageEvent("kimi-k3.1-pro", qgruntime.Usage{InputTokens: 1000, CachedInputTokens: 990, OutputTokens: 10}, receipt)
+		m = updated
+	}
+	if len(m.cacheDrops) != 0 {
+		t.Fatalf("prefixo igual com hit alto não pode gerar alerta: %#v", m.cacheDrops)
+	}
+}
+
+func TestCachePrefixSnapshotDoesNotLeakIntoNewSession(t *testing.T) {
+	m := newModel(context.Background(), Options{})
+	m.lastCachePrefix = agent.CachePrefixSnapshot{Version: 1, ChainHash: "chain"}
+	m.hasLastCachePrefix = true
+	next := m.startNewSession()
+	if next.hasLastCachePrefix || next.lastCachePrefix.ChainHash != "" {
+		t.Fatalf("snapshot vazou para outra sessão: %#v", next.lastCachePrefix)
 	}
 }

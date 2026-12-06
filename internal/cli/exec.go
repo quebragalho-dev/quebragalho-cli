@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -132,6 +133,27 @@ func acquireExecPresenceLock(options execOptions, store *sessions.Store) (*sessi
 	}
 	lock, err := store.TryAcquireSessionLock(sessionID)
 	return lock, sessionID, err
+}
+
+func readCachePrefixSnapshot(store *sessions.Store, sessionID string) (agent.CachePrefixSnapshot, bool) {
+	if store == nil || sessionID == "" {
+		return agent.CachePrefixSnapshot{}, false
+	}
+	data, err := store.ReadCachePrefixSnapshot(sessionID)
+	if err != nil {
+		return agent.CachePrefixSnapshot{}, false
+	}
+	return agent.CachePrefixSnapshotFromJSON(data)
+}
+
+func writeCachePrefixSnapshot(store *sessions.Store, sessionID string, snapshot agent.CachePrefixSnapshot) {
+	if store == nil || sessionID == "" || snapshot.Version == 0 {
+		return
+	}
+	data, err := json.Marshal(snapshot)
+	if err == nil {
+		_ = store.WriteCachePrefixSnapshot(sessionID, data)
+	}
 }
 
 func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) int {
@@ -523,6 +545,11 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 	}
 	hookDispatcher, hookSkip := newHookDispatcherWithExtra(workspaceRoot, pluginActivation.hooks, trustRoot, executionRunner)
 	emitTrustNotice(stderr, hookSkip, pluginActivation.trustSkip, mcpSkip)
+	latestCachePrefix := agent.CachePrefixSnapshot{}
+	hasCachePrefix := false
+	latestCacheDiff := agent.CachePrefixDiff{}
+	hasCacheDiff := false
+	initialCachePrefix, hasInitialCachePrefix := readCachePrefixSnapshot(preparedSession.Store, preparedSession.Session.SessionID)
 	agentOptions := agent.Options{
 		MaxTurns:             resolved.MaxTurns,
 		BetweenTurns:         mcpBetweenTurns(mcpRuntime),
@@ -563,6 +590,12 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 		DisabledTools:           options.disabledTools,
 		OnText:                  writer.text,
 		OnReasoning:             writer.reasoning,
+		OnContext: func(breakdown agent.ContextBreakdown) {
+			latestCachePrefix = breakdown.CachePrefix
+			hasCachePrefix = breakdown.CachePrefix.Version != 0
+			latestCacheDiff = breakdown.CachePrefixDiff
+			hasCacheDiff = true
+		},
 		OnToolCall: func(call agent.ToolCall) {
 			writer.toolCall(call, registry)
 			sessionRecorder.append(sessions.EventToolCall, map[string]any{
@@ -607,8 +640,18 @@ func runExec(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) in
 			if options.allowEscalation {
 				payload["model"] = currentModel
 			}
+			if hasCachePrefix && !u.Summarizer {
+				payload["cache_prefix"] = agent.SummarizeCachePrefixSnapshot(latestCachePrefix)
+				if hasCacheDiff {
+					payload["cache_prefix_diff"] = latestCacheDiff
+				}
+				writeCachePrefixSnapshot(preparedSession.Store, preparedSession.Session.SessionID, latestCachePrefix)
+			}
 			sessionRecorder.append(sessions.EventUsage, payload)
 		},
+	}
+	if hasInitialCachePrefix {
+		agentOptions.InitialCachePrefix = initialCachePrefix
 	}
 	agentPrompt := prompt
 	persistContinuation := preparedSession.Store != nil &&

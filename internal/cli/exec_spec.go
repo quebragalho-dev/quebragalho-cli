@@ -102,6 +102,8 @@ func runExecSpecDraft(run execSpecDraftRun) int {
 	defer stopSignals()
 	hookDispatcher, hookSkip := newHookDispatcher(run.workspaceRoot, run.trustRoot, execution.NewRunner(run.sandboxEngine))
 	emitTrustNotice(run.stderr, hookSkip, run.mcpSkip)
+	latestCachePrefix := agent.CachePrefixSnapshot{}
+	hasCachePrefix := false
 	result, err := agent.Run(runCtx, run.prompt, run.provider, agent.Options{
 		MaxTurns:         run.resolved.MaxTurns,
 		BetweenTurns:     mcpBetweenTurns(run.mcpRuntime),
@@ -124,6 +126,10 @@ func runExecSpecDraft(run execSpecDraftRun) int {
 		EnabledTools:     run.options.enabledTools,
 		DisabledTools:    run.options.disabledTools,
 		OnText:           writer.text,
+		OnContext: func(breakdown agent.ContextBreakdown) {
+			latestCachePrefix = breakdown.CachePrefix
+			hasCachePrefix = breakdown.CachePrefix.Version != 0
+		},
 		OnToolCall: func(call agent.ToolCall) {
 			writer.toolCall(call, run.registry)
 			sessionRecorder.append(sessions.EventToolCall, map[string]any{
@@ -163,7 +169,12 @@ func runExecSpecDraft(run execSpecDraftRun) int {
 		},
 		OnUsage: func(u agent.Usage) {
 			writer.usage(u)
-			sessionRecorder.append(sessions.EventUsage, usage.EventUsagePayload(u))
+			payload := usage.EventUsagePayload(u)
+			if hasCachePrefix && !u.Summarizer {
+				payload["cache_prefix"] = agent.SummarizeCachePrefixSnapshot(latestCachePrefix)
+				writeCachePrefixSnapshot(store, draftSession.SessionID, latestCachePrefix)
+			}
+			sessionRecorder.append(sessions.EventUsage, payload)
 		},
 	})
 	run.notifier.Notify(notify.Completion, notify.DefaultMessage(notify.Completion))

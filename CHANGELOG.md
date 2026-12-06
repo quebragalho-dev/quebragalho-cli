@@ -3,6 +3,12 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Mudanças
+
+- O controle de cache da conversa agora guarda apenas impressões digitais das mensagens por sessão. Quando o cache cai sem pausa longa, troca de modelo ou compactação, o qg consegue dizer se o começo da conversa mudou (e em qual mensagem/campo) ou se a perda provavelmente aconteceu no provedor, sem gravar o conteúdo das mensagens.
+
 ## 0.0.24 — 2026-12-06
 
 ### Novidades

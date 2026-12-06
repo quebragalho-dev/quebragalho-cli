@@ -109,6 +109,12 @@ type PrefixHash struct {
 	SchemaHash             string `json:"schema"`
 	CompletePrefixHash     string `json:"complete_prefix"`
 	InvalidationReason     string `json:"invalidation_reason,omitempty"`
+	CacheChainHash         string `json:"cache_chain_hash,omitempty"`
+	CacheDiffState         string `json:"cache_diff_state,omitempty"`
+	CacheDiffPart          string `json:"cache_diff_part,omitempty"`
+	CacheDiffIndex         int    `json:"cache_diff_index,omitempty"`
+	CacheDiffRole          string `json:"cache_diff_role,omitempty"`
+	CacheDiffField         string `json:"cache_diff_field,omitempty"`
 }
 
 func (t *TurnTrace) WallDuration() time.Duration {

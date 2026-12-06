@@ -292,6 +292,7 @@ type Options struct {
 	OnToolProgress         func(toolCallID string, event streamjson.Event)
 	OnContext              func(ContextBreakdown)
 	OnCompaction           func()
+	InitialCachePrefix     CachePrefixSnapshot
 	ModelSwitcher          func(ctx context.Context, modelID string) (Provider, error)
 	TurnSessionProvider    qgruntime.TurnSessionProvider
 	ModelSessionSwitcher   func(ctx context.Context, modelID string) (qgruntime.TurnSessionProvider, error)

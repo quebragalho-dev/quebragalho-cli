@@ -18,6 +18,8 @@ type ContextBreakdown struct {
 	PrefixInvalidationReason string
 	PrefixSystemHash         string
 	PrefixToolsHash          string
+	CachePrefix              CachePrefixSnapshot
+	CachePrefixDiff          CachePrefixDiff
 }
 
 type ContextBlock struct {

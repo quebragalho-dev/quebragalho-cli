@@ -43,7 +43,10 @@ type transcriptRow struct {
 	runID      int
 	permission *agent.PermissionEvent
 	askUser    *agent.AskUserRequest
-	expanded   bool
+
+	cachePrefixSnapshot    agent.CachePrefixSnapshot
+	hasCachePrefixSnapshot bool
+	expanded               bool
 
 	changedFiles    []string
 	changeSummaries []execution.Change

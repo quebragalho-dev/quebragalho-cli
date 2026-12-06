@@ -94,6 +94,8 @@ func (m model) startNewSession() model {
 	m.lastCacheSystem = ""
 	m.lastCacheAt = time.Time{}
 	m.lastCacheModel = ""
+	m.lastCachePrefix = agent.CachePrefixSnapshot{}
+	m.hasLastCachePrefix = false
 	m.cacheClearBoundary = true
 	m.lastUsage = usage.Normalized{}
 	m.lastUsageSeen = false

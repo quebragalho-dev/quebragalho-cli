@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -132,6 +133,8 @@ type model struct {
 	lastCacheSystem                 string
 	lastCacheAt                     time.Time
 	lastCacheModel                  string
+	lastCachePrefix                 agent.CachePrefixSnapshot
+	hasLastCachePrefix              bool
 	cacheCompactedPending           bool
 	cacheClearBoundary              bool
 	sessionCompactor                SessionCompactor
@@ -5528,6 +5531,16 @@ func (m model) runAgentWithOptions(runID int, runCtx context.Context, prompt str
 		}
 		runPrefixTools := ""
 		runPrefixSystem := ""
+		runPrefixSnapshot := agent.CachePrefixSnapshot{}
+		runPrefixDiff := agent.CachePrefixDiff{}
+		runHasPrefixSnapshot := false
+		lastCachePrefix, hasLastCachePrefix := m.lastCachePrefix, m.hasLastCachePrefix
+		if !hasLastCachePrefix {
+			lastCachePrefix, hasLastCachePrefix = readCachePrefixSnapshot(m.sessionStore, m.activeSession.SessionID)
+		}
+		if hasLastCachePrefix {
+			options.InitialCachePrefix = lastCachePrefix
+		}
 		runArmed := false
 		runCompacted := false
 		compactedSinceMainUsage := false
@@ -5535,6 +5548,9 @@ func (m model) runAgentWithOptions(runID int, runCtx context.Context, prompt str
 		options.OnContext = func(breakdown agent.ContextBreakdown) {
 			runPrefixTools = breakdown.PrefixToolsHash
 			runPrefixSystem = breakdown.PrefixSystemHash
+			runPrefixSnapshot = breakdown.CachePrefix
+			runPrefixDiff = breakdown.CachePrefixDiff
+			runHasPrefixSnapshot = breakdown.CachePrefix.Version != 0
 			runArmed = true
 			if compactedSinceMainUsage && m.runtimeMessageSink != nil && breakdown.MessageTokens > 0 {
 				m.runtimeMessageSink(agentCompactionContextMsg{runID: runID, tokens: breakdown.MessageTokens})
@@ -5920,24 +5936,48 @@ func (m model) runAgentWithOptions(runID int, runCtx context.Context, prompt str
 				callModelID = event.ModelID
 			}
 			receipt := callUsageRow(runID, len(usageEvents)+1, callModelID, event, callCatalog[strings.ToLower(callModelID)])
+			usageSnapshot := agent.CachePrefixSnapshot{}
+			hasUsageSnapshot := false
 			if runArmed {
 				if receipt.meta == nil {
 					receipt.meta = map[string]string{}
 				}
 				receipt.meta["cache_prefix_tools"] = runPrefixTools
 				receipt.meta["cache_prefix_system"] = runPrefixSystem
+				if runHasPrefixSnapshot {
+					usageSnapshot = runPrefixSnapshot
+					hasUsageSnapshot = true
+				}
 				if runCompacted {
 					receipt.meta["cache_compacted"] = "1"
 				}
 				runArmed = false
 				runCompacted = false
 			}
-			rows = append(rows, receipt)
-			m.sendAgentRow(runID, receipt)
+			transcriptReceipt := receipt
+			if hasUsageSnapshot {
+				receipt.cachePrefixSnapshot = usageSnapshot
+				receipt.hasCachePrefixSnapshot = true
+			}
+			rows = append(rows, transcriptReceipt)
+			m.sendAgentRow(runID, transcriptReceipt)
 			usageEvents = append(usageEvents, event)
 			usageModelIDs = append(usageModelIDs, callModelID)
 			payload := usage.EventUsagePayload(event)
 			payload["model"] = callModelID
+			if runHasPrefixSnapshot && !event.Summarizer {
+				payload["cache_prefix"] = agent.SummarizeCachePrefixSnapshot(runPrefixSnapshot)
+				payload["cache_prefix_diff"] = runPrefixDiff
+				if data, err := json.Marshal(runPrefixSnapshot); err == nil && m.sessionStore != nil {
+					_ = m.sessionStore.WriteCachePrefixSnapshot(m.activeSession.SessionID, data)
+				}
+				if receipt.meta != nil {
+					receipt.meta["cache_prefix_state"] = runPrefixDiff.State
+					receipt.meta["cache_prefix_part"] = runPrefixDiff.Part
+					receipt.meta["cache_prefix_index"] = strconv.Itoa(runPrefixDiff.Index)
+					receipt.meta["cache_prefix_field"] = runPrefixDiff.Field
+				}
+			}
 			if event.Summarizer {
 				payload["summarizer"] = true
 			} else {

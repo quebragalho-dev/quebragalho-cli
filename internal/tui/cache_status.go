@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
@@ -127,6 +128,10 @@ type cacheDropInputs struct {
 	gapLong               bool
 	prevTools, curTools   string
 	prevSystem, curSystem string
+	prefixState           string
+	prefixPart            string
+	prefixIndex           int
+	prefixField           string
 }
 
 func decideCacheDropReason(in cacheDropInputs) string {
@@ -137,15 +142,39 @@ func decideCacheDropReason(in cacheDropInputs) string {
 		return "troca de modelo"
 	case in.compacted:
 		return "conversa compactada"
-	case toolsChanged && !systemChanged:
-		return "ferramentas mudaram"
 	case in.gapLong:
 		return "pausa longa"
+	case in.prefixState == "changed" || in.prefixState == "truncated":
+		return cachePrefixDropReason(in)
+	case toolsChanged && !systemChanged:
+		return "ferramentas mudaram"
 	case systemChanged:
 		return "prefixo mudou"
+	case in.prefixState == "unchanged" || in.prefixState == "appended":
+		return "o prefixo não mudou: perda do fornecedor"
 	default:
 		return "motivo desconhecido"
 	}
+}
+
+func cachePrefixDropReason(in cacheDropInputs) string {
+	switch in.prefixPart {
+	case "system":
+		return "prefixo mudou no sistema (campo " + in.prefixField + ")"
+	case "tools":
+		return "prefixo mudou nas ferramentas (campo " + in.prefixField + ")"
+	case "message":
+		return fmt.Sprintf("prefixo mudou na mensagem %d (campo %s)", in.prefixIndex, in.prefixField)
+	default:
+		return "prefixo mudou"
+	}
+}
+
+func cachePrefixSnapshotFromRow(row transcriptRow) (agent.CachePrefixSnapshot, bool) {
+	if !row.hasCachePrefixSnapshot || row.cachePrefixSnapshot.Version == 0 {
+		return agent.CachePrefixSnapshot{}, false
+	}
+	return row.cachePrefixSnapshot, true
 }
 
 func (m model) trackCacheUsage(normalized usage.Normalized, receipt transcriptRow, callsBefore int, boundary bool) model {
@@ -166,15 +195,38 @@ func (m model) trackCacheUsage(normalized usage.Normalized, receipt transcriptRo
 	}
 	now := m.now()
 	if !boundary && callsBefore > 0 && normalized.InputTokens > 0 && hit < cacheMissThreshold {
+		prefixIndex := -1
+		if raw := strings.TrimSpace(receipt.meta["cache_prefix_index"]); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil {
+				prefixIndex = parsed
+			}
+		}
+		prefixState := strings.TrimSpace(receipt.meta["cache_prefix_state"])
+		prefixPart := strings.TrimSpace(receipt.meta["cache_prefix_part"])
+		prefixField := strings.TrimSpace(receipt.meta["cache_prefix_field"])
+		if snapshot, ok := cachePrefixSnapshotFromRow(receipt); ok && prefixState == "" {
+			diff := agent.DiffCachePrefixSnapshots(m.lastCachePrefix, snapshot)
+			if !m.hasLastCachePrefix {
+				diff = agent.CachePrefixDiff{State: "initial", Index: -1}
+			}
+			prefixState = diff.State
+			prefixPart = diff.Part
+			prefixIndex = diff.Index
+			prefixField = diff.Field
+		}
 		reason := decideCacheDropReason(cacheDropInputs{
-			prevModel:  m.lastCacheModel,
-			curModel:   modelID,
-			compacted:  compacted,
-			gapLong:    !m.lastCacheAt.IsZero() && now.Sub(m.lastCacheAt) > cacheStaleGap,
-			prevTools:  m.lastCacheTools,
-			curTools:   toolsHash,
-			prevSystem: m.lastCacheSystem,
-			curSystem:  systemHash,
+			prevModel:   m.lastCacheModel,
+			curModel:    modelID,
+			compacted:   compacted,
+			gapLong:     !m.lastCacheAt.IsZero() && now.Sub(m.lastCacheAt) > cacheStaleGap,
+			prevTools:   m.lastCacheTools,
+			curTools:    toolsHash,
+			prevSystem:  m.lastCacheSystem,
+			curSystem:   systemHash,
+			prefixState: prefixState,
+			prefixPart:  prefixPart,
+			prefixIndex: prefixIndex,
+			prefixField: prefixField,
 		})
 		m.cacheDrops = append(m.cacheDrops, cacheDrop{at: now, hit: hit, reason: reason})
 		if len(m.cacheDrops) > maxCacheDropsShown {
@@ -187,11 +239,26 @@ func (m model) trackCacheUsage(normalized usage.Normalized, receipt transcriptRo
 	if systemHash != "" {
 		m.lastCacheSystem = systemHash
 	}
+	if snapshot, ok := cachePrefixSnapshotFromRow(receipt); ok {
+		m.lastCachePrefix = snapshot
+		m.hasLastCachePrefix = true
+	}
 	if modelID != "" {
 		m.lastCacheModel = modelID
 	}
 	m.lastCacheAt = now
 	return m
+}
+
+func readCachePrefixSnapshot(store *sessions.Store, sessionID string) (agent.CachePrefixSnapshot, bool) {
+	if store == nil || sessionID == "" {
+		return agent.CachePrefixSnapshot{}, false
+	}
+	data, err := store.ReadCachePrefixSnapshot(sessionID)
+	if err != nil {
+		return agent.CachePrefixSnapshot{}, false
+	}
+	return agent.CachePrefixSnapshotFromJSON(data)
 }
 
 func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
@@ -207,6 +274,8 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 	m.lastCacheSystem = ""
 	m.lastCacheModel = ""
 	m.lastCacheAt = time.Time{}
+	m.lastCachePrefix = agent.CachePrefixSnapshot{}
+	m.hasLastCachePrefix = false
 	m.cacheClearBoundary = false
 	for _, event := range events {
 		if event.Type != sessions.EventUsage {
@@ -245,6 +314,10 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(event.CreatedAt)); err == nil {
 			m.lastCacheAt = at
 		}
+	}
+	if snapshot, ok := readCachePrefixSnapshot(m.sessionStore, m.activeSession.SessionID); ok {
+		m.lastCachePrefix = snapshot
+		m.hasLastCachePrefix = true
 	}
 	return m
 }

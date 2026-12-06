@@ -1625,9 +1625,38 @@ func TestRunExecUsageOmitsModelKeyWithoutEscalationFlag(t *testing.T) {
 		if _, ok := payload["model"]; ok {
 			t.Fatalf("flag-OFF usage payload must NOT carry a model key, got %#v", payload)
 		}
+		prefix, ok := payload["cache_prefix"].(map[string]any)
+		if !ok || prefix["chainHash"] == "" || prefix["messageCount"].(float64) == 0 {
+			t.Fatalf("usage payload missing cache prefix summary: %#v", payload)
+		}
+		if _, exists := prefix["messages"]; exists {
+			t.Fatalf("usage payload must not duplicate per-message snapshot entries: %#v", payload)
+		}
+		if diff, ok := payload["cache_prefix_diff"].(map[string]any); !ok || diff["state"] == "" {
+			t.Fatalf("usage payload missing cache prefix diff: %#v", payload)
+		}
+		if strings.Contains(string(event.Payload), "hello") {
+			t.Fatalf("cache prefix leaked prompt content: %s", event.Payload)
+		}
 	}
 	if !sawUsage {
 		t.Fatal("expected at least one usage event to be recorded")
+	}
+	sidecar, err := store.ReadCachePrefixSnapshot("no_escalation_run")
+	if err != nil {
+		t.Fatalf("ReadCachePrefixSnapshot returned error: %v", err)
+	}
+	var snapshot struct {
+		ChainHash string `json:"chainHash"`
+		Messages  []struct {
+			Hash string `json:"hash"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(sidecar, &snapshot); err != nil || snapshot.ChainHash == "" || len(snapshot.Messages) == 0 {
+		t.Fatalf("sidecar missing full hash-only snapshot: %s", sidecar)
+	}
+	if strings.Contains(string(sidecar), "hello") {
+		t.Fatalf("cache prefix sidecar leaked prompt content: %s", sidecar)
 	}
 }
 

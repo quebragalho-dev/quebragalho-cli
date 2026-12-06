@@ -137,9 +137,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 
 	promptParts := buildSystemPromptParts(options)
 	planner := newContextPlanner(contextPlannerConfig{
-		contextWindow:  options.ContextWindow,
-		promptCacheKey: options.SessionID,
-		promptParts:    promptParts,
+		contextWindow:      options.ContextWindow,
+		promptCacheKey:     options.SessionID,
+		promptParts:        promptParts,
+		initialCachePrefix: options.InitialCachePrefix,
 	})
 	messages := seedRunMessages(promptParts, prompt, options)
 
@@ -736,6 +737,12 @@ func recordContextPlanTrace(recorder *trace.Recorder, plan contextPlan) {
 		SchemaHash:             fingerprint.SchemaHash,
 		CompletePrefixHash:     fingerprint.CompletePrefixHash,
 		InvalidationReason:     plan.Breakdown.PrefixInvalidationReason,
+		CacheChainHash:         plan.Breakdown.CachePrefix.ChainHash,
+		CacheDiffState:         plan.Breakdown.CachePrefixDiff.State,
+		CacheDiffPart:          plan.Breakdown.CachePrefixDiff.Part,
+		CacheDiffIndex:         plan.Breakdown.CachePrefixDiff.Index,
+		CacheDiffRole:          plan.Breakdown.CachePrefixDiff.Role,
+		CacheDiffField:         plan.Breakdown.CachePrefixDiff.Field,
 	})
 }
 
