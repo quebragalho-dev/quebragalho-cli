@@ -43,9 +43,6 @@ const (
 	HoldCauseModeUnknown  HoldCause = "mode-unknown"
 )
 
-// Identity is the model-independent identity published by one live QG
-// process. SessionID and Name are updated when the TUI creates, resumes, or
-// renames its active session.
 type Identity struct {
 	SessionID       string          `json:"sessionId,omitempty"`
 	Name            string          `json:"name,omitempty"`
@@ -53,7 +50,6 @@ type Identity struct {
 	PermissionClass PermissionClass `json:"permissionClass"`
 }
 
-// Peer is one reachable local QG session.
 type Peer struct {
 	Identity
 	Endpoint  string    `json:"endpoint"`
@@ -63,8 +59,6 @@ type Peer struct {
 	Ref       string    `json:"ref"`
 }
 
-// InboundMessage is delivered to the receiving application. RequiresApproval
-// is true when local policy requires the user to approve delivery.
 type InboundMessage struct {
 	ID               string
 	From             Peer

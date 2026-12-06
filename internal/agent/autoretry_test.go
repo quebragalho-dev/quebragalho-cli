@@ -61,10 +61,6 @@ func TestIsRetryableModelErrorClassification(t *testing.T) {
 		"model_not_allowed for this key",
 		"context length exceeded",
 		"HTTP 400: image content is not supported by this model",
-		// Stops never retry — but only by type/sentinel now (see
-		// TestIsRetryableModelErrorSentinels): these plain strings fail
-		// closed through the default, never through a broad needle that
-		// would also catch "upstream cancelled the request".
 		"permission approval cancelled",
 		"run cancelled",
 		"cancelled in TUI",
@@ -86,10 +82,6 @@ func TestIsRetryableModelErrorClassification(t *testing.T) {
 	}
 }
 
-// Stops retry only by type/sentinel — never by a broad substring that would
-// also catch a retryable "upstream cancelled the request" or a 429 "request
-// denied" (those are covered by the classification table above and must
-// retry).
 func TestIsRetryableModelErrorSentinels(t *testing.T) {
 	ctx := context.Background()
 	stops := []error{

@@ -159,9 +159,6 @@ func TestDeriveScope(t *testing.T) {
 }
 
 func TestResolveScopeAbs(t *testing.T) {
-	// Build a genuinely-absolute root. A leading separator (\proj\a) is "rooted"
-	// but NOT absolute on Windows (filepath.IsAbs wants a volume like C:), so the
-	// absolute-passthrough case below would be treated as relative and doubled.
 	root, err := filepath.Abs(filepath.Join("proj", "a"))
 	if err != nil {
 		t.Fatalf("abs root: %v", err)
@@ -180,7 +177,6 @@ func TestResolveScopeAbs(t *testing.T) {
 	if got := resolveScopeAbs("", root); got != "" {
 		t.Fatalf("empty scope = %q, want empty", got)
 	}
-	// A grant made in one workspace must never resolve into another.
 	otherRoot, err := filepath.Abs(filepath.Join("proj", "b"))
 	if err != nil {
 		t.Fatalf("abs other root: %v", err)
@@ -188,7 +184,6 @@ func TestResolveScopeAbs(t *testing.T) {
 	if resolveScopeAbs("src/main.go", root) == resolveScopeAbs("src/main.go", otherRoot) {
 		t.Fatalf("same relative scope resolved equal across workspaces")
 	}
-	// Empty root falls back to filepath.Abs (process cwd anchored, deterministic).
 	wantAbs, _ := filepath.Abs("src/main.go")
 	if got := resolveScopeAbs("src/main.go", ""); got != wantAbs {
 		t.Fatalf("empty-root resolve = %q, want %q", got, wantAbs)
@@ -237,9 +232,6 @@ func TestGrantCovers(t *testing.T) {
 	}
 }
 
-// TestGrantCoversCaseInsensitiveOnWindows guards against a persisted grant
-// (including a deny) being silently bypassed by spelling the same path with
-// different case, since Windows path components are case-insensitive.
 func TestGrantCoversCaseInsensitiveOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("path case-insensitivity is a Windows-specific filesystem property")

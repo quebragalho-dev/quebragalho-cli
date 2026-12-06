@@ -11,13 +11,11 @@ import (
 )
 
 type EngineOptions struct {
-	WorkspaceRoot string
-	Policy        Policy
-	Store         *GrantStore
-	Backend       Backend
-	Scope         *Scope
-	// SensitiveEnvKeys adds config-derived credential variable names to the
-	// catalog and namespace secrets scrubbed from sandboxed commands.
+	WorkspaceRoot    string
+	Policy           Policy
+	Store            *GrantStore
+	Backend          Backend
+	Scope            *Scope
 	SensitiveEnvKeys []string
 }
 
@@ -42,11 +40,6 @@ func NewEngine(options EngineOptions) *Engine {
 	scope := options.Scope
 	workspaceRoot := strings.TrimSpace(options.WorkspaceRoot)
 	if scope != nil && workspaceRoot == "" {
-		// Scope-only construction must still populate workspaceRoot: Evaluate's
-		// path classification and EnforceWorkspace denial both guard on
-		// request.WorkspaceRoot != "", and resolveCommandDir hard-requires it, so
-		// leaving it blank would silently skip enforcement. Roots()[0] is the
-		// workspace root by the Scope contract.
 		if roots := scope.Roots(); len(roots) > 0 {
 			workspaceRoot = roots[0]
 		}
@@ -68,8 +61,6 @@ func NewEngine(options EngineOptions) *Engine {
 	}
 }
 
-// Backend returns the engine's platform backend, so callers can report its
-// availability (e.g. the one-time session warning) without rebuilding it.
 func (engine *Engine) Backend() Backend {
 	if engine == nil {
 		return Backend{}
@@ -77,9 +68,6 @@ func (engine *Engine) Backend() Backend {
 	return engine.backend
 }
 
-// Scope returns the engine's shared write scope (nil when the engine was
-// built without a workspace root and no explicit Scope option). The TUI uses
-// it for /add-dir.
 func (engine *Engine) Scope() *Scope {
 	if engine == nil {
 		return nil
@@ -87,7 +75,6 @@ func (engine *Engine) Scope() *Scope {
 	return engine.scope
 }
 
-// WorkspaceRoot returns the engine's configured workspace root.
 func (engine *Engine) WorkspaceRoot() string {
 	if engine == nil {
 		return ""
@@ -157,14 +144,7 @@ func (engine *Engine) LookupCommandPrefixForSession(toolName string, command []s
 	return engine.commandPrefixes.match(toolName, command)
 }
 
-// ReadExclusions returns the resolved DenyRead/AllowRead exclusion matcher for
-// this engine's policy, resolving each policy entry ONCE. The search tools build
-// it a single time per run and reuse it across the whole walk so the predicates
-// don't re-run Abs/EvalSymlinks per visited path. Returns nil for a nil engine
-// (the matcher's methods treat nil as "exclude nothing").
 func (engine *Engine) ReadExclusions() *ReadExclusions {
-	// A disabled policy enforces nothing, so it must not filter search results
-	// either (Evaluate already allows every request under ModeDisabled).
 	if engine == nil {
 		return nil
 	}
@@ -179,11 +159,7 @@ func (engine *Engine) ReadExclusions() *ReadExclusions {
 	}
 }
 
-// ReadExclusionGlobs returns the ripgrep-style --glob exclusion args for this
-// engine's policy + scope (see the package-level ReadExclusionGlobs). Empty when
-// DenyRead is unset or the engine has no scope.
 func (engine *Engine) ReadExclusionGlobs() []string {
-	// A disabled policy filters nothing (parity with ReadExclusions / Evaluate).
 	if engine == nil {
 		return nil
 	}
@@ -194,15 +170,10 @@ func (engine *Engine) ReadExclusionGlobs() []string {
 	return ReadExclusionGlobs(policy, engine.scope)
 }
 
-// effectiveNetworkMode is the single source of truth for sandboxed command
-// egress. Shell network policy is binary: restricted commands use NetworkDeny,
-// and approved network access widens it to NetworkAllow.
 func (engine *Engine) effectiveNetworkMode(policy Policy) NetworkMode {
 	return NormalizeNetworkMode(policy.Network)
 }
 
-// UnsandboxedExecutionAllowed reports whether an escalated shell attempt may
-// bypass the native sandbox without dropping active denied-read restrictions.
 func (engine *Engine) UnsandboxedExecutionAllowed() bool {
 	if engine == nil {
 		return true
@@ -214,22 +185,10 @@ func (engine *Engine) UnsandboxedExecutionAllowed() bool {
 	return len(normalizeProfilePaths(policy.DenyRead)) == 0
 }
 
-// toolNetworkExempt reports whether a request is exempt from the engine-level
-// network deny because it is a first-party, in-process network tool. Such tools
-// do not use sandboxed shell egress; they keep their own SSRF/host safeguards. A
-// shell command merely classified as network (SideEffectShell) is NOT exempt, so
-// shell egress stays blocked under deny.
 func (engine *Engine) toolNetworkExempt(request Request) bool {
 	return request.SideEffect == SideEffectNetwork
 }
 
-// scopeFor returns the scope to validate request paths against. The engine's
-// shared scope applies only when the request targets the engine's own
-// workspace root; a per-request override root gets an ad-hoc single-root scope
-// (single-root semantics; it deliberately ignores the engine's extra roots so
-// an override can never inherit broader write access). The ad-hoc root is left
-// unnormalized on purpose: validateWorkspacePath re-resolves roots internally,
-// and skipping normalization avoids per-Evaluate EvalSymlinks syscalls.
 func (engine *Engine) scopeFor(requestRoot string) *Scope {
 	if engine.scope != nil && requestRoot == engine.workspaceRoot {
 		return engine.scope
@@ -245,12 +204,6 @@ func newScopeBestEffort(workspaceRoot string) *Scope {
 	return &Scope{workspaceRoot: normalizeWorkspaceRootBestEffort(workspaceRoot)}
 }
 
-// shellSandboxActive reports whether a native wrapping sandbox would actually
-// wrap a shell command under the given policy. It is true only when the policy
-// is enforcing and the engine's backend can wrap commands with native isolation
-// (bubblewrap / sandbox-exec available). An unavailable backend, a disabled
-// policy, or a nil engine all report false, so ordinary shell auto-allow never
-// runs an unsandboxed command.
 func (engine *Engine) shellSandboxActive(policy Policy) bool {
 	if engine == nil {
 		return false
@@ -258,12 +211,7 @@ func (engine *Engine) shellSandboxActive(policy Policy) bool {
 	if policy.Mode == ModeDisabled {
 		return false
 	}
-	// Re-entrancy skips wrapping: when the process carries the sandbox markers,
-	// the runner returns a pass-through (unwrapped) plan, so the native sandbox
-	// is NOT the boundary for THIS command. Because the markers are ambient and
-	// forgeable at an unsandboxed process boundary (issue #727), auto-allowing a
-	// shell command on that basis would run it unwrapped with no prompt. Mirror
-	// the runner: report inactive so the command takes the normal approval path.
+	// See #727.
 	if IsAlreadySandboxed() {
 		return false
 	}
@@ -271,24 +219,12 @@ func (engine *Engine) shellSandboxActive(policy Policy) bool {
 	if !backend.Available || backend.Executable == "" || !backend.CommandWrapping || !backend.NativeIsolation {
 		return false
 	}
-	// On Windows the command is only actually wrapped once `qg sandbox setup`
-	// has written the marker; until then execution DEGRADES to unwrapped (see
-	// manager.BuildExecutionRequest). The engine must mirror that — otherwise it
-	// would auto-allow a shell command as "sandboxed" while it really runs
-	// unsandboxed, breaking the invariant above and the per-command approval
-	// floor. When not initialized, fall through so the command prompts.
 	if backend.Platform == "windows" && !windowsSandboxInitialized() {
 		return false
 	}
 	return true
 }
 
-// Precheck reports the sandbox blocks that would block a tool request BEFORE
-// it executes, so a caller (e.g. a batch confirmation or a "would this run?"
-// check) can fail fast and surface the reason instead of discovering it mid-run.
-// It reuses Evaluate, so policy is never duplicated: a request the engine would
-// allow or merely prompt for yields no blocks; a denied request yields its
-// block. A nil engine (sandbox disabled) yields no blocks.
 func (engine *Engine) Precheck(ctx context.Context, request Request) []Block {
 	if engine == nil {
 		return nil
@@ -296,9 +232,6 @@ func (engine *Engine) Precheck(ctx context.Context, request Request) []Block {
 	return blocksFromDecision(engine.Evaluate(ctx, request))
 }
 
-// blocksFromDecision extracts the blocking reasons from a decision. Only a deny
-// carries one; the fallback synthesizes one for the rare deny without a
-// structured block so a caller always gets a reason.
 func blocksFromDecision(decision Decision) []Block {
 	if decision.Action != ActionDeny {
 		return nil
@@ -363,13 +296,6 @@ func (engine *Engine) Evaluate(ctx context.Context, request Request) Decision {
 		grant := match.Grant
 		sessionAllow = &grant
 	}
-	// The fine-grained path lists (DenyRead/DenyWrite/AllowRead/AllowWrite) apply
-	// whenever the sandbox is enforcing, independent of EnforceWorkspace and even
-	// when there is no workspace root (absolute paths are still resolved and
-	// matched), so they are honored consistently with the grep/glob exclusion path
-	// and can't be bypassed by an engine built without a workspace root. The
-	// workspace boundary itself needs a root, so it is gated on having one. Mode is
-	// already known to be enforcing here (ModeDisabled returned above).
 	enforceWorkspace := policy.EnforceWorkspace && request.WorkspaceRoot != ""
 	if block := applyPatchPathBlock(request); block != nil {
 		return deny(request, risk, block.Code, block.Path, block.Reason, false)
@@ -411,10 +337,6 @@ func (engine *Engine) Evaluate(ctx context.Context, request Request) Decision {
 		if !request.PermissionGranted && request.PermissionMode != PermissionUnsafe {
 			return Decision{Action: ActionPrompt, Risk: risk, Reason: ReasonEscalatedSandboxRequired}
 		}
-		// Unsafe mode proceeds unsandboxed instead of prompting: the operator
-		// accepted unconfined execution with the mode. The prompt above stays
-		// for every other mode, and the deny below stays for every other
-		// ungranted case.
 		if !request.PermissionGranted && request.PermissionMode == PermissionUnsafe {
 			return Decision{Action: ActionAllow, Risk: risk, Reason: "unsafe permission mode permits escalated sandbox rerun"}
 		}
@@ -449,10 +371,6 @@ func (engine *Engine) Evaluate(ctx context.Context, request Request) Decision {
 	if workspaceWriteAutoAllowed(policy, request, scope) {
 		return Decision{Action: ActionAllow, Risk: risk, Reason: "workspace write is allowed", AutoAllowed: true}
 	}
-	// Auto-allow an ordinary shell command when the active native sandbox is the
-	// safety boundary. Network, destructive, and path checks run before this
-	// branch, so they still prompt or deny as configured. If the backend is
-	// unavailable or disabled, shell commands keep the normal approval prompt.
 	if request.SideEffect == SideEffectShell && engine.shellSandboxActive(policy) {
 		return Decision{Action: ActionAllow, Risk: risk, Reason: "auto-allowed: sandbox is active for this shell command", AutoAllowed: true}
 	}
@@ -501,8 +419,6 @@ func (engine *Engine) normalizeGrantInput(input GrantInput) (GrantInput, error) 
 	}
 	scope, kind := reconcileScope(strings.TrimSpace(input.Scope), kind)
 	if kind != ScopeToolWide {
-		// Anchor relative path scopes to this workspace so the grant cannot match
-		// a same-named path in another project. Host scopes remain network hosts.
 		scope = resolveScopeForKind(scope, kind, engine.workspaceRoot)
 	}
 	input.Scope = scope
@@ -533,12 +449,6 @@ func workspaceWriteAutoAllowed(policy Policy, request Request, scope *Scope) boo
 	}
 }
 
-// unsafeAllowsPathBlock reports whether an unsafe run may ignore a path
-// block: only the workspace-boundary denial itself. Traversal, symlink,
-// deny-list and unvalidatable-path blocks keep denying, and apply_patch body
-// traversal is rejected separately above. Unsafe accepts unconfined
-// filesystem access; the OS call itself still arbitrates paths the sandbox
-// could not validate.
 func unsafeAllowsPathBlock(request Request, block *pathBlock) bool {
 	if request.PermissionMode != PermissionUnsafe {
 		return false

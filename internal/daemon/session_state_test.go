@@ -35,7 +35,6 @@ func TestLegalSessTransitionTable(t *testing.T) {
 			}
 		}
 	}
-	// Terminal never restarts; queued/running cover every event.
 	if _, ok := legalSessTransition(SessionDone, sessEventStart); ok {
 		t.Fatal("done --start--> must refuse")
 	}
@@ -48,8 +47,6 @@ func TestLegalSessTransitionTable(t *testing.T) {
 	}
 }
 
-// Queued that never gets a lease finishes failed without ever running:
-// a drained pool refuses the lease and the session records the refusal.
 func TestSessionQueuedFailsBeforeLease(t *testing.T) {
 	pool, _ := NewPool(PoolOptions{Size: 1, Launcher: func(context.Context, WorkerSpec) (WorkerHandle, error) {
 		t.Fatal("launcher must not run after the drain")
@@ -76,8 +73,6 @@ func TestSessionQueuedFailsBeforeLease(t *testing.T) {
 			t.Fatal("live channel after terminal finish must be closed")
 		}
 	default:
-		// Subscribe on a finished session returns an already-closed channel;
-		// a non-blocking check may race the close, so drain to be sure.
 		for range live {
 		}
 	}

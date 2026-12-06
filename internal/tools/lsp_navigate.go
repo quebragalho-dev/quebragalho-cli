@@ -11,12 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/lsp"
 )
 
-// lspNavigateTool exposes LSP code navigation (jump-to-definition, find-all-
-// references, find-implementations, workspace symbol search) as a read-only,
-// model-callable tool. It answers "where is X defined / who calls X / what
-// implements this interface" semantically, where grep collides on names or
-// misses indirect references. Degrades to a clear "unavailable" message when no
-// language server is installed for the file's type — LSP is opportunistic.
 type lspNavigateTool struct {
 	baseTool
 	workspaceRoot string
@@ -24,11 +18,6 @@ type lspNavigateTool struct {
 	manager       *lsp.Manager
 }
 
-// NewScopedLSPNavigateTool builds the tool with its own lazily-started LSP
-// manager (servers spin up on first use and are reused across calls within a
-// session). The model-supplied path is resolved through the same scoped
-// confinement the sibling read-only tools use, so a `..` or absolute path
-// cannot read or open a file outside the workspace (or an extra granted root).
 func NewScopedLSPNavigateTool(workspaceRoot string, scope PathScope) Tool {
 	root := normalizeWorkspaceRoot(workspaceRoot)
 	return lspNavigateTool{
@@ -84,10 +73,6 @@ func (tool lspNavigateTool) run(ctx context.Context, args map[string]any, unsafe
 		return errorResult("Error: Invalid arguments for lsp_navigate: " + err.Error())
 	}
 
-	// Confine the model-supplied path to the workspace (or an extra granted root)
-	// BEFORE reading it or handing it to the language server — a `..` or absolute
-	// path must not read/open a file outside the boundary the sibling read-only
-	// tools enforce. Errors echo only the relative path, never an absolute one.
 	absPath, relPath, scopeErr := resolveScopedReadPath(tool.workspaceRoot, tool.scope, requestedPath, unsafe)
 	if scopeErr != nil {
 		return errorResult("Error: lsp_navigate " + scopeErr.Error())
@@ -98,8 +83,6 @@ func (tool lspNavigateTool) run(ctx context.Context, args map[string]any, unsafe
 		return errorResult("Error: lsp_navigate could not read " + relPath + ": " + readErr.Error())
 	}
 
-	// Hand the LSP manager the resolved absolute path so it opens only the
-	// confined file (not the raw, possibly-escaping, model input).
 	req := lsp.NavRequest{Op: op, Path: absPath, Text: text}
 	switch op {
 	case lsp.NavWorkspaceSymbol:
@@ -135,8 +118,6 @@ func (tool lspNavigateTool) run(ctx context.Context, args map[string]any, unsafe
 	return okResult(tool.formatResult(op, locations, symbols))
 }
 
-// readWorkspaceFile reads an already-confined absolute path (resolved by
-// resolveScopedReadPath). Returns "" + error when the file can't be read.
 func readWorkspaceFile(absPath string) (string, error) {
 	data, err := os.ReadFile(absPath)
 	if err != nil {
@@ -168,8 +149,6 @@ func (tool lspNavigateTool) formatResult(op lsp.NavOp, locations []lsp.Location,
 	return strings.Join(lines, "\n")
 }
 
-// formatLocation renders a location as a workspace-relative file:line:col
-// (1-based for the user, converting from LSP's 0-based positions).
 func (tool lspNavigateTool) formatLocation(l lsp.Location) string {
 	path := lsp.URIToPath(l.URI)
 	if rel, err := filepath.Rel(tool.workspaceRoot, path); err == nil && !strings.HasPrefix(rel, "..") {

@@ -8,15 +8,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// noticeLines splits a rendered notice into its visible lines with ANSI
-// sequences removed, so width and content assertions see what the terminal
-// shows.
 func noticeLines(rendered string) []string {
 	plain := ansi.Strip(rendered)
 	return strings.Split(plain, "\n")
 }
 
-// assertNoticeFitsWidth fails when any rendered line is wider than width.
 func assertNoticeFitsWidth(t *testing.T, rendered string, width int) {
 	t.Helper()
 	for index, line := range noticeLines(rendered) {
@@ -26,9 +22,6 @@ func assertNoticeFitsWidth(t *testing.T, rendered string, width int) {
 	}
 }
 
-// noticeBody rejoins the visible text of a rendered notice, dropping border
-// glyphs and collapsing runs of spaces, so a wrapped word can be searched for
-// across lines.
 func noticeBody(rendered string) string {
 	trimmed := strings.NewReplacer(
 		"╭", "", "╮", "", "╰", "", "╯", "", "│", "", "─", "",
@@ -36,8 +29,6 @@ func noticeBody(rendered string) string {
 	return strings.Join(strings.Fields(trimmed), " ")
 }
 
-// A notice longer than the box must wrap onto several lines instead of being
-// cut with an ellipsis: the actionable tail of the message has to survive.
 func TestRenderErrorRowWrapsLongNotice(t *testing.T) {
 	const width = 60
 	text := "Falha ao ler a imagem da área de transferência: the clipboard " +
@@ -67,8 +58,6 @@ func TestRenderErrorRowWrapsLongNotice(t *testing.T) {
 	}
 }
 
-// A single word wider than the box (a long path, a URL) still has to show in
-// full: it is cut across lines rather than dropped behind an ellipsis.
 func TestRenderErrorRowWrapsOverlongWord(t *testing.T) {
 	const width = 60
 	word := "caminho/" + strings.Repeat("segmento-muito-longo/", 6) + "arquivo.png"
@@ -85,8 +74,6 @@ func TestRenderErrorRowWrapsOverlongWord(t *testing.T) {
 	}
 }
 
-// Wide glyphs (accents and CJK) must be measured by display width, so a
-// wrapped line never overflows the box or drops a character.
 func TestRenderErrorRowWrapsWideGlyphs(t *testing.T) {
 	const width = 60
 	text := "Ação não concluída — a área de transferência está vazia; " +
@@ -112,8 +99,6 @@ func TestRenderErrorRowWrapsWideGlyphs(t *testing.T) {
 	}
 }
 
-// The faint next-step hint under the box wraps too, so the guidance stays
-// readable on a narrow terminal instead of ending in an ellipsis.
 func TestRenderErrorRowWrapsHint(t *testing.T) {
 	const width = 60
 	hint := "instale xclip ou wl-clipboard e tente de novo — no macOS, conceda " +
@@ -140,8 +125,6 @@ func TestRenderErrorRowWrapsHint(t *testing.T) {
 	}
 }
 
-// A notice that already fits keeps its single line: wrapping must not reflow
-// short messages.
 func TestRenderErrorRowKeepsShortNoticeOnOneLine(t *testing.T) {
 	rendered := renderErrorRow(transcriptRow{kind: rowError, text: "falha ao abrir imagem"}, 60)
 	if lines := len(noticeLines(rendered)); lines != 3 {

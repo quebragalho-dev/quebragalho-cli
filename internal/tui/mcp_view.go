@@ -14,23 +14,16 @@ type MCPViewState struct {
 }
 
 type MCPServerView struct {
-	Name      string
-	Transport string
-	State     string
-	Target    string
-	Auth      string
-	ToolCount int
-	// Status is the startup probe outcome: "ok", "failed", or "disabled".
-	// Detail carries the failure reason when Status is "failed".
-	Status string
-	Detail string
-	// Origin is where the server is configured: "usuário", "projeto" ou "padrão".
-	Origin string
-	// NeedsAuth is true when the server requires OAuth and no token is stored.
-	NeedsAuth bool
-	// Glyph, StateLabel and CountLabel render the states panel style when
-	// the view state carries explicit per-server statuses. Empty means the
-	// legacy rendering (State verbatim, pluralized "ferramentas").
+	Name       string
+	Transport  string
+	State      string
+	Target     string
+	Auth       string
+	ToolCount  int
+	Status     string
+	Detail     string
+	Origin     string
+	NeedsAuth  bool
 	Glyph      string
 	StateLabel string
 	CountLabel string
@@ -193,8 +186,6 @@ func mcpManagerServerLines(servers []MCPServerView) []string {
 	return lines
 }
 
-// mcpManagerServerPanelLine renders one server in the states panel style:
-// glyph, Portuguese state, inline reason, tool count, origin, transport.
 func mcpManagerServerPanelLine(name string, server MCPServerView, transport string) string {
 	parts := []string{name + " " + server.Glyph + " " + server.StateLabel}
 	if detail := strings.TrimSpace(server.Detail); detail != "" && server.Status == "failed" {

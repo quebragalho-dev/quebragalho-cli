@@ -25,7 +25,6 @@ type countingStarter struct {
 func (c *countingStarter) start(_ context.Context, _ []string, root string) (lspServer, error) {
 	c.calls++
 	c.roots = append(c.roots, root)
-	// A missing binary is the cheapest way to end the start without a server.
 	return nil, exec.ErrNotFound
 }
 
@@ -73,8 +72,6 @@ func TestTrustGateStartsServerInTrustedWorkspace(t *testing.T) {
 	}
 }
 
-// End to end through NewManager, the constructor every caller uses: a language
-// server binary on PATH must not be executed at all in an untrusted workspace.
 func TestNewManagerDoesNotSpawnServerInUntrustedWorkspace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake server fixture is a POSIX shell script")

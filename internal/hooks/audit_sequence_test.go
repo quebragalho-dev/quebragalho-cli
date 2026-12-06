@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// The audit append must assign monotonic sequences via an O(1) tail read, and a
-// second store on the same (shared, global) file must CONTINUE the sequence — an
-// in-memory counter would have restarted at 1 and collided across processes.
 func TestAuditStoreSequenceTailRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	store, err := NewAuditStore(AuditStoreOptions{AuditPath: path})
@@ -24,7 +21,6 @@ func TestAuditStoreSequenceTailRead(t *testing.T) {
 		}
 	}
 
-	// A separate store handle on the SAME file (like a concurrent process).
 	store2, err := NewAuditStore(AuditStoreOptions{AuditPath: path})
 	if err != nil {
 		t.Fatalf("NewAuditStore #2: %v", err)

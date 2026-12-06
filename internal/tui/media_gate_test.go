@@ -14,12 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usercommands"
 )
 
-// media_gate_test.go prova que o HumanPrompt da trava de mídia carrega só o
-// que o humano digitou: a skill e o comando de usuário cujo corpo cita o
-// modelo contribuem com a linha crua digitada (nunca o corpo expandido), e
-// wire pré-expandido, template montado e prompts do sistema contribuem com
-// nada.
-
 func TestMediaGateSkillBodyDoesNotCountAsHuman(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "gen", Content: "use o GPT Image 2.6 e gere"})
 	next, _, handled := m.handleSkillCommand("/gen um cavalo")
@@ -40,8 +34,6 @@ func TestMediaGateUserCommandTemplateDoesNotCountAsHuman(t *testing.T) {
 		Name:     "capa",
 		Template: "use o GPT Image 2.6 e gere $1",
 	}}
-	// Pelo caminho real: parse do que foi digitado + dispatch. O template
-	// expandido vai para o wire; o HumanPrompt fica com a linha crua.
 	next, _ := m.dispatchCommand(parseCommand("/capa um cavalo"))
 	nm, ok := next.(model)
 	if !ok {
@@ -75,10 +67,6 @@ func TestMediaGateInitCommandCountsAsNothing(t *testing.T) {
 	}
 }
 
-// /retry depois de um turno do sistema (ex. /init) não promove o texto do
-// sistema a humano: o relançamento preserva a origem vazia do turno original.
-// Vai pelo caminho real — /init, encerra a run como os testes de /retry, e
-// dispatchCommand(parseCommand("/retry")) — sem montar estado à mão.
 func TestMediaGateRetryAfterSystemTurnStaysEmpty(t *testing.T) {
 	m := newSkillTestModel(t)
 	first, _ := m.handleInitCommand()
@@ -89,7 +77,6 @@ func TestMediaGateRetryAfterSystemTurnStaysEmpty(t *testing.T) {
 	if fm.lastHumanPrompt != "" {
 		t.Fatalf("lastHumanPrompt após /init = %q, want vazio", fm.lastHumanPrompt)
 	}
-	// Encerra a run do /init como os testes de /retry fazem.
 	if fm.runCancel != nil {
 		fm.runCancel()
 	}
@@ -114,11 +101,6 @@ func TestMediaGatePlainPromptCountsVerbatim(t *testing.T) {
 	}
 }
 
-// TestMediaGateHumanPromptReachesAgentRun é o teste de fronteira: o que o
-// agente recebe (agent.Options.HumanPrompt) tem que ser o texto digitado,
-// não um default vazio perdido entre structs. Vai pelo caminho real —
-// composer, Enter, run com provider falso — e lê as Options efetivas pelo
-// gancho captureRunOptions.
 func TestMediaGateHumanPromptReachesAgentRun(t *testing.T) {
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "ok"},

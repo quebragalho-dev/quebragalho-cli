@@ -1,5 +1,3 @@
-// Package workspaceindex provides shared deterministic workspace scanning
-// primitives for repo intelligence, tools, and context accounting.
 package workspaceindex
 
 import (
@@ -19,9 +17,7 @@ const (
 var errStopWalk = errors.New("workspace index scan stopped")
 
 type Options struct {
-	MaxFiles int
-	// MaxDepth is measured as path separators below the root. QG means root
-	// files only; negative values use DefaultMaxDepth.
+	MaxFiles            int
 	MaxDepth            int
 	MaxBytesPerFileName int
 }

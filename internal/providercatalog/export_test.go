@@ -1,4 +1,3 @@
-// Test seams: helpers only test code uses, kept out of the production binary.
 package providercatalog
 
 func IDs() []string {

@@ -36,35 +36,18 @@ type WindowsSandboxSetupConfig struct {
 }
 
 type WindowsSandboxSetupMarker struct {
-	SchemaVersion int `json:"schemaVersion"`
-	// AppliedPlans is the set of workspace ACL plans this sandbox home has
-	// provisioned (by `qg sandbox setup` or by the runner's on-demand apply),
-	// so one setup serves every folder instead of bricking all but one with
-	// "out of date". The WFP network half below stays machine-global: one
-	// elevated setup provisions it, every workspace reuses it.
-	AppliedPlans []WindowsSandboxSetupAppliedPlan `json:"appliedPlans,omitempty"`
-	// NetworkInfraHash fingerprints the mode-INDEPENDENT network infrastructure
-	// setup provisioned (block filters scoped to the offline-marker SID), so one
-	// marker validly serves both an allow command and a deny command. It replaces
-	// the old per-command NetworkPolicyHash/NetworkPlanHash, which locked the
-	// marker to a single mode and bricked approved network commands.
-	NetworkInfraHash string `json:"networkInfraHash"`
-	OfflineFilterSID string `json:"offlineFilterSid"`
-	NetworkFilters   int    `json:"networkFilters"`
+	SchemaVersion    int                              `json:"schemaVersion"`
+	AppliedPlans     []WindowsSandboxSetupAppliedPlan `json:"appliedPlans,omitempty"`
+	NetworkInfraHash string                           `json:"networkInfraHash"`
+	OfflineFilterSID string                           `json:"offlineFilterSid"`
+	NetworkFilters   int                              `json:"networkFilters"`
 }
 
-// WindowsSandboxSetupAppliedPlan fingerprints one workspace ACL plan the setup
-// has provisioned. It carries no network hash: the unelevated on-demand apply
-// provisions no WFP filters, so there is nothing network-side to fingerprint
-// per plan.
 type WindowsSandboxSetupAppliedPlan struct {
 	ACLPlanHash    string `json:"aclPlanHash"`
 	ACLPlanEntries int    `json:"aclPlanEntries"`
 }
 
-// windowsSandboxSetupMarkerV5 is the previous single-plan shape. A host set up
-// before the upgrade migrates it into a one-element AppliedPlans set instead
-// of being told to re-run setup.
 type windowsSandboxSetupMarkerV5 struct {
 	SchemaVersion    int    `json:"schemaVersion"`
 	ACLPlanHash      string `json:"aclPlanHash"`
@@ -74,10 +57,6 @@ type windowsSandboxSetupMarkerV5 struct {
 	NetworkFilters   int    `json:"networkFilters"`
 }
 
-// windowsSandboxSetupPlanMismatchError reports a marker that is valid
-// (schema and network infrastructure match) but has no record of the current
-// workspace plan. The runner heals this by applying the plan on demand and
-// recording it, instead of failing with "out of date".
 type windowsSandboxSetupPlanMismatchError struct {
 	plan WindowsSandboxSetupAppliedPlan
 }
@@ -86,8 +65,6 @@ func (err *windowsSandboxSetupPlanMismatchError) Error() string {
 	return "windows sandbox setup is out of date: this workspace was never provisioned — run `qg sandbox setup` from an elevated (Administrator) terminal"
 }
 
-// IsWindowsSandboxSetupPlanMismatch reports whether err is a plan-membership
-// miss (healable by an on-demand apply) rather than a stale setup.
 func IsWindowsSandboxSetupPlanMismatch(err error) bool {
 	var mismatch *windowsSandboxSetupPlanMismatchError
 	return errors.As(err, &mismatch)
@@ -224,9 +201,6 @@ func BuildWindowsSandboxSetupMarker(config WindowsSandboxSetupConfig) (WindowsSa
 	if err != nil {
 		return WindowsSandboxSetupMarker{}, err
 	}
-	// Fingerprint the mode-INDEPENDENT network infrastructure (block filters
-	// scoped to the offline-marker SID), NOT the per-command network mode, so the
-	// marker validates for both allow and deny commands against this one setup.
 	infraPlan, err := BuildWindowsNetworkInfraPlan(config.commandConfig())
 	if err != nil {
 		return WindowsSandboxSetupMarker{}, err
@@ -248,10 +222,6 @@ func BuildWindowsSandboxSetupMarker(config WindowsSandboxSetupConfig) (WindowsSa
 	}, nil
 }
 
-// buildWindowsSandboxSetupAppliedPlan derives the ACL plan for the setup's
-// permission profile plus its marker fingerprint. The same BuildWindowsACLPlan
-// output later feeds the apply step, so the fingerprint and the applied grants
-// can never drift apart.
 func buildWindowsSandboxSetupAppliedPlan(config WindowsSandboxCommandConfig) (WindowsSandboxSetupAppliedPlan, WindowsACLPlan, error) {
 	plan, err := BuildWindowsACLPlan(config)
 	if err != nil {
@@ -267,12 +237,6 @@ func buildWindowsSandboxSetupAppliedPlan(config WindowsSandboxCommandConfig) (Wi
 	}, plan, nil
 }
 
-// lockWindowsSandboxSetupMarkerFile serializes the marker read-modify-write
-// sequence across processes with the stable "<file>.lockfile" sibling,
-// mirroring lockWindowsUnelevatedSetupMarkerFile: without it two runners
-// recording at once both load the same snapshot and the last save silently
-// drops the other's plan. The lock never covers the ACL apply itself, only
-// the marker bookkeeping. Timeouts fail closed and name the lock path.
 func lockWindowsSandboxSetupMarkerFile(path string) (func(), error) {
 	lockPath := path + ".lockfile"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -303,12 +267,6 @@ func lockWindowsSandboxSetupMarkerFile(path string) (func(), error) {
 	}
 }
 
-// recordWindowsSandboxSetupAppliedPlan appends the plan to the marker,
-// dropping nothing: one marker serves every workspace the sandbox home has
-// provisioned. It writes atomically (temp file + rename) so a concurrent
-// command never reads a torn marker, and serializes the read-modify-write
-// across processes so two workspaces recording at once cannot lose each
-// other's plan.
 func recordWindowsSandboxSetupAppliedPlan(sandboxHome string, applied WindowsSandboxSetupAppliedPlan) error {
 	sandboxHome = strings.TrimSpace(sandboxHome)
 	if sandboxHome == "" {
@@ -350,8 +308,6 @@ func recordWindowsSandboxSetupAppliedPlan(sandboxHome string, applied WindowsSan
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("close windows sandbox setup marker temp file: %w", err)
 	}
-	// Concurrent runners may be validating mid-replace; on Windows that rename
-	// then fails with access denied, so retry with the long budget.
 	if err := fsutil.RenameWithLongRetry(tmpPath, path, nil); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace windows sandbox setup marker: %w", err)
@@ -371,20 +327,12 @@ func (marker WindowsSandboxSetupMarker) containsAppliedPlan(applied WindowsSandb
 	return false
 }
 
-// loadWindowsSandboxSetupMarker reads the marker; a missing file is the common
-// first-run state and yields an empty marker (not an error) so the caller can
-// distinguish "never set up" from "set up for another workspace". A v5
-// single-plan marker migrates into a one-element plan set; anything older or
-// corrupt fails validation instead of bricking the command.
 func loadWindowsSandboxSetupMarker(sandboxHome string) (WindowsSandboxSetupMarker, error) {
 	sandboxHome = strings.TrimSpace(sandboxHome)
 	if sandboxHome == "" {
 		return WindowsSandboxSetupMarker{}, errors.New("windows sandbox home is required")
 	}
 	path := WindowsSandboxSetupMarkerPath(sandboxHome)
-	// The setup helper replaces this file via rename; a concurrent runner
-	// reading mid-replace hits a Windows sharing violation without a brief
-	// retry (same race as the unelevated marker).
 	bytes, err := fsutil.ReadFileWithRetry(path, nil)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -448,8 +396,6 @@ func WriteWindowsSandboxSetupMarker(config WindowsSandboxSetupConfig) (WindowsSa
 		_ = os.Remove(tmpPath)
 		return WindowsSandboxSetupMarker{}, fmt.Errorf("close windows sandbox setup marker temp file: %w", err)
 	}
-	// Concurrent runners may be validating mid-replace; on Windows that rename
-	// then fails with access denied, so retry with the long budget.
 	if err := fsutil.RenameWithLongRetry(tmpPath, path, nil); err != nil {
 		_ = os.Remove(tmpPath)
 		return WindowsSandboxSetupMarker{}, fmt.Errorf("replace windows sandbox setup marker: %w", err)
@@ -478,9 +424,6 @@ func ValidateWindowsSandboxSetupMarker(config WindowsSandboxSetupConfig) error {
 	if !actual.containsAppliedPlan(expected.AppliedPlans[0]) {
 		return &windowsSandboxSetupPlanMismatchError{plan: expected.AppliedPlans[0]}
 	}
-	// Mode-agnostic: validate the provisioned infrastructure, never the
-	// per-command network mode — so an approved (allow) network command and an
-	// ordinary (deny) command both validate against this one setup.
 	if actual.NetworkInfraHash != expected.NetworkInfraHash {
 		return errors.New("windows sandbox setup is out of date: network infrastructure changed")
 	}

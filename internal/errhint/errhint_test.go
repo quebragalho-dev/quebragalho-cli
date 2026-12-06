@@ -31,15 +31,11 @@ func TestClassify(t *testing.T) {
 		{"deadline", "provider stream error: context deadline exceeded (Client.Timeout exceeded)", Connectivity},
 		{"provider-marked but no sub-signature", "provider error: something totally unexpected happened", Unknown},
 
-		// An incidental number that merely contains a status-code digit run must NOT
-		// be mis-bucketed (digit-boundary check), even behind a provider marker.
 		{"incidental latency number", "provider error: request completed in 4290ms then failed", Unknown},
 		{"incidental request id", "provider error: request id 14015 failed unexpectedly", Unknown},
 		{"standalone 401 still auth", "provider request error: got 401 from upstream", Auth},
 		{"standalone 429 still rate limit", "provider error: 429 returned", RateLimit},
 
-		// Local (non-provider) failures must NOT be classified — no provider marker,
-		// so no bogus recovery hint attaches to them.
 		{"local fs permission denied", "open /etc/shadow: permission denied", Unknown},
 		{"local file missing", "stat foo.go: no such file or directory", Unknown},
 		{"local model config typo", "unknown model: sonnet-99", Unknown},
@@ -60,9 +56,6 @@ func TestClassifyNil(t *testing.T) {
 	}
 }
 
-// Context-overflow must win over the connectivity "timeout" catch-all: a message
-// mentioning both "context length" and a timeout is an overflow, not a network
-// problem.
 func TestContextOverflowBeatsConnectivity(t *testing.T) {
 	err := errors.New("provider request error: maximum context length exceeded; request timeout")
 	if got := Classify(err); got != ContextOverflow {
@@ -71,15 +64,10 @@ func TestContextOverflowBeatsConnectivity(t *testing.T) {
 }
 
 func TestModelNotAllowedHintIsModelUnavailable(t *testing.T) {
-	// A gateway 403 with code model_not_allowed reaches errhint as a provider
-	// request error (providerio strips the numeric code and the auth prefix),
-	// so it must bucket as ModelNotFound, not Auth.
 	denied := errors.New("provider request error: model not allowed for this account")
 	if got := Classify(denied); got != ModelNotFound {
 		t.Fatalf("Classify = %v, want ModelNotFound", got)
 	}
-	// Reference shape for the same category: both hints must match it exactly,
-	// so the test survives hint rewording and i18n.
 	known := errors.New("provider request error: model does not exist")
 	if got := Classify(known); got != ModelNotFound {
 		t.Fatalf("Classify(reference) = %v, want ModelNotFound", got)
@@ -90,7 +78,6 @@ func TestModelNotAllowedHintIsModelUnavailable(t *testing.T) {
 	if got, want := CLIHint(denied), CLIHint(known); got == "" || got != want {
 		t.Fatalf("CLIHint(denied) = %q, want reference hint %q", got, want)
 	}
-	// Must not collapse into the key/auth hint on either surface.
 	authErr := errors.New("auth error: bad key")
 	if got, auth := TUIHint(denied), TUIHint(authErr); got == auth {
 		t.Fatalf("TUIHint(denied) = %q, must differ from auth hint", got)
@@ -116,7 +103,6 @@ func TestHintsPresentForKnownCategories(t *testing.T) {
 			t.Fatalf("CLIHint(%q) empty, want a hint", err)
 		}
 	}
-	// Unknown yields no hint on either surface.
 	unknown := errors.New("provider error: mystery")
 	if h := TUIHint(unknown); h != "" {
 		t.Fatalf("TUIHint(unknown) = %q, want empty", h)
@@ -126,9 +112,6 @@ func TestHintsPresentForKnownCategories(t *testing.T) {
 	}
 }
 
-// The human Auth hint must render the env-var conjunction in Portuguese while
-// the canonical constant stays English: reverting keyEnvHintHuman to the raw
-// constant (or editing KeyEnvHint itself) must fail here.
 func TestCLIHintAuthRendersTranslatedEnvConjunction(t *testing.T) {
 	if got := providercatalog.KeyEnvHint; got != "QG_API_KEY (or QUEBRAGALHO_API_KEY)" {
 		t.Fatalf("KeyEnvHint = %q, want canonical English", got)

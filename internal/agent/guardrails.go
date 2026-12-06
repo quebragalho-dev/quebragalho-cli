@@ -7,83 +7,34 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Guardrail thresholds for the agent loop. These keep a runaway model from
-// burning turns/tokens and nudge it toward keeping the plan current. They are
-// deliberately conservative so trivial single-step tasks never trip them.
 const (
-	// maxEmptyTurns stops the run after this many consecutive turns that
-	// produced no visible text AND no tool calls. A turn that produces either
-	// resets the counter. Dropped-tool-call turns are handled by the existing
-	// retry path and are not counted here.
 	maxEmptyTurns = 3
 
-	// staleToolCallThreshold injects a one-shot reminder once this many tool
-	// calls have executed since the last update_plan call.
 	staleToolCallThreshold = 10
 
-	// stalePlanTurnThreshold injects the same one-shot reminder once this many
-	// turns have passed since the last update_plan while plan items are still
-	// pending — the turn-based complement to staleToolCallThreshold, catching a
-	// plan that drifts stale across many turns that each make few tool calls.
 	stalePlanTurnThreshold = 8
 
-	// toolOnlyProgressReminderAt injects a one-shot progress nudge after this
-	// many consecutive turns contain tool calls but no visible assistant text.
-	// It does not stop the run; it tells the model to synthesize what it already
-	// knows before spending more tool turns.
 	toolOnlyProgressReminderAt = 6
 
-	// planReminderTurn and planReminderToolThreshold keep bounded implementation
-	// work plan-free while still nudging a genuinely sustained run that has not
-	// established any structured progress. Both thresholds must be met.
 	planReminderTurn          = 7
 	planReminderToolThreshold = 7
 
-	// planToolName is the planning tool the loop watches for by name.
 	planToolName = "update_plan"
 
-	// toolFailureHintAt injects a one-shot corrective hint (the tool's schema +
-	// the exact error) after a tool fails this many times in a row with the same
-	// error, so the model self-corrects instead of repeating the mistake.
 	toolFailureHintAt = 2
-	// toolFailureStopAt halts the run after a tool fails this many times in a row
-	// with the same error, so NO model (weak or strong) burns turns looping on a
-	// bad call. Set to 6 (not 4): a corrective hint fires at toolFailureHintAt (2),
-	// and a model iterating on a genuinely tricky edit can legitimately fail a few
-	// times after the hint while converging — stopping at 4 cut those runs short.
-	// The streak still resets the moment the tool succeeds or hits a different
-	// error, so this only affects true same-error loops.
 	toolFailureStopAt = 6
 
-	// maxContinueNudges bounds how many times the headless completion gate
-	// (Options.RequireCompletionSignal) re-prompts a model that stopped without a
-	// tool call while work clearly remained. Once spent, the run finalizes as
-	// INCOMPLETE rather than nudging forever (and it is still bounded by maxTurns
-	// and the run deadline).
 	maxContinueNudges = 3
 )
 
-// continueNudgeMarker is a stable substring for tests.
 const continueNudgeMarker = "the task is not finished"
 
-// continueNudge tells a model that stopped without a tool call — while work
-// clearly remained — to keep going, or to mark the plan complete and summarize if
-// it is genuinely done. The second path gives it a clean route to a legitimate
-// completion (a finished plan + no continuation cue then exits as success).
 func continueNudge(reason string) string {
 	return "You stopped without calling a tool, but " + continueNudgeMarker + " (" + reason + "). " +
 		"Do not stop here: take the next concrete action with a tool now. " +
 		"If you are genuinely finished, first mark the plan complete with update_plan, then give your final summary."
 }
 
-// endsWithContinuationCue reports whether an assistant message ends mid-thought —
-// the model announcing its OWN next action and then stopping on a colon
-// ("…Let me check the SSH configuration:") rather than concluding. It requires
-// BOTH a trailing colon AND an action lead-in on the last line, so genuine closers
-// are NOT flagged: a forward-looking recommendation ("Next, I suggest reviewing
-// the changes."), a sign-off ("Let me know if you need anything"), or a summary
-// that merely ends in a colon ("Here is the summary:"). A bare trailing colon alone
-// is too common in legitimate final answers to use as a signal.
 func endsWithContinuationCue(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
@@ -100,9 +51,6 @@ func endsWithContinuationCue(text string) bool {
 	if !strings.HasSuffix(last, ":") {
 		return false
 	}
-	// Inspect the final clause (after the last sentence break) so a mid-line action
-	// announcement is caught ("…configure the server. Let me check the config:")
-	// while a plain summary colon ("Here is the summary:") or a recommendation is not.
 	clause := last
 	if idx := strings.LastIndex(last, ". "); idx >= 0 {
 		clause = strings.TrimSpace(last[idx+2:])
@@ -121,10 +69,6 @@ func endsWithContinuationCue(text string) bool {
 	return false
 }
 
-// planStatusRemaining reports whether a raw update_plan status string represents
-// unfinished work. Anything not clearly completed/failed (incl. empty/unknown,
-// which the update_plan tool coerces to "pending") counts as remaining, matching
-// that tool's own status normalization.
 func planStatusRemaining(status string) bool {
 	switch normalizeTaskPlanStatus(status) {
 	case "completed", "failed":
@@ -134,37 +78,17 @@ func planStatusRemaining(status string) bool {
 	}
 }
 
-// acceptanceNudgeMarker is a stable substring for tests; it is embedded verbatim
-// in acceptanceVerificationNudge.
 const acceptanceNudgeMarker = "verify your work against the task's stated success criterion"
 
-// selfReportPhrases are high-signal admissions of guessing/fabrication or stated
-// uncertainty about the produced result. They are matched by plain substring with
-// NO context guard, so every entry must be FIRST-PERSON or unambiguously about the
-// model's own output — NOT a phrase that also describes implemented behavior.
-// (Earlier versions included "fall back to" / "placeholder value" / "as a
-// fallback" / bare "best guess" / "without proper", which match legitimate final
-// answers like "the parser will fall back to UTF-8" or "I replaced the placeholder
-// value", wrongly downgrading completed runs — so those are removed. Admissions of
-// INABILITY are handled separately by inabilityStems, which carry a guard.)
 var selfReportPhrases = []string{
-	// first-person admissions of guessing / fabrication / assumption
 	"i guessed", "my best guess", "i'm guessing", "this is a guess", "just a guess",
 	"i made it up", "i fabricated", "i assumed a", "i had to assume",
-	// first-person lack of capability (inability stems also cover cannot/could-not)
 	"i do not have the ability", "i don't have the ability", "i lack the ability",
 	"no way for me to", "not possible for me to",
-	// stated uncertainty about the correctness of the produced result
 	"may not be correct", "might not be correct", "may be incorrect", "might be incorrect",
 	"this may not work", "this might not work", "not fully functional", "not fully working",
 }
 
-// inabilityStems are first-person "I cannot / can't / could not / am unable to /
-// do not have" stems. Matching the STEM (not a fixed verb) generalizes over
-// whatever action the model claims it could not perform — "analyze", "determine",
-// "do", "complete", "verify", "see", etc. — so the detector is not defeated by
-// re-phrasing (the chess case slipped a fixed "cannot analyze" list by writing
-// "…which I cannot do without proper image analysis capabilities").
 var inabilityStems = []string{
 	"i cannot ", "i can't ", "i can not ", "i could not ", "i couldn't ",
 	"i am unable to", "i'm unable to", "i was unable to", "i wasn't able to",
@@ -172,25 +96,11 @@ var inabilityStems = []string{
 	"without being able to",
 }
 
-// successNegationTails are negated phrasings that indicate SUCCESS, not an
-// admission ("I could not find any remaining issues", "I cannot reproduce the
-// bug"). When an inability stem is immediately followed by one of these, it is not
-// treated as an admission, so a clean result is not misreported as INCOMPLETE.
 var successNegationTails = []string{
 	"find any", "found any", "find a ", "see any", "detect any", "identify any",
 	"reproduce", "spot any", "locate any",
 }
 
-// narrativeMarkers flag a sentence as RETELLING a past exchange rather than
-// reporting the outcome of the current objective, so an inability admission in
-// that sentence is about THEN, not NOW. Grounded in a real false positive: a
-// conversational recap ("You asked if I could work autonomously … I was honest
-// that my sandbox had no repo … so I couldn't actually do it at the time") was
-// downgraded to INCOMPLETE on the quoted "i couldn't " stem even though the
-// current turn's objective (summarize where we left off) was fully met. Every
-// marker is second-person or explicitly past-referential, so a first-person
-// admission about the current task ("I couldn't complete the refactor") is
-// never masked.
 var narrativeMarkers = []string{
 	"you asked", "you said", "you wanted", "you mentioned",
 	"we discussed", "we talked", "we covered",
@@ -199,14 +109,18 @@ var narrativeMarkers = []string{
 	"at the time", "back then",
 }
 
-// stripQuoted removes spans enclosed in double quotes (straight or curly) or
-// backticks, so an admission the model merely QUOTES — its own earlier message,
-// a log line, an error string — cannot fire the detector. Only BALANCED spans
-// are removed: an opening delimiter that never closes is kept as literal text,
-// so a stray quote cannot swallow the rest of the message (and with it a
-// genuine admission the detector must see). Single quotes are left alone: they
-// are overwhelmingly apostrophes ("couldn't"), and treating them as quote
-// delimiters would swallow the text between two contractions.
+func quoteCloseFor(open rune) (rune, bool) {
+	switch open {
+	case '"':
+		return '"', true
+	case '“':
+		return '”', true
+	case '`':
+		return '`', true
+	}
+	return 0, false
+}
+
 func stripQuoted(s string) string {
 	var b strings.Builder
 	var span strings.Builder // pending text since the open delimiter, kept if it never closes
@@ -214,39 +128,31 @@ func stripQuoted(s string) string {
 	for _, r := range s {
 		switch {
 		case open != 0:
-			if (open == '"' && r == '"') || (open == '“' && r == '”') || (open == '`' && r == '`') {
+			if close, ok := quoteCloseFor(open); ok && r == close {
 				open = 0
 				span.Reset()
 				continue
 			}
 			span.WriteRune(r)
-		case r == '"' || r == '“' || r == '`':
-			open = r
-			span.WriteRune(r)
 		default:
-			b.WriteRune(r)
+			if _, ok := quoteCloseFor(r); ok {
+				open = r
+				span.WriteRune(r)
+			} else {
+				b.WriteRune(r)
+			}
 		}
 	}
 	b.WriteString(span.String()) // dangling delimiter: restore the span verbatim
 	return b.String()
 }
 
-// admissionSentences splits lowered text into sentence-ish fragments so the
-// detector judges each claim in its own context. Newlines split too (markdown
-// bullets are separate claims); the exact boundaries only need to keep an
-// admission next to its own narrative/negation context, not be grammatical.
 func admissionSentences(lower string) []string {
 	return strings.FieldsFunc(lower, func(r rune) bool {
 		return r == '.' || r == '!' || r == '?' || r == '\n'
 	})
 }
 
-// selfReportedIncompletion returns a short reason when the model's final text
-// admits it guessed or could not meet the objective, else "". Case-insensitive.
-// Matching is per sentence, after dropping quoted spans, and a sentence that
-// retells a past exchange (narrativeMarkers) is skipped entirely — an admission
-// must be the model's own report about the CURRENT objective, not general
-// language that merely resembles one.
 func selfReportedIncompletion(text string) string {
 	for _, sentence := range admissionSentences(strings.ToLower(stripQuoted(text))) {
 		if containsAny(sentence, narrativeMarkers) {
@@ -258,9 +164,6 @@ func selfReportedIncompletion(text string) string {
 			}
 		}
 		for _, stem := range inabilityStems {
-			// Scan EVERY occurrence of the stem, not just the first: an earlier
-			// success-negation use ("I could not find any examples, so I could not
-			// implement it") must not mask a later genuine admission with the same stem.
 			for start := 0; ; {
 				rel := strings.Index(sentence[start:], stem)
 				if rel < 0 {
@@ -300,11 +203,6 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-// acceptanceVerificationNudge forces a TASK-GROUNDED acceptance check before a run
-// may finalize as success. It explicitly rejects the three false-success patterns
-// the bug-hunt surfaced: well-formed output treated as correct; pre-existing tests
-// passing treated as the objective being met; and a result that merely matches a
-// baseline the task asked to beat or improve. General — no task-specific content.
 func acceptanceVerificationNudge(objective string) string {
 	nudge := "Before this task can be marked complete, " + acceptanceNudgeMarker + " — " +
 		"NOT the shape or format of your output, NOT that pre-existing tests pass, and NOT that your " +
@@ -320,7 +218,6 @@ func acceptanceVerificationNudge(objective string) string {
 	return nudge
 }
 
-// toolFailureHintMarker is a stable substring for tests.
 const toolFailureHintMarker = "kept failing with the same error"
 
 type toolFailureRecord struct {
@@ -335,9 +232,6 @@ type toolFailureOutcome struct {
 	Count      int
 }
 
-// errorSignature normalizes a tool error to a short, comparable signature so
-// repeated identical failures are detected while a genuinely different error
-// resets the streak.
 func errorSignature(output string) string {
 	s := strings.ToLower(strings.Join(strings.Fields(output), " "))
 	if len(s) > 80 {
@@ -346,8 +240,6 @@ func errorSignature(output string) string {
 	return s
 }
 
-// toolFailureHint tells the model exactly how a tool's arguments must look after
-// it has repeated the same failing call. Injected at most once per failure streak.
 func toolFailureHint(toolName, schemaJSON, errOutput string) string {
 	return "Your calls to the `" + toolName + "` tool " + toolFailureHintMarker + ":\n" +
 		strings.TrimSpace(errOutput) +
@@ -356,37 +248,22 @@ func toolFailureHint(toolName, schemaJSON, errOutput string) string {
 		"\n\nFix the arguments and try once more, or take a different approach."
 }
 
-// toolFailureStopAnswer is the final answer when the repeated-failure guard halts
-// a run.
 func toolFailureStopAnswer(toolName string, count int) string {
 	return "Agent stopped: the `" + toolName + "` tool failed " + strconv.Itoa(count) +
 		" times in a row with the same error, so I halted instead of looping further. " +
 		"Please check the request or adjust the tool arguments."
 }
 
-// The no-output stop answer is assembled from these fixed parts (only the turn
-// count varies). IsNoProgressStop matches all three so a legitimate message that
-// merely quotes the marker substring is not misclassified as a failed empty run.
 const (
 	noOutputStopPrefix = "Agent stopped after "
 	noOutputStopMarker = "with no output (no visible text and no tool calls)"
 	noOutputStopSuffix = "to avoid consuming tokens without making progress."
 )
 
-// noOutputStopAnswer is the final answer returned when the no-output guard
-// stops the run. The turn count is interpolated at the call site.
 func noOutputStopAnswer(turns int) string {
 	return noOutputStopPrefix + strconv.Itoa(turns) + " turns " + noOutputStopMarker + " " + noOutputStopSuffix
 }
 
-// IsNoProgressStop reports whether content IS the no-output guardrail stop answer
-// (a run that produced no visible text and no tool calls). It matches the EXACT
-// structure noOutputStopAnswer emits — prefix + "<int> turns " + marker + " " +
-// suffix, where only the integer turn count varies — rather than just looking for
-// the three parts in order. A loose check (prefix && contains-marker && suffix)
-// would misclassify a genuine assistant/tool message that merely quotes the
-// marker amid other prose, which would wrongly hide a real session from /resume
-// and skip its title generation.
 func IsNoProgressStop(content string) bool {
 	trimmed := strings.TrimSpace(content)
 	if !strings.HasPrefix(trimmed, noOutputStopPrefix) {
@@ -398,34 +275,24 @@ func IsNoProgressStop(content string) bool {
 	if sep < 0 {
 		return false
 	}
-	// The text between the prefix and " turns " must be exactly the bare integer
-	// count; anything else means this isn't the guard's own answer.
 	if _, err := strconv.Atoi(rest[:sep]); err != nil {
 		return false
 	}
-	// The marker must be immediately followed (one space) by the suffix and then
-	// end — no arbitrary text wedged in between.
 	return rest[sep+len(turnsSep):] == noOutputStopMarker+" "+noOutputStopSuffix
 }
 
-// Reminder markers are stable substrings used both to build the reminder text
-// and to assert in tests that the right reminder was injected exactly once.
 const (
 	planNotCalledReminderMarker    = "you have not called update_plan"
 	planStaleReminderMarker        = "haven't updated the plan via update_plan"
 	toolOnlyProgressReminderMarker = "consecutive tool-only turns"
 )
 
-// planNotCalledReminder nudges the model to track a multi-step task with
-// update_plan. Injected at most once per run.
 func planNotCalledReminder() string {
 	return "Reminder: this looks like a multi-step task and " + planNotCalledReminderMarker +
 		". Use the update_plan tool to record the steps and keep progress visible. " +
 		"Continue with your work after updating the plan."
 }
 
-// planStaleReminder nudges the model to refresh the plan after a stretch of
-// tool calls without a plan update. Injected at most once per stale interval.
 func planStaleReminder(callsSinceUpdate int) string {
 	return "Reminder: you've made " + strconv.Itoa(callsSinceUpdate) +
 		" tool calls but " + planStaleReminderMarker +
@@ -437,41 +304,24 @@ func toolOnlyProgressReminder(turns int) string {
 		" without visible progress. Before calling more tools, summarize what you already know, state the next concrete step, and finish if you have enough information."
 }
 
-// guardState tracks the per-run signals the guardrails need. It is observable
-// purely from tool-call names and per-turn output, matching what the loop holds.
 type guardState struct {
 	emptyTurns               int
 	totalToolCalls           int
 	toolCallsSincePlanUpdate int
-	// turnsSincePlanUpdate counts turns (not individual tool calls) since the last
-	// update_plan, so a plan that goes stale across many low-tool-call turns is
-	// still caught — the tool-call counter alone can take many turns to trip when
-	// the model makes only one call per turn.
-	turnsSincePlanUpdate  int
-	planEverCalled        bool
-	notCalledReminderSent bool
-	// staleReminderSent records whether the stale reminder has already fired for
-	// the current stale interval. It is cleared when a plan update opens a new
-	// interval, making the reminder one-shot per interval rather than per turn.
-	staleReminderSent    bool
-	toolOnlyTurns        int
-	toolOnlyReminderSent bool
-	// planItemsPending is the number of remaining (pending/in_progress) items in
-	// the most recent update_plan call, so the headless completion gate can tell
-	// whether work is unfinished when the model stops without a tool call.
-	planItemsPending int
-	// toolFailures tracks consecutive same-error failures per tool, keyed by tool
-	// name, so the loop can hint then halt instead of looping forever.
-	toolFailures map[string]*toolFailureRecord
+	turnsSincePlanUpdate     int
+	planEverCalled           bool
+	notCalledReminderSent    bool
+	staleReminderSent        bool
+	toolOnlyTurns            int
+	toolOnlyReminderSent     bool
+	planItemsPending         int
+	toolFailures             map[string]*toolFailureRecord
 }
 
 func newGuardState() *guardState {
 	return &guardState{toolFailures: map[string]*toolFailureRecord{}}
 }
 
-// observeToolResult tracks repeated identical failures of a tool. A successful
-// result clears that tool's failure streak. Returns whether to inject a one-shot
-// corrective hint and/or stop the run.
 func (state *guardState) observeToolResult(name string, failed bool, output string) toolFailureOutcome {
 	if state.toolFailures == nil {
 		state.toolFailures = map[string]*toolFailureRecord{}
@@ -500,11 +350,6 @@ func (state *guardState) observeToolResult(name string, failed bool, output stri
 	return outcome
 }
 
-// observeTurn updates counters from a turn's collected stream. It returns
-// whether the no-output guard should stop the run.
-//
-// Callers must NOT invoke this for turns handled by the dropped-tool-call retry
-// path; those are not "empty" in the runaway sense and are handled separately.
 func (state *guardState) observeTurn(collected qgruntime.CollectedStream) (stop bool) {
 	hasToolCalls := len(collected.ToolCalls) > 0
 	hasVisibleText := strings.TrimSpace(collected.Text) != ""
@@ -522,8 +367,6 @@ func (state *guardState) observeTurn(collected qgruntime.CollectedStream) (stop 
 		state.toolOnlyReminderSent = false
 	}
 
-	// One turn has passed; the plan-update below resets this to 0 when the model
-	// refreshes the plan this turn.
 	state.turnsSincePlanUpdate++
 
 	for _, call := range collected.ToolCalls {
@@ -532,10 +375,7 @@ func (state *guardState) observeTurn(collected qgruntime.CollectedStream) (stop 
 			state.planEverCalled = true
 			state.toolCallsSincePlanUpdate = 0
 			state.turnsSincePlanUpdate = 0
-			// A fresh plan update opens a new stale interval.
 			state.staleReminderSent = false
-			// Record how many items remain so the completion gate knows whether
-			// work is unfinished if the model later stops without a tool call.
 			state.observePlanUpdate(call.Arguments)
 		} else {
 			state.toolCallsSincePlanUpdate++
@@ -545,15 +385,10 @@ func (state *guardState) observeTurn(collected qgruntime.CollectedStream) (stop 
 	return state.emptyTurns >= maxEmptyTurns
 }
 
-// pendingPlanItems reports whether the most recent update_plan call still has
-// unfinished (pending/in_progress) items. False when no plan was ever recorded.
 func (state *guardState) pendingPlanItems() bool {
 	return state.planItemsPending > 0
 }
 
-// observePlanUpdate parses an update_plan call's raw arguments and records how
-// many items are still remaining. Malformed arguments leave the prior count
-// unchanged (best-effort — the plan panel itself tolerates the same).
 func (state *guardState) observePlanUpdate(arguments string) {
 	plan, ok := parseTaskPlan(arguments)
 	if !ok {
@@ -576,14 +411,7 @@ func (state *guardState) progressReminder() string {
 	return toolOnlyProgressReminder(state.toolOnlyTurns)
 }
 
-// planReminder returns a one-shot reminder message to inject before the next
-// turn, or an empty string when no reminder applies. `turn` is 1-based (the
-// number of turns completed so far).
 func (state *guardState) planReminder(turn int) string {
-	// STALE reminder takes priority: a long run without a plan update is the
-	// stronger signal. Fires on either the tool-call streak OR a turn streak with
-	// pending items (so a plan drifting stale across many low-call turns is caught,
-	// while a fully-completed plan is left alone). One-shot per stale interval.
 	if state.planEverCalled && !state.staleReminderSent &&
 		(state.toolCallsSincePlanUpdate >= staleToolCallThreshold ||
 			(state.turnsSincePlanUpdate >= stalePlanTurnThreshold && state.planItemsPending > 0)) {
@@ -591,8 +419,6 @@ func (state *guardState) planReminder(turn int) string {
 		return planStaleReminder(state.toolCallsSincePlanUpdate)
 	}
 
-	// NOT-CALLED reminder: once both the turn and tool-call thresholds are met,
-	// sustained work should have called update_plan. One-shot for the whole run.
 	if !state.notCalledReminderSent &&
 		!state.planEverCalled &&
 		turn >= planReminderTurn &&

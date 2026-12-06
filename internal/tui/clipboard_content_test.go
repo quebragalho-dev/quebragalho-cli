@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 )
 
-// Matriz do paste via leitor injetável: um único stub controla o que o SO
-// oferece (imagem, arquivos, texto, vazio, ferramenta ausente) e cada linha
-// prova o destino certo sem tocar no clipboard real.
 func TestClipboardPasteMatrix(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "print.png")

@@ -6,36 +6,12 @@ import (
 	"strings"
 )
 
-// Universal output ceiling. Every tool result leaving the registry boundary is
-// capped at a single token-denominated budget unless the tool manages its own
-// deliberate budget (selfBudgeting below). This is the safety net for tools
-// with no cap of their own — web_fetch bodies, skill files, MCP server tools,
-// browser snapshots, anything added later — so no single call can flood the
-// context window with output that is then re-billed on every following turn.
-// Truncation keeps head+tail and spills the full text to disk (re-readable via
-// grep/read_file), so nothing is lost, only deferred.
-
-// defaultOutputCeilingTokens is the per-call ceiling in estimated tokens
-// (bytes/4). 16k tokens = 64 KiB — deliberately equal to the search-tool
-// budget: generous enough for a large fetched document, small enough that one
-// call cannot eat a third of a small context window.
 const defaultOutputCeilingTokens = 16_000
 
-// outputCeilingEnv overrides the ceiling (in tokens). QG or negative
-// disables the ceiling entirely; unset or unparsable keeps the default.
 const outputCeilingEnv = "QG_TOOL_OUTPUT_CEILING_TOKENS"
 
-// selfBudgeting marks a tool with a deliberate capture-aware output budget —
-// possibly model-raisable (exec_command). The registry applies semantic
-// retention within that explicit budget rather than replacing it with the
-// default ceiling. The method is unexported so an MCP-served tool cannot opt
-// into this path.
 type selfBudgeting interface{ managesOutputBudget() }
 
-// The list is kept in one place. Shell/process tools retain their established
-// capture-aware budgets: bash (per-stream bounded capture) and exec_command
-// (model-raisable bounded session output). File/search tools use the standard
-// shared post-redaction boundary.
 func (bashTool) managesOutputBudget()        {}
 func (execCommandTool) managesOutputBudget() {}
 
@@ -51,18 +27,10 @@ func resolveOutputCeilingTokens() int {
 	return parsed
 }
 
-// defaultMCPOutputCeilingTokens is the per-call ceiling for MCP server tools
-// in estimated tokens (bytes/4): 25k. MCP servers
-// answer with full documents, so they get a wider lane than the 16k
-// universal ceiling; past the cap the full text still spills to disk.
 const defaultMCPOutputCeilingTokens = 25_000
 
-// mcpOutputWarnTokens is the MCP warn threshold: past 10k tokens the model
-// keeps the full output but is told how heavy it is.
 const mcpOutputWarnTokens = 10_000
 
-// mcpOutputCeilingEnv overrides the MCP ceiling (in tokens). Zero or negative
-// disables the ceiling entirely; unset or unparsable keeps the default.
 const mcpOutputCeilingEnv = "MAX_MCP_OUTPUT_TOKENS"
 
 func resolveMCPOutputCeilingTokens() int {
@@ -77,9 +45,6 @@ func resolveMCPOutputCeilingTokens() int {
 	return parsed
 }
 
-// enforceMCPOutputCeiling caps one MCP tool result at the MCP ceiling with
-// spill, and warns (without truncating) in the 10k–cap band. QG/negative env
-// disables the ceiling entirely, mirroring the universal one.
 func enforceMCPOutputCeiling(toolName string, result Result) Result {
 	ceiling := resolveMCPOutputCeilingTokens()
 	if ceiling <= 0 {
@@ -110,10 +75,6 @@ func enforceMCPOutputCeiling(toolName string, result Result) Result {
 	return result
 }
 
-// enforceOutputCeiling truncates an over-ceiling result to head+tail within
-// the token budget, spilling the full (already redaction-scrubbed) output to
-// disk with a recovery hint. Runs after scrubResultSecrets so the transcript
-// and the spill file agree on what was hidden.
 func enforceOutputCeiling(toolName string, result Result) Result {
 	if strings.HasPrefix(toolName, mcpToolNamePrefix) {
 		return enforceMCPOutputCeiling(toolName, result)

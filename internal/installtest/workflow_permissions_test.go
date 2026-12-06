@@ -183,8 +183,6 @@ func workflowPermissionsContentsRead(perm any) bool {
 	return ok && s == "read"
 }
 
-// Pins that CI runs the Go test suite on a Windows runner, so the
-// *_windows_test.go files execute somewhere.
 func TestCIRunsTheGoTestsOnWindows(t *testing.T) {
 	var doc struct {
 		Jobs map[string]struct {

@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// ensureMacToolPaths must make Homebrew / usr-local bin dirs reachable without
-// duplicating entries the inherited PATH already has.
 func TestEnsureMacToolPaths(t *testing.T) {
 	const allFour = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin"
 
@@ -27,7 +25,6 @@ func TestEnsureMacToolPaths(t *testing.T) {
 
 	t.Run("existing tool dir is not duplicated", func(t *testing.T) {
 		got := ensureMacToolPaths("/opt/homebrew/bin:/usr/bin")
-		// /opt/homebrew/bin was already present, so only the other three prepend.
 		want := "/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/opt/homebrew/bin:/usr/bin"
 		if got != want {
 			t.Fatalf("ensureMacToolPaths(partial) = %q, want %q", got, want)
@@ -45,9 +42,6 @@ func TestEnsureMacToolPaths(t *testing.T) {
 	})
 }
 
-// The macOS read roots must cover the whole user-tool trees so an interpreter in
-// .../bin and its Cellar/opt dylibs are readable under a restricted (workspace-
-// enforced) policy — not just the bare lib dirs.
 func TestMacosPlatformReadRootsCoverUserToolTrees(t *testing.T) {
 	roots := macosPlatformReadRoots()
 	for _, want := range []string{"/opt/homebrew", "/usr/local"} {
@@ -64,9 +58,6 @@ func TestMacosPlatformReadRootsCoverUserToolTrees(t *testing.T) {
 	}
 }
 
-// A Homebrew/usr-local binary loads its own dylibs (node -> libnode/libuv,
-// python3 -> its framework), so the seatbelt profile must map-executable those
-// trees or the binary can't start even when it is on PATH and readable.
 func TestSeatbeltProfileMapsUserToolDylibs(t *testing.T) {
 	rules := seatbeltPlatformRuntimeRules()
 	if !strings.Contains(rules, "file-map-executable") {
@@ -79,11 +70,6 @@ func TestSeatbeltProfileMapsUserToolDylibs(t *testing.T) {
 	}
 }
 
-// realpath()/getcwd() lstat every ancestor of a tool's path, so the profile must
-// grant file-read-metadata on the ancestors of the user-tool trees (/opt, /usr).
-// Without this a Homebrew python3 dies at startup with
-// "realpath: /opt/homebrew/bin/: Operation not permitted" even though the tree is
-// otherwise readable — the (subpath ...) read rule does not cover /opt itself.
 func TestSeatbeltProfileAllowsUserToolAncestorMetadata(t *testing.T) {
 	rules := seatbeltPlatformRuntimeRules()
 	for _, want := range []string{`(path-ancestors "/opt/homebrew")`, `(path-ancestors "/usr/local")`} {
@@ -96,9 +82,6 @@ func TestSeatbeltProfileAllowsUserToolAncestorMetadata(t *testing.T) {
 	}
 }
 
-// On macOS the sandbox environment preserves the caller env while still exposing
-// the Homebrew bin dir so `python3`/`node` resolve to the user's install, not a
-// system stub.
 func TestSandboxEnvironmentExposesHomebrewOnMac(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("PATH augmentation is macOS-only")

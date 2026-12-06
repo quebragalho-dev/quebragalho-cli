@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 )
 
-// Repro for M1 bugs: these tests FAIL on untouched dev (fee8c5c).
-// They capture the concrete buggy behavior before the PromptPhase machine lands.
-
 func TestReproCancelRunLosesPermissionDraft(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.pending = true

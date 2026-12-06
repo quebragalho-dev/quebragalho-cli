@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Diagnostics are model-facing: absolute paths would leak the local username
-// and directory layout into the prompt and session transcript on every edit.
 func TestDiagnosticsDisplayPath(t *testing.T) {
 	root := filepath.Join("/Users", "someone", "project")
 	cases := []struct {

@@ -142,8 +142,6 @@ func TestProcessManagerWriteInputDoesNotDrainPendingOutput(t *testing.T) {
 	if err := manager.WriteInput(started.ProcessID, []byte("hello\r")); err != nil {
 		t.Fatalf("WriteInput: %v", err)
 	}
-	// The PTY echoes input back into the output stream, so the rolling recent
-	// tail shows what was typed without anything being drained.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		snapshot, ok := manager.Snapshot(started.ProcessID)
@@ -155,8 +153,6 @@ func TestProcessManagerWriteInputDoesNotDrainPendingOutput(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// WriteInput must not have consumed the pending buffer: a write_stdin-style
-	// Continue still collects the echoed bytes.
 	continued, err := manager.Continue(context.Background(), ProcessContinue{
 		ProcessID: started.ProcessID, Wait: 200 * time.Millisecond,
 	})
@@ -398,9 +394,6 @@ func TestProcessPruningDoesNotRaceTouch(t *testing.T) {
 	writer.Wait()
 }
 
-// A send-now Request wakes the exec_command yield wait at once: the Start
-// returns the normal still-running partial result long before the yield
-// expires, while the process keeps running as a background session.
 func TestProcessManagerStartWakesOnYieldNow(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -423,8 +416,6 @@ func TestProcessManagerStartWakesOnYieldNow(t *testing.T) {
 		}, 30*time.Second)
 		done <- startOut{result: result, err: err, took: time.Since(start)}
 	}()
-	// Wait for the wait to park (registered synchronously in collect), then
-	// fire exactly one send-now.
 	fired := false
 	for i := 0; i < 500 && !fired; i++ {
 		time.Sleep(10 * time.Millisecond)
@@ -448,7 +439,6 @@ func TestProcessManagerStartWakesOnYieldNow(t *testing.T) {
 	if out.took >= 10*time.Second {
 		t.Fatalf("woken Start took %v, want an early return well before the 30s yield", out.took)
 	}
-	// The process survives as a background session: still retained, not done.
 	snapshot, ok := manager.Snapshot(out.result.ProcessID)
 	_ = snapshot
 	if !ok {
@@ -460,8 +450,6 @@ func TestProcessManagerStartWakesOnYieldNow(t *testing.T) {
 	manager.Stop(out.result.ProcessID)
 }
 
-// The same long poll through Continue wakes on send-now too, with the
-// process still alive afterwards.
 func TestProcessManagerContinueWakesOnYieldNow(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -520,7 +508,6 @@ func TestProcessManagerContinueWakesOnYieldNow(t *testing.T) {
 	}
 }
 
-// Without a Signal the waits behave exactly as before: the full yield runs out.
 func TestProcessManagerStartWithoutSignalWaitsOutYield(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -545,13 +532,6 @@ func TestProcessManagerStartWithoutSignalWaitsOutYield(t *testing.T) {
 	}
 }
 
-// Behavior lock: with continuous output the drain branch must still honor
-// a send-now at once, returning the still-running partial result and leaving
-// the process alive. Measured on this machine the loop already reaches the
-// select within milliseconds even under a `yes` flood (the drain outruns any
-// single producer), so this pins the latency bound rather than proving a
-// past starvation; the in-drain check above bounds the worst case by
-// construction.
 func TestProcessManagerStartWakesOnYieldNowWithContinuousOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -603,9 +583,6 @@ func TestProcessManagerStartWakesOnYieldNowWithContinuousOutput(t *testing.T) {
 	manager.Stop(out.result.ProcessID)
 }
 
-// Behavior lock: continuous output must not starve the ctx.Done() branch
-// either — a cancelled wait returns promptly instead of draining to the
-// deadline.
 func TestProcessManagerContinuousOutputHonorsContextCancel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")

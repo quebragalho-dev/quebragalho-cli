@@ -51,7 +51,6 @@ func TestCoordinatorLifecycleTransitions(t *testing.T) {
 	if task.Status != StatusDone || task.Result != "result-data" {
 		t.Fatalf("after Complete: status=%v result=%q", task.Status, task.Result)
 	}
-	// Terminal guard: cannot move done -> running, nor complete twice.
 	if err := c.SetStatus("t1", StatusRunning); err == nil {
 		t.Fatal("moving a done task to running must fail")
 	}
@@ -69,7 +68,6 @@ func TestCoordinatorRejectsInvalidStatus(t *testing.T) {
 	if err := c.SetStatus("t1", TaskStatus("bogus")); err == nil {
 		t.Fatal("SetStatus must reject an unknown status")
 	}
-	// The task stays in its prior (valid) state.
 	if task, _ := c.Get("t1"); task.Status != StatusPending {
 		t.Fatalf("rejected status must not mutate the task, got %v", task.Status)
 	}
@@ -96,7 +94,6 @@ func TestCoordinatorReassign(t *testing.T) {
 	if task.AgentID != "a2" || task.Status != StatusPending {
 		t.Fatalf("after Reassign: agent=%q status=%v", task.AgentID, task.Status)
 	}
-	// Cannot reassign a terminal task.
 	_ = c.Complete("t1", "done")
 	if err := c.Reassign("t1", "a3"); err == nil {
 		t.Fatal("reassigning a terminal task must fail")
@@ -209,7 +206,6 @@ func TestCoordinatorSetStatusRejectsDirectHandedOff(t *testing.T) {
 		t.Fatalf("running-src status = %v, want running", task.Status)
 	}
 
-	// Only BeginHandoff -> ReserveHandoffSuccessor -> CommitHandoff transitions to handed-off.
 	if _, err := c.BeginHandoff("running-src"); err != nil {
 		t.Fatalf("BeginHandoff: %v", err)
 	}
@@ -225,7 +221,6 @@ func TestCoordinatorSetStatusRejectsDirectHandedOff(t *testing.T) {
 	if task, _ := c.Get("running-src"); task.Status != StatusHandedOff {
 		t.Fatalf("running-src status after CommitHandoff = %v, want handed-off", task.Status)
 	}
-	// Idempotent self-set on already handed-off task remains allowed, matching done/failed.
 	if err := c.SetStatus("running-src", StatusHandedOff); err != nil {
 		t.Fatalf("idempotent SetStatus(StatusHandedOff) on handed-off task failed: %v", err)
 	}
@@ -280,7 +275,6 @@ func TestCoordinatorConcurrentRegister(t *testing.T) {
 	}
 }
 
-// itoa avoids importing strconv just for the concurrency test id.
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

@@ -1,16 +1,5 @@
 package tui
 
-// Characterization of the current keyboard-owner priority.
-// These tests PASS on the untouched dev branch and must keep passing after
-// the fix without edits: they pin the observable behaviour for single
-// overlays and for overlay pairs whose handling the fix does not change
-// (the leader-chord cancellation has its own failing-then-passing repro in
-// keyboard_owner_repro_test.go).
-//
-// Method: drive the production Update path (KeyPressMsg) with hermetic
-// models (HOME/XDG fakes are set by the package harness;
-// QG_CRED_STORAGE=file where needed). No time.Sleep.
-
 import (
 	"context"
 	"testing"
@@ -30,10 +19,6 @@ func charTestModel(t *testing.T, now time.Time) model {
 	return m
 }
 
-// Slash and at-sign together: recomputeSuggestions gives a deterministic,
-// exclusive priority — a path query ("@") wins over the trailing slash token
-// ("/"). Both flags true is representable in the type but unreachable via
-// typing. This pins the current (correct) priority; no defect.
 func TestCharSlashAtPriorityFileWins(t *testing.T) {
 	m := charTestModel(t, time.Now())
 	m.input.SetValue("/rev @foo")
@@ -44,15 +29,11 @@ func TestCharSlashAtPriorityFileWins(t *testing.T) {
 	m2 := charTestModel(t, time.Now())
 	m2.input.SetValue("@foo /rev")
 	m2.recomputeSuggestions()
-	// Trailing "/rev" with no live "@" before the cursor: command palette.
 	if !m2.commandPaletteOpen || m2.filePaletteOpen {
 		t.Fatalf("command palette expected for %q: cmd=%v file=%v", m2.input.Value(), m2.commandPaletteOpen, m2.filePaletteOpen)
 	}
 }
 
-// Picker resume chain: Tab opens one effort ladder over the model
-// palette; a second Tab inside the ladder must NOT grow the chain, and Esc
-// restores the palette. Depth stays bounded at 2 (palette + ladder).
 func TestCharPickerResumeDepthBounded(t *testing.T) {
 	m := charTestModel(t, time.Now())
 	m.picker = &commandPicker{kind: pickerModel, panel: true, items: []pickerItem{{Label: "a", Value: "a"}}, allItems: []pickerItem{{Label: "a", Value: "a"}}}
@@ -91,9 +72,6 @@ func TestCharPickerResumeDepthBounded(t *testing.T) {
 	}
 }
 
-// Single-overlay characterization: with exactly one modal open, Esc must go
-// to that modal (or its documented fallback) and must not touch the composer
-// draft unexpectedly. Each case passes on dev and must pass after the fix.
 func TestCharSingleOverlayEsc(t *testing.T) {
 	now := time.Now()
 	cases := []struct {
@@ -191,9 +169,6 @@ func TestCharSingleOverlayEsc(t *testing.T) {
 	}
 }
 
-// Pair characterization (non-defect pairs): the earlier surface in the Update
-// chain wins and the later stays untouched. Covers at least all pairs among
-// the cheap, synchronously openable overlays.
 func TestCharOverlayPairsEarlyWins(t *testing.T) {
 	now := time.Now()
 	mkPicker := func() *commandPicker {
@@ -217,8 +192,6 @@ func TestCharOverlayPairsEarlyWins(t *testing.T) {
 		m.picker = mkPicker()
 		m.input.SetValue("/mo")
 		m.recomputeSuggestions()
-		// Picker open plus a stale suggestion list: Esc must cancel the picker
-		// first, leaving suggestions alone.
 		updated, _ := m.Update(testKey(tea.KeyEsc))
 		after := updated.(model)
 		if after.picker != nil {
@@ -250,19 +223,6 @@ func TestCharOverlayPairsEarlyWins(t *testing.T) {
 	})
 }
 
-// Real key-dispatch priority, read off the Update KeyPressMsg chain in
-// model.go (see the dispatch-order comment there). Each case mounts one
-// surface, sends Esc and separately the letter "z" through the real Update,
-// and asserts which surface acted and which stayed intact. The letter "z" is
-// the neutral probe: no overlay binds it (permission hotkeys are a/r/s/p/y/d/n,
-// spec review uses a/r/e/c), the leader finds no slash for it, and it is not
-// a help/leader-help dismiss key. Cases mounted only by writing fields carry
-// "synthetic" in the name; the rest use production openers (keys, agent
-// messages, typing, the leader slash). Expectations were written by hand from
-// the behavior observed on the untouched dev branch; the prompt-cancellation
-// fix touches none of these paths, so this test passes before and after
-// without edits. (Leader-chord races against opening prompts live in the
-// repro file instead.)
 func TestOverlayKeyPrioritySingles(t *testing.T) {
 	type singleCase struct {
 		name       string
@@ -567,14 +527,6 @@ func TestOverlayKeyPrioritySingles(t *testing.T) {
 	}
 }
 
-// Key-dispatch priority for overlay pairs, through the real Update. Each
-// subtest mounts two surfaces, sends Esc and separately the letter "z", and
-// asserts which surface acted while the other stayed intact. Mounting only by
-// writing fields is marked "synthetic" in the subtest name; the other mounts
-// use production openers (keys, agent messages, typing, the leader slash).
-// Expectations were written by hand from the behavior observed on the
-// untouched dev branch; the prompt-cancellation fix touches none of these
-// paths, so this test passes before and after without edits.
 func TestOverlayKeyPriorityPairs(t *testing.T) {
 	mkPicker := func() *commandPicker {
 		return &commandPicker{kind: pickerSession, items: []pickerItem{{Label: "a", Value: "a"}}}
@@ -727,9 +679,6 @@ func TestOverlayKeyPriorityPairs(t *testing.T) {
 	})
 
 	t.Run("tool_permission_with_picker_synthetic", func(t *testing.T) {
-		// Observed z-order: Esc reaches the viewport picker before the
-		// footer permission card (a tool prompt ignores Esc), while a
-		// printable letter is swallowed by the card.
 		mount := func(t *testing.T) model {
 			m := charTestModel(t, time.Now())
 			m.picker = mkPicker()

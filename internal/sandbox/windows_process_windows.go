@@ -92,10 +92,6 @@ func windowsCommandLine(args []string) (string, error) {
 			return "", errorsNewWindowsProcess("command argument contains NUL")
 		}
 	}
-	// QG's cmd.exe shell invocation needs its final element (the shell
-	// command text) reaching cmd.exe raw, not escaped like a normal argv
-	// element: see WindowsShellCommandLine for why. Every other command this
-	// runner might launch is escaped normally below.
 	if commandLine, ok := windowsShellCommandLineFromArgs(args); ok {
 		return commandLine, nil
 	}

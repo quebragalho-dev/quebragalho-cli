@@ -23,9 +23,6 @@ func (betweenTurnsEchoTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK, Output: "ok"}
 }
 
-// BetweenTurns fires at the top of every turn iteration, before the turn's
-// tool partition is computed: the turn driver's between-turn maintenance
-// point (MCP catalog refreshes land on the next request, never mid-turn).
 func TestBetweenTurnsHookFiresEveryTurn(t *testing.T) {
 	var calls atomic.Int32
 	registry := tools.NewRegistry()

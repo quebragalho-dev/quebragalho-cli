@@ -24,16 +24,12 @@ func TestModelFamilyClassification(t *testing.T) {
 }
 
 func TestBuildSystemPromptAppendsModelAddendum(t *testing.T) {
-	// Assert on the addendum constants themselves (the core prompt shares phrases
-	// like "one tool call per file", so substring checks can't distinguish them).
 	if got := buildSystemPrompt(Options{Model: "gpt-5"}); !strings.Contains(got, openAIPromptAddendum) {
 		t.Fatalf("expected the OpenAI addendum in the gpt-5 prompt")
 	}
 	if got := strings.Join(strings.Fields(strings.ToLower(buildSystemPrompt(Options{Model: "gpt-5"}))), " "); !strings.Contains(got, "never run apply_patch through exec_command") {
 		t.Fatalf("OpenAI prompt must route edits through the native patch tool:\n%s", got)
 	}
-	// Claude is aligned with the core prompt and gets no family addendum now that
-	// comment discipline is universal; it must not pick up another family's block.
 	claude := buildSystemPrompt(Options{Model: "claude-opus-4-6"})
 	if strings.Contains(claude, "<model_guidance>") {
 		t.Fatalf("expected no model_guidance block for Claude (aligned with core prompt)")
@@ -41,7 +37,6 @@ func TestBuildSystemPromptAppendsModelAddendum(t *testing.T) {
 	if strings.Contains(claude, openAIPromptAddendum) {
 		t.Fatalf("the claude prompt must not contain the OpenAI addendum")
 	}
-	// Unknown / unset model gets no family block.
 	if got := modelPromptAddendum(""); got != "" {
 		t.Fatalf("expected no addendum without a model, got %q", got)
 	}

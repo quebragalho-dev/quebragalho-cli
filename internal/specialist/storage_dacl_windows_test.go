@@ -11,22 +11,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TestStorageCreateForceKeepsWindowsDACL is the regression test for the Windows
-// DACL-preservation change: the replacement is a freshly created
-// temporary file, so publishing it with a plain rename would hand the destination
-// the directory's inherited DACL and drop the restrictive one an explicitly
-// locked-down specialist had — exposing its system prompt to anyone the directory
-// grants access to. temp.Chmod(0o600) cannot express that on Windows (Go only
-// maps the owner-write bit there), so the replacement primitive has to carry the
-// descriptor over.
 func TestStorageCreateForceKeepsWindowsDACL(t *testing.T) {
 	userDir := t.TempDir()
 	path := filepath.Join(userDir, "safe.md")
 	if err := os.WriteFile(path, []byte("old content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// A protected, owner-only DACL: what an operator restricting one specialist
-	// inside a group-readable directory would end up with.
 	restricted, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;OW)")
 	if err != nil {
 		t.Skipf("cannot build a test security descriptor: %v", err)

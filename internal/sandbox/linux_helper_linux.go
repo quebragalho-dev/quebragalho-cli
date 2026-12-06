@@ -72,11 +72,6 @@ func runLinuxSandboxInnerStage(config LinuxSandboxHelperConfig, stderr io.Writer
 		fmt.Fprintln(stderr, LinuxSandboxHelperName+": inner seccomp stage is incompatible with Landlock mode")
 		return 2
 	}
-	// The outer bubblewrap stage already enforces NetworkDeny with a private
-	// network namespace. Do not install the broad seccomp network filter here:
-	// it would also block AF_INET/AF_INET6 sockets inside that namespace and
-	// break isolated localhost test servers. The namespace has loopback only,
-	// so local bind/connect works while external egress remains unreachable.
 	if shouldUnshareLinuxNetwork(config.PermissionProfile.Network) {
 		if err := applyLinuxIsolatedNetworkGuardFilter(); err != nil {
 			fmt.Fprintln(stderr, LinuxSandboxHelperName+": apply isolated network guard: "+err.Error())

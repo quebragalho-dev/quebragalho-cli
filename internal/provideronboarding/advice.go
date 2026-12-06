@@ -25,13 +25,6 @@ func (state ProviderState) Actions() []Action {
 	return ProviderActions(state.Profile, state.Active)
 }
 
-// SetupCommandWithModel builds the `qg providers add` command with an explicit
-// --model. A local
-// runtime serves whichever model the user loaded, so its catalog DefaultModel is
-// only a placeholder: an adopt command that omits --model persists that
-// placeholder and the first completion fails with an unknown-model response.
-// An empty model omits --model. Commands that cannot
-// be represented safely across supported shells are omitted.
 func SetupCommandWithModel(descriptor providercatalog.Descriptor, name string, model string, setActive bool) string {
 	return setupCommand(descriptor, name, model, setActive)
 }
@@ -42,7 +35,6 @@ func setupCommand(descriptor providercatalog.Descriptor, name string, model stri
 		parts = append(parts, "--name", name)
 	}
 	if model = strings.TrimSpace(model); model != "" {
-		// A separate operand beginning with '-' is rejected as an option.
 		if strings.HasPrefix(model, "-") {
 			parts = append(parts, "--model="+model)
 		} else {
@@ -173,9 +165,6 @@ func firstAuthEnvVar(descriptor providercatalog.Descriptor) string {
 	return ""
 }
 
-// joinSetupCommand only emits arguments supported literally by POSIX shells,
-// cmd.exe, and PowerShell. Shell-specific quoting cannot safely cover all three.
-// Return no command when a value requires it; callers can offer interactive setup.
 func joinSetupCommand(parts []string) string {
 	quoted := make([]string, 0, len(parts))
 	for _, part := range parts {
@@ -184,8 +173,6 @@ func joinSetupCommand(parts []string) string {
 		}
 		arg := setupCommandArg(part)
 		if value, inlineModel := strings.CutPrefix(part, "--model="); inlineModel {
-			// Validate the untrusted model separately from the fixed separator;
-			// '=' must not become an allowed character in model IDs.
 			arg = setupCommandArg(value)
 			if arg != "" {
 				arg = "--model=" + arg
@@ -208,7 +195,6 @@ func setupCommandArg(value string) string {
 		case '-', '_', '.', '/', ':', ' ':
 			continue
 		case '@':
-			// A leading @ starts splatting in PowerShell.
 			if i > 0 {
 				continue
 			}

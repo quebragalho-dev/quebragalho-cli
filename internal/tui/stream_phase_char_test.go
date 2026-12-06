@@ -1,18 +1,5 @@
 package tui
 
-// Characterization of the live-streaming behavior BEFORE the explicit
-// StreamPhase machine (SM7). Every test below passes on the untouched dev
-// and must keep passing byte-for-byte after the machine lands without any
-// edit: the machine is a pure refactoring except for the streamLive leak
-// proven separately in stream_live_leak_repro_test.go.
-//
-// What is pinned: the observable stream state (live text/reasoning, tool
-// triple, fade latch, pending clear, decoder tail) and the emitted commands
-// (immediate ClearScreen, deferred flush schedule, end-of-turn flush) for
-// the nine mandatory scenarios: text->end; reasoning->text->end;
-// toolStart->delta->text; two toolStarts; stale runID text; retry with
-// discard; cancel in each phase; end with pending clear; flush after end.
-
 import (
 	"context"
 	"reflect"
@@ -23,24 +10,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// streamCharSnapshot is the observable streaming state plus command flags.
-// streamLive/streamEstimate are deliberately NOT snapshotted here: their
-// end-of-turn leak is the proven defect (see stream_live_leak_repro_test.go)
-// and asserting today's leaked value would bake the bug into the
-// characterization.
 type streamCharSnapshot struct {
 	text        string
 	reasoning   string
 	toolID      string
 	toolName    string
 	hasDecoder  bool
-	decoderLen  int // completed content lines in the decoder tail
+	decoderLen  int
 	decoderCur  string
 	decoderPath string
 	fadeActive  bool
-	lineAges    int // -1 when nil
+	lineAges    int
 	pending     bool
-	cleared     bool // a ClearScreen command was emitted alongside
+	cleared     bool
 }
 
 func snapStreamChar(m model, cmdClear bool) streamCharSnapshot {
@@ -112,7 +94,6 @@ func TestStreamChar_ReasoningTextToEnd(t *testing.T) {
 	updated, _ := m.Update(agentReasoningMsg{runID: rid, delta: "thinking..."})
 	m = updated.(model)
 	m, _ = applyText(t, m, rid, "answer")
-	// Reasoning survives text today: both accumulate side by side.
 	if got := snapStreamChar(m, false); got.reasoning != "thinking..." || got.text != "answer" {
 		t.Fatalf("reasoning must survive text: %+v", got)
 	}
@@ -145,8 +126,6 @@ func TestStreamChar_ToolDeltaThenTextDropsTail(t *testing.T) {
 		t.Fatalf("live view should show the path, got %q", view)
 	}
 
-	// Streaming text means the tool call finished: the live "writing" block
-	// (including the decoder tail) is dropped, never merged into the prose.
 	m, _ = applyText(t, m, rid, "done prose")
 	after := snapStreamChar(m, false)
 	if after.toolID != "" || after.hasDecoder {
@@ -170,8 +149,6 @@ func TestStreamChar_TwoToolStartsReplace(t *testing.T) {
 	updated, _ = m.Update(toolCallStreamDeltaMsg{runID: rid, id: "c1", fragment: `{"path":"old.go","content":"old`})
 	m = updated.(model)
 
-	// A second start overwrites the first decoder outright: the old tail is
-	// gone, the new call starts with a fresh buffer.
 	updated, _ = m.Update(toolCallStreamStartMsg{runID: rid, id: "c2", name: "edit_file"})
 	m = updated.(model)
 	if got := snapStreamChar(m, false); got.toolID != "c2" || got.toolName != "edit_file" {
@@ -212,7 +189,6 @@ func TestStreamChar_RetryDiscardKeepsReasoningAndPending(t *testing.T) {
 	m := charModel(t, t0)
 	rid := m.activeRunID
 
-	// Build a pending clear first: immediate clear, then a throttled newline.
 	m, firstClear := applyText(t, m, rid, "line one\n")
 	if !firstClear {
 		t.Fatal("setup: first newline should clear immediately")
@@ -229,8 +205,6 @@ func TestStreamChar_RetryDiscardKeepsReasoningAndPending(t *testing.T) {
 	updated, _ = m.Update(agentRetryWaitMsg{runID: rid, attempt: 1, max: 3, wait: time.Minute, summary: "502", discarded: true})
 	m = updated.(model)
 	got := snapStreamChar(m, false)
-	// Today's exact discard effect: the partial text and the tool block go,
-	// the fade hard-stops, but reasoning AND the pending clear survive.
 	if got.text != "" || got.toolID != "" || got.hasDecoder || got.fadeActive || got.lineAges != -1 {
 		t.Fatalf("discard must drop text/tool/fade: %+v", got)
 	}
@@ -283,8 +257,6 @@ func TestStreamChar_CancelInEachPhase(t *testing.T) {
 				got.lineAges != -1 || got.pending {
 				t.Fatalf("cancel must settle every stream twin, got %+v", got)
 			}
-			// A cancelled turn never redraws: the pending clear is dropped,
-			// and a flush arriving after the cancel is a no-op.
 			updated, cmd := m.Update(streamClearFlushMsg{})
 			m = updated.(model)
 			if cmdIncludesClearScreen(cmd) {
@@ -348,9 +320,6 @@ func TestStreamChar_ResizeKeepsFadeLatchWithoutAges(t *testing.T) {
 	}
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	m = updated.(model)
-	// Benign by design: the latch stays (the tick keeps running) while the
-	// per-line ages are dropped (width re-wraps); the renderer falls back to
-	// solid ink until the next delta reseeds.
 	if !m.fadeActive || m.lineAges != nil {
 		t.Fatalf("resize must keep latch and drop ages, fade=%v ages=%v", m.fadeActive, m.lineAges)
 	}

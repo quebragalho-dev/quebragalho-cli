@@ -113,9 +113,6 @@ type taskStateEvent struct {
 	permission   PermissionEvent
 }
 
-// taskState is a deterministic projection of facts the loop already observes.
-// It does not initiate work or replace the transcript; consumers must check
-// transcript parity before using its compact representation.
 type taskState struct {
 	snapshotValue taskStateSnapshot
 	changedFiles  map[string]struct{}
@@ -394,10 +391,6 @@ func removeString(values []string, target string) []string {
 	return out
 }
 
-// observePlanParity compares only the latest plan projection with the plan tool
-// calls still present in messages. It mutates the snapshot and emits when the
-// parity value changes; objective, tool, and verification fields are not part of
-// this comparison.
 func (state *taskState) observePlanParity(messages []qgruntime.Message) taskPlanParity {
 	if state == nil {
 		return taskPlanParityUnknown
@@ -560,8 +553,6 @@ func sortedKeys(values map[string]struct{}) []string {
 	for value := range values {
 		keys = append(keys, value)
 	}
-	// Paths are evidence, not chronology. Stable ordering makes replay snapshots
-	// deterministic even if events originate from parallel read batches later.
 	sort.Strings(keys)
 	return keys
 }

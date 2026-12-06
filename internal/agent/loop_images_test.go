@@ -8,8 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// imageEchoProvider records the messages of the first request it receives, then
-// returns an empty final answer so the loop terminates after one turn.
 type imageEchoProvider struct {
 	seen []qgruntime.Message
 }
@@ -46,9 +44,6 @@ func TestRunSeedsImagesIntoUserTurn(t *testing.T) {
 	}
 }
 
-// TestCopyMessagesDeepCopiesImageBytes locks the anti-aliasing guarantee for
-// copyMessages: copies must carry INDEPENDENT image bytes, so mutating the
-// source message's Data never bleeds into a history/request/result copy.
 func TestCopyMessagesDeepCopiesImageBytes(t *testing.T) {
 	source := []Message{
 		{
@@ -65,7 +60,6 @@ func TestCopyMessagesDeepCopiesImageBytes(t *testing.T) {
 		t.Fatalf("unexpected copy shape: %#v", copied)
 	}
 
-	// Mutating the source bytes must not change the copy.
 	source[0].Images[0].Data[0] = 0x00
 	if !bytes.Equal(copied[0].Images[0].Data, []byte{0x89, 0x50, 0x4e, 0x47}) {
 		t.Fatalf("copy image bytes aliased the source: %v", copied[0].Images[0].Data)

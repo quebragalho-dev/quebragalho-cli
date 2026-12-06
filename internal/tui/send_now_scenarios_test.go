@@ -1,7 +1,3 @@
-// Send-now scenarios pinned from the Sonda audit: slash commands and
-// @specialist mentions enqueued mid-turn must never become a raw user
-// message on the wire via Ctrl+Enter / /agora. Common prompts (including
-// stranded ones requeued by a cancel) ride the send, in order.
 package tui
 
 import (
@@ -36,8 +32,6 @@ func lastProviderUserMessages(provider *fakeProvider) []string {
 	return out
 }
 
-// Caminho FALSE (sem signal → interrompe e relança): "/model x" enfileirado
-// durante o turno + Ctrl+Enter NÃO pode ir cru ao provider.
 func TestSendNowNoSignalDoesNotSendRawSlashCommand(t *testing.T) {
 	m := sendNowScenarioModel(t, []string{"/model gpt-4o"})
 	m.provider = &fakeProvider{events: []qgruntime.StreamEvent{
@@ -62,7 +56,6 @@ func TestSendNowNoSignalDoesNotSendRawSlashCommand(t *testing.T) {
 			t.Errorf("BLOQUEANTE: slash command cru chegou ao provider via send-now sem signal: %q", content)
 		}
 	}
-	// O slash command não pode sumir: deve continuar na FIFO para o fim do turno.
 	found := false
 	for _, q := range next.queuedMessages {
 		if strings.Contains(q, "/model") {
@@ -74,8 +67,6 @@ func TestSendNowNoSignalDoesNotSendRawSlashCommand(t *testing.T) {
 	}
 }
 
-// Caminho TRUE (signal confirma → tudo para o buffer): "/model x" enfileirado
-// + Ctrl+Enter NÃO pode ir ao buffer de intercalação.
 func TestSendNowConfirmingSignalDoesNotBufferRawSlashCommand(t *testing.T) {
 	m := sendNowScenarioModel(t, []string{"/model gpt-4o"})
 	m.yieldNow = &fakeSendNowSignal{result: true}
@@ -102,8 +93,6 @@ func TestSendNowConfirmingSignalDoesNotBufferRawSlashCommand(t *testing.T) {
 	}
 }
 
-// Caminho FALSE: "@reviewer y" enfileirado + Ctrl+Enter NÃO pode ir sem a
-// expansão de especialista (o launchPrompt aplica; o send-now não).
 func TestSendNowNoSignalDoesNotSendRawSpecialistMention(t *testing.T) {
 	m := sendNowScenarioModel(t, []string{"@reviewer fix this"})
 	m.provider = &fakeProvider{events: []qgruntime.StreamEvent{
@@ -134,7 +123,6 @@ func TestSendNowNoSignalDoesNotSendRawSpecialistMention(t *testing.T) {
 	}
 }
 
-// Caminho TRUE: "@reviewer y" enfileirado + Ctrl+Enter NÃO pode ir ao buffer.
 func TestSendNowConfirmingSignalDoesNotBufferRawSpecialistMention(t *testing.T) {
 	m := sendNowScenarioModel(t, []string{"@reviewer fix this"})
 	m.yieldNow = &fakeSendNowSignal{result: true}
@@ -161,9 +149,6 @@ func TestSendNowConfirmingSignalDoesNotBufferRawSpecialistMention(t *testing.T) 
 	}
 }
 
-// Controle: prompt comum na FIFO (caso legítimo: veio de sobras reenfileiradas
-// por cancel) + draft DEVE ir pelo send-now, em ordem. Este passa já em
-// f677f90b e deve continuar passando após a correção.
 func TestSendNowStillSendsPlainQueueAndDraft(t *testing.T) {
 	m := sendNowScenarioModel(t, []string{"MARKQUEUED plain"})
 	m.provider = &fakeProvider{events: []qgruntime.StreamEvent{
@@ -175,7 +160,6 @@ func TestSendNowStillSendsPlainQueueAndDraft(t *testing.T) {
 
 	updated, _ := m.Update(testInterleaveEnter(t, true))
 	next := updated.(model)
-	// The batch parks until the cancelled run drains; drive the drain.
 	flushed, flushCmd := next.Update(agentResponseMsg{runID: 1})
 	_ = flushed
 	if flushCmd == nil {

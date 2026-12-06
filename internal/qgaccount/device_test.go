@@ -47,7 +47,7 @@ func fastPollOptions() DevicePollOptions {
 func freshAuth() DeviceAuth {
 	return DeviceAuth{
 		DeviceCode: "dev-secret-code",
-		Interval:   0, // rely on the client's 60/min floor
+		Interval:   0,
 		ExpiresAt:  time.Now().Add(10 * time.Minute),
 	}
 }
@@ -252,8 +252,6 @@ func TestPollDeviceTokenEnforcesOneSecondFloor(t *testing.T) {
 	if _, err := client.PollDeviceToken(context.Background(), freshAuth(), opts); err != nil {
 		t.Fatalf("PollDeviceToken: %v", err)
 	}
-	// One wait before the first poll: at least the 1s floor (60/min cap)
-	// even when the server asked for less.
 	if len(waits) == 0 || waits[0] < time.Second {
 		t.Fatalf("waits = %v, want a >=1s floor before polling", waits)
 	}
@@ -304,8 +302,6 @@ func TestPollDeviceTokenUsesAccessTokenWhenAPIKeyIsMetadata(t *testing.T) {
 }
 
 func TestPollDeviceTokenClampsRetryAfterToExpiry(t *testing.T) {
-	// First poll is rate-limited with a huge Retry-After; the code expires in
-	// ~2s. The wait must be clamped to the remaining lifetime, not 1 hour.
 	server, polls := testTokenServer(t, []tokenStep{
 		{status: http.StatusTooManyRequests, body: `{"error":"rate_limited"}`, retryAfter: "3600"},
 		{status: http.StatusOK, body: `{"api_key":"qg-sk-clamp-0123456789abcdef"}`},
@@ -321,8 +317,6 @@ func TestPollDeviceTokenClampsRetryAfterToExpiry(t *testing.T) {
 		waits = append(waits, d)
 		return nil
 	}
-	// Either it succeeds within the clamped window or it expires; either way no
-	// wait may approach the un-clamped 3600s.
 	_, _ = client.PollDeviceToken(context.Background(), auth, opts)
 	for i, w := range waits {
 		if w > 3*time.Second {
@@ -336,10 +330,6 @@ func TestPollDeviceTokenClampsRetryAfterToExpiry(t *testing.T) {
 }
 
 func TestDeviceFlowPrimitivesAreSharedWithOAuth(t *testing.T) {
-	// The QG device flow and the generic OAuth device flow must not drift: they
-	// are the same RFC 8628 types, sentinels and default lifetime. DeviceAuth is
-	// an alias, so no type has to be declared here — the helper call below only
-	// builds while both arguments resolve to one single type.
 	assertSameDeviceAuthType(DeviceAuth{}, oauth.DeviceAuth{})
 	if !errors.Is(ErrAuthorizationPending, oauth.ErrAuthorizationPending) {
 		t.Fatal("ErrAuthorizationPending is not oauth.ErrAuthorizationPending")
@@ -355,8 +345,6 @@ func TestDeviceFlowPrimitivesAreSharedWithOAuth(t *testing.T) {
 	}
 }
 
-// assertSameDeviceAuthType accepts values of one single type: a structurally
-// identical but distinct DeviceAuth would fail to compile here.
 func assertSameDeviceAuthType(_, _ DeviceAuth) {}
 
 // The gateway's token endpoint requires the RFC 8628 grant_type field: a poll

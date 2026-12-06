@@ -6,9 +6,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// Characterization of the external statusline command lifecycle (sm3 M2).
-// Pure refactoring: these pin the current field behavior and must pass
-// unchanged before and after the explicit phase machine lands.
 func charStatuslineModel() model {
 	m := limeTestModel()
 	m.width, m.height = 100, 30
@@ -58,7 +55,7 @@ func TestCharStatuslineStartArmsSingleFlight(t *testing.T) {
 func TestCharStatuslineApplyConsumesRefreshDue(t *testing.T) {
 	m := charStatuslineModel()
 	m, _ = m.startStatuslineRun(false)
-	m, _ = m.startStatuslineRun(true) // force during flight -> RefreshDue
+	m, _ = m.startStatuslineRun(true)
 	if !m.statuslineRefreshDue {
 		t.Fatal("precondition: RefreshDue set")
 	}
@@ -101,7 +98,6 @@ func TestCharStatuslineCancelClearsFlight(t *testing.T) {
 	if m2.statuslineCmdInFlight || m2.statuslineRefreshDue || m2.statuslineCmdCancel != nil {
 		t.Fatalf("cancel must clear InFlight/RefreshDue/Cancel: %+v", m2.statuslineCmdSeq)
 	}
-	// Cancel is idempotent: a second cancel keeps idle.
 	m3 := m2.cancelStatuslineRun()
 	if m3.statuslineCmdInFlight || m3.statuslineRefreshDue {
 		t.Fatal("second cancel must stay idle")
@@ -111,13 +107,11 @@ func TestCharStatuslineCancelClearsFlight(t *testing.T) {
 func TestCharStatuslineTickGenGuard(t *testing.T) {
 	m := charStatuslineModel()
 	gen := m.statuslineTickGen
-	// A tick from a superseded generation is discarded: no run, no re-arm.
 	after, cmd := m.Update(statuslineTickMsg{gen: gen - 1})
 	got := after.(model)
 	if got.statuslineCmdInFlight || cmd != nil {
 		t.Fatalf("old-gen tick must be discarded: inFlight=%v cmd=%v", got.statuslineCmdInFlight, cmd != nil)
 	}
-	// Current generation starts a run when due and re-arms the chain.
 	after2, cmd2 := m.Update(statuslineTickMsg{gen: gen})
 	got2 := after2.(model)
 	if !got2.statuslineCmdInFlight || cmd2 == nil {

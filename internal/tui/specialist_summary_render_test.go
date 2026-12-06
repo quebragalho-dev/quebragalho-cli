@@ -12,7 +12,6 @@ func TestTranscriptBodyItemsIncludesSummaryBeforeCards(t *testing.T) {
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
 	m.now = func() time.Time { return now }
 
-	// Add two specialist rows to the transcript.
 	m.transcript = append(m.transcript, transcriptRow{
 		kind:           rowSpecialist,
 		specialistInfo: &specialistInfo{name: "worker", description: "fix tests", childSessionID: "s1", status: specialistRunning, startedAt: now, tokenCount: 1000},
@@ -32,7 +31,6 @@ func TestTranscriptBodyItemsIncludesSummaryBeforeCards(t *testing.T) {
 	}
 }
 
-// bodyItemsString renders body items into a single string for assertion.
 func bodyItemsString(m model, items []transcriptBodyItem, width int) string {
 	var lines []string
 	for _, item := range items {

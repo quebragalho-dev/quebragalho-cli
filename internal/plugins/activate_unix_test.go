@@ -12,16 +12,9 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestActivateToolRunsRealCommandEndToEnd exercises the default (non-mocked) tool
-// runner: a real shell script is invoked through the registry, receives the JSON
-// arguments on stdin, can read its install dir from $AGENT_PLUGIN_ROOT, and its
-// stdout/exit map onto the tool Result. This proves execPluginCommand is wired
-// correctly, complementing the runner-stubbed unit tests.
 func TestActivateToolRunsRealCommandEndToEnd(t *testing.T) {
 	pluginDir := t.TempDir()
 	script := filepath.Join(pluginDir, "tool.sh")
-	// The script echoes a marker, the plugin root it received via env, and the JSON
-	// args it read from stdin — so the test can assert all three round-trip.
 	body := "#!/bin/sh\n" +
 		"printf 'ran in %s\\n' \"$AGENT_PLUGIN_ROOT\"\n" +
 		"cat\n"
@@ -43,7 +36,6 @@ func TestActivateToolRunsRealCommandEndToEnd(t *testing.T) {
 		}},
 	}
 
-	// No runTool override: this uses the real execPluginCommand subprocess runner.
 	Activate(registry, []LoadedPlugin{plugin}, ActivateOptions{})
 
 	res := registry.RunWithOptions(context.Background(), "demo", map[string]any{"q": "hello"}, tools.RunOptions{PermissionGranted: true})
@@ -61,9 +53,6 @@ func TestActivateToolRunsRealCommandEndToEnd(t *testing.T) {
 	}
 }
 
-// TestActivateToolRealCommandMissingBinaryErrors confirms a plugin tool whose
-// command cannot be launched surfaces as a tool error (not a misleading exit
-// code), via the real subprocess runner.
 func TestActivateToolRealCommandMissingBinaryErrors(t *testing.T) {
 	registry := tools.NewRegistry()
 	plugin := LoadedPlugin{

@@ -2,11 +2,6 @@ package tools
 
 import "testing"
 
-// TestFormatOnWriteEnabledUnifiesBooleanParsing locks the shared boolean
-// vocabulary for QG_FORMAT_ON_WRITE: the legacy "1" still enables and
-// "0"/"false" still disable, the new true words (yes/on) enable, the new
-// false words (no/off) disable, and unrecognized non-empty values keep the
-// legacy "set means on" behavior.
 func TestFormatOnWriteEnabledUnifiesBooleanParsing(t *testing.T) {
 	cases := []struct {
 		value string

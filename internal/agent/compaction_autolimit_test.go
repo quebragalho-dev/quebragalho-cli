@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// autoCompactThreshold maps a context window and a user limit to the
-// proactive trigger: a positive limit below the automatic threshold wins,
-// anything else falls back to the automatic threshold.
 func TestAutoCompactThreshold(t *testing.T) {
 	cases := []struct {
 		window int
@@ -28,9 +25,6 @@ func TestAutoCompactThreshold(t *testing.T) {
 	}
 }
 
-// A positive limit triggers proactive compaction far below the automatic
-// threshold of a huge window, while the same history with no limit is
-// returned untouched.
 func TestAutoCompactLimitTriggersEarlier(t *testing.T) {
 	history := compactableHistory()
 
@@ -62,9 +56,6 @@ func TestAutoCompactLimitTriggersEarlier(t *testing.T) {
 	}
 }
 
-// A negative limit turns proactive compaction off (no measurement, no
-// transition) while the reactive recovery after a context-limit error keeps
-// working on the same kind of state.
 func TestAutoCompactOffDisablesProactiveOnly(t *testing.T) {
 	history := compactableHistory()
 	provider := summaryProvider("SUMMARY")
@@ -100,9 +91,6 @@ func TestAutoCompactOffDisablesProactiveOnly(t *testing.T) {
 	}
 }
 
-// The user limit survives window changes: a switch to a smaller window
-// clamps the trigger to its automatic threshold, and switching back
-// restores the limit.
 func TestAutoCompactLimitSurvivesWindowChange(t *testing.T) {
 	state := newCompactionState(Options{
 		ContextWindow:          1_000_000,
@@ -127,7 +115,6 @@ func TestAutoCompactLimitSurvivesWindowChange(t *testing.T) {
 	}
 }
 
-// A limit the window cannot hold is clamped to the automatic threshold.
 func TestAutoCompactLimitClampedToWindow(t *testing.T) {
 	state := newCompactionState(Options{
 		ContextWindow:          200_000,

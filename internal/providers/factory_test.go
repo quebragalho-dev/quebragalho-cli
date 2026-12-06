@@ -196,11 +196,6 @@ func TestNewSupportsOpenAIProviderKind(t *testing.T) {
 	}
 }
 
-// TestPromptCacheKeyOnlyOnOfficialOpenAI locks in #624: session-backed TUI
-// turns always carry a PromptCacheKey, but openai-compatible gateways (NVIDIA
-// NIM, strict local proxies) reject the OpenAI-only prompt_cache_key field.
-// The factory must omit it for openai-compatible profiles while still
-// forwarding it for official OpenAI so multi-turn cache routing stays intact.
 func TestPromptCacheKeyOnlyOnOfficialOpenAI(t *testing.T) {
 	requestWithSession := qgruntime.CompletionRequest{
 		Messages:       []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "hello"}},

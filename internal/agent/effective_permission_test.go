@@ -7,7 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// argsPermTool implements tools.ArgsPermissioner; plainTool does not.
 type argsPermTool struct{ perm tools.Permission }
 
 func (argsPermTool) Name() string                                        { return "args" }
@@ -26,15 +25,12 @@ func (t plainTool) Safety() tools.Safety                           { return tool
 func (plainTool) Run(context.Context, map[string]any) tools.Result { return tools.Result{} }
 
 func TestEffectivePermission(t *testing.T) {
-	// A tool implementing ArgsPermissioner refines its permission per call.
 	if got := effectivePermission(argsPermTool{perm: tools.PermissionAllow}, nil); got != tools.PermissionAllow {
 		t.Fatalf("args-aware tool: got %q, want allow", got)
 	}
 	if got := effectivePermission(argsPermTool{perm: tools.PermissionPrompt}, nil); got != tools.PermissionPrompt {
 		t.Fatalf("args-aware tool: got %q, want prompt", got)
 	}
-	// A tool WITHOUT the interface falls back to its static Safety().Permission —
-	// the args-aware path must never change a normal tool's behavior.
 	if got := effectivePermission(plainTool{perm: tools.PermissionAllow}, nil); got != tools.PermissionAllow {
 		t.Fatalf("plain tool: got %q, want its static allow", got)
 	}

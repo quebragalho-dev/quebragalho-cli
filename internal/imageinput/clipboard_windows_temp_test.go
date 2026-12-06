@@ -9,16 +9,6 @@ import (
 	"testing"
 )
 
-// clipboard_windows_temp_test.go é a regressão do achado #5 da auditoria:
-// readClipboardImageWindows gravava o PNG no temp compartilhado
-// (os.CreateTemp("", ...)) em vez do ClipboardTempDir privado (0700/0600) que
-// o resto do pacote já usa. O powershell é um falso no PATH que devolve "True"
-// para a sonda ContainsImage e grava um PNG mínimo no destino que o script
-// real manda salvar — o destino que a função escolheu fica registrado para o
-// teste conferir.
-
-// fakeWindowsPowershell instala um "powershell" falso que grava o caminho de
-// destino recebido no script em capturePath.
 func fakeWindowsPowershell(t *testing.T, capturePath string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -37,10 +27,6 @@ func fakeWindowsPowershell(t *testing.T, capturePath string) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// clipboard Windows também confere o 0600 pós-escrita: o PowerShell
-// reescreve o arquivo ao salvar, então só o chmod depois da escrita vale. O
-// temporário é removido no retorno, então o teste observa o modo pelo seam
-// clipboardChmod (que delega ao os.Chmod real).
 func TestReadClipboardImageWindowsApplies0600(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("helper falso é um script POSIX")

@@ -12,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 )
 
-// Ctrl+V com imagem no clipboard anexa com prévia (chip), sem tocar no texto
-// do composer. O leitor é injetável: aqui um PNG de 1px simulando um print.
 func TestCtrlVPastesClipboardImageAsAttachment(t *testing.T) {
 	dir := t.TempDir()
 	stubClipboardContent(t, clipboardStub{image: testPNGBytes(), mediaType: "image/png"})
@@ -42,10 +40,6 @@ func TestCtrlVPastesClipboardImageAsAttachment(t *testing.T) {
 	}
 }
 
-// Ctrl+V com arquivo(s) copiado(s) (Finder/Explorer/gerenciador Linux) anexa
-// como o arrastar faz: imagem e PDF entram; vídeo ainda não é suportado e
-// rende aviso em português (ponto de extensão para o engenheiro de vídeo);
-// texto copiado continua vindo pela colagem normal, sem duplicar.
 func TestCtrlVPastesClipboardFilesLikeDragDrop(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "print.png")
@@ -62,8 +56,6 @@ func TestCtrlVPastesClipboardFilesLikeDragDrop(t *testing.T) {
 	}
 }
 
-// Arquivo de vídeo copiado no Finder/Explorer anexa como quadros, igual ao
-// arrastar: precisa do ffmpeg no PATH (falso aqui).
 func TestCtrlVPastesVideoAsFrames(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -97,7 +89,6 @@ func TestCtrlVPastesVideoAsFrames(t *testing.T) {
 	}
 }
 
-// GIF animado copiado anexa quadros sem precisar de ffmpeg.
 func TestCtrlVPastesAnimatedGIFAsFrames(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
@@ -110,7 +101,6 @@ func TestCtrlVPastesAnimatedGIFAsFrames(t *testing.T) {
 	msg := execCmd(cmd)
 	updated2, attachCmd := updated.(model).Update(msg.(clipboardImageMsg))
 	got := updated2.(model)
-	// The frames are staged synchronously; attachCmd can only carry previews.
 	_ = attachCmd
 
 	if len(got.pendingImages) == 0 {
@@ -118,8 +108,6 @@ func TestCtrlVPastesAnimatedGIFAsFrames(t *testing.T) {
 	}
 }
 
-// O temporário do print é apagado ao descartar o anexo (Backspace com entrada
-// vazia remove o chip) — sem isso cada Ctrl+V deixaria um PNG para trás.
 func TestClipboardImageTempRemovedOnDiscard(t *testing.T) {
 	dir := t.TempDir()
 	stub := stubClipboardContent(t, clipboardStub{image: testPNGBytes(), mediaType: "image/png"})
@@ -137,7 +125,6 @@ func TestClipboardImageTempRemovedOnDiscard(t *testing.T) {
 			t.Fatalf("temporário deveria existir após anexar: %v", err)
 		}
 	}
-	// Backspace com composer vazio descarta o último anexo.
 	updated3, _ := got.Update(testKeyBackspace())
 	final := updated3.(model)
 	if len(final.pendingImages) != 0 {
@@ -150,8 +137,6 @@ func TestClipboardImageTempRemovedOnDiscard(t *testing.T) {
 	}
 }
 
-// Ctrl+V não conflita com atalhos existentes: nem com os reservados
-// (cancelar, submit, navegação) nem com os padrões configuráveis.
 func TestCtrlVHasNoKeybindingConflict(t *testing.T) {
 	v := parseBinding("ctrl+v")
 	for _, r := range reservedBindings {
@@ -170,7 +155,6 @@ func TestCtrlVHasNoKeybindingConflict(t *testing.T) {
 	}
 }
 
-// A tecla aparece onde os atalhos aparecem (overlay do "?").
 func TestHelpOverlayDocumentsCtrlV(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	found := false
@@ -186,7 +170,6 @@ func TestHelpOverlayDocumentsCtrlV(t *testing.T) {
 	}
 }
 
-// clipboardStub injeta conteúdo da área de transferência nos testes.
 type clipboardStub struct {
 	image     []byte
 	mediaType string
@@ -198,9 +181,6 @@ type clipboardStub struct {
 
 func (s *clipboardStub) tempsWritten() []string { return s.written }
 
-// stubClipboardContent troca o leitor do clipboard pelo stub e restaura ao
-// fim do teste. Também desvia a escrita do temporário para o dir do teste,
-// mantendo os testes herméticos (nada toca no ~/.config real).
 func stubClipboardContent(t *testing.T, stub clipboardStub) *clipboardStub {
 	t.Helper()
 	origContent, origSave := readClipboardContent, saveClipboardTempFile

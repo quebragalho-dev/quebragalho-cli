@@ -394,8 +394,6 @@ func TestManagerKillDoesNotClobberCompletedTask(t *testing.T) {
 	if _, err := manager.Register(RegisterInput{TaskID: "task", Type: "specialist", PID: 42}); err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
-	// The task completes BEFORE Kill runs: Kill must refuse the terminal
-	// task and never signal its (possibly recycled) pid.
 	if err := manager.UpdateStatus("task", StatusCompleted, 0); err != nil {
 		t.Fatalf("UpdateStatus returned error: %v", err)
 	}
@@ -497,10 +495,6 @@ func TestDefaultRootHonorsXDGDataHome(t *testing.T) {
 	}
 }
 
-// TestManagerKillStaysKilledWhenExitWaiterReapsDuringTerminate reproduces the
-// lifecycle race created by a blocking terminateProcess: while Kill waits for the
-// child to exit, the background Wait-goroutine reaps it and calls MarkExited. The
-// task must stay "killed" (the user's intent), not be clobbered to "error".
 func TestManagerKillStaysKilledWhenExitWaiterReapsDuringTerminate(t *testing.T) {
 	now := sequenceClock(
 		time.Date(2026, 6, 8, 9, 0, 0, 0, time.UTC),
@@ -513,8 +507,6 @@ func TestManagerKillStaysKilledWhenExitWaiterReapsDuringTerminate(t *testing.T) 
 		RootDir: t.TempDir(),
 		Now:     now,
 		KillProcess: func(int) error {
-			// terminateProcess blocks until exit; simulate the Wait-goroutine
-			// reaping the child and marking it exited mid-kill.
 			_ = manager.MarkExited("task_1", StatusError, -1)
 			return nil
 		},
@@ -557,7 +549,6 @@ func TestBeginKillClaimsRunningTaskAndSettlesOnce(t *testing.T) {
 	if _, err := manager.commitKill("t"); err != nil {
 		t.Fatalf("commitKill: %v", err)
 	}
-	// Already terminal → must refuse instead of signaling a possibly-stale pid.
 	if _, err := manager.beginKill("t"); err == nil || !strings.Contains(err.Error(), "is killed") {
 		t.Fatalf("second beginKill err = %v, want terminal refusal", err)
 	}

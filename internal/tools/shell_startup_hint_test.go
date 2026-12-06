@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// Part 2 mandatory coverage: Windows sandbox startup hint.
-
 func windowsPowerShellShell() shellRuntime {
 	return shellRuntime{GOOS: "windows", Executable: "powershell.exe", Syntax: "PowerShell", Kind: shellKindPowerShell}
 }
@@ -55,13 +53,6 @@ func TestStartupHintPositives(t *testing.T) {
 	}
 }
 
-// PowerShell starts normally since Everyone returned to the restricted-SID
-// list, so the old code-based startup attributions must go: a bare 0xFFFF0000
-// (powershell 5.1 CLR) or a bare pwsh BCrypt crash (0xE0434352) no longer hint
-// by themselves. CLR marker TEXT still hints through the generic branch — that
-// signature means a real initialization failure, whichever runtime produced
-// it — and suggesting setup there is honest triage, not an escalation push.
-// What disappears is hinting on the exit code or DLL name alone.
 func TestStartupHintPowerShellSignaturesNoLongerHint(t *testing.T) {
 	pwshMarkers := "System.DllNotFoundException: Unable to load DLL 'BCrypt.dll' (0x8007045A)"
 	cases := []struct {
@@ -188,9 +179,6 @@ func TestStartupHintAtMostOnePerResult(t *testing.T) {
 	}
 }
 
-// The shell-wide sentence is gone: PowerShell starts normally now, so a tool
-// failing at DLL init must never generalize to the shell, on any shell. The
-// startup-kind suggestion leads with setup on every shell instead.
 func TestStartupHintNeverGeneralizesToTheShell(t *testing.T) {
 	for _, shell := range []shellRuntime{windowsPowerShellShell(), windowsCmdShell()} {
 		issue := detectShellOutputIssueForRuntime("some tool output", shell, 3221225794, true)

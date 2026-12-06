@@ -437,9 +437,6 @@ func TestFormatToolLineCountsPortuguese(t *testing.T) {
 			}
 		})
 	}
-	// "1 disponível" não sai pelo Format: o sufixo diferido exige
-	// available > exposed >= 1, então available == 1 nunca o alcança.
-	// O singular do helper fica coberto direto.
 	for _, tc := range []struct {
 		n        int
 		singular string

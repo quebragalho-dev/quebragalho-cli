@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// specialistClickTestModel builds a model with a single specialist card in the
-// transcript and the child session registered in the store so subchat.enter
-// can load it. Returns the model and the specialist's childSessionID.
 func specialistClickTestModel(t *testing.T, childSessionID string) model {
 	t.Helper()
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
@@ -37,8 +34,6 @@ func specialistClickTestModel(t *testing.T, childSessionID string) model {
 	return m
 }
 
-// specialistCardClickPoint resolves the screen coordinates (x, y) of the first
-// selectable specialist card line in the model's transcript layout.
 func specialistCardClickPoint(m model, x int) (int, int, bool) {
 	width := m.chatColumnWidth()
 	layout := m.transcriptBodyLayout(width, "")

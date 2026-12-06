@@ -2,27 +2,15 @@ package minify
 
 import "strings"
 
-// commentStyle describes one language's comment + string lexical rules for the
-// string-aware stripper. ONLY languages whose every string form this scanner can
-// model exactly appear in commentStyles. Languages with raw-string delimiters
-// (C++ R"(...)", C# @"..."), lifetimes (Rust 'a), template literals (JS/TS
-// `${...}`), nested block comments (Rust/Swift), or heredocs (shell/Ruby) are
-// deliberately omitted — they fall back to whitespace-only minification — so the
-// stripper can never mistake code or string content for a comment, nor a comment
-// for code. Correctness over coverage.
 type commentStyle struct {
 	name       string
-	line       []string // line-comment markers; the rest of the line is dropped
-	blockOpen  string   // "" when the language has no block comments
+	line       []string
+	blockOpen  string
 	blockClose string
-	triples    []string // raw multi-line string delimiters (Python ''' """, Java text block """)
-	fStrings   bool     // Python f-strings: a quote inside {…} does not end the string
+	triples    []string
+	fStrings   bool
 }
 
-// commentStyles maps a file extension to its stripper config. Every entry here is
-// covered by golden tests in comments_test.go, including the tricky cases
-// (comment chars inside strings, strings inside comments, escapes, triple-quotes,
-// f-string same-quote nesting, Java text blocks).
 var commentStyles = map[string]commentStyle{
 	".c":    {name: "c", line: []string{"//"}, blockOpen: "/*", blockClose: "*/"},
 	".java": {name: "java", line: []string{"//"}, blockOpen: "/*", blockClose: "*/", triples: []string{`"""`}},
@@ -33,24 +21,17 @@ var commentStyles = map[string]commentStyle{
 	".pyi":  {name: "python", line: []string{"#"}, triples: []string{`"""`, `'''`}, fStrings: true},
 }
 
-// stripComments removes line and block comments from src for one language while
-// correctly skipping string, char, triple-quoted, and (Python) f-string literals,
-// so a comment marker inside a literal is never stripped and literal content is
-// never mistaken for a comment. Delimiters are all ASCII, so scanning byte-wise is
-// safe — UTF-8 content is copied verbatim.
 func stripComments(src string, style commentStyle) string {
 	var out strings.Builder
 	out.Grow(len(src))
 	i, n := 0, len(src)
 	for i < n {
-		// Raw multi-line strings first: """ must win over a bare " literal.
 		if d, ok := longestPrefix(src[i:], style.triples); ok {
 			j := scanDelimited(src, i+len(d), d)
 			out.WriteString(src[i:j])
 			i = j
 			continue
 		}
-		// Block comment: drop through the close marker (or to EOF if unterminated).
 		if style.blockOpen != "" && strings.HasPrefix(src[i:], style.blockOpen) {
 			rest := src[i+len(style.blockOpen):]
 			if end := strings.Index(rest, style.blockClose); end >= 0 {
@@ -60,7 +41,6 @@ func stripComments(src string, style commentStyle) string {
 			}
 			continue
 		}
-		// Line comment: drop to the newline, which is emitted on the next iteration.
 		if _, ok := longestPrefix(src[i:], style.line); ok {
 			if nl := strings.IndexByte(src[i:], '\n'); nl >= 0 {
 				i += nl
@@ -69,7 +49,6 @@ func stripComments(src string, style commentStyle) string {
 			}
 			continue
 		}
-		// String / char literal.
 		if c := src[i]; c == '"' || c == '\'' {
 			j := scanString(src, i, style.fStrings)
 			out.WriteString(src[i:j])
@@ -82,8 +61,6 @@ func stripComments(src string, style commentStyle) string {
 	return out.String()
 }
 
-// longestPrefix reports the longest candidate that prefixes s (markers are short
-// and few, so a linear scan is fine).
 func longestPrefix(s string, candidates []string) (string, bool) {
 	best := ""
 	for _, c := range candidates {
@@ -94,9 +71,6 @@ func longestPrefix(s string, candidates []string) (string, bool) {
 	return best, best != ""
 }
 
-// scanDelimited returns the index just past the closing delim, starting from
-// bodyStart (just past the opening delim). A backslash escapes the next byte so a
-// \-escaped delimiter does not terminate; an unterminated literal runs to EOF.
 func scanDelimited(src string, bodyStart int, delim string) int {
 	j, n := bodyStart, len(src)
 	for j < n {
@@ -112,12 +86,6 @@ func scanDelimited(src string, bodyStart int, delim string) int {
 	return n
 }
 
-// scanString returns the index just past a closing quote for the string/char
-// literal that opens at i. Backslash escapes the next byte. When fStrings is set
-// and the literal is an f-string (an f/F prefix precedes the quote), a quote that
-// sits inside a {…} replacement field does NOT close the literal — and a nested
-// string inside that field is scanned in turn — so Python 3.12 same-quote-nested
-// f-strings are handled correctly.
 func scanString(src string, i int, fStrings bool) int {
 	quote := src[i]
 	isF := fStrings && hasFStringPrefix(src, i)
@@ -132,7 +100,7 @@ func scanString(src string, i int, fStrings bool) int {
 		if isF {
 			switch c {
 			case '{':
-				if j+1 < n && src[j+1] == '{' { // {{ is a literal brace
+				if j+1 < n && src[j+1] == '{' {
 					j += 2
 					continue
 				}
@@ -150,7 +118,7 @@ func scanString(src string, i int, fStrings bool) int {
 				j++
 				continue
 			case '"', '\'':
-				if brace > 0 { // a nested string inside the replacement field
+				if brace > 0 {
 					j = scanString(src, j, false)
 					continue
 				}
@@ -164,9 +132,6 @@ func scanString(src string, i int, fStrings bool) int {
 	return n
 }
 
-// hasFStringPrefix reports whether the quote at i is preceded by a Python string
-// prefix containing f/F (e.g. f", rf", Rf"), bounded so a quote that merely
-// follows an identifier ending in f is not misread as an f-string.
 func hasFStringPrefix(src string, i int) bool {
 	k := i - 1
 	sawF := false

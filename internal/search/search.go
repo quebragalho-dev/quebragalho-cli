@@ -56,11 +56,9 @@ type Result struct {
 	NormalizedQuery  string `json:"normalizedQuery"`
 	RootDir          string `json:"rootDir"`
 	SearchedSessions int    `json:"searchedSessions"`
-	// SkippedSessions counts sessions whose event log could not be read or
-	// indexed; they are skipped so one corrupt session can't abort the search.
-	SkippedSessions int   `json:"skippedSessions,omitempty"`
-	TotalHits       int   `json:"totalHits"`
-	Hits            []Hit `json:"hits"`
+	SkippedSessions  int    `json:"skippedSessions,omitempty"`
+	TotalHits        int    `json:"totalHits"`
+	Hits             []Hit  `json:"hits"`
 }
 
 type Index struct {
@@ -111,8 +109,6 @@ func Sessions(query string, options Options) (Result, error) {
 	for _, session := range sessionList {
 		index, err := LoadIndex(store, session, LoadOptions{Reindex: options.Reindex, Now: now})
 		if err != nil {
-			// A single corrupt or unreadable session must not abort the whole
-			// search surface; skip it and report the count.
 			result.SkippedSessions++
 			continue
 		}
@@ -316,8 +312,6 @@ func resolveSessions(store *sessions.Store, sessionID string) ([]sessions.Metada
 		return []sessions.Metadata{}, err
 	}
 	if session == nil {
-		// Surfacing the miss beats silently "succeeding" with zero results
-		// against a session that doesn't exist.
 		return []sessions.Metadata{}, fmt.Errorf("qg session not found: %s", sessionID)
 	}
 	return []sessions.Metadata{*session}, nil
@@ -354,12 +348,6 @@ func redactedPayload(raw json.RawMessage) any {
 	return redaction.RedactValue(payload, redaction.Options{})
 }
 
-// findMatch locates the query (or all terms) case-insensitively and returns
-// byte offsets INTO THE ORIGINAL text. Matching happens on a lowered copy, but
-// Unicode lowering can change byte lengths (İ → i̇, K → k), so lowered offsets
-// are mapped back through a per-byte offset table — applying them to the
-// original directly mis-slices runes and could even run past the end of the
-// string (a panic in buildContext).
 func findMatch(text string, query string, terms []string) (Match, bool) {
 	lowered, offsets := lowerWithOffsets(text)
 	mapBack := func(start, end int) Match {
@@ -388,9 +376,6 @@ func findMatch(text string, query string, terms []string) (Match, bool) {
 	return mapBack(first, last), true
 }
 
-// lowerWithOffsets lowers text rune-by-rune and returns, for every byte offset
-// of the lowered string (inclusive of the end boundary), the corresponding
-// byte offset in the original.
 func lowerWithOffsets(text string) (string, []int) {
 	var lowered strings.Builder
 	lowered.Grow(len(text))
@@ -412,8 +397,6 @@ func buildContext(text string, start int, end int, contextChars int) string {
 	return strings.TrimSpace(text[left:right])
 }
 
-// snapRuneStart clamps index into [0, len(text)] and walks it back to the
-// nearest rune boundary so context slicing never emits invalid UTF-8.
 func snapRuneStart(text string, index int) int {
 	if index <= 0 {
 		return 0

@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// On Windows, a not-yet-set-up sandbox must fall back to the UNELEVATED tier
-// (wrapped through the runner with the write-restricted token, network left to
-// the approval gate) on the default preference — never brick the command —
-// while a strict --sandbox require still errors with a setup hint. Once the
-// marker exists, enforcement is native and the command wraps.
 func TestWindowsFallsBackUnelevatedWhenSandboxNotInitialized(t *testing.T) {
 	restore := windowsSandboxInitialized
 	t.Cleanup(func() { windowsSandboxInitialized = restore })
@@ -26,8 +21,6 @@ func TestWindowsFallsBackUnelevatedWhenSandboxNotInitialized(t *testing.T) {
 		ValidateExecution: true,
 	}
 
-	// Marker missing + auto -> unelevated tier: still wrapped, with a reason
-	// documenting the missing network enforcement, no error.
 	windowsSandboxInitialized = func() bool { return false }
 	auto := base
 	auto.Preference = SandboxPreferenceAuto
@@ -45,14 +38,12 @@ func TestWindowsFallsBackUnelevatedWhenSandboxNotInitialized(t *testing.T) {
 		t.Fatalf("downgrade reason = %q, want an explanation of the missing network enforcement", req.DowngradeReason)
 	}
 
-	// Marker missing + require -> hard error pointing at setup.
 	require := base
 	require.Preference = SandboxPreferenceRequire
 	if _, err := mgr.BuildExecutionRequest(require); !errors.Is(err, errWindowsSandboxNotInitialized) {
 		t.Fatalf("require must error with the setup hint, got %v", err)
 	}
 
-	// Marker present -> native, wrapped, no downgrade reason.
 	windowsSandboxInitialized = func() bool { return true }
 	req, err = mgr.BuildExecutionRequest(auto)
 	if err != nil {
@@ -66,9 +57,6 @@ func TestWindowsFallsBackUnelevatedWhenSandboxNotInitialized(t *testing.T) {
 	}
 }
 
-// A profile that needs the platform sandbox ONLY for network isolation gains
-// nothing from the unelevated tier (which cannot enforce network), so it must
-// keep the old degrade-to-policy-gate behavior.
 func TestWindowsNetworkOnlyProfileStillDegradesWhenNotInitialized(t *testing.T) {
 	restore := windowsSandboxInitialized
 	t.Cleanup(func() { windowsSandboxInitialized = restore })

@@ -26,7 +26,7 @@ import (
 const (
 	sessionTagSpecialist     = "specialist"
 	promptFileThresholdBytes = 4 * 1024
-	maxSpecialistDepth       = 8 // hard cap to prevent infinite recursion/resource exhaustion via Task
+	maxSpecialistDepth       = 8
 )
 
 const SessionTagSpecialist = sessionTagSpecialist
@@ -63,37 +63,24 @@ type BuildArgsInput struct {
 	CurrentDepth          int
 	Description           string
 	Cwd                   string
-	// PermissionMode is the parent's resolved permission mode. Only an explicit
-	// unsafe mode runs the child at "--auto high"; empty or any other value is
-	// fail-safe "low", so a caller that forgets to wire it never escalates the
-	// child to unsafe. Authority is therefore never widened beyond the parent.
-	PermissionMode string
-	// MemberAutonomy marks a headless swarm member: when set and the parent is
-	// non-unsafe, the child runs at "--auto member" (PermissionModeMemberAuto) so
-	// it can write/edit + run sandboxed shell IN the workspace, instead of the
-	// read-only "--auto low". Off by default, so the Task tool's specialists are
-	// unchanged. The sandbox still confines writes to the workspace root.
-	MemberAutonomy bool
+	PermissionMode        string
+	MemberAutonomy        bool
 }
 
 type BuildResumeArgsInput struct {
-	SessionID    string
-	Prompt       string
-	CurrentDepth int
-	Manifest     Manifest
-	Cwd          string
-	// ParentModel and ParentReasoningEffort are the same fallbacks the fresh
-	// path takes, and they are here for the same reason: appendModelArgs uses
-	// them only when the manifest pins nothing of its own.
+	SessionID             string
+	Prompt                string
+	CurrentDepth          int
+	Manifest              Manifest
+	Cwd                   string
 	ParentModel           string
 	ParentReasoningEffort string
 	PermissionMode        string
 }
 
 type BuildArgsResult struct {
-	Args      []string
-	SessionID string
-	// PromptFile is created for large prompts; callers own cleanup after exec finishes.
+	Args       []string
+	SessionID  string
 	PromptFile string
 }
 
@@ -103,12 +90,7 @@ type TaskParameters struct {
 	Description     string
 	RunInBackground bool
 	Resume          string
-	// Manifest, when non-nil, supplies the specialist definition inline instead
-	// of resolving Name against the specialist registry. It is validated before
-	// use. The swarm launcher sets this so a swarm member can run from its own
-	// agent definition (e.g. "subagent"/"teammate"), which is not a registered
-	// specialist and would otherwise fail the name lookup.
-	Manifest *Manifest
+	Manifest        *Manifest
 }
 
 type TaskRunOptions struct {
@@ -118,41 +100,20 @@ type TaskRunOptions struct {
 	ParentReasoningEffort string
 	CurrentDepth          int
 	Cwd                   string
-	// PermissionMode propagates the parent's resolved permission mode to the
-	// child. Only an explicit unsafe mode runs the child unsafe; empty or any
-	// other value is fail-safe "low", so the child never gains more authority
-	// than the parent.
-	PermissionMode string
-	// MemberAutonomy marks a headless swarm member so it can write/edit + run
-	// sandboxed shell in the workspace (see BuildArgsInput.MemberAutonomy). Off
-	// for Task-tool specialists.
-	MemberAutonomy bool
-	// Progress, when set, is called with each stream-json event emitted by the
-	// child process while it runs. nil is a no-op.
-	Progress func(streamjson.Event)
+	PermissionMode        string
+	MemberAutonomy        bool
+	Progress              func(streamjson.Event)
 }
 
-// specialistAutonomy maps a parent permission mode to the child's "--auto"
-// level. A headless specialist child cannot answer interactive prompts, so it
-// runs autonomously — but only at "high" (unsafe) when the parent is EXPLICITLY
-// unsafe. An empty or unrecognized mode is fail-safe "low": an orchestrator that
-// forgets to wire PermissionMode never silently escalates the child to unsafe.
-// (Both the Task tool and the swarm propagate a resolved mode, so "" only occurs
-// for a caller that omitted it.) The child's authority never exceeds the parent's.
 func specialistAutonomy(permissionMode string) string {
 	switch strings.TrimSpace(permissionMode) {
 	case string(permissionModeUnsafe):
 		return "high"
 	default:
-		return "low" // unset/unknown modes do NOT inherit unsafe autonomy
+		return "low"
 	}
 }
 
-// memberAwareAutonomy is specialistAutonomy with one extra rung for headless
-// swarm MEMBERS: a non-unsafe member runs at "member" (PermissionModeMemberAuto)
-// so it can write/edit + run sandboxed shell in the workspace, rather than the
-// read-only "low". An unsafe parent still yields "high" (full unsafe), and a
-// non-member (Task specialist) is unchanged. Authority stays sandbox-confined.
 func memberAwareAutonomy(permissionMode string, member bool) string {
 	pm := strings.TrimSpace(permissionMode)
 	if pm == "plan" || pm == "spec-draft" {
@@ -165,11 +126,6 @@ func memberAwareAutonomy(permissionMode string, member bool) string {
 	return autonomy
 }
 
-// childPermissionModeFlag returns the --permission-mode value to pass a child
-// process, or "" when the child's tool set must be driven by --auto alone.
-// Only plan and spec-draft require the flag: resolveExecPermissionMode prefers
-// --permission-mode over --auto, so forwarding auto/ask/member/unsafe would
-// discard the member rung and widen headless ask children.
 func childPermissionModeFlag(permissionMode string) string {
 	switch strings.TrimSpace(permissionMode) {
 	case "plan", "spec-draft":
@@ -179,30 +135,18 @@ func childPermissionModeFlag(permissionMode string) string {
 	}
 }
 
-// permissionModeUnsafe mirrors agent.PermissionModeUnsafe without importing the
-// agent package (which would create an import cycle): exec resolves "--auto high"
-// to this mode.
 const permissionModeUnsafe = "unsafe"
 
-// readOnlySpecialistTools are the tools a "safe" specialist may hold — pure reads
-// plus planning. A specialist whose resolved tools are ALL in this set cannot
-// modify the workspace or run commands, so spawning it is harmless and the Task
-// tool auto-approves it (no permission prompt).
 var readOnlySpecialistTools = map[string]bool{
 	"read_file":          true,
 	"read_minified_file": true,
-	// Reads one image file through read_file's own path scoping and mutates
-	// nothing, so it carries the same auto-approval as the other pure readers.
-	"view_image":     true,
-	"list_directory": true,
-	"grep":           true,
-	"glob":           true,
-	"update_plan":    true,
+	"view_image":         true,
+	"list_directory":     true,
+	"grep":               true,
+	"glob":               true,
+	"update_plan":        true,
 }
 
-// IsReadOnlySpecialist reports whether the named specialist resolves to a
-// read-only tool set. Unknown names and load errors return false, so a caller
-// (the Task tool's permission gate) stays on the safe prompt path when in doubt.
 func (executor Executor) IsReadOnlySpecialist(name string) bool {
 	manifest, err := executor.loadManifest(name)
 	if err != nil {
@@ -232,15 +176,9 @@ type ChildRunResult struct {
 	Events   []streamjson.Event
 	Stderr   string
 	ExitCode int
-	// PID is the child process id when the child was started (0 when the run
-	// never started or the runner does not report one). Surfaces in the start
-	// payload so a surface can stop the run via process-group kill.
-	PID int
-	// Signal is a human-readable description (e.g. "signal: killed") when the child
-	// was terminated by a signal rather than exiting normally; empty otherwise. It
-	// turns an opaque exit -1 into an actionable reason (SIGKILL ~ out of memory).
-	Signal  string
-	Started bool
+	PID      int
+	Signal   string
+	Started  bool
 }
 
 func (executor Executor) Run(ctx context.Context, params TaskParameters, options TaskRunOptions) (ExecResult, error) {
@@ -250,10 +188,6 @@ func (executor Executor) Run(ctx context.Context, params TaskParameters, options
 	if options.CurrentDepth < 0 {
 		return ExecResult{}, fmt.Errorf("current depth cannot be negative")
 	}
-	// >= (not >): this Run call spawns a CHILD at options.CurrentDepth+1, so a
-	// parent already AT the cap must still be rejected here rather than being
-	// allowed to launch one more level before the child's own next call trips
-	// the guard.
 	if options.CurrentDepth >= maxSpecialistDepth {
 		return ExecResult{}, fmt.Errorf("spawning a specialist at depth %d would exceed maximum nesting depth %d", options.CurrentDepth+1, maxSpecialistDepth)
 	}
@@ -294,12 +228,6 @@ func (executor Executor) BuildArgs(input BuildArgsInput) (BuildArgsResult, error
 	args = append(args, promptArgs...)
 	args = appendModelArgs(args, input.Manifest, input.ParentModel, input.ParentReasoningEffort)
 	args = append(args, "--auto", memberAwareAutonomy(input.PermissionMode, input.MemberAutonomy), "--output-format", "stream-json")
-	// Only plan/spec-draft need an explicit --permission-mode on the child.
-	// resolveExecPermissionMode short-circuits on --permission-mode and ignores
-	// --auto, so propagating auto/ask/member/unsafe would strip member write
-	// tools (member + --permission-mode auto) or widen headless ask children
-	// past the read-only --auto low tool set. Plan/spec-draft cannot be
-	// expressed via --auto alone, so they still require the flag.
 	if permMode := childPermissionModeFlag(input.PermissionMode); permMode != "" {
 		args = append(args, "--permission-mode", permMode)
 	}
@@ -318,10 +246,6 @@ func (executor Executor) BuildArgs(input BuildArgsInput) (BuildArgsResult, error
 	if parentToolUseID := strings.TrimSpace(input.ParentToolUseID); parentToolUseID != "" {
 		args = append(args, "--calling-tool-use-id", parentToolUseID)
 	}
-	// Always record the specialist name in the session title. AgentName is
-	// derived from the title's "name:" prefix, and resume refuses a session whose
-	// AgentName is empty — so a description-less run (description is optional)
-	// must still carry the name or it can never be resumed.
 	name := strings.TrimSpace(input.Manifest.Metadata.Name)
 	if description := strings.TrimSpace(input.Description); description != "" {
 		args = append(args, "--session-title", name+": "+description)
@@ -354,21 +278,8 @@ func (executor Executor) BuildResumeArgs(input BuildResumeArgsInput) (BuildArgsR
 	}
 	args := []string{"exec", "--resume", sessionID}
 	args = append(args, promptArgs...)
-	// A RESUMED SPECIALIST KEEPS THE MODEL ITS MANIFEST PINNED.
-	//
-	// The fresh path appends this and the resume path did not, so a specialist
-	// pinned to a cheap model ran on that model once and then silently reverted
-	// to the parent's configured model on every resume. Nothing reports it: the
-	// child starts normally and the only symptom is the bill.
-	//
-	// Resuming does not restore the recorded model on its own. sessions.PrepareExec
-	// records the model it ran under but never feeds it back into provider
-	// construction, so without this the child takes whatever the config default
-	// resolves to now.
 	args = appendModelArgs(args, input.Manifest, input.ParentModel, input.ParentReasoningEffort)
 	args = append(args, "--auto", specialistAutonomy(input.PermissionMode), "--output-format", "stream-json")
-	// See BuildArgs: only plan/spec-draft propagate --permission-mode so --auto
-	// remains the authority for member/auto/ask/unsafe child resolution.
 	if permMode := childPermissionModeFlag(input.PermissionMode); permMode != "" {
 		args = append(args, "--permission-mode", permMode)
 	}
@@ -414,10 +325,6 @@ func (executor Executor) runFresh(ctx context.Context, params TaskParameters, op
 	return executor.runBuiltArgs(ctx, built, manifest, params, options, "foreground", options.Progress)
 }
 
-// freshManifest resolves the manifest for a fresh run. A caller-supplied inline
-// manifest (validated here) takes precedence over a registry lookup by name, so a
-// caller with its own definition — the swarm launcher running a member whose
-// agent type is not a registered specialist — can run without a registry entry.
 func (executor Executor) freshManifest(params TaskParameters) (Manifest, error) {
 	if params.Manifest != nil {
 		manifest := *params.Manifest
@@ -545,14 +452,7 @@ func (executor Executor) runBackground(ctx context.Context, built BuildArgsResul
 	}
 	if pid > 0 {
 		if err := manager.SetPID(built.SessionID, pid); err != nil {
-			// The child is running but its PID was never recorded, so nothing can
-			// track or stop it later. Kill it (and its process group) now, mark the
-			// task errored, and record the stop so it cannot become an untracked
-			// orphan. The dedup in recordSpecialistStop makes the later onExit
-			// accounting a no-op.
 			if killErr := background.TerminateProcess(pid); killErr != nil {
-				// Don't mask a failed kill: a surviving orphan is worse than the
-				// SetPID error alone, so surface both to the caller.
 				err = errors.Join(err, fmt.Errorf("terminate orphaned pid %d: %w", pid, killErr))
 			}
 			_ = manager.UpdateStatus(built.SessionID, background.StatusError, -1)
@@ -641,9 +541,6 @@ func (executor Executor) runBuiltArgs(ctx context.Context, built BuildArgsResult
 		exitCode := run.exitCodeOr(-1)
 		summary := SummarizeStream(run.Events, exitCode)
 		executor.recordSpecialistStop(accounting, summary, "error", summary.ExitCode, err, false)
-		// Carry the child session id even on a post-start failure so a caller (the
-		// swarm launcher -> FailWithSession) can still make the failed member
-		// drillable; the session exists once the child has started.
 		return ExecResult{SessionID: built.SessionID}, err
 	}
 	summary := SummarizeStream(run.Events, run.ExitCode)
@@ -655,8 +552,6 @@ func (executor Executor) runBuiltArgs(ctx context.Context, built BuildArgsResult
 	}, nil
 }
 
-// availableSpecialistList renders the registered specialist names for a corrective
-// "not found" error, so a model that guessed a wrong name learns the real options.
 func availableSpecialistList(result LoadResult) string {
 	names := make([]string, 0, len(result.Specialists))
 	for _, manifest := range result.Specialists {
@@ -685,11 +580,6 @@ func (executor Executor) loadManifest(name string) (Manifest, error) {
 	}
 	manifest, ok := Find(result, name)
 	if !ok {
-		// Corrective error: a model that invents a specialist name (e.g.
-		// "validator-runner", "file-writer") otherwise gets an opaque "not found"
-		// and keeps retrying made-up names. List the ACTUALLY-registered ones so it
-		// self-corrects — no hardcoded names, since a custom registry may not have
-		// worker/explorer/code-review.
 		return Manifest{}, fmt.Errorf("specialist %q not found. Available: %s. Pick one of these whose tools fit the task, or omit the name to use the default", name, availableSpecialistList(result))
 	}
 	return manifest, nil
@@ -842,8 +732,6 @@ func cleanupPromptFile(promptFile string) {
 func runChildProcess(ctx context.Context, sessionID, binaryPath string, args []string, progress func(streamjson.Event)) (ChildRunResult, error) {
 	var stderr bytes.Buffer
 	command := osexec.CommandContext(ctx, binaryPath, args...)
-	// Put the child in its own process group and group-kill on cancel/timeout, so a
-	// build/server/bash the sub-agent forked dies with it instead of orphaning (M6).
 	hardenSpecialistChild(command)
 	command.Stderr = &stderr
 	stdout, err := command.StdoutPipe()
@@ -856,9 +744,6 @@ func runChildProcess(ctx context.Context, sessionID, binaryPath string, args []s
 	pid := 0
 	if command.Process != nil {
 		pid = command.Process.Pid
-		// Publish the live PID keyed by child session so a surface in this
-		// process (the TUI panel) can stop the run via process-group kill.
-		// Forgotten below when the child exits.
 		noteLiveChild(sessionID, pid)
 	}
 	events := []streamjson.Event{}
@@ -869,9 +754,6 @@ func runChildProcess(ctx context.Context, sessionID, binaryPath string, args []s
 		if line != "" {
 			var event streamjson.Event
 			if err := json.Unmarshal([]byte(line), &event); err != nil {
-				// Surface parse errors instead of silently dropping lines —
-				// ParseStream did this too. Accumulate what we have and let
-				// the caller decide via the error.
 				events = append(events, streamjson.Event{Type: streamjson.EventError, Message: fmt.Sprintf("parse stream-json line: %v", err)})
 			} else {
 				events = append(events, event)
@@ -895,9 +777,6 @@ func runChildProcess(ctx context.Context, sessionID, binaryPath string, args []s
 		if errors.As(err, &exitErr) {
 			exitCode = exitErr.ExitCode()
 			if exitCode < 0 && exitErr.ProcessState != nil {
-				// ExitCode() is -1 when the child was terminated by a signal rather
-				// than exiting. ProcessState.String() is the portable description
-				// (e.g. "signal: killed") — capture it so the failure isn't opaque.
 				signalDesc = exitErr.String()
 			}
 		} else {
@@ -909,11 +788,7 @@ func runChildProcess(ctx context.Context, sessionID, binaryPath string, args []s
 	return ChildRunResult{Events: events, Stderr: stderr.String(), ExitCode: exitCode, Signal: signalDesc, Started: started, PID: pid}, nil
 }
 
-// liveChildren tracks running foreground children by child session id so a
-// surface in this process (the TUI subagents panel) can stop one via
-// process-group kill. Same-process only: a headless exec run shares the map
-// between its agent goroutine and its own surfaces.
-var liveChildren sync.Map // string -> int pid
+var liveChildren sync.Map
 
 func noteLiveChild(sessionID string, pid int) {
 	if strings.TrimSpace(sessionID) == "" || pid <= 0 {
@@ -929,8 +804,6 @@ func forgetLiveChild(sessionID string) {
 	liveChildren.Delete(sessionID)
 }
 
-// LiveChildPID reports the pid of a running foreground child, if this process
-// launched one under sessionID and it has not exited yet.
 func LiveChildPID(sessionID string) (int, bool) {
 	value, ok := liveChildren.Load(strings.TrimSpace(sessionID))
 	if !ok {
@@ -959,8 +832,6 @@ func launchBackgroundProcess(binaryPath string, args []string, outputFile string
 	command.Stdout = file
 	command.Stderr = file
 	command.Stdin = nil
-	// Put the child in its own process group so terminating the task later kills
-	// the whole group (any grandchildren it forks) instead of orphaning them.
 	background.ConfigureChildProcessGroup(command)
 	if err := command.Start(); err != nil {
 		_ = file.Close()

@@ -16,20 +16,16 @@ func TestResolveModelInherit(t *testing.T) {
 }
 
 func TestResolvePermissionModeNeverWidens(t *testing.T) {
-	parent := Policy{PermissionMode: permissionModeAuto} // "auto"
-	// A definition asking for MORE than the parent (unsafe > auto) is clamped down.
+	parent := Policy{PermissionMode: permissionModeAuto}
 	if got := resolvePermissionMode(parent, Definition{PermissionMode: permissionModeUnsafe}); got != permissionModeAuto {
 		t.Fatalf("clamp = %q, want auto (never widen)", got)
 	}
-	// A definition asking for LESS keeps its stricter mode (ask < auto).
 	if got := resolvePermissionMode(parent, Definition{PermissionMode: permissionModeAsk}); got != permissionModeAsk {
 		t.Fatalf("stricter = %q, want ask", got)
 	}
-	// Empty inherits the parent.
 	if got := resolvePermissionMode(parent, Definition{PermissionMode: ""}); got != permissionModeAuto {
 		t.Fatalf("empty = %q, want auto", got)
 	}
-	// An unsafe parent still honors a stricter definition (auto < unsafe).
 	if got := resolvePermissionMode(Policy{PermissionMode: permissionModeUnsafe}, Definition{PermissionMode: permissionModeAuto}); got != permissionModeAuto {
 		t.Fatalf("unsafe parent + auto def = %q, want auto (stricter honored)", got)
 	}
@@ -46,7 +42,6 @@ func TestTeamAdmitAndQueue(t *testing.T) {
 	if tm.Running() != 2 || tm.QueueDepth() != 1 {
 		t.Fatalf("running=%d queue=%d, want 2/1", tm.Running(), tm.QueueDepth())
 	}
-	// One exit drains the single queued spec (re-reserving its slot).
 	next, ok := tm.onExit()
 	if !ok || next.ID != "c" {
 		t.Fatalf("onExit = %+v ok=%v, want spec c", next, ok)
@@ -54,7 +49,6 @@ func TestTeamAdmitAndQueue(t *testing.T) {
 	if tm.Running() != 2 || tm.QueueDepth() != 0 {
 		t.Fatalf("after drain running=%d queue=%d, want 2/0", tm.Running(), tm.QueueDepth())
 	}
-	// Two more exits empty the team (no queue left).
 	if _, ok := tm.onExit(); ok {
 		t.Fatal("onExit with empty queue should not return a spec")
 	}

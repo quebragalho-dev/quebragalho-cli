@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// richMCPTool mimics a real MCP tool's schema (Exa/Firecrawl-style search): an
-// object with several typed, described properties. Real MCP tools are this size
-// or larger, which is why shipping their full schemas every turn is expensive.
 type richMCPTool struct{ name string }
 
 func (t richMCPTool) Name() string { return t.name }
@@ -43,10 +40,6 @@ func (t richMCPTool) Run(_ context.Context, _ map[string]any) tools.Result {
 }
 func (t richMCPTool) Deferred() bool { return true }
 
-// TestDeferralTokenSavingsMeasurement quantifies the win from the lowered
-// deferThreshold default: with a typical small MCP server (6 tools), threshold 10
-// (the OLD default) kept deferral OFF so all six full schemas shipped every turn,
-// while threshold 3 (the NEW default) collapses them to compact reminder lines.
 func TestDeferralTokenSavingsMeasurement(t *testing.T) {
 	const mcpToolCount = 6
 	registry := tools.NewRegistry()

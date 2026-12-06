@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// planUpdateItem is the persisted, transcript-facing form of one update_plan
-// item. It is parsed from the tool result rather than the live plan state so a
-// resumed session reflows exactly like the original one.
 type planUpdateItem struct {
 	status  string
 	content string
@@ -16,10 +13,6 @@ type planUpdateItem struct {
 
 var planUpdateLinePattern = regexp.MustCompile(`^\s*\d+\.\s+\[([^\]]+)\]\s*(.+?)\s*$`)
 
-// parsePlanUpdateItems understands the stable output contract of update_plan:
-// a Current Plan header, numbered status lines, and optional indented Notes.
-// It returns false for malformed output so the caller can retain the ordinary
-// tool-result card instead of dropping an unexpected diagnostic.
 func parsePlanUpdateItems(detail string) ([]planUpdateItem, bool) {
 	lines := strings.Split(strings.ReplaceAll(detail, "\r\n", "\n"), "\n")
 	items := make([]planUpdateItem, 0, len(lines))
@@ -64,10 +57,6 @@ func parsePlanUpdateItems(detail string) ([]planUpdateItem, bool) {
 	return items, foundHeader && len(items) > 0
 }
 
-// renderPlanUpdateCard mirrors the transcript-first plan layout: a quiet
-// heading followed by a compact, wrapped checklist. Plans therefore remain
-// where they happened in the work history instead of occupying a permanent
-// footer slot above the composer.
 func renderPlanUpdateCard(detail string, width int) (string, bool) {
 	items, ok := parsePlanUpdateItems(detail)
 	if !ok {

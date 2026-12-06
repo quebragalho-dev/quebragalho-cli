@@ -24,7 +24,6 @@ func TestComputerUseBuiltinSkillAppearsAndRunsWithoutUserFile(t *testing.T) {
 		},
 	})
 
-	// Autocomplete surfaces /computer-use without any user skill file.
 	suggestions := m.matchSkillSuggestions("/comp")
 	var found bool
 	for _, s := range suggestions {
@@ -37,7 +36,6 @@ func TestComputerUseBuiltinSkillAppearsAndRunsWithoutUserFile(t *testing.T) {
 		t.Fatalf("matchSkillSuggestions(/comp) = %#v, want /computer-use", suggestions)
 	}
 
-	// /computer-use runs and expands the built-in skill instructions.
 	next, _, handled := m.handleSkillCommand("/computer-use abrir a calculadora")
 	if !handled {
 		t.Fatal("/computer-use should be handled as a built-in skill")

@@ -19,32 +19,15 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// statuslineProposal is what the /statusline setup turn writes to the staging
-// proposal.json: a field layout and/or a staged script. It mirrors the config
-// shape so validation maps one to one onto StatusLineConfig. A proposal
-// without a script keeps the current command and cadences; an explicit
-// "command": null drops the command instead.
 type statuslineProposal struct {
 	Lines     []config.StatusLineLine `json:"lines"`
 	Separator string                  `json:"separator"`
-	// Command carries explicit null to drop the current command. Absent
-	// keeps the current command and cadences (see validatedConfig). A
-	// literal command object is never honored: a new command only enters
-	// through a staged script, which passes the dry run and installs
-	// inside the scripts dir. A staged script (Script, below) always wins.
-	Command json.RawMessage `json:"command,omitempty"`
-	// Script names a file inside the staging dir (e.g. "ctx.sh"), never a
-	// path: confinedStagingPath keeps it inside staging.
-	Script    string `json:"script"`
-	TimeoutMs int    `json:"timeoutMs"`
-	RefreshMs int    `json:"refreshMs"`
+	Command   json.RawMessage         `json:"command,omitempty"`
+	Script    string                  `json:"script"`
+	TimeoutMs int                     `json:"timeoutMs"`
+	RefreshMs int                     `json:"refreshMs"`
 }
 
-// validatedConfig drops unknown ids (reported), adjusts cosmetic values
-// (reported), and builds the config the preview renders. Fields-only
-// proposals keep the current command and cadences; an explicit null command
-// drops it. A proposal with nothing valid left previews empty, which the
-// preview marks instead of applying a blank line.
 func (p statuslineProposal) validatedConfig(current config.StatusLineConfig) (config.StatusLineConfig, []string) {
 	cfg := config.StatusLineConfig{Separator: p.Separator, TimeoutMs: p.TimeoutMs, RefreshMs: p.RefreshMs}
 	var warnings []string
@@ -68,7 +51,6 @@ func (p statuslineProposal) validatedConfig(current config.StatusLineConfig) (co
 	}
 	switch {
 	case p.Script != "":
-		// Installed on apply; the dry run gates it before any preview.
 	case p.Command == nil:
 		cfg.Command = current.Command
 		if cfg.TimeoutMs == 0 {
@@ -81,9 +63,6 @@ func (p statuslineProposal) validatedConfig(current config.StatusLineConfig) (co
 		if trimmed := strings.TrimSpace(string(p.Command)); trimmed == "null" {
 			warnings = append(warnings, "comando removido a pedido da proposta")
 		} else {
-			// A literal command object is never honored and never dry-run:
-			// a new command only enters through a staged script. Keep the
-			// current command and say so.
 			warnings = append(warnings, "comando literal na proposta ignorado: comando novo só entra por script no staging")
 			cfg.Command = current.Command
 		}
@@ -92,11 +71,6 @@ func (p statuslineProposal) validatedConfig(current config.StatusLineConfig) (co
 	return adjusted, append(warnings, adjustWarnings...)
 }
 
-// statuslineSetupState tracks an in-flight /statusline setup turn: the run to
-// finalize when it lands, the staging dir that is fresh from startedAt on,
-// and the dir's identity at turn start. Every later touch must resolve to
-// that same directory: a mid-turn swap for a link (or another dir) refuses
-// before anything is read, chmodded, executed, or discarded.
 type statuslineSetupState struct {
 	runID       int
 	startedAt   time.Time
@@ -104,39 +78,24 @@ type statuslineSetupState struct {
 	stagingInfo os.FileInfo
 }
 
-// statuslinePendingApply waits for Enter (apply) or Esc (cancel) after the
-// preview rendered with real data. While validating is set the preview is
-// still being dry-run; Enter waits instead of applying a guess.
 type statuslinePendingApply struct {
-	proposal   statuslineProposal
-	cfg        config.StatusLineConfig
-	preview    string
-	stagingDir string
-	// stagingGuard is the staging dir identity from turn start: every
-	// discard re-verifies it before touching a file.
+	proposal     statuslineProposal
+	cfg          config.StatusLineConfig
+	preview      string
+	stagingDir   string
 	stagingGuard os.FileInfo
 	scriptStaged string
-	// scriptBody holds the verified bytes the dry run executed. Apply
-	// installs exactly these, never re-reading the staging dir, so a
-	// swap between the dry run and Enter cannot substitute content.
-	scriptBody []byte
-	// scriptCopy is the private dry-run file (outside staging, removed
-	// with the staging on every discard path).
-	scriptCopy string
-	warnings   []string
-	validating bool
+	scriptBody   []byte
+	scriptCopy   string
+	warnings     []string
+	validating   bool
 }
 
-// statuslineSetupValidatedMsg carries the staged-script dry run back: lines
-// on success, err on timeout/failure/empty output.
 type statuslineSetupValidatedMsg struct {
 	lines []string
 	err   string
 }
 
-// statuslineStagingDir resolves <userConfigDir>/qg/statusline/staging.
-// Empty userConfigPath (tests) refuses: a setup turn must never stage into
-// an unknown tree.
 func statuslineStagingDir(userConfigPath string) (string, error) {
 	trimmed := strings.TrimSpace(userConfigPath)
 	if trimmed == "" {
@@ -145,7 +104,6 @@ func statuslineStagingDir(userConfigPath string) (string, error) {
 	return filepath.Join(filepath.Dir(trimmed), "statusline", "staging"), nil
 }
 
-// statuslineFinalDir is where approved scripts live: <userConfigDir>/qg/statusline.
 func statuslineFinalDir(userConfigPath string) (string, error) {
 	staging, err := statuslineStagingDir(userConfigPath)
 	if err != nil {
@@ -154,10 +112,6 @@ func statuslineFinalDir(userConfigPath string) (string, error) {
 	return filepath.Dir(staging), nil
 }
 
-// confinedStagingPath keeps a model-proposed filename inside the staging dir:
-// base name only, no separators or traversal, and the joined result must stay
-// under staging. Never resolve-then-open (check-to-use): the caller opens the
-// returned path directly.
 func confinedStagingPath(stagingDir, name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" || trimmed != filepath.Base(trimmed) {
@@ -173,8 +127,6 @@ func confinedStagingPath(stagingDir, name string) (string, error) {
 	return candidate, nil
 }
 
-// statuslineSetupPrompt builds the dedicated setup-turn instruction: catalog,
-// live config, a real stdin example, width, and OS, plus the staging rules.
 func (m model) statuslineSetupPrompt(stagingDir string) string {
 	current, _ := json.Marshal(m.statuslineCfg)
 	example := string(m.statuslineStdin(maxInt(m.width, 80)))
@@ -195,9 +147,6 @@ func (m model) statuslineSetupPrompt(stagingDir string) string {
 	return b.String()
 }
 
-// handleStatuslineCommand implements /statusline: bare shows the status card,
-// "reset" clears the user customization, anything else starts a setup turn
-// with the model (idle only).
 func (m model) handleStatuslineCommand(arg string) (model, tea.Cmd) {
 	switch normalized := strings.ToLower(strings.TrimSpace(arg)); normalized {
 	case "", "list", "status":
@@ -221,10 +170,6 @@ func (m model) handleStatuslineCommand(arg string) (model, tea.Cmd) {
 		if err := os.MkdirAll(staging, 0o700); err != nil {
 			return m.appendStatuslineNotice("Statusline\nnão foi possível preparar o staging: " + err.Error()), nil
 		}
-		// Never stage through a link: the scripts dir must be a real
-		// directory, or proposals could land outside the user config.
-		// The dir identity is guarded: every later touch in this turn
-		// must resolve to this same directory.
 		stagingInfo, err := os.Lstat(staging)
 		if err != nil || !stagingInfo.IsDir() || stagingInfo.Mode()&os.ModeSymlink != 0 {
 			return m.appendStatuslineNotice("Statusline\nstaging inválido: não é um diretório"), nil
@@ -237,9 +182,6 @@ func (m model) handleStatuslineCommand(arg string) (model, tea.Cmd) {
 	}
 }
 
-// abbreviateStatuslinePath replaces a home dir with ~ so cards stay short
-// and portable across machines. It applies anywhere in the string on a
-// separator boundary, since a command line embeds the path (sh '~/x.sh').
 func abbreviateStatuslinePath(text string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		text = strings.ReplaceAll(text, home+string(os.PathSeparator), "~"+string(os.PathSeparator))
@@ -250,9 +192,6 @@ func abbreviateStatuslinePath(text string) string {
 	return text
 }
 
-// fitMiddleStatusline truncates line to max cells keeping the head and the
-// tail (a script filename at the end survives a narrow card). Plain-text
-// widths; the card styles afterwards.
 func fitMiddleStatusline(line string, max int) string {
 	if max <= 0 {
 		return ""
@@ -274,7 +213,6 @@ func fitMiddleStatusline(line string, max int) string {
 	return truncateDisplayWidth(line, headLen) + "…" + tailCells(line, tailLen)
 }
 
-// tailCells keeps the last max cells of s, rune-safe.
 func tailCells(s string, max int) string {
 	if max <= 0 {
 		return ""
@@ -293,8 +231,6 @@ func tailCells(s string, max int) string {
 	return s[cut:]
 }
 
-// statuslineStatusText renders the /statusline status card: resolved layout,
-// command, cadences, and any unknown ids in the current config.
 func (m model) statuslineStatusText() string {
 	cfg := m.statuslineCfg
 	var lines []string
@@ -310,8 +246,6 @@ func (m model) statuslineStatusText() string {
 		}
 	}
 	if cfg.Command != nil {
-		// Long commands end-truncate in the card and lose the script name,
-		// so shorten from the middle (keeping the tail) after ~/abbreviation.
 		budget := maxInt(m.width, 80) - len("  comando: ") - 4
 		lines = append(lines, "comando: "+fitMiddleStatusline(abbreviateStatuslinePath(cfg.Command.Command), budget))
 		lines = append(lines, fmt.Sprintf("timeout: %dms · refresh: %dms",
@@ -335,10 +269,6 @@ func (m model) statuslineStatusText() string {
 	})
 }
 
-// resetStatusline clears the user customization and the runner state. Project
-// layout still applies underneath (aviso na inicialização já cobre o comando).
-// An in-flight setup or pending preview is dropped too: reset means default,
-// and its staging is discarded.
 func (m model) resetStatusline() model {
 	if m.statuslineSetup != nil {
 		discardStatuslineStaging(m.statuslineSetup.stagingDir, m.statuslineSetup.stagingInfo, "", "")
@@ -357,8 +287,6 @@ func (m model) resetStatusline() model {
 	m.statuslineCmdOutput = ""
 	m.statuslineCmdErr = ""
 	_, _ = m.statusTransition(StatusEvReconfig, statusArgs{})
-	// The old cadence dies here: any tick armed before the reset carries the
-	// previous generation and is discarded on arrival.
 	return m.appendStatuslineNotice("Statusline\nvoltou ao padrão.")
 }
 
@@ -367,10 +295,6 @@ func (m model) appendStatuslineNotice(text string) model {
 	return m
 }
 
-// maybeFinalizeStatuslineSetup runs on every Update: when the setup turn's
-// final message lands (normal finish or cancel flush, both flow through
-// Update), the staging proposal validates and previews. Fields-only proposals
-// preview synchronously; script proposals dispatch one dry run first.
 func (m model) maybeFinalizeStatuslineSetup(msg tea.Msg) (model, tea.Cmd) {
 	if m.statuslineSetup == nil {
 		return m, nil
@@ -381,10 +305,6 @@ func (m model) maybeFinalizeStatuslineSetup(msg tea.Msg) (model, tea.Cmd) {
 	}
 	setup := m.statuslineSetup
 	m.statuslineSetup = nil
-	// The staging dir may have been swapped mid-turn: open it
-	// handle-anchored and re-verify its identity before reading anything
-	// through it. A planted link is removed here (the link itself);
-	// nothing outside is touched.
 	root, err := openVerifiedStagingRoot(setup.stagingDir, setup.stagingInfo)
 	if err != nil {
 		return m.appendStatuslineNotice("Statusline\n" + err.Error()), nil
@@ -417,9 +337,6 @@ func (m model) maybeFinalizeStatuslineSetup(msg tea.Msg) (model, tea.Cmd) {
 			discardStatuslineStaging(setup.stagingDir, setup.stagingInfo, "", "")
 			return m.appendStatuslineNotice("Statusline\no script da proposta não está no staging; staging descartado."), nil
 		}
-		// The dry run executes a private copy of the verified bytes, and
-		// apply installs those same bytes from memory: neither chmods,
-		// executes, nor re-reads anything through the staging dir.
 		copyPath, err := writeStatuslineDryRunCopy(m.userConfigPath, body)
 		if err != nil {
 			discardStatuslineStaging(setup.stagingDir, setup.stagingInfo, "", "")
@@ -448,11 +365,6 @@ func (m model) maybeFinalizeStatuslineSetup(msg tea.Msg) (model, tea.Cmd) {
 	return m, nil
 }
 
-// readStatuslineProposal loads a fresh proposal.json through the verified
-// staging root: missing, stale (older than the setup turn), or invalid JSON
-// all report an error. Every touch stays anchored: Lstat gates regular
-// files, the open never leaves the root, and the modtime comes from the
-// open file.
 func readStatuslineProposal(root *os.Root, since time.Time) (statuslineProposal, error) {
 	file, _, err := openRootFileChecked(root, "proposal.json")
 	if err != nil {
@@ -484,10 +396,6 @@ func readStatuslineProposal(root *os.Root, since time.Time) (statuslineProposal,
 	return proposal, nil
 }
 
-// openRootFileChecked opens one known staging entry through the verified
-// root: Lstat refuses links and non-regular files, Open stays anchored to
-// the guarded directory, and fstat confirms the opened file is regular.
-// A kernel symlink refusal (see isSymlinkRefusal) maps to the same refusal.
 func openRootFileChecked(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if info, err := root.Lstat(name); err != nil {
 		return nil, nil, err
@@ -514,9 +422,6 @@ func openRootFileChecked(root *os.Root, name string) (*os.File, os.FileInfo, err
 	}
 }
 
-// installStatuslineScript writes body to a fresh regular file and makes it
-// executable. The open uses O_NOFOLLOW so a planted link at the destination
-// can never redirect the install.
 func installStatuslineScript(path string, body []byte) error {
 	out, err := openStatuslineFileNoFollow(path, true)
 	if err != nil {
@@ -529,9 +434,6 @@ func installStatuslineScript(path string, body []byte) error {
 	return out.Chmod(0o700)
 }
 
-// statuslineRefusalError reports a refused staging entry by name, never by
-// path: "link simbólico recusado: x" for a link, else "não é um arquivo
-// regular".
 func statuslineRefusalError(name string, symlink bool) error {
 	if symlink {
 		return fmt.Errorf("link simbólico recusado: %s", filepath.Base(name))
@@ -539,12 +441,6 @@ func statuslineRefusalError(name string, symlink bool) error {
 	return fmt.Errorf("%s não é um arquivo regular", filepath.Base(name))
 }
 
-// openVerifiedStagingRoot opens the staging dir handle-anchored and
-// confirms it is the same real directory guarded at turn start: a symlink,
-// a non-directory, or a different directory all refuse. A planted link is
-// removed (the link itself, never its target); anything else is left for
-// the user to inspect. Every later read and removal goes through the
-// returned root, never through a re-resolved path.
 func openVerifiedStagingRoot(stagingDir string, guard os.FileInfo) (*os.Root, error) {
 	if info, err := os.Lstat(stagingDir); err != nil {
 		return nil, fmt.Errorf("staging ilegível: %v", err)
@@ -570,9 +466,6 @@ func openVerifiedStagingRoot(stagingDir string, guard os.FileInfo) (*os.Root, er
 	return root, nil
 }
 
-// removeRootStagingFile removes one known staging entry through the
-// verified root, only when it is a plain file: a link (or anything else)
-// is never followed, and the anchored remove can never escape the dir.
 func removeRootStagingFile(root *os.Root, name string) {
 	if strings.ContainsAny(name, `/\`) || name == "" || name == "." || name == ".." {
 		return
@@ -583,11 +476,6 @@ func removeRootStagingFile(root *os.Root, name string) {
 	root.Remove(name)
 }
 
-// discardStatuslineStaging removes this setup's staging files: the proposal
-// plus the staged script when named, plus the private dry-run copy. The
-// copy lives outside staging and goes first, without depending on the
-// staging state; staging files go through a freshly verified root — never
-// a sweep, never through a link.
 func discardStatuslineStaging(stagingDir string, guard os.FileInfo, scriptStaged, scriptCopy string) {
 	removeStatuslineDryRunCopy(scriptCopy)
 	root, err := openVerifiedStagingRoot(stagingDir, guard)
@@ -603,15 +491,8 @@ func discardStatuslineStaging(stagingDir string, guard os.FileInfo, scriptStaged
 	}
 }
 
-// statuslineDryRunDirName is the reserved subdir of the scripts dir holding
-// private dry-run copies. Only this dir is ever swept for stale copies, so
-// an installed script can never share the swept name space.
 const statuslineDryRunDirName = ".dryrun"
 
-// removeStatuslineDryRunCopy removes a private dry-run copy by its exact
-// reserved path: inside statusline/.dryrun, dryrun-* name. Anything else is
-// left alone. The reserved dir itself is dropped while empty, so no trace
-// of the copy survives the turn.
 func removeStatuslineDryRunCopy(scriptCopy string) {
 	if scriptCopy == "" || filepath.Base(filepath.Dir(scriptCopy)) != statuslineDryRunDirName ||
 		!strings.HasPrefix(filepath.Base(scriptCopy), "dryrun-") {
@@ -623,14 +504,6 @@ func removeStatuslineDryRunCopy(scriptCopy string) {
 	os.Remove(filepath.Dir(scriptCopy))
 }
 
-// writeStatuslineDryRunCopy stages the verified script bytes as a private
-// executable outside the (swappable) staging tree: statusline/.dryrun/,
-// dir 0700, file chmodded through its own descriptor. The dry run executes
-// this copy, and apply installs the same bytes from memory. The reserved
-// dir follows the staging recipe: a planted link is removed and replaced
-// with a real dir, anything else that is not a real dir refuses, and the
-// opened root must be the same file the Lstat saw. Sweep and create go
-// only through the root, so neither can be led outside it.
 func writeStatuslineDryRunCopy(userConfigPath string, body []byte) (string, error) {
 	finalDir, err := statuslineFinalDir(userConfigPath)
 	if err != nil {
@@ -661,8 +534,6 @@ func writeStatuslineDryRunCopy(userConfigPath string, body []byte) (string, erro
 	if dot, err := root.Stat("."); err != nil || !os.SameFile(info, dot) {
 		return "", fmt.Errorf("não foi possível preparar a pasta de scripts: pasta de dry run trocada")
 	}
-	// Crash leftovers from an interrupted dry run live only in the
-	// reserved dir; drop them through the root before minting a fresh copy.
 	if dir, err := root.Open("."); err == nil {
 		if entries, err := dir.ReadDir(-1); err == nil {
 			for _, entry := range entries {
@@ -677,7 +548,6 @@ func writeStatuslineDryRunCopy(userConfigPath string, body []byte) (string, erro
 		}
 		dir.Close()
 	}
-	// O_EXCL mints the copy atomically: no follow, no truncation race.
 	var copyFile *os.File
 	var copyName string
 	for i := 0; i < 10; i++ {
@@ -696,8 +566,6 @@ func writeStatuslineDryRunCopy(userConfigPath string, body []byte) (string, erro
 		root.Remove(copyName)
 		return "", fmt.Errorf("não foi possível preparar o script: %v", err)
 	}
-	// Chmod through the open descriptor: the path can never resolve to
-	// anything but this file.
 	if err := copyFile.Chmod(0o700); err != nil {
 		copyFile.Close()
 		root.Remove(copyName)
@@ -710,8 +578,6 @@ func writeStatuslineDryRunCopy(userConfigPath string, body []byte) (string, erro
 	return copyPath, nil
 }
 
-// statuslineInvokeScript quotes a staged script path for the platform shell,
-// matching the live runner (`sh -c` on Unix, `cmd /C` on Windows).
 func statuslineInvokeScript(path string) string {
 	if runtime.GOOS == "windows" {
 		return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
@@ -719,9 +585,6 @@ func statuslineInvokeScript(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
-// applyStatuslineSetupValidated folds the staged-script dry run: failure
-// discards the staging with an explanation; success renders the preview and
-// waits for Enter/Esc.
 func (m model) applyStatuslineSetupValidated(msg statuslineSetupValidatedMsg) model {
 	pending := m.statuslinePending
 	if pending == nil || !pending.validating {
@@ -742,10 +605,6 @@ func (m model) applyStatuslineSetupValidated(msg statuslineSetupValidatedMsg) mo
 func (m model) previewStatuslineProposal(pending *statuslinePendingApply, scriptLines []string) string {
 	render := m
 	render.statuslineCfg = pending.cfg
-	// The preview shows the staged dry-run output; a fields-only proposal
-	// keeps the live command, so it previews through the same
-	// statusLineCustom with the cached output instead of promising field
-	// lines the footer will hide for the script.
 	render.statuslineCmdOutput = ""
 	render.statuslineCmdErr = ""
 	if len(scriptLines) > 0 {
@@ -762,9 +621,6 @@ func (m model) previewStatuslineProposal(pending *statuslinePendingApply, script
 	if pending.cfg.Command == nil && m.statuslineCfg.Command != nil {
 		lines = append(lines, "comando: removido")
 	}
-	// The live command has printed nothing yet, so the preview still shows
-	// all three field lines; warn that the last one gives way as soon as
-	// the script prints.
 	if len(scriptLines) == 0 && pending.cfg.Command != nil &&
 		strings.TrimSpace(m.statuslineCmdOutput) == "" && strings.TrimSpace(m.statuslineCmdErr) == "" &&
 		len(pending.cfg.Lines) >= maxStatusLineRenderLines {
@@ -784,10 +640,6 @@ func (m model) previewStatuslineProposal(pending *statuslinePendingApply, script
 	})
 }
 
-// handleStatuslinePendingKey owns the keyboard while a proposal preview is
-// up: Enter applies, Esc (or Ctrl+C) discards the staging, anything else is
-// swallowed so a stray keystroke never types into the composer behind the
-// decision.
 func (m model) handleStatuslinePendingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	pending := m.statuslinePending
 	if pending == nil {
@@ -803,8 +655,6 @@ func (m model) handleStatuslinePendingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		discardStatuslineStaging(pending.stagingDir, pending.stagingGuard, pending.scriptStaged, pending.scriptCopy)
 		m.statuslinePending = nil
 		if keyCtrl(msg, 'c') {
-			// Esc discards quietly; Ctrl+C discards and keeps its normal
-			// meaning (first press arms the exit confirmation).
 			m = m.appendStatuslineNotice("Statusline\nproposta descartada.")
 			return m.handleCtrlC()
 		}
@@ -814,12 +664,6 @@ func (m model) handleStatuslinePendingKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-// applyStatuslinePending moves the staged script to its final home, persists
-// the proposal to the user config, and switches the live statusline over. A
-// persist failure keeps the pending state so Enter retries; nothing is lost.
-// The cadence always restarts here with a fresh generation: the new
-// layout/refresh takes effect on the next Update instead of waiting out the
-// old tick, and the old tick is discarded on arrival.
 func (m model) applyStatuslinePending() (model, tea.Cmd) {
 	pending := m.statuslinePending
 	if pending == nil {
@@ -827,10 +671,6 @@ func (m model) applyStatuslinePending() (model, tea.Cmd) {
 	}
 	cfg := pending.cfg
 	if pending.scriptStaged != "" {
-		// Install the verified bytes from memory: the staging dir is never
-		// re-read here, so a swap between the dry run and Enter cannot
-		// substitute content. Without verified bytes there is nothing safe
-		// to install.
 		if len(pending.scriptBody) == 0 {
 			return m.appendStatuslineNotice("Statusline\nscript sem bytes verificados: turno descartado"), nil
 		}
@@ -858,9 +698,6 @@ func (m model) applyStatuslinePending() (model, tea.Cmd) {
 	discardStatuslineStaging(pending.stagingDir, pending.stagingGuard, pending.scriptStaged, pending.scriptCopy)
 	m.statuslinePending = nil
 	m.statuslineCfg = cfg
-	// Drop anything the old config had in flight and restart the cadence, so
-	// the new layout/refresh takes effect on the next Update, not whenever
-	// the old window happened to elapse.
 	m.statuslineCmdOutput = ""
 	m.statuslineCmdErr = ""
 	_, _ = m.statusTransition(StatusEvReconfig, statusArgs{})

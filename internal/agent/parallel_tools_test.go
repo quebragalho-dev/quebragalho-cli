@@ -11,15 +11,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// probeTool records execution overlap and ordering so tests can assert what
-// actually ran concurrently.
 type probeTool struct {
 	name       string
 	sideEffect tools.SideEffect
 	delay      time.Duration
-	// shared, when set, receives this probe's start/end entries too, so a test
-	// can observe ordering ACROSS probes (e.g. reads vs a write barrier).
-	shared *probeLog
+	shared     *probeLog
 
 	mu        sync.Mutex
 	active    int
@@ -27,7 +23,6 @@ type probeTool struct {
 	log       []string
 }
 
-// probeLog is a mutex-guarded event log shared between probes.
 type probeLog struct {
 	mu      sync.Mutex
 	entries []string
@@ -58,9 +53,6 @@ func (tool *probeTool) Safety() tools.Safety {
 	return tools.Safety{SideEffect: tool.sideEffect, Permission: tools.PermissionAllow, Reason: "test"}
 }
 
-// Capabilities maps the probe's SideEffect into the PR5 capability contract so
-// parallelSafeToolCall (CapabilitiesOf) can classify reads vs mutators. Without
-// this, probes default to EffectUnknown and never enter the concurrent path.
 func (tool *probeTool) Capabilities() tools.ToolCapabilities {
 	switch tool.sideEffect {
 	case tools.SideEffectRead:
@@ -106,29 +98,28 @@ func TestParallelSafeToolCall(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(&probeTool{name: "probe_read", sideEffect: tools.SideEffectRead})
 	registry.Register(&probeTool{name: "probe_write", sideEffect: tools.SideEffectWrite})
-	// Read-only but not ThreadSafe: must stay sequential under the PR5 gate.
 	registry.Register(&keyedProbeTool{
 		probeTool:  probeTool{name: "probe_read_serial", sideEffect: tools.SideEffectRead},
 		threadSafe: false,
 	})
 
 	call := func(name, args string) ToolCall { return ToolCall{ID: "c", Name: name, Arguments: args} }
-	if !parallelSafeToolCall(registry, call("probe_read", `{"id":"a"}`), Options{}) {
+	if !isParallelReadEligible(registry, call("probe_read", `{"id":"a"}`), Options{}) {
 		t.Fatal("auto-allowed read tool must be parallel-safe")
 	}
-	if parallelSafeToolCall(registry, call("probe_write", `{"id":"a"}`), Options{}) {
+	if isParallelReadEligible(registry, call("probe_write", `{"id":"a"}`), Options{}) {
 		t.Fatal("mutating tool must not be parallel-safe")
 	}
-	if parallelSafeToolCall(registry, call("unknown_tool", `{}`), Options{}) {
+	if isParallelReadEligible(registry, call("unknown_tool", `{}`), Options{}) {
 		t.Fatal("unknown tool must not be parallel-safe")
 	}
-	if parallelSafeToolCall(registry, call("probe_read", `{"id":`), Options{}) {
+	if isParallelReadEligible(registry, call("probe_read", `{"id":`), Options{}) {
 		t.Fatal("undecodable arguments must not be parallel-safe")
 	}
-	if parallelSafeToolCall(registry, call("ask_user", `{}`), Options{}) {
+	if isParallelReadEligible(registry, call("ask_user", `{}`), Options{}) {
 		t.Fatal("loop-intercepted tools must stay sequential")
 	}
-	if parallelSafeToolCall(registry, call("probe_read_serial", `{"id":"a"}`), Options{}) {
+	if isParallelReadEligible(registry, call("probe_read_serial", `{"id":"a"}`), Options{}) {
 		t.Fatal("ReadOnly without ThreadSafe must not be parallel-safe")
 	}
 }
@@ -152,8 +143,6 @@ func TestResourceKeysConflict(t *testing.T) {
 }
 
 func TestExtendParallelRunResourceKeyBoundary(t *testing.T) {
-	// Two keyed reads on the same path must not share a concurrent window;
-	// distinct paths may batch together.
 	registry := tools.NewRegistry()
 	registry.Register(&keyedProbeTool{
 		probeTool:  probeTool{name: "keyed_read", sideEffect: tools.SideEffectRead},
@@ -171,28 +160,23 @@ func TestExtendParallelRunResourceKeyBoundary(t *testing.T) {
 		{ID: "2", Name: "keyed_read", Arguments: `{"id":"b"}`},
 		{ID: "3", Name: "keyed_read", Arguments: `{"id":"a"}`}, // conflicts with call 0
 	}
-	// start=0: a and b share no key → run covers [0,2)
-	if end := extendParallelRun(registry, calls, 0, Options{}); end != 2 {
+	if end := scanParallelReadEndExclusive(registry, calls, 0, Options{}); end != 2 {
 		t.Fatalf("extend from 0 = %d, want 2 (stop before second file:a)", end)
 	}
-	// start=2: single remaining call
-	if end := extendParallelRun(registry, calls, 2, Options{}); end != 3 {
+	if end := scanParallelReadEndExclusive(registry, calls, 2, Options{}); end != 3 {
 		t.Fatalf("extend from 2 = %d, want 3", end)
 	}
-	// Empty keys never conflict: three keyless safe reads form one window.
 	registry.Register(&probeTool{name: "keyless_read", sideEffect: tools.SideEffectRead})
 	keyless := []ToolCall{
 		{ID: "1", Name: "keyless_read", Arguments: `{"id":"x"}`},
 		{ID: "2", Name: "keyless_read", Arguments: `{"id":"y"}`},
 		{ID: "3", Name: "keyless_read", Arguments: `{"id":"z"}`},
 	}
-	if end := extendParallelRun(registry, keyless, 0, Options{}); end != 3 {
+	if end := scanParallelReadEndExclusive(registry, keyless, 0, Options{}); end != 3 {
 		t.Fatalf("keyless extend = %d, want 3", end)
 	}
 }
 
-// keyedProbeTool is a probe with explicit ResourceKeys / ThreadSafe for
-// planner unit tests.
 type keyedProbeTool struct {
 	probeTool
 	threadSafe bool
@@ -207,7 +191,6 @@ func (tool *keyedProbeTool) Capabilities() tools.ToolCapabilities {
 	if tool.keys != nil {
 		caps.ResourceKeys = tool.keys
 	}
-	// Honor mutator side effects from the embedded probe when used as write.
 	if tool.sideEffect == tools.SideEffectWrite {
 		caps.Effect = tools.EffectWorkspaceWrite
 		caps.ThreadSafe = false
@@ -241,7 +224,6 @@ func TestRunExecutesConsecutiveReadsConcurrently(t *testing.T) {
 	if probe.maxActive < 2 {
 		t.Fatalf("consecutive read-only calls must overlap, max concurrency was %d", probe.maxActive)
 	}
-	// Results must still be recorded in original call order.
 	if len(results) != 3 || results[0].ToolCallID != "call-1" || results[1].ToolCallID != "call-2" || results[2].ToolCallID != "call-3" {
 		t.Fatalf("tool results out of order: %#v", results)
 	}
@@ -282,9 +264,6 @@ func TestRunParallelReadsNeverSpanMutatingCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Cross-probe ordering on the SHARED log: the write must start only after
-	// both first-batch reads finished, and both second-batch reads must start
-	// only after the write finished — batches never cross a mutating call.
 	log := shared.snapshot()
 	index := func(entry string) int {
 		for i, e := range log {

@@ -53,8 +53,6 @@ func (m model) ensureActiveSession(prompt string) (model, error) {
 	m.activeSession = session
 	m.pendingSessionTitle = ""
 	m.sessionEvents = []sessions.Event{}
-	// Fresh ids are uncontended, but the lease must still be held so a
-	// second terminal cannot take over this session mid-conversation.
 	if m.sessionStore != nil {
 		if lock, err := m.sessionStore.TryAcquireSessionLock(session.SessionID); err == nil {
 			m.releaseSessionLock()
@@ -71,8 +69,6 @@ func (m model) ensureActiveSession(prompt string) (model, error) {
 	return m, nil
 }
 
-// releaseSessionLock drops the held presence lease, if any. Idempotent.
-// Callers clear m.sessionLock themselves when the field must not dangle.
 func (m *model) releaseSessionLock() {
 	if m.sessionLock == nil {
 		return
@@ -80,27 +76,16 @@ func (m *model) releaseSessionLock() {
 	m.sessionLock.Release()
 }
 
-// startNewSession abandons the visible conversation and the agent's in-context
-// history and begins a fresh session in place. The current session already lives
-// on disk (its events are persisted as they happen), so it stays resumable via
-// /resume; here we only clear the in-memory conversation and the per-session
-// usage/compaction counters, then let the next prompt lazily create a new session
-// through ensureActiveSession — the same seam a cold start uses. Model, provider,
-// permission mode, and response style are intentionally preserved: /new starts a
-// clean conversation, not a clean configuration.
 func (m model) startNewSession() model {
 	previousID := m.activeSession.SessionID
 	m.releaseSessionLock()
 	m.sessionLock = nil
 
 	m.activeSession = sessions.Metadata{}
-	// The new session has no shared history with the previous one.
 	m.continuation = turnContinuation{}
 	m.pendingSessionTitle = ""
 	m.sessionEvents = nil
 
-	// Reset the per-session usage + compaction display so the new session starts
-	// from qg instead of inheriting the previous conversation's token/cost totals.
 	if m.usageTracker != nil {
 		m.usageTracker.Reset()
 	}
@@ -132,14 +117,7 @@ func (m model) startNewSession() model {
 	m.turnTTFTSum = 0
 	m.turnTTFTCount = 0
 
-	// Staged input belongs to the previous conversation. Attachments and a queued
-	// message are only consumed at prompt-submit, so without clearing them here the
-	// fresh session's first prompt would silently inherit the old session's images,
-	// documents, or queued text. A parked send-now batch goes back to the composer
-	// with everything else (same rule as a cancel) — never dropped silently.
 	m = m.returnQueuedMessagesToComposer()
-	// The parked batch rides ABOVE the FIFO — matching the cancel order
-	// (undelivered batch first, then the queue, above the draft).
 	m.pendingImages = nil
 	m.pendingImageLabels = nil
 	m.pendingImageOrigins = nil
@@ -149,13 +127,7 @@ func (m model) startNewSession() model {
 	m.cancelPendingVideoExtractions()
 	m.pendingVideoInfos = nil
 	m.queuedMessages = nil
-	// The interleave buffer belongs to the run, never the session: the fresh
-	// session gets its own so a stranded push from the old turn cannot ride
-	// the new session's next provider request.
 	m.interleave = &interleaveBuffer{}
-	// The remembered /retry attachment snapshot belongs to the previous session
-	// too — dropping it keeps a post-/new /retry from re-staging old images or
-	// documents. lastPrompt is composer history (like inputHistory) and stays.
 	m.lastImages = nil
 	m.lastImageLabels = nil
 	m.lastImageOrigins = nil
@@ -168,11 +140,7 @@ func (m model) startNewSession() model {
 	}
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionClear})
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: note})
-	// Scrollback above can't be un-printed; a faint divider marks the boundary and
-	// the flush frontier restarts for the fresh transcript (mirrors /clear, /resume).
 	m.resetFlushFrontier("· nova sessão ·")
-	// Loops belong to the previous session; stop them so they don't fire the old
-	// conversation's prompt into the fresh one.
 	if updated, cleared := m.clearLoopsForSessionSwitch(); cleared > 0 {
 		m = updated
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: fmt.Sprintf("Stopped %d loop(s) tied to the previous session.", cleared)})
@@ -224,9 +192,6 @@ func (m model) appendSessionEvents(events []pendingSessionEvent) (model, []trans
 	return m, rows
 }
 
-// appendSessionEventsTo persists events into a specific (non-active) session —
-// the late flush of a run cancelled before a /resume switched sessions. The
-// active session's in-memory metadata is deliberately untouched.
 func (m model) appendSessionEventsTo(sessionID string, events []pendingSessionEvent) []transcriptRow {
 	rows := []transcriptRow{}
 	if m.sessionStore == nil || sessionID == "" {
@@ -242,10 +207,6 @@ func (m model) appendSessionEventsTo(sessionID string, events []pendingSessionEv
 	return rows
 }
 
-// tailSessionEvents returns the run's session events past what write-through
-// already persisted, so the end-of-turn flush never writes twice. The flushed
-// prefix aligns by count: queueLiveEvents appends and writes each batch in
-// order, and stops writing after the first error.
 func tailSessionEvents(msg agentResponseMsg) []pendingSessionEvent {
 	events := msg.sessionEvents
 	flushed := len(msg.flushedEvents)
@@ -258,17 +219,11 @@ func tailSessionEvents(msg agentResponseMsg) []pendingSessionEvent {
 	return events[flushed:]
 }
 
-// foldFlushedSessionMetadata advances the active session's log-head metadata
-// from write-through events: they reached the store during the run, bypassing
-// appendSessionEvents, so without this the in-memory head (and the next
-// snapshot's EventSeq) would lag the log and every resume would reconstruct.
 func (m *model) foldFlushedSessionMetadata(flushed []sessions.Event) {
 	if len(flushed) == 0 {
 		return
 	}
 	last := flushed[len(flushed)-1]
-	// Monotonic: a late flush from a cancelled run must never move a newer
-	// head backwards.
 	if last.Sequence < m.activeSession.EventCount {
 		return
 	}
@@ -277,12 +232,6 @@ func (m *model) foldFlushedSessionMetadata(flushed []sessions.Event) {
 	m.activeSession.LastEventType = last.Type
 }
 
-// flushableSessionEvents selects the events worth persisting from a run that was
-// cancelled mid-flight. The cancel path already records a single "Run cancelled."
-// error, so the goroutine's trailing EventError (the ctx-cancellation error) is
-// dropped to avoid a duplicate; everything else it accumulated before the cancel
-// — tool calls/results, permission events, usage, and the EventSessionCheckpoint
-// blobs that /rewind depends on — is kept.
 func flushableSessionEvents(events []pendingSessionEvent) []pendingSessionEvent {
 	flushable := make([]pendingSessionEvent, 0, len(events))
 	for _, event := range events {
@@ -295,8 +244,6 @@ func flushableSessionEvents(events []pendingSessionEvent) []pendingSessionEvent 
 }
 
 func tuiSessionTitle(prompt string) string {
-	// cutRunes keeps the cut on a rune boundary — a bare byte slice could split
-	// a multi-byte rune and persist invalid UTF-8 into the session metadata.
 	title := cutRunes(strings.Join(strings.Fields(prompt), " "), tuiSessionTitleLimit)
 	if title == "" {
 		return "Sessão TUI do QG"
@@ -311,11 +258,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	}
 	keepModel := m.resumeKeepsFlagModel
 	m.resumeKeepsFlagModel = false
-	// A running compaction replaces activeSession, sessionEvents and the
-	// transcript wholesale when its result lands; switching session now would
-	// let that late result overwrite the resumed one. Same reason /retry,
-	// /new and /clear are refused. Guarded here, not in the /resume command
-	// case, so the session picker (which calls this directly) is covered too.
 	if m.compactInFlight {
 		return m, "Sessões\nCompactação em andamento. Retome a sessão quando ela terminar."
 	}
@@ -327,10 +269,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	if err != nil {
 		return m, "Sessões\n" + err.Error()
 	}
-	// A session held open by another live qg process is refused instead of
-	// resumed: two writers would interleave events and snapshots. A re-resume
-	// of the already-held session keeps the lock. A dead holder's lock is
-	// released by the kernel, so its stale PID never blocks a new owner.
 	if m.sessionLock == nil || m.sessionLock.SessionID() != session.SessionID {
 		lock, err := m.sessionStore.TryAcquireSessionLock(session.SessionID)
 		if err != nil {
@@ -353,13 +291,8 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		return m, "Sessões\nerro: " + err.Error()
 	}
 
-	// Capture the current session id before switching so loops are only torn down
-	// on a real change — `/resume latest` or `/resume <currentID>` can resolve to
-	// the already-active session, whose loops belong to it, not a "previous" one.
 	previousID := m.activeSession.SessionID
 	m.activeSession = *session
-	// In-memory history always restarts from disk here; a snapshot below
-	// replaces it when the log head still matches.
 	m.continuation = turnContinuation{}
 	m.resumedExact = false
 	m.reconstructedResume = false
@@ -367,15 +300,7 @@ func (m model) handleResumeCommand(args string) (model, string) {
 	m.sessionEvents = append([]sessions.Event{}, events...)
 	var compactedAfterMain bool
 	m.lastUsage, m.lastUsageSeen, m.lastUsageReceipt, compactedAfterMain = sessionUsageFromEvents(rawUsageEvents)
-	// Recompose the session cache totals from the saved usage events so the
-	// statusline hit and the /usage panel survive a resume; without saved
-	// events the counters start from zero. The drop journal itself is not
-	// rebuilt (motives need live prefix data), only the totals.
 	m = m.seedUsageFromSessionEvents(rawUsageEvents)
-	// The reloaded receipt IS the resumed session's live context: the meter
-	// follows it (and stays dead when the session has no usage or compacted
-	// since the last main call), so no value from the previous session can
-	// ever leak through.
 	m.hasPostCompactTokens = compactedAfterMain
 	m.postCompactTokens = 0
 	if compactedAfterMain {
@@ -385,8 +310,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		m.meterLive = m.lastUsageSeen
 	}
 	m.streamUsage = qgruntime.Usage{}
-	// The border follows the resumed receipt: known rate when the session
-	// saved enough to recompute it, model-only otherwise.
 	m.lastCompletedRate = strings.TrimSpace(m.lastUsageReceipt.meta["rate"])
 	if m.providerName == "" {
 		m.providerName = session.Provider
@@ -395,19 +318,14 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		m.modelName = session.ModelID
 	}
 	resumeWarnings := []string{}
-	// Drain any queued snapshot write first so the resume reads the latest
-	// file, not a stale one still sitting in the writer.
 	if m.snapshotWriter != nil {
 		m.snapshotWriter.Flush(2 * time.Second)
 	}
 	snap, snapErr := m.sessionStore.ReadContinuation(session.SessionID)
 	switch {
 	case snapErr != nil:
-		// Unreadable snapshot file: structured fallback with its own warning.
 		m = m.setReconstructedContinuation(events, "Histórico salvo inválido; retomada com o histórico salvo.")
 	case snap == nil:
-		// No snapshot (old session): structured history instead of the
-		// textual summary — the next turn still sends messages as messages.
 		fork := session.SessionKind == sessions.SessionKindFork
 		if fork {
 			m = m.setReconstructedContinuation(events, "Sessão bifurcada: retomada com o histórico salvo; imagens e raciocínio anteriores não voltam.")
@@ -425,10 +343,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		}
 	}
 	if m.resumedExact {
-		// Crash-proof the resumed turn: a kill mid-turn never logged the
-		// pending tool results, and a cancelled turn's late flush may have
-		// landed after the snapshot. Append synthetic interrupted results
-		// for any logged call missing one, so log, screen and model agree.
 		if recovered, err := m.sessionStore.BackfillOrphanResults(session.SessionID, snapForBackfill(m.continuation)); err == nil && recovered > 0 {
 			if refreshed, err := m.sessionStore.Get(session.SessionID); err == nil && refreshed != nil {
 				m.activeSession = *refreshed
@@ -437,9 +351,6 @@ func (m model) handleResumeCommand(args string) (model, string) {
 				events = reloaded
 				m.sessionEvents = append([]sessions.Event{}, events...)
 			}
-			// Keep the snapshot head aligned with the log so the next resume
-			// does not reconstruct over these appended events. The write goes
-			// to the writer's queue, never onto the UI goroutine.
 			if file, err := m.sessionStore.ReadContinuation(session.SessionID); err == nil && file != nil {
 				file.EventSeq = m.activeSession.EventCount
 				m.persistSnapshot(*file)
@@ -464,21 +375,13 @@ func (m model) handleResumeCommand(args string) (model, string) {
 		rows = appendRow(rows, rowSystem, fmt.Sprintf("Stopped %d loop(s) tied to the previous session.", loopsCleared))
 	}
 	rows = appendTranscriptRowsDedup(rows, transcriptRowsFromSessionEvents(events))
-	// Thumbnails are not session events: re-derive them from the tool rows
-	// whose saved file still exists in the workspace (missing file = caption
-	// only, same as the live path without image bytes).
 	rows = withMediaImageRows(rows, m.cwd)
 	m.transcript = rows
-	// Every rehydrated row is settled by construction, so resetting the flush
-	// frontier sends the whole resumed history to native scrollback in one
-	// batch — scrollable, selectable, and O(1) for every later frame.
 	m.resetFlushFrontier("· retomada ·")
 	m = m.syncPeerIdentity()
 	return m, ""
 }
 
-// snapForBackfill converts loaded in-memory history to the snapshot shape the
-// orphan backfill expects.
 func snapForBackfill(c turnContinuation) *sessions.ContinuationSnapshot {
 	return &sessions.ContinuationSnapshot{
 		SessionID: c.sessionID,
@@ -487,10 +390,6 @@ func snapForBackfill(c turnContinuation) *sessions.ContinuationSnapshot {
 	}
 }
 
-// loadExactSnapshot restores model, effort and the real wire from a fresh
-// snapshot. The model switch goes through the same core path as /model, so
-// the provider is really rebuilt; an unknown model keeps the current one
-// with a warning. The effort is restored even when the model is unchanged.
 func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.ContinuationSnapshot, keepModel bool, resumeWarnings *[]string) model {
 	m.continuation = turnContinuation{}
 	m.resumedExact = false
@@ -498,10 +397,6 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 	if recorded := strings.TrimSpace(snap.ModelID); keepModel && recorded != "" && !strings.EqualFold(recorded, effectiveModel) {
 		*resumeWarnings = append(*resumeWarnings, fmt.Sprintf("sessão retomada no modelo %s (de --model), em vez do modelo gravado %s", effectiveModel, recorded))
 	}
-	// Restore the recorded PROVIDER first: a model from another family only
-	// resolves against the profile that recorded it. A recorded provider
-	// that is not saved in the user config keeps the session on the current
-	// provider, with a pt-BR warning listing recorded × current.
 	if recorded := strings.TrimSpace(snap.Provider); !keepModel && recorded != "" && !strings.EqualFold(recorded, strings.TrimSpace(m.providerName)) {
 		restored, warn, ok := m.restoreSnapshotProvider(recorded)
 		if !ok {
@@ -522,9 +417,6 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 	}
 	if strings.TrimSpace(snap.ReasoningEffort) != "" {
 		m.reasoningEffort = modelregistry.ReasoningEffort(snap.ReasoningEffort)
-		// The stored effort may predate the model or come from another
-		// family: validate it like a manual /model switch instead of
-		// sending an unsupported level to the provider.
 		if registry, err := modelregistry.DefaultRegistry(); err == nil {
 			if target, ok := m.resolveModelSwitchTarget(registry, effectiveModel); ok {
 				var dropped bool
@@ -542,8 +434,6 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 	if m.hasPostCompactTokens {
 		m.postCompactTokens = compactedContextTokens(filtered, m.sessionEvents, m.postCompactTokens)
 	}
-	// If the restored model’s window is already nearly full, say so now:
-	// the next turn still runs, but the operator knows a /compact is due.
 	if tokens := m.contextFootprintTokens(); tokens > 0 {
 		if window := modelregistry.AgentContextWindow(m.modelContextWindow(effectiveModel)); window > 0 && tokens*10 >= window*7 {
 			*resumeWarnings = append(*resumeWarnings, fmt.Sprintf("contexto atual (%d tokens) ocupa a maior parte da janela do modelo %s; rode /compact para liberar espaço", tokens, effectiveModel))
@@ -561,10 +451,6 @@ func (m model) loadExactSnapshot(session *sessions.Metadata, snap *sessions.Cont
 	return m
 }
 
-// restoreSnapshotModel switches to the snapshot's model through the same
-// core path as /model (rebuilding provider and profile), then reconciles the
-// effort like a manual switch. Returns the updated model, or a pt-BR reason
-// when the model cannot be restored.
 func (m model) restoreSnapshotModel(targetModelID string) (model, string, bool) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -609,13 +495,6 @@ func (m model) restoreSnapshotModel(targetModelID string) (model, string, bool) 
 	return m, "", true
 }
 
-// restoreSnapshotProvider switches the live provider to the one the snapshot
-// was recorded under, when a saved profile for it exists in the user config:
-// the stored profile is completed against its catalog descriptor, its
-// credential reloaded, and the provider rebuilt through the same core path a
-// manual provider switch uses. Returns the updated model, or a pt-BR reason
-// (listing recorded × current) when the provider cannot be restored — in
-// which case the session keeps the provider it is on.
 func (m model) restoreSnapshotProvider(recorded string) (model, string, bool) {
 	recorded = strings.TrimSpace(recorded)
 	current := strings.TrimSpace(m.providerName)
@@ -654,8 +533,6 @@ func (m model) restoreSnapshotProvider(recorded string) (model, string, bool) {
 	}
 	profile := *stored
 	if descriptor, ok := m.descriptorForProfile(profile); ok {
-		// Complete the stored profile the same way the startup resolver and a
-		// manual switch do: catalog defaults only for empty fields.
 		if strings.TrimSpace(profile.BaseURL) == "" {
 			profile.BaseURL = descriptor.DefaultBaseURL
 		}
@@ -689,12 +566,6 @@ func (m model) restoreSnapshotProvider(recorded string) (model, string, bool) {
 	return m, "", true
 }
 
-// rewriteSnapshotFromEvents rebuilds the exact-resume snapshot from the
-// current event log and persists it synchronously, so quitting right after a
-// /rewind or /compact still resumes exact on the next launch. The rebuilt
-// wire carries no frozen system (the next turn's submit rebuilds it from the
-// current model, per I4); when the log holds no conversation the snapshot is
-// dropped instead — there is nothing exact to resume.
 func (m model) rewriteSnapshotFromEvents() model {
 	if m.sessionStore == nil || m.activeSession.SessionID == "" {
 		return m
@@ -705,9 +576,6 @@ func (m model) rewriteSnapshotFromEvents() model {
 		_ = m.sessionStore.InvalidateContinuation(m.activeSession.SessionID)
 		return m
 	}
-	// The rebuild does not know which deferred tools the model had loaded —
-	// only the in-memory (or on-disk) state does. Carry them over, or a
-	// tool the model loaded via tool_search silently disappears.
 	loaded := append([]string(nil), m.continuation.loadedTools...)
 	if len(loaded) == 0 {
 		if snap, err := m.sessionStore.ReadContinuation(m.activeSession.SessionID); err == nil && snap != nil && len(snap.LoadedTools) > 0 {
@@ -731,9 +599,6 @@ func (m model) rewriteSnapshotFromEvents() model {
 	return m
 }
 
-// persistSnapshot routes a snapshot to the per-session writer so the UI
-// goroutine never blocks on marshal+fsync+rename. A model without a writer
-// (test literals) falls back to the synchronous store write.
 func (m model) persistSnapshot(snap sessions.ContinuationSnapshot) {
 	if m.snapshotWriter != nil {
 		m.snapshotWriter.QueueRewrite(snap)
@@ -742,9 +607,6 @@ func (m model) persistSnapshot(snap sessions.ContinuationSnapshot) {
 	_ = m.sessionStore.WriteContinuation(snap)
 }
 
-// setReconstructedContinuation rebuilds a structured history from events for
-// sessions without a usable snapshot. Unlike the textual summary, messages
-// stay messages — the next turn replays them instead of a 48 KB digest.
 func (m model) setReconstructedContinuation(events []sessions.Event, notice string) model {
 	m.continuation = turnContinuation{}
 	m.resumedExact = false
@@ -786,10 +648,6 @@ func (m model) sessionPrompt(prompt string) string {
 
 func (m model) resolveResumeSession(args string) (*sessions.Metadata, error) {
 	if strings.EqualFold(args, "latest") {
-		// Latest *resumable* conversation IN THIS WORKSPACE, so "latest" never lands
-		// on a child, a spec sub-run, or a session from another project (matching the
-		// workspace-scoped picker). An explicit `/resume <id>` below still resolves
-		// any session regardless of workspace.
 		latest, err := m.latestResumableInWorkspace()
 		if err != nil {
 			return nil, err
@@ -813,10 +671,6 @@ func (m model) resolveResumeSession(args string) (*sessions.Metadata, error) {
 	return session, nil
 }
 
-// resumeEvents reads a session's events for resume, preferring the rehydrated
-// (compaction-aware) view so a resumed session honors a prior /compact — matching
-// the CLI's `qg exec --resume` (readExecContextEvents) and the in-TUI /compact
-// reload. Falls back to the raw log if rehydration fails.
 func (m model) resumeEvents(sessionID string) ([]sessions.Event, error) {
 	events, err := m.sessionStore.ReadRehydratedEvents(sessionID)
 	if err == nil {
@@ -824,16 +678,11 @@ func (m model) resumeEvents(sessionID string) ([]sessions.Event, error) {
 	}
 	raw, rawErr := m.sessionStore.ReadEvents(sessionID)
 	if rawErr != nil {
-		// Surface the raw-read failure (the actual fallback error), not the earlier
-		// rehydration error, so the caller sees why the fallback itself failed.
 		return nil, rawErr
 	}
 	return raw, nil
 }
 
-// formatResumeSummary reports what the resumed conversation will actually continue
-// with (the active model/provider), noting the session's recorded model/provider
-// when it differs — resume keeps the current model rather than switching.
 func (m model) formatResumeSummary(session sessions.Metadata, eventCount int) string {
 	modelLine := "modelo: " + displayValue(m.modelName, "nenhum")
 	if recorded := strings.TrimSpace(session.ModelID); recorded != "" && !strings.EqualFold(recorded, m.modelName) {
@@ -878,30 +727,15 @@ func (m model) newSessionPicker() *commandPicker {
 	now := m.now()
 	items := make([]pickerItem, 0, len(metas))
 	for _, meta := range metas {
-		// Workspace-scoped: hide sessions from other project directories so /resume
-		// lists this workspace's history, not every project's. Checked BEFORE the
-		// per-session event read below, so a large global history doesn't pay 50
-		// full file reads to build one workspace's list. Sessions with no recorded
-		// Cwd (older runs) stay visible rather than vanishing.
 		if !sessionMatchesWorkspace(meta.Cwd, m.cwd) {
 			continue
 		}
-		// A qg-event session has nothing to resume — skip it without a file read.
 		if meta.EventCount == 0 {
 			continue
 		}
-		// Skip empty/failed runs (no assistant output, no tool calls) — e.g. the
-		// same prompt retried while the model wasn't responding. They have nothing
-		// to resume and otherwise flood the list with identical rows. Still on disk.
 		if !m.sessionHasResumableContent(meta.SessionID) {
 			continue
 		}
-		// Lead with a fixed-width timestamp so titles form one scannable column.
-		// The raw id remains the selection/search value but stays out of the row:
-		// rendering it consumed half the picker and truncated the useful title.
-		// Session metadata is persisted, user-controlled text — a title from
-		// --session-title or /rename can legally contain newlines, which would
-		// break the picker's fixed row geometry.
 		label := displayValue(sanitizeCardField(meta.Title), "sem título")
 		if when := relativeAge(meta.UpdatedAt, now); when != "" {
 			label = sessionPickerLabel(when, label)
@@ -913,7 +747,7 @@ func (m model) newSessionPicker() *commandPicker {
 		})
 	}
 	if len(items) == 0 {
-		return nil // every resumable session was an empty/failed run
+		return nil
 	}
 	return &commandPicker{
 		kind:     pickerSession,
@@ -930,12 +764,6 @@ func sessionPickerLabel(when, title string) string {
 	return fmt.Sprintf("%-*s  %s", sessionPickerTimeWidth, when, title)
 }
 
-// sessionPickerDetail composes the faint second line under a /resume row:
-// the session's project directory (~/-contracted), the model it ran on, and a
-// short status chip when the session is not a plain mainline run (forks,
-// tagged sessions such as btw side-chats). Missing fields are simply omitted —
-// the picker is workspace-scoped, so the project column is a confirmation,
-// not a disambiguator.
 func (m model) sessionPickerDetail(meta sessions.Metadata) string {
 	parts := make([]string, 0, 3)
 	if project := displayPath(m.cwd, meta.Cwd); project != "" {
@@ -950,9 +778,6 @@ func (m model) sessionPickerDetail(meta sessions.Metadata) string {
 	return sanitizeCardField(strings.Join(parts, " · "))
 }
 
-// sessionPickerStatus is the concise status chip for a /resume row: an
-// explicit tag when the session carries one, otherwise a marker for forked
-// sessions. Plain mainline sessions get none — their shape is the default.
 func sessionPickerStatus(meta sessions.Metadata) string {
 	if tag := strings.TrimSpace(meta.Tag); tag != "" {
 		return tag
@@ -963,16 +788,6 @@ func sessionPickerStatus(meta sessions.Metadata) string {
 	return ""
 }
 
-// sessionHasResumableContent reports whether a session has anything worth
-// resuming: a tool call/result, or a non-user message with real content (not the
-// no-output guardrail stop). Empty/failed runs return false and are hidden from
-// the picker (they stay on disk). Errors fail open (the session is kept).
-// latestResumableInWorkspace returns the most-recently-updated resumable session
-// belonging to the current workspace, or nil when none exist. ListResumable is
-// ordered latest-first, so the first qualifying match is the latest. It applies
-// the SAME filters as newSessionPicker — workspace membership, non-empty
-// metadata, and real resumable content — so `/resume latest` never lands on a
-// qg-event or empty/failed run the picker would have hidden.
 func (m model) latestResumableInWorkspace() (*sessions.Metadata, error) {
 	metas, err := m.sessionStore.ListResumable()
 	if err != nil {
@@ -993,12 +808,6 @@ func (m model) latestResumableInWorkspace() (*sessions.Metadata, error) {
 	return nil, nil
 }
 
-// sessionMatchesWorkspace reports whether a session recorded in sessionCwd
-// belongs to the current workspaceCwd. A session with no recorded Cwd (older
-// runs) or an unknown current workspace is kept visible rather than filtered out,
-// so the scoping never hides history it can't confidently place elsewhere. On
-// Windows the comparison is case-insensitive, since the filesystem is and the
-// same workspace can be spelled with different casing (C:\Proj vs c:\proj).
 func sessionMatchesWorkspace(sessionCwd, workspaceCwd string) bool {
 	sessionCwd = strings.TrimSpace(sessionCwd)
 	workspaceCwd = strings.TrimSpace(workspaceCwd)
@@ -1021,11 +830,6 @@ func (m model) sessionHasResumableContent(sessionID string) bool {
 	return eventsHaveResumableContent(events)
 }
 
-// eventsHaveResumableContent reports whether already-loaded events contain
-// anything worth resuming: a tool call/result, or a non-user message with real
-// content (not the no-output guardrail stop). It is the pure core of
-// sessionHasResumableContent so callers that already hold the events (e.g. the
-// session picker refresh) don't re-read them.
 func eventsHaveResumableContent(events []sessions.Event) bool {
 	for _, event := range events {
 		switch event.Type {
@@ -1045,8 +849,6 @@ func eventsHaveResumableContent(events []sessions.Event) bool {
 	return false
 }
 
-// openSessionPicker opens the /resume picker; ok is false when there is nothing to
-// resume (the caller then falls back to the text list / "none" message).
 func (m model) openSessionPicker() (model, bool) {
 	keepsFlagModel := m.resumeKeepsFlagModel
 	m.resumeKeepsFlagModel = false
@@ -1061,16 +863,7 @@ func (m model) openSessionPicker() (model, bool) {
 
 func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 	rows := []transcriptRow{}
-	// Rehydrated rows all carry runID 0, so repeated provider tool-call ids
-	// (e.g. Gemini's per-turn gemini_tool_N) get the same per-occurrence
-	// disambiguation the live runner applies — without it, dedup would drop
-	// every tool card after the first occurrence of an id.
 	callSeq := map[string]int{}
-	// Pre-pass: collect the tool-call ids of Task delegations that actually started
-	// a specialist (each renders as a card below). Only those Task tool-call/result
-	// rows are redundant and skipped; a Task that failed before a specialist started
-	// has no card, so its rows are kept — otherwise the failed delegation vanishes
-	// on resume (M10).
 	specialistToolCalls := map[string]bool{}
 	for _, event := range events {
 		if event.Type == sessions.EventSpecialistStart {
@@ -1085,9 +878,6 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 		case sessions.EventUsage:
 			if label := payloadString(payload, "call_label"); label != "" {
 				meta := map[string]string{"model": payloadString(payload, "model"), "amount": payloadString(payload, "cost_exact"), "currency": payloadString(payload, "cost_currency"), "tokens": payloadString(payload, "call_tokens")}
-				// The saved payload already carries what the live rate needs
-				// (output tokens + elapsed nanoseconds), so a resumed receipt
-				// shows the same speed with no schema change.
 				if rate := resumeUsageRate(payload); rate != "" {
 					meta["rate"] = rate
 				}
@@ -1123,8 +913,6 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 			case "user":
 				rows = append(rows, transcriptRow{kind: rowUser, text: content, attachments: attachmentSummaryFromPayload(payload)})
 			case "assistant":
-				// A persisted assistant message was a turn's final answer. Tool/timing
-				// counters were not recorded; the completion line omits those segments.
 				rows = append(rows, transcriptRow{kind: rowAssistant, text: content, final: true})
 			default:
 				rows = append(rows, transcriptRow{kind: rowSystem, text: content})
@@ -1134,16 +922,8 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 			if name == "" {
 				name = "unknown"
 			}
-			// Extract the id exactly as the tool-result branch and the specialist
-			// pre-pass do (toolCallId first, then id) so call and result rows key
-			// callSeq/effectiveToolRowID on the same string and the specialist-skip
-			// lookup matches — otherwise a payload that carries toolCallId (not id)
-			// desyncs call→result dedup and the M10 skip (L20).
 			id := firstNonEmptyString(payloadString(payload, "toolCallId"), payloadString(payload, "id"))
 			if name == "Task" && specialistToolCalls[id] {
-				// A specialist card renders this delegation; skip the redundant
-				// "tool call: Task" row. A Task with no specialist (it failed before
-				// one started) keeps its row so the failure stays visible (M10).
 				continue
 			}
 			callSeq[id]++
@@ -1156,8 +936,6 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 				arg:    argHintSecondary(payloadString(payload, "arguments")),
 			})
 		case sessions.EventPermission, sessions.EventPermissionRequest, sessions.EventPermissionDecision:
-			// Mirror the live path: a silently auto-approved call recorded its
-			// audit event but rendered no row, so don't resurrect one on resume.
 			event := permissionEventFromPayload(payload)
 			if permissionEventIsNoteworthy(event) {
 				rows = append(rows, permissionTranscriptRow(event))
@@ -1169,9 +947,6 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 			}
 			id := firstNonEmptyString(payloadString(payload, "toolCallId"), payloadString(payload, "id"))
 			if name == "Task" && specialistToolCalls[id] {
-				// The specialist card carries this Task's result; skip the redundant
-				// "tool result: Task" row. A Task with no specialist keeps its result
-				// row so a failed delegation's error stays visible (M10).
 				continue
 			}
 			status := tools.Status(payloadString(payload, "status"))
@@ -1216,9 +991,6 @@ func transcriptRowsFromSessionEvents(events []sessions.Event) []transcriptRow {
 		case sessions.EventSpecialistStop:
 			info := specialistInfoFromPayload(payload)
 			if info != nil {
-				// Reconcile: update the existing Start row with the same
-				// childSessionID instead of appending a duplicate. On resume
-				// this prevents two cards per specialist (running + completed).
 				found := false
 				for i := range rows {
 					if rows[i].kind == rowSpecialist && rows[i].specialistInfo != nil &&
@@ -1292,9 +1064,6 @@ func permissionEventFromPayload(payload map[string]any) agent.PermissionEvent {
 	return event
 }
 
-// askUserRequestFromPayload rebuilds the request persisted by
-// askUserSessionPayload, so ask_user exchanges survive /resume instead of
-// silently vanishing from rehydrated history.
 func askUserRequestFromPayload(payload map[string]any) agent.AskUserRequest {
 	request := agent.AskUserRequest{
 		ToolCallID: payloadString(payload, "toolCallId"),
@@ -1325,7 +1094,6 @@ func askUserRequestFromPayload(payload map[string]any) agent.AskUserRequest {
 	return request
 }
 
-// askUserAnswersText renders persisted ask_user answers for rehydration.
 func askUserAnswersText(payload map[string]any) string {
 	raw, ok := payload["answers"].([]any)
 	if !ok {
@@ -1363,8 +1131,6 @@ func payloadString(payload map[string]any, key string) string {
 	}
 }
 
-// payloadInt reads a persisted integer (JSON round-trips numbers as
-// float64). 0 when absent or unparseable.
 func payloadInt(payload map[string]any, key string) int {
 	return int(payloadInt64(payload, key))
 }
@@ -1382,15 +1148,10 @@ func payloadInt64(payload map[string]any, key string) int64 {
 	}
 }
 
-// resumeUsageRate recomputes a saved call's speed from its payload, the same
-// usageRateText math as the live receipt. "" when the session predates the
-// elapsed-nanoseconds field.
 func resumeUsageRate(payload map[string]any) string {
 	return usageRateText(payloadInt(payload, "completionTokens"), time.Duration(payloadInt64(payload, "call_elapsed_ns")))
 }
 
-// payloadStringSlice reads a []string persisted into a session payload (JSON
-// round-trips it as []any), skipping non-string entries. Nil when absent.
 func payloadStringSlice(payload map[string]any, key string) []string {
 	switch typed := payload[key].(type) {
 	case []string:
@@ -1468,9 +1229,6 @@ func attachmentSummaryFromPayload(payload map[string]any) transcriptAttachmentSu
 	}
 }
 
-// payloadVideoSummaries lê a lista "videos" do relato da sessão
-// ([{"frames": N, "gif": bool}]); relatos antigos não têm a chave e
-// entradas malformadas são ignoradas, sem derrubar o resto do resumo.
 func payloadVideoSummaries(payload map[string]any) []videoAttachmentSummary {
 	raw, ok := payload["videos"].([]any)
 	if !ok {
@@ -1523,9 +1281,6 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-// specialistInfoFromPayload builds a specialistInfo from a specialist_start or
-// specialist_stop session event payload. Returns nil if the payload lacks a
-// childSessionId (the minimum required field).
 func specialistInfoFromPayload(payload map[string]any) *specialistInfo {
 	childSessionID := payloadString(payload, "childSessionId")
 	if childSessionID == "" {

@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// /debug mostra o estado da execução em português, sem vazar o texto antigo.
 func TestPTBRDebugCommand(t *testing.T) {
 	idle := (model{}).debugText()
 	for _, want := range []string{

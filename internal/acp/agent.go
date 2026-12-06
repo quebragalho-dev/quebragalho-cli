@@ -25,55 +25,28 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// Deps are the QG capabilities the ACP Agent drives. The CLI fills these with
-// real implementations; tests inject fakes (e.g. a canned provider) to drive the
-// full ACP flow without a live model. Keeping auth/model/keys behind these deps
-// means the editor only hosts the thread — QG owns BYOK and telemetry-free
-// operation.
 type Deps struct {
-	ResolveConfig  func(workspaceRoot string, overrides config.Overrides) (config.ResolvedConfig, error)
-	DiscoverModels func(context.Context, config.ProviderProfile) ([]providermodeldiscovery.Model, error)
-	NewProvider    func(profile config.ProviderProfile) (qgruntime.Provider, error)
-	RunAgent       func(ctx context.Context, prompt string, provider qgruntime.Provider, opts agent.Options) (agent.Result, error)
-	// BuildWorkspace creates the per-turn scoped tool workspace for a validated
-	// workspace root. Its Close method releases any resources the registry owns
-	// (notably MCP server connections) after the turn completes or is cancelled.
-	// Shell tools remain confined exactly like the exec surface — never unconfined
-	// on the host.
-	BuildWorkspace func(ctx context.Context, workspaceRoot string, resolved config.ResolvedConfig, mode agent.PermissionMode) (*Workspace, error)
-	// ResolveWorkspaceRoot validates + normalizes a client-supplied cwd (must be an
-	// existing directory; never the bare root). It is the file-tool confinement root.
+	ResolveConfig        func(workspaceRoot string, overrides config.Overrides) (config.ResolvedConfig, error)
+	DiscoverModels       func(context.Context, config.ProviderProfile) ([]providermodeldiscovery.Model, error)
+	NewProvider          func(profile config.ProviderProfile) (qgruntime.Provider, error)
+	RunAgent             func(ctx context.Context, prompt string, provider qgruntime.Provider, opts agent.Options) (agent.Result, error)
+	BuildWorkspace       func(ctx context.Context, workspaceRoot string, resolved config.ResolvedConfig, mode agent.PermissionMode) (*Workspace, error)
 	ResolveWorkspaceRoot func(cwd string) (string, error)
-	// PersistEvents is an optional test seam for injecting event-store failures.
-	// It receives a COMPLETED TURN as one batch, never one event at a time: the
-	// batch is the unit the shared store keeps contiguous (see persistTurn).
-	PersistEvents func(sessionID string, inputs []sessions.AppendEventInput) error
-	Store         *sessions.Store
-	AgentInfo     Implementation
+	PersistEvents        func(sessionID string, inputs []sessions.AppendEventInput) error
+	Store                *sessions.Store
+	AgentInfo            Implementation
 }
 
-// Workspace is the per-turn execution environment passed to the agent. ACP does
-// not retain it across turns because MCP connections belong to the registry that
-// advertised their tools; keeping a stale registry after a cancelled turn would
-// leak its server process and its permission state into the next turn.
 type Workspace struct {
 	Registry       *tools.Registry
 	Sandbox        *sandbox.Engine
 	DeferThreshold int
-	// MediaCatalog carries the asynchronously-filled image-model catalog
-	// for agent.Options: the explicit-model gate matches the tool's model
-	// argument against it. Nil or unpublished while the background fetch
-	// has not landed (gate fails closed).
-	MediaCatalog *agent.MediaCatalog
-	Notices      []string
-	Cleanup      func() error
-	// RefreshMCP applies pending MCP catalog changes between turns of the run
-	// using this workspace. Nil when the workspace has no MCP runtime.
-	RefreshMCP func(ctx context.Context)
+	MediaCatalog   *agent.MediaCatalog
+	Notices        []string
+	Cleanup        func() error
+	RefreshMCP     func(ctx context.Context)
 }
 
-// Close releases resources created with the workspace. A nil cleanup is valid
-// for core-only workspaces.
 func (w *Workspace) Close() error {
 	if w == nil || w.Cleanup == nil {
 		return nil
@@ -81,7 +54,6 @@ func (w *Workspace) Close() error {
 	return w.Cleanup()
 }
 
-// Agent is the ACP agent server bound to one JSON-RPC connection (one editor).
 type Agent struct {
 	conn *Conn
 	deps Deps
@@ -101,9 +73,6 @@ type acpSession struct {
 	id  string
 	cwd string
 
-	// turnMu serializes prompt turns for one session: concurrent session/prompt
-	// calls run one at a time so they can't interleave history or clobber the
-	// single cancel slot.
 	turnMu  sync.Mutex
 	modelMu sync.Mutex
 
@@ -116,7 +85,6 @@ type acpSession struct {
 	history        []turnRecord
 }
 
-// NewAgent builds the ACP server and registers its method handlers on conn.
 func NewAgent(conn *Conn, deps Deps) *Agent {
 	a := &Agent{conn: conn, deps: deps, sessions: make(map[string]*acpSession)}
 	conn.Handle(MethodInitialize, a.handleInitialize)
@@ -131,8 +99,6 @@ func NewAgent(conn *Conn, deps Deps) *Agent {
 	conn.HandleNotify(MethodSessionCancel, a.handleCancel)
 	return a
 }
-
-// ---- initialize ----
 
 func (a *Agent) handleInitialize(_ context.Context, params json.RawMessage) (any, error) {
 	var p InitializeParams
@@ -152,34 +118,15 @@ func (a *Agent) handleInitialize(_ context.Context, params json.RawMessage) (any
 	return InitializeResult{
 		ProtocolVersion: negotiated,
 		AgentCapabilities: AgentCapabilities{
-			// ACP v1 optional methods are advertised as empty capability objects;
-			// clients must gate session/list and session/resume on their presence.
 			LoadSession:         true,
 			PromptCapabilities:  PromptCapabilities{Image: true},
 			SessionCapabilities: &SessionCapabilities{List: &struct{}{}, Resume: &struct{}{}},
 		},
-		AgentInfo: &info,
-		// QG owns credentials (BYOK) and does not delegate auth to the editor.
+		AgentInfo:   &info,
 		AuthMethods: []AuthMethod{},
 	}, nil
 }
 
-// ---- session lifecycle ----
-
-// requestedWorkspace is the single rule for a cwd that arrived from the client,
-// applied before the value can reach ResolveWorkspaceRoot.
-//
-// THE REQUEST'S OWN CWD IS THE ONLY THING ALLOWED TO PICK A ROOT. Every params
-// type spells cwd as a plain string, so an absent field and an empty one decode
-// to exactly the same "", and the resolver treats "" as "use the directory this
-// process was started in" and joins a relative cwd onto it. Those two defaults
-// meet in the middle: `{"sessionId":"known"}` used to activate a persisted
-// session, and `{}` used to create one, both rooted at wherever the editor
-// happened to spawn `qg acp` — which then becomes the sandbox and file-tool
-// confinement root. The client never named that directory, so it is a root the
-// server invented, and ACP requires an absolute cwd on every method carrying
-// one. Rejecting here is what keeps a missing field from being answered with a
-// guess.
 func requestedWorkspace(cwd string) (string, error) {
 	trimmed := strings.TrimSpace(cwd)
 	if trimmed == "" {
@@ -243,17 +190,7 @@ const (
 	persistedSessionResume
 )
 
-// activatePersistedSession restores the agent's internal conversation context
-// for both lifecycle methods. session/load additionally replays user-visible
-// history as ordered session/update notifications; session/resume deliberately
-// does not, which makes it safe for an already-rendered desktop reconnect.
 func (a *Agent) activatePersistedSession(ctx context.Context, p LoadSessionParams, operation persistedSessionOperation) (any, error) {
-	// BOTH METHODS, BEFORE ANYTHING IS LOOKED UP. session/resume shares this
-	// params type with session/load, so the wire cannot tell an omitted cwd from
-	// an empty one; the blank case used to be answered with the persisted cwd,
-	// which made {"sessionId":"known"} a complete, successful activation request.
-	// Validating here rather than in one handler is what keeps the two entry
-	// points from drifting apart.
 	cwd, err := requestedWorkspace(p.Cwd)
 	if err != nil {
 		return nil, err
@@ -268,11 +205,6 @@ func (a *Agent) activatePersistedSession(ctx context.Context, p LoadSessionParam
 	if strings.TrimSpace(meta.Cwd) == "" {
 		return nil, RPCError(codeInvalidParams, "session has no persisted workspace: "+p.SessionID)
 	}
-	// SAME RULE ON THE WAY IN. Omitting a relative entry from the listing is not
-	// enough: a stored "." still resolves against this process's directory, so a
-	// client that hands back that same directory as its cwd would be sold the
-	// invented root as a match. A workspace that cannot be identified is not one
-	// this session can be restored into.
 	if !filepath.IsAbs(meta.Cwd) {
 		return nil, RPCError(codeInvalidParams, "session workspace is not an absolute path, so it cannot be identified: "+p.SessionID)
 	}
@@ -284,28 +216,11 @@ func (a *Agent) activatePersistedSession(ctx context.Context, p LoadSessionParam
 	if err != nil {
 		return nil, RPCError(codeInvalidParams, err.Error())
 	}
-	// ACP session cwd is immutable. Loading history under a different root
-	// would give a conversation from one workspace access to another
-	// workspace's configuration, files, and tools.
 	if !sameWorkspace(root, persistedRoot) {
 		return nil, RPCError(codeInvalidParams, "session cwd does not match its persisted workspace")
 	}
-	// Load history BEFORE publishing the session so no concurrent prompt observes
-	// a half-initialized session (registerSession sets history under the lock and
-	// reuses an already-live session rather than orphaning its in-flight turn).
 	requireHistoryLog := operation == persistedSessionResume && meta.EventCount > 0
 	history, messages, historyWarning, historyErr := a.loadHistory(meta.SessionID, requireHistoryLog)
-	// RESUME PROMISES RESTORED CONTEXT, SO A FAILED RESTORATION IS A FAILED
-	// RESUME. historyErr used to do nothing but suppress replay and raise a
-	// warning: the session was registered and reported ready regardless, so a
-	// corrupt record or an unreadable events file left the caller holding a live,
-	// promptable session ID whose next prompt ran as a brand-new conversation
-	// under the old identity. Nothing in the response said so.
-	//
-	// Publication is now gated on restoration for resume. LOAD keeps the
-	// best-effort policy deliberately rather than by inheriting this helper: it
-	// replays what it has and warns about the rest, which is the right trade for
-	// a client rebuilding a transcript it can still scroll. Reported by @jatmn.
 	if operation == persistedSessionResume && historyErr != nil {
 		return nil, RPCError(codeInternalError, "restore session history: "+historyErr.Error())
 	}
@@ -370,10 +285,6 @@ func (a *Agent) handleSessionList(_ context.Context, params json.RawMessage) (an
 	if err != nil {
 		return nil, RPCError(codeInternalError, "list sessions: "+err.Error())
 	}
-	// The filter is the one cwd ACP leaves optional, so a blank one means "no
-	// filter" rather than an error — but a relative one is rebased onto this
-	// process's directory exactly like the others, and would then silently answer
-	// about a workspace the client never named.
 	var cwd string
 	if strings.TrimSpace(p.Cwd) != "" {
 		filter, err := requestedWorkspace(p.Cwd)
@@ -387,26 +298,9 @@ func (a *Agent) handleSessionList(_ context.Context, params json.RawMessage) (an
 	}
 	result := ListSessionsResult{Sessions: make([]SessionInfo, 0, len(items))}
 	for _, item := range items {
-		// EVERY ENTRY IS RESOLVED, FILTER OR NO FILTER. Listing is a menu, and
-		// every item on it has to be orderable: activatePersistedSession
-		// resolves the persisted workspace and refuses what it cannot reach, so
-		// anything this loop cannot resolve is something the client would be
-		// offered and then denied.
-		//
-		// Resolving only when a cwd filter was supplied left two shapes through —
-		// a session whose workspace has since been deleted, and a legacy entry
-		// holding a relative path, which was then reported as cwd "." even though
-		// ACP requires SessionInfo.cwd to be absolute.
 		if strings.TrimSpace(item.Cwd) == "" {
 			continue
 		}
-		// A RELATIVE PERSISTED CWD HAS NO RECOVERABLE IDENTITY. Resolving one
-		// rebases it onto wherever this ACP server happens to be running and
-		// advertises that invented absolute path as the session's workspace — so a
-		// conversation created for one project could be resumed against another
-		// project's configuration, files and tools. The original base is not
-		// knowable from the metadata, so the honest answer is to omit the entry
-		// rather than to guess at it.
 		if !filepath.IsAbs(item.Cwd) {
 			continue
 		}
@@ -420,8 +314,6 @@ func (a *Agent) handleSessionList(_ context.Context, params json.RawMessage) (an
 		result.Sessions = append(result.Sessions, SessionInfo{
 			SessionID: item.SessionID,
 			Title:     item.Title,
-			// The RESOLVED root, not the stored string: absolute as ACP
-			// requires, and the same value the client will hand back on resume.
 			Cwd:       itemRoot,
 			UpdatedAt: item.UpdatedAt,
 			Meta:      &SessionInfoMeta{ModelID: item.ModelID, CreatedAt: item.CreatedAt},
@@ -429,8 +321,6 @@ func (a *Agent) handleSessionList(_ context.Context, params json.RawMessage) (an
 	}
 	return result, nil
 }
-
-// ---- prompt turn ----
 
 func (a *Agent) handleSessionPrompt(ctx context.Context, params json.RawMessage) (any, error) {
 	var p PromptParams
@@ -442,9 +332,6 @@ func (a *Agent) handleSessionPrompt(ctx context.Context, params json.RawMessage)
 		return nil, RPCError(codeInvalidParams, "unknown session: "+p.SessionID)
 	}
 
-	// Serialize turns for this session so two prompts can't interleave history or
-	// fight over the single cancel slot. session/cancel still works concurrently
-	// (it doesn't take turnMu).
 	sess.turnMu.Lock()
 	defer sess.turnMu.Unlock()
 
@@ -479,10 +366,6 @@ func (a *Agent) runTurn(ctx context.Context, sess *acpSession, userText string, 
 		return "", RPCError(codeInternalError, "provider: "+err.Error())
 	}
 	mode := sess.currentMode()
-	// Build the SCOPED registry + sandbox engine for this session's workspace so
-	// shell/file tools are confined to the workspace exactly like the exec surface.
-	// The workspace can also own MCP connections, which must be closed after every
-	// turn even if the agent run returns an error or the client cancels it.
 	workspace, err := a.deps.BuildWorkspace(ctx, sess.cwd, resolved, mode)
 	if err != nil {
 		return "", RPCError(codeInternalError, "workspace: "+err.Error())
@@ -506,10 +389,6 @@ func (a *Agent) runTurn(ctx context.Context, sess *acpSession, userText string, 
 			note.text("\n\n[qg warning] " + text + "\n")
 		}
 	}
-	// Buffer the complete turn until RunAgent has a valid ACP outcome. A hard run
-	// failure is an aborted turn: neither live history nor durable history may
-	// retain its user/tool prefix under an RPC error. StopCancelled is a valid
-	// outcome and commits through the same boundary below.
 	pendingEvents := make([]sessions.AppendEventInput, 0, 4)
 	queue := func(input sessions.AppendEventInput) {
 		pendingEvents = append(pendingEvents, input)
@@ -517,11 +396,7 @@ func (a *Agent) runTurn(ctx context.Context, sess *acpSession, userText string, 
 	queue(messageEvent("user", userText))
 
 	opts := agent.Options{
-		Cwd: sess.cwd,
-		// HumanPrompt carries exactly the user's typed text blocks from
-		// session/prompt. Attached images travel separately in Images and
-		// resource blocks never reach the model, so neither can unlock the
-		// explicit-model media gate through here.
+		Cwd:            sess.cwd,
 		HumanPrompt:    userText,
 		SessionID:      sess.id,
 		BetweenTurns:   workspace.RefreshMCP,
@@ -561,20 +436,6 @@ func (a *Agent) runTurn(ctx context.Context, sess *acpSession, userText string, 
 	if stopErr != nil {
 		return "", RPCError(codeInternalError, stopErr.Error())
 	}
-	// ONE BATCH, ONE LOCK. The outcome gate above decides WHETHER the turn is
-	// committed; the store batch decides WHICH RECORDS STAY TOGETHER relative to
-	// other writers, and these are different guarantees. Persisting the buffer
-	// one event per call took and released the store's session lock between
-	// events, so a second ACP instance holding the same session — its turnMu is
-	// its own, only the store is shared — could append its whole turn in the
-	// gap: user A, user B, answer B, answer A. Every write was individually
-	// locked and the log was valid, but a fresh load pairs prose by order and
-	// reconstructed three wrong turns from two right ones. Before this branch,
-	// persistTurn handed the user and assistant events to AppendEvents together;
-	// buffering until the outcome is known was correct, splitting the commit
-	// into singleton writes was not. The store writes a batch under one lock and
-	// one file write, which is the contiguity restored here — not a disk
-	// transaction, and not a promise about crashes mid-fsync. Reported by @jatmn.
 	persistenceErr := a.persistTurn(sess.id, pendingEvents)
 	sess.appendHistory(turnRecord{user: userText, assistant: result.FinalAnswer})
 	a.warnPersistence(
@@ -592,13 +453,6 @@ func stopReasonFor(result agent.Result, err error) (string, error) {
 		if errors.Is(err, context.Canceled) {
 			return StopCancelled, nil
 		}
-		// A CLIENT THAT CANCELLED A PERMISSION PROMPT DID NOT FAIL. Only
-		// context.Canceled was matched here, so dismissing a permission dialog —
-		// a deliberate action, and for apply_patch the only refusal a client is
-		// offered — came back as JSON-RPC -32603 carrying the internal sentinel
-		// text. Editors and the desktop app both render that as a crashed turn,
-		// so declining a tool looked like QG falling over. It is a
-		// cancellation, and StopCancelled is what ACP has for saying so.
 		if errors.Is(err, agent.ErrPermissionApprovalCanceled) {
 			return StopCancelled, nil
 		}
@@ -613,13 +467,7 @@ func stopReasonFor(result agent.Result, err error) (string, error) {
 	return StopEndTurn, nil
 }
 
-// requestPermission forwards a QG permission prompt to the client as an ACP
-// session/request_permission request and maps the outcome back. Failure to reach
-// the client fails closed to deny.
 func (a *Agent) requestPermission(ctx context.Context, sessionID string, req agent.PermissionRequest) (agent.PermissionDecision, error) {
-	// Built ONCE and used for both halves. Sending one list and validating the
-	// reply against another is the defect this whole path had; see
-	// decisionFromOutcome.
 	options := buildPermissionOptions(req)
 	params := RequestPermissionParams{
 		SessionID: sessionID,
@@ -648,8 +496,6 @@ func (a *Agent) emitPlan(registry *tools.Registry, note *notifier) {
 	note.plan(planner.CurrentPlan())
 }
 
-// ---- mode + model selection ----
-
 func (a *Agent) handleSetMode(_ context.Context, params json.RawMessage) (any, error) {
 	var p SetSessionModeParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -668,9 +514,6 @@ func (a *Agent) handleSetMode(_ context.Context, params json.RawMessage) (any, e
 		(&notifier{conn: a.conn, sessionID: sess.id}).currentMode(string(mode))
 		return SetSessionModeResult{}, nil
 	case agent.PermissionModeUnsafe:
-		// Unsafe = run every tool with no prompt. The TUI gates this behind an
-		// explicit --dangerously-skip-permissions operator flag; an editor client must
-		// not be able to grant itself unconfined, no-prompt access over the wire.
 		return nil, RPCError(codeInvalidParams, "mode not permitted over ACP: "+p.ModeID)
 	default:
 		return nil, RPCError(codeInvalidParams, "unknown mode: "+p.ModeID)
@@ -693,8 +536,6 @@ func (a *Agent) handleSetConfigOption(_ context.Context, params json.RawMessage)
 			return nil, err
 		}
 	case configIDMode:
-		// Same turnMu as handleSetMode so the two advertised mode doors (session
-		// set_mode and set_config_option) serialize mode flips consistently.
 		sess.turnMu.Lock()
 		defer sess.turnMu.Unlock()
 		mode := agent.PermissionMode(p.Value)
@@ -752,13 +593,7 @@ func (a *Agent) handleCancel(_ context.Context, params json.RawMessage) {
 	}
 }
 
-// ---- advertising helpers ----
-
 func (a *Agent) modeState(s *acpSession) *SessionModeState {
-	// auto/ask/plan are offered over ACP; Unsafe is gated to the operator (see
-	// handleSetMode) so a client can't grant itself no-prompt host access. Plan
-	// only narrows what a client can do (read-only, no write/shell tools), so
-	// unlike Unsafe there is no elevation risk in letting a client select it.
 	return &SessionModeState{
 		CurrentModeID: string(s.currentMode()),
 		AvailableModes: []SessionMode{
@@ -769,8 +604,6 @@ func (a *Agent) modeState(s *acpSession) *SessionModeState {
 	}
 }
 
-// resolveModelChoices advertises authenticated live models when discovery is
-// available. The configured model is always retained as the sole fallback.
 func (a *Agent) resolveModelChoices(ctx context.Context, cwd string) (string, []SessionConfigOptionValue, bool, error) {
 	resolved, err := a.deps.ResolveConfig(cwd, config.Overrides{})
 	if err != nil {
@@ -838,11 +671,6 @@ func (a *Agent) configOptions(s *acpSession) []SessionConfigOption {
 	}}
 }
 
-// ---- persistence + continuity ----
-
-// persistTurn commits a completed turn's buffered events as one store batch, so
-// no other writer's records can land between them. A failure is the failure of
-// the whole batch: nothing after a failed prerequisite is appended on its own.
 func (a *Agent) persistTurn(sessionID string, inputs []sessions.AppendEventInput) error {
 	if len(inputs) == 0 {
 		return nil
@@ -888,39 +716,17 @@ func toolResultEvent(result agent.ToolResult) sessions.AppendEventInput {
 	}
 }
 
-// persistedMessage is one entry of the restored transcript in stored order. It
-// is either a message (role/content) or a tool-call notification (tool), never
-// both: keeping them in ONE ordered slice is what preserves the interleaving a
-// client needs to redraw the conversation as it originally happened.
 type persistedMessage struct {
 	eventID string
 	role    string
 	content string
-	// tool is set for a replayed tool call or its result, and is already in wire
-	// shape — it comes from the same toolCallStart/toolCallResult mapping the
-	// live turn uses, so a replayed tool call renders identically to a fresh one
-	// and there is no second mapping to drift out of sync.
-	tool *ToolCallUpdate
+	tool    *ToolCallUpdate
 }
 
 func (a *Agent) loadHistory(sessionID string, requireHistoryLog bool) ([]turnRecord, []persistedMessage, error, error) {
 	if a.deps.Store == nil {
 		return nil, nil, nil, nil
 	}
-	// THE EFFECTIVE CONVERSATION, NOT THE RAW LOG. A compacted session keeps its
-	// original prefix on disk alongside an EventCompaction that names the events
-	// it replaced and carries their durable summary. ReadEvents hands back both,
-	// so restoring from it replayed superseded turns AND dropped the summary that
-	// replaced them — resume then seeded the next turn with context the
-	// conversation had already moved past, and load visibly resurrected
-	// transcript entries the user had seen compacted away.
-	//
-	// ReadRehydratedEvents is the projection the TUI and exec paths already use
-	// (internal/tui/session.go, internal/sessions/exec_session.go), so all three
-	// now agree on what the conversation IS. Switching readers alone is not
-	// enough: rehydration substitutes the compaction event in place of the events
-	// it replaced, so a loop that skips everything but EventMessage would drop the
-	// summary exactly as before. It is projected below. Reported by @jatmn.
 	events, eventLogPresent, err := a.deps.Store.ReadRehydratedEventsWithPresence(sessionID)
 	var rehydrateWarning error
 	if err != nil {
@@ -940,9 +746,6 @@ func (a *Agent) loadHistory(sessionID string, requireHistoryLog bool) ([]turnRec
 	havePending := false
 	for _, e := range events {
 		if e.Type == sessions.EventCompaction {
-			// The summary stands in for the turns it replaced, so it enters the
-			// history as an assistant message: it is prior context the next turn
-			// must see, and the wire has no separate role for it.
 			raw, marshalErr := json.Marshal(e.Payload)
 			if marshalErr != nil {
 				continue
@@ -963,14 +766,6 @@ func (a *Agent) loadHistory(sessionID string, requireHistoryLog bool) ([]turnRec
 			havePending = false
 			continue
 		}
-		// TOOL ACTIVITY IS PART OF THE TRANSCRIPT, NOT DECORATION. A restored
-		// conversation that shows only the prose reads as if the agent asserted
-		// its edits and command output from nowhere: the user sees "I updated
-		// scope.go" with no record that any tool ran. These are collected for
-		// replay only. They deliberately do NOT enter turnRecord, so the prompt
-		// context a resumed turn receives stays byte-identical to what it was —
-		// load and resume continue to consume the SAME effective history, and
-		// only the wire rendering differs. Reported by @jatmn.
 		if e.Type == sessions.EventToolCall || e.Type == sessions.EventToolResult {
 			if upd := replayToolUpdate(e); upd != nil {
 				rawID := upd.ToolCallID
@@ -1028,16 +823,6 @@ func (a *Agent) loadHistory(sessionID string, requireHistoryLog bool) ([]turnRec
 	return records, messages, rehydrateWarning, nil
 }
 
-// replayToolUpdate rebuilds the ACP notification for one stored tool event.
-//
-// The stored toolCallId is returned here as a correlation key. loadHistory maps
-// each call occurrence to a stable session-wide replay identity and applies that
-// identity to its result. Older records wrote the field as "id", so both
-// spellings are accepted — the TUI projection already does the same
-// (internal/tui/session.go).
-//
-// A record that carries no usable id is skipped rather than replayed under a
-// synthesized one: an unpairable update is worse than a missing row.
 func replayToolUpdate(event sessions.Event) *ToolCallUpdate {
 	raw, err := json.Marshal(event.Payload)
 	if err != nil {
@@ -1087,10 +872,6 @@ func persistedMessageIdentity(sessionID string, event sessions.Event) string {
 	return fmt.Sprintf("%s:%d", sessionID, event.Sequence)
 }
 
-// replayMessageID maps QG's stable event identity to a standards-shaped UUID
-// without leaking or parsing the event id on the wire. The same stored message
-// receives the same opaque id across loads, which also gives clients an exact
-// chunk boundary when two adjacent persisted messages have the same role.
 func replayMessageID(eventID string) string {
 	return replayOpaqueID("message", eventID)
 }
@@ -1121,8 +902,6 @@ func (a *Agent) warnPersistence(note *notifier, action string, message string, e
 	}
 }
 
-// buildPrompt prepends prior conversation as context, since agent.Run drives a
-// single seeded turn. Mirrors how headless resume folds history into the prompt.
 func buildPrompt(history []turnRecord, userText string) string {
 	if len(history) == 0 {
 		return userText
@@ -1159,14 +938,6 @@ func promptImages(blocks []ContentBlock) []qgruntime.ImageBlock {
 	return images
 }
 
-// ---- session registry + accessors ----
-
-// registerSession publishes a session under the agent's lock. If one is already
-// registered for id (e.g. a re-load of an in-flight session) the existing live
-// session is returned rather than orphaning its turn or resetting its mode/model.
-// The bool reports that case so persisted activation can re-read and apply disk
-// history under turnMu. history is set BEFORE first publication so no concurrent
-// prompt can read a half-initialized session.
 func (a *Agent) registerSession(id, cwd string, history []turnRecord, model string, models []SessionConfigOptionValue, restrictModels bool) (*acpSession, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1178,11 +949,6 @@ func (a *Agent) registerSession(id, cwd string, history []turnRecord, model stri
 	return sess, false
 }
 
-// refreshSessionHistory is the activation apply boundary for an already-live
-// session. The history is read while prompts are excluded, then applied to the
-// same object the prompt path uses. Re-reading here avoids overwriting a turn
-// that committed between activatePersistedSession's pre-publication read and
-// discovering that another activation had already registered the session.
 func (a *Agent) refreshSessionHistory(sess *acpSession, requireHistoryLog bool) ([]turnRecord, []persistedMessage, error, error) {
 	sess.turnMu.Lock()
 	defer sess.turnMu.Unlock()
@@ -1285,25 +1051,6 @@ func (s *acpSession) snapshotHistory() []turnRecord {
 	return append([]turnRecord(nil), s.history...)
 }
 
-// sameWorkspace reports whether two resolved roots name the same directory.
-//
-// STRING EQUALITY IS NOT DIRECTORY IDENTITY. ResolveWorkspaceRoot is abs plus
-// filepath.Clean plus a stat: it does not fold case and does not resolve
-// junctions, so one directory reached by two spellings produces two different
-// roots. A session persisted from the TUI was then unresumable from an editor
-// holding a different spelling of the same project folder, and session/list
-// filtered by the other spelling returned nothing — not a failed resume but an
-// invisible one, on exactly the case this feature exists for.
-//
-// filepath.EvalSymlinks is NOT the fix on Windows: it normalises a drive letter
-// but returns a junction path unchanged, so the alias survives it. Junctions need
-// no privilege, so this is ordinary rather than exotic. os.SameFile compares the
-// filesystem's own identity for the two directories, which is the question being
-// asked.
-//
-// The string comparison stays as the fast path, and a stat failure falls back to
-// it rather than widening the match — this gate refuses access to another
-// workspace's files and configuration, so an unanswerable comparison denies.
 func sameWorkspace(left, right string) bool {
 	if left == right {
 		return true

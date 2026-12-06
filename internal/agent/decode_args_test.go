@@ -2,11 +2,6 @@ package agent
 
 import "testing"
 
-// decodeToolArguments must (a) decode a normal single-object payload unchanged,
-// (b) tolerate a weak model packing multiple concatenated top-level JSON objects
-// into one arguments string by decoding the FIRST object and ignoring the rest
-// (the minimax-m3 "invalid character '{' after top-level value" failure), and
-// (c) still reject a genuinely malformed/truncated first object.
 func TestDecodeToolArguments(t *testing.T) {
 	t.Run("single object decodes normally", func(t *testing.T) {
 		var a map[string]any

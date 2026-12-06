@@ -14,10 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/installtxn"
 )
 
-// initGitSkillRepo creates a real local git repo holding a skill and returns a
-// file:// URL for it, so the DEFAULT git runner (system git) is exercised end to
-// end rather than only the injected runner. The test is skipped when git is
-// unavailable.
 func initGitSkillRepo(t *testing.T, content string) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -56,14 +52,11 @@ func TestInstallFromRealLocalGitRepo(t *testing.T) {
 	if !ok || !strings.Contains(got.Content, "body from git") {
 		t.Fatalf("installed git skill not discoverable: ok=%v skill=%+v", ok, got)
 	}
-	// The .git clone metadata must not leak into the skills dir.
 	if _, err := os.Stat(filepath.Join(destDir, "from-git", ".git")); err == nil {
 		t.Fatalf(".git metadata must not be installed into the skills dir")
 	}
 }
 
-// writeSourceSkill lays out a candidate skill directory containing a SKILL.md so
-// it can be used as a local install source.
 func writeSourceSkill(t *testing.T, dir string, content string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -75,10 +68,6 @@ func writeSourceSkill(t *testing.T, dir string, content string) string {
 	return dir
 }
 
-// writeWorkspaceMarker plants the ownership marker installtxn writes inside a
-// workspace before it moves any tree. Recovery acts on a workspace only when
-// this marker proves the workspace is one of its own, so a planted interrupted
-// state is invisible to it without one.
 func writeWorkspaceMarker(t *testing.T, workspace string, name string) {
 	t.Helper()
 	marker := []byte("qg-install-txn v1\ntarget " + name + "\n")
@@ -106,7 +95,6 @@ func TestInstallCopiesLocalSkillAndRecordsHash(t *testing.T) {
 		t.Fatalf("first install should not be flagged as an update")
 	}
 
-	// The skill is discoverable through the normal loader.
 	got, ok := Get(destDir, "confirmation-policy")
 	if !ok {
 		t.Fatalf("installed skill not discoverable via Get")
@@ -115,7 +103,6 @@ func TestInstallCopiesLocalSkillAndRecordsHash(t *testing.T) {
 		t.Fatalf("installed content unexpected: %q", got.Content)
 	}
 
-	// The lockfile records name -> source + hash.
 	entries, err := ReadLock(destDir)
 	if err != nil {
 		t.Fatalf("ReadLock: %v", err)
@@ -127,7 +114,6 @@ func TestInstallCopiesLocalSkillAndRecordsHash(t *testing.T) {
 	if entry.Hash != result.Hash {
 		t.Fatalf("lockfile hash %q != install hash %q", entry.Hash, result.Hash)
 	}
-	// The recorded source is the canonical (absolute, symlink-resolved) local path.
 	if entry.Source != canonicalSource(source) {
 		t.Fatalf("lockfile source = %q, want %q", entry.Source, canonicalSource(source))
 	}
@@ -135,7 +121,6 @@ func TestInstallCopiesLocalSkillAndRecordsHash(t *testing.T) {
 
 func TestInstallRejectsInvalidSkill(t *testing.T) {
 	destDir := t.TempDir()
-	// A source directory with no SKILL.md is not a valid skill.
 	src := filepath.Join(t.TempDir(), "empty")
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		t.Fatal(err)
@@ -145,7 +130,6 @@ func TestInstallRejectsInvalidSkill(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error for a source without SKILL.md")
 	}
-	// Nothing should have been written into the destination dir.
 	if entries, _ := os.ReadDir(destDir); len(entries) != 0 {
 		t.Fatalf("invalid source must not write into dest, found: %#v", entries)
 	}
@@ -153,10 +137,6 @@ func TestInstallRejectsInvalidSkill(t *testing.T) {
 
 func TestInstallRejectsSkillWithBlankFrontmatterName(t *testing.T) {
 	destDir := t.TempDir()
-	// Frontmatter name is blank, so the name falls back to the source dir's base —
-	// which is itself not a usable skill name (validSkillName rejects "..") — so
-	// there is nothing valid to install under. (A whitespace-only dir name would be
-	// the other no-usable-name case, but that is not creatable on Windows.)
 	src := writeSourceSkill(t, filepath.Join(t.TempDir(), "no..usable..name"),
 		"---\nname:    \n---\nbody\n")
 
@@ -176,7 +156,6 @@ func TestInstallReinstallShowsHashChange(t *testing.T) {
 		t.Fatalf("first Install: %v", err)
 	}
 
-	// Change the source content and reinstall.
 	writeSourceSkill(t, src, "---\nname: demo\ndescription: v2\n---\nsecond body\n")
 	second, err := Install(context.Background(), InstallOptions{Source: src, Dir: destDir})
 	if err != nil {
@@ -192,7 +171,6 @@ func TestInstallReinstallShowsHashChange(t *testing.T) {
 		t.Fatalf("hash should change when content changes")
 	}
 
-	// The lockfile reflects the new hash.
 	entries, err := ReadLock(destDir)
 	if err != nil {
 		t.Fatalf("ReadLock: %v", err)
@@ -201,7 +179,6 @@ func TestInstallReinstallShowsHashChange(t *testing.T) {
 		t.Fatalf("lockfile not updated: %q != %q", entries["demo"].Hash, second.Hash)
 	}
 
-	// The installed content is the new version.
 	got, _ := Get(destDir, "demo")
 	if !strings.Contains(got.Content, "second body") {
 		t.Fatalf("reinstall did not overwrite content: %q", got.Content)
@@ -239,10 +216,6 @@ func TestConcurrentInstallsPreserveEveryLockEntry(t *testing.T) {
 	}
 }
 
-// TestInstallSameLocalSourceDifferentSpellingIsNotAClash verifies that a local
-// source installed via one spelling (e.g. a relative path) and re-installed via
-// an equivalent spelling (the absolute path) is treated as the same source, not
-// a clash, because the recorded source is canonicalized.
 func TestInstallSameLocalSourceDifferentSpellingIsNotAClash(t *testing.T) {
 	destDir := t.TempDir()
 	srcRoot := t.TempDir()
@@ -253,11 +226,6 @@ func TestInstallSameLocalSourceDifferentSpellingIsNotAClash(t *testing.T) {
 		t.Fatalf("first install: %v", err)
 	}
 
-	// Reinstall using a different textual spelling of the same directory (a
-	// redundant "/./" segment). canonicalSource normalizes both spellings to the
-	// same absolute path, so this must not be treated as a clash. (A cwd-relative
-	// spelling can't be expressed across drives on Windows, where the temp dir and
-	// the repo live on different volumes, so use a same-directory alternate.)
 	messy := filepath.Dir(abs) + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Base(abs)
 	if _, err := Install(context.Background(), InstallOptions{Source: messy, Dir: destDir}); err != nil {
 		t.Fatalf("reinstall with an equivalent spelling should not clash: %v", err)
@@ -275,14 +243,12 @@ func TestInstallSameLocalSourceDifferentSpellingIsNotAClash(t *testing.T) {
 
 func TestInstallNameClashWarnsAndDoesNotOverwriteWithoutForce(t *testing.T) {
 	destDir := t.TempDir()
-	// Pre-existing skill installed from source A.
 	srcA := writeSourceSkill(t, filepath.Join(t.TempDir(), "a"),
 		"---\nname: shared\ndescription: original\n---\noriginal body\n")
 	if _, err := Install(context.Background(), InstallOptions{Source: srcA, Dir: destDir}); err != nil {
 		t.Fatalf("seed install: %v", err)
 	}
 
-	// A different source declaring the same name must not silently overwrite.
 	srcB := writeSourceSkill(t, filepath.Join(t.TempDir(), "b"),
 		"---\nname: shared\ndescription: replacement\n---\nreplacement body\n")
 	_, err := Install(context.Background(), InstallOptions{Source: srcB, Dir: destDir})
@@ -290,13 +256,11 @@ func TestInstallNameClashWarnsAndDoesNotOverwriteWithoutForce(t *testing.T) {
 		t.Fatalf("expected ErrNameClash without Force, got %v", err)
 	}
 
-	// The original content survives.
 	got, _ := Get(destDir, "shared")
 	if !strings.Contains(got.Content, "original body") {
 		t.Fatalf("clash should not overwrite: %q", got.Content)
 	}
 
-	// With Force the install proceeds and overwrites.
 	result, err := Install(context.Background(), InstallOptions{Source: srcB, Dir: destDir, Force: true})
 	if err != nil {
 		t.Fatalf("forced reinstall: %v", err)
@@ -310,9 +274,6 @@ func TestInstallNameClashWarnsAndDoesNotOverwriteWithoutForce(t *testing.T) {
 	}
 }
 
-// TestInstallReinstallSameSourceUnchangedIsNotAClash verifies that re-running an
-// install from the SAME recorded source is treated as an idempotent update, not a
-// name clash (the clash guard only protects against a DIFFERENT source).
 func TestInstallReinstallSameSourceUnchangedIsNotAClash(t *testing.T) {
 	destDir := t.TempDir()
 	src := writeSourceSkill(t, filepath.Join(t.TempDir(), "src"),
@@ -335,8 +296,6 @@ func TestInstallGitSourceUsesRunnerAndDoesNotExecuteContent(t *testing.T) {
 
 	executed := false
 	runner := func(ctx context.Context, destination string, source string) error {
-		// Emulate a clone by laying down a skill plus a hostile executable that
-		// must NEVER be run during install.
 		writeSourceSkill(t, destination, "---\nname: remote\ndescription: fetched\n---\nremote body\n")
 		script := filepath.Join(destination, "install.sh")
 		if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+filepath.Join(cloneRoot, "PWNED")+"\n"), 0o755); err != nil {
@@ -360,12 +319,9 @@ func TestInstallGitSourceUsesRunnerAndDoesNotExecuteContent(t *testing.T) {
 	if result.Name != "remote" {
 		t.Fatalf("Name = %q, want remote", result.Name)
 	}
-	// The hostile install script must not have run.
 	if _, err := os.Stat(filepath.Join(cloneRoot, "PWNED")); err == nil {
 		t.Fatalf("install must never execute fetched content")
 	}
-	// The fetched executable must not be copied into the skills dir either (skills
-	// are markdown — only SKILL.md is installed, not arbitrary fetched files).
 	if _, err := os.Stat(filepath.Join(destDir, "remote", "install.sh")); err == nil {
 		t.Fatalf("install must not copy fetched executable into the skills dir")
 	}
@@ -448,10 +404,6 @@ func TestSkillHashDriftUnreadableLockedPath(t *testing.T) {
 	}
 }
 
-// skills.Install carries the same recovery call as plugins.Install, so it needs
-// the same proof. An install killed mid-commit leaves the skill's only copy in
-// a workspace backup; the next install over the same directory has to put it
-// back rather than leave it stranded where nothing reads it.
 func TestInstallRecoversASkillLeftByAnInterruptedCommit(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceSkill(t, filepath.Join(t.TempDir(), "src"),
@@ -460,7 +412,6 @@ func TestInstallRecoversASkillLeftByAnInterruptedCommit(t *testing.T) {
 		t.Fatalf("seeding the install: %v", err)
 	}
 
-	// The state a kill between CommitDir's two renames leaves behind.
 	staged, _, err := installtxn.StageDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -486,12 +437,6 @@ func TestInstallRecoversASkillLeftByAnInterruptedCommit(t *testing.T) {
 	}
 }
 
-// skills.Remove carries the same recovery call as plugins.Remove, so it needs
-// the same proof. A commit killed after its publish rename leaves the tree the
-// install replaced in a backup beside the live skill; removing the skill must
-// not leave that backup for the next install's recovery to publish, since Get
-// reads the directory rather than the lockfile and would find the removed skill
-// loadable again.
 func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourceSkill(t, filepath.Join(t.TempDir(), "src"),
@@ -500,7 +445,6 @@ func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 		t.Fatalf("seeding the install: %v", err)
 	}
 
-	// The state a kill after CommitDir's second rename leaves behind.
 	staged, _, err := installtxn.StageDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -541,9 +485,6 @@ func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 	}
 }
 
-// The recovery states an interrupted update of an installed skill can be killed
-// in. Each is planted by hand rather than by killing a real commit, because a
-// real kill cannot be aimed at a single step between two renames.
 const (
 	oldAlphaSkill = "---\nname: alpha\ndescription: old.\n---\nold alpha body\n"
 	newAlphaSkill = "---\nname: alpha\ndescription: new.\n---\nnew alpha body\n"
@@ -552,9 +493,6 @@ const (
 	deltaSkill    = "---\nname: delta\ndescription: later still.\n---\ndelta body\n"
 )
 
-// interruptedUpdate is a skills dir holding an installed alpha and an unrelated
-// gamma, plus the workspace an update of alpha to newAlphaSkill left behind when
-// it was killed partway through its commit.
 type interruptedUpdate struct {
 	dir       string
 	workspace string
@@ -562,9 +500,6 @@ type interruptedUpdate struct {
 	newSource string
 }
 
-// plantInterruptedAlphaUpdate builds the on-disk state a kill at the named step
-// of CommitDir leaves. The steps are the commit's own order: write the marker,
-// move the target aside, move the staged tree in, publish the lockfile, clean up.
 func plantInterruptedAlphaUpdate(t *testing.T, step string) interruptedUpdate {
 	t.Helper()
 	dir := t.TempDir()
@@ -595,7 +530,6 @@ func plantInterruptedAlphaUpdate(t *testing.T, step string) interruptedUpdate {
 	}
 	switch step {
 	case "S1":
-		// The marker is down and no tree has moved yet.
 	case "S2":
 		rename(target, previous)
 	case "S3":
@@ -606,8 +540,6 @@ func plantInterruptedAlphaUpdate(t *testing.T, step string) interruptedUpdate {
 		rename(staged, target)
 		publishLockEntry(t, dir, "alpha", LockEntry{Source: canonicalSource(newSource), Hash: hashContent([]byte(newAlphaSkill))})
 	case "S5":
-		// An interrupted rollback: the failed tree was set aside and the backup is
-		// still the only complete copy.
 		rename(target, previous)
 		writeSourceSkill(t, filepath.Join(workspace, "failed"), newAlphaSkill)
 		if err := os.RemoveAll(staged); err != nil {
@@ -616,10 +548,6 @@ func plantInterruptedAlphaUpdate(t *testing.T, step string) interruptedUpdate {
 	default:
 		t.Fatalf("unknown step %q", step)
 	}
-	// Compare against the source the installer records, not the path the test
-	// handed it. Install stores canonicalSource(source), so on macOS the recorded
-	// value is /private/var where t.TempDir returns /var, and on Windows it is the
-	// long user name where t.TempDir returns the 8.3 short one.
 	return interruptedUpdate{dir: dir, workspace: workspace, oldSource: canonicalSource(oldSource), newSource: canonicalSource(newSource)}
 }
 
@@ -635,9 +563,6 @@ func publishLockEntry(t *testing.T, dir string, name string, entry LockEntry) {
 	}
 }
 
-// recoveredAlpha is what the skills dir must hold once recovery has resolved a
-// planted state: the SKILL.md at the target, the lock entry beside it, and
-// whether the workspace was resolved away or left for somebody else.
 type recoveredAlpha struct {
 	content           string
 	description       string
@@ -672,8 +597,6 @@ func assertRecoveredAlpha(t *testing.T, update interruptedUpdate, want recovered
 	if wantHash := hashContent([]byte(want.content)); entry.Hash != wantHash {
 		t.Errorf("lock hash: got %q want %q (the recorded hash must describe the tree on disk)", entry.Hash, wantHash)
 	}
-	// The tree has to come back through the loader every other caller reads, not
-	// merely be present as bytes on disk.
 	skill, ok := Get(update.dir, "alpha")
 	if !ok {
 		t.Fatal("the recovered skill does not load")
@@ -690,14 +613,10 @@ func assertRecoveredAlpha(t *testing.T, update interruptedUpdate, want recovered
 	}
 }
 
-// installDriver and removeDriver are the two entry points that take the install
-// lock, so every recovery state has to come out the same through both.
 func installDriver(t *testing.T, dir string) error {
 	return installSkill(t, dir, betaSkill)
 }
 
-// installSkill installs a skill unrelated to the planted state, so the drive is
-// an ordinary install that happens to run recovery first.
 func installSkill(t *testing.T, dir string, content string) error {
 	t.Helper()
 	source := writeSourceSkill(t, filepath.Join(t.TempDir(), "source"), content)
@@ -718,14 +637,10 @@ var recoveryDrivers = []struct {
 	{"remove", removeDriver},
 }
 
-// treeSnapshot records every path under dir and the content of every regular
-// file, so a caller that must not have touched anything can be held to it.
 func treeSnapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	snapshot := map[string]string{}
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
-		// An absent tree is a state like any other, and a caller that must not have
-		// touched anything must not have created it either.
 		return snapshot
 	}
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
@@ -772,8 +687,6 @@ func assertSnapshotUnchanged(t *testing.T, before map[string]string, after map[s
 	}
 }
 
-// readLockBytes returns the lockfile exactly as it sits on disk, so a caller
-// that must not have republished it can be held to the bytes.
 func readLockBytes(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, LockFileName))
@@ -786,29 +699,15 @@ func readLockBytes(t *testing.T, dir string) string {
 	return string(data)
 }
 
-// Every step an interrupted update can be killed at, resolved through both entry
-// points that take the install lock. The recorded hash is what decides: the tree
-// the lockfile describes is the truthful one, and the tree it does not describe
-// is the one recovery undoes.
 func TestRecoveryResolvesEveryInterruptedUpdateStep(t *testing.T) {
 	steps := []struct {
 		step string
 		want recoveredAlpha
 	}{
-		// The marker is down but no tree moved, so there is nothing to put back and
-		// the workspace belongs to whoever made it.
 		{"S1", recoveredAlpha{content: oldAlphaSkill, description: "old.", workspaceRetained: true}},
-		// The target is gone and the backup is the only copy there is.
 		{"S2", recoveredAlpha{content: oldAlphaSkill, description: "old."}},
-		// Both trees are on disk and only the lockfile can say which one it records:
-		// it still names the old source and hash, so the swap landed and the publish
-		// never did.
 		{"S3", recoveredAlpha{content: oldAlphaSkill, description: "old."}},
-		// The lockfile records the new tree, so the publish committed and the backup
-		// beside it is superseded.
 		{"S4", recoveredAlpha{content: newAlphaSkill, description: "new.", fromNewSource: true}},
-		// An interrupted rollback looks like an interrupted swap and is repaired the
-		// same way.
 		{"S5", recoveredAlpha{content: oldAlphaSkill, description: "old."}},
 	}
 	for _, step := range steps {
@@ -821,7 +720,6 @@ func TestRecoveryResolvesEveryInterruptedUpdateStep(t *testing.T) {
 				}
 
 				assertRecoveredAlpha(t, update, step.want)
-				// A second pass over an already resolved state must change nothing.
 				if err := installSkill(t, update.dir, deltaSkill); err != nil {
 					t.Fatalf("second recovery pass: %v", err)
 				}
@@ -836,9 +734,6 @@ func TestRecoveryResolvesEveryInterruptedUpdateStep(t *testing.T) {
 				if err := Remove(update.dir, "alpha"); err != nil {
 					t.Fatalf("remove alpha: %v", err)
 				}
-				// A later recovery reading a leftover backup would publish the removed
-				// skill again, and Get reads the directory rather than the lockfile, so
-				// the user would find it back.
 				if err := installSkill(t, update.dir, deltaSkill); err != nil {
 					t.Fatalf("install after removal: %v", err)
 				}
@@ -861,29 +756,15 @@ func TestRecoveryResolvesEveryInterruptedUpdateStep(t *testing.T) {
 	}
 }
 
-// A recovery that could not be made is not the same as nothing to recover.
-// Installing over or reporting the removal of a tree that is still owed a
-// restore destroys the only copy of it, so the caller has to stop before it
-// reads the lockfile or touches the target.
 func TestCallersAbortWhenRecoveryCannotResolveAWorkspace(t *testing.T) {
 	injections := []struct {
-		name string
-		step string
-		// break renders the planted state unresolvable and returns a repair the test
-		// cleanup needs, so t.TempDir can still remove the tree.
-		breakState func(t *testing.T, update interruptedUpdate)
-		skipOnRoot bool
-		// wholeDirUntouched holds the injection to leaving every path in the skills
-		// dir exactly as it found it. A retirement that fails partway is the one
-		// exception: os.RemoveAll deletes what it can before the denied unlink, so
-		// the superseded backup it was clearing can be partly gone. That tree is
-		// already superseded by the committed target, which is why the failure is
-		// reported rather than acted on further.
+		name              string
+		step              string
+		breakState        func(t *testing.T, update interruptedUpdate)
+		skipOnRoot        bool
 		wholeDirUntouched bool
 	}{
 		{
-			// Neither tree is the one the lockfile records, so recovery cannot tell
-			// which one the user is owed and either guess destroys the other.
 			name:              "neither tree matches the recorded hash",
 			step:              "S3",
 			wholeDirUntouched: true,
@@ -894,8 +775,6 @@ func TestCallersAbortWhenRecoveryCannotResolveAWorkspace(t *testing.T) {
 			},
 		},
 		{
-			// The restore is the whole point of the transaction, so a rename it
-			// cannot complete is the loudest failure recovery has.
 			name:              "the backup cannot be restored",
 			step:              "S2",
 			wholeDirUntouched: true,
@@ -909,8 +788,6 @@ func TestCallersAbortWhenRecoveryCannotResolveAWorkspace(t *testing.T) {
 			skipOnRoot: true,
 		},
 		{
-			// A retirement that failed leaves a backup the next pass reads again, so
-			// it is reported rather than swallowed.
 			name: "the superseded workspace cannot be retired",
 			step: "S4",
 			breakState: func(t *testing.T, update interruptedUpdate) {
@@ -958,10 +835,6 @@ func TestCallersAbortWhenRecoveryCannotResolveAWorkspace(t *testing.T) {
 	}
 }
 
-// The workspace prefix is a public dot prefixed name and the loader enumerates
-// dot prefixed directories, so a user authored skill can carry that name and
-// hold the same entries a workspace does. Recovery acting on one would destroy
-// installed content, so the marker is the only evidence that counts.
 func TestRecoveryLeavesAUserSkillNamedLikeAWorkspaceAlone(t *testing.T) {
 	for _, driver := range recoveryDrivers {
 		t.Run(driver.name, func(t *testing.T) {
@@ -996,11 +869,6 @@ func TestRecoveryLeavesAUserSkillNamedLikeAWorkspaceAlone(t *testing.T) {
 	}
 }
 
-// A directory at the target that the lockfile does not name is not proof that a
-// publish was interrupted. Anything can have created it, and a hand-written
-// skill is an ordinary thing to find in the skills directory. Recovery used to
-// read a missing entry as proof the publish never ran and replace that tree with
-// the retained backup, which deleted the user's own work.
 func TestAnUnrelatedSkillAtTheTargetIsNeverReplaced(t *testing.T) {
 	dir := t.TempDir()
 	workspace, err := os.MkdirTemp(dir, ".qg-install-txn-")
@@ -1013,7 +881,6 @@ func TestAnUnrelatedSkillAtTheTargetIsNeverReplaced(t *testing.T) {
 	}
 	writeSourceSkill(t, filepath.Join(workspace, "previous"),
 		"---\nname: notes\ndescription: stale backup.\n---\nstale\n")
-	// The user's own skill, which no lockfile entry names.
 	mine := filepath.Join(dir, "notes")
 	writeSourceSkill(t, mine, "---\nname: notes\ndescription: my own.\n---\nmy careful notes\n")
 	if err := os.WriteFile(filepath.Join(mine, "research.md"), []byte("my research"), 0o644); err != nil {

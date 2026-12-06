@@ -37,7 +37,7 @@ func TestDispatchRunsMatchingHooksAndRecordsAudit(t *testing.T) {
 	}
 	config := beforeToolConfig(
 		Definition{ID: "h1", Event: EventBeforeTool, Matcher: "bash", Command: "guard", Enabled: true},
-		Definition{ID: "h2", Event: EventBeforeTool, Command: "log", Enabled: true}, // no matcher = always
+		Definition{ID: "h2", Event: EventBeforeTool, Command: "log", Enabled: true},
 		Definition{ID: "h3", Event: EventBeforeTool, Matcher: "read_file", Command: "skip", Enabled: true},
 	)
 	dispatcher := NewDispatcher(DispatcherOptions{Config: config, Audit: audit, run: runner})
@@ -121,9 +121,9 @@ func TestDispatchCollectsHookOutputMessages(t *testing.T) {
 		case "fmt":
 			return commandResult{ExitCode: 0, Stdout: "  reformatted main.go  "}
 		case "vet":
-			return commandResult{ExitCode: 1, Stderr: "vet: suspicious construct"} // stdout empty → stderr surfaces
+			return commandResult{ExitCode: 1, Stderr: "vet: suspicious construct"}
 		case "quiet":
-			return commandResult{ExitCode: 0} // no output → omitted
+			return commandResult{ExitCode: 0}
 		}
 		return commandResult{}
 	}
@@ -185,7 +185,6 @@ func TestExecCommandRunnerCapturesExitAndStdin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses /bin/sh")
 	}
-	// Echoes stdin to stderr and exits non-zero so we exercise both paths.
 	result := execCommandRunner(context.Background(), "/bin/sh", []string{"-c", "cat 1>&2; exit 4"}, []byte("payload-123"), t.TempDir(), nil)
 	if result.Err != nil {
 		t.Fatalf("unexpected launch error: %v", result.Err)
@@ -222,25 +221,19 @@ func TestExecCommandRunnerReportsLaunchFailureFailsClosedForBeforeTool(t *testin
 	if result.Err == nil {
 		t.Fatal("expected launch error for a missing binary")
 	}
-	// A launch failure for beforeTool fails closed (vetoes/blocks).
 	if status, blocked := classifyResult(EventBeforeTool, result); !blocked || status != AuditBlocked {
 		t.Fatalf("beforeTool classify = (%q, %v), want (blocked, true) for a launch failure", status, blocked)
 	}
-	// An observational afterTool hook still fails open (does not block).
 	if status, blocked := classifyResult(EventAfterTool, result); blocked || status != AuditError {
 		t.Fatalf("afterTool classify = (%q, %v), want (error, false) for a launch failure", status, blocked)
 	}
 }
 
 func TestClassifyResultTimedOutFailsClosedForBeforeTool(t *testing.T) {
-	// Unlike a launch failure, a hook that STARTED but was killed by its deadline
-	// gave no verdict — a beforeTool policy hook must fail CLOSED (veto), or a hung
-	// hook would silently wave the tool through.
 	timedOut := commandResult{TimedOut: true, Err: context.DeadlineExceeded}
 	if status, blocked := classifyResult(EventBeforeTool, timedOut); !blocked || status != AuditBlocked {
 		t.Fatalf("beforeTool timeout classify = (%q, %v), want (blocked, true)", status, blocked)
 	}
-	// Observational events still never veto, even on timeout.
 	if status, blocked := classifyResult(EventAfterTool, timedOut); blocked || status != AuditError {
 		t.Fatalf("afterTool timeout classify = (%q, %v), want (error, false)", status, blocked)
 	}
@@ -250,8 +243,6 @@ func TestClassifyResultTimedOutFailsClosedForBeforeTool(t *testing.T) {
 }
 
 func TestDispatchBeforeToolFailsClosedWhenHookTimesOut(t *testing.T) {
-	// End-to-end: a beforeTool hook that hangs past the dispatcher timeout vetoes
-	// the tool. The injected runner blocks until its context is cancelled.
 	runner := func(ctx context.Context, _ string, _ []string, _ []byte, _ string, _ []string) commandResult {
 		<-ctx.Done()
 		return commandResult{Err: ctx.Err()}

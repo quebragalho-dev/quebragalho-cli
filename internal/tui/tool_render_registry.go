@@ -38,8 +38,6 @@ func newDefaultToolBodyRegistry() *toolBodyRegistry {
 	diffOrFallback := diffFirstToolBodyRenderer{next: fallback}
 	registry.register("edit_file", diffOrFallback)
 	registry.register("apply_patch", diffOrFallback)
-	// write_file's card-only Display.Preview is a synthesized all-additions diff
-	// (the new file's head), so render it through the same diff path.
 	registry.register("write_file", diffOrFallback)
 	exploreRenderer := diffFirstToolBodyRenderer{next: toolBodyRendererFunc(func(req toolBodyRequest) cardBody {
 		return exploreCardBody(req.name, req.hint, req.arg, req.detail, req.width, req.opts, req.failed)
@@ -115,9 +113,6 @@ func (registry *toolBodyRegistry) rendererFor(name string) toolBodyRenderer {
 
 func normalizeToolCardDetail(detail string) string {
 	detail = strings.TrimRight(strings.ReplaceAll(detail, "\r\n", "\n"), "\n")
-	// Terminal tab stops are unknowable from here and break the width math
-	// (lipgloss measures \t as one cell, the terminal expands it further), so
-	// card bodies render tabs as a fixed indent.
 	return strings.ReplaceAll(detail, "\t", "    ")
 }
 

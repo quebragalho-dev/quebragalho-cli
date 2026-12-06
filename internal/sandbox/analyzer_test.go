@@ -27,20 +27,16 @@ func TestAnalyzeCommand(t *testing.T) {
 		{name: "dd", script: "dd if=/dev/zero of=/dev/disk2", destructive: true},
 		{name: "find delete", script: "find . -type f -delete", destructive: true},
 
-		// Wrappers are unwrapped to the real payload, not classified on the launcher.
 		{name: "sudo wraps rm -rf", script: "sudo rm -rf /tmp/x", destructive: true},
 		{name: "env wraps curl", script: "env curl https://x.test", network: true},
 		{name: "bash -c wraps editor", script: `bash -c 'vim file'`, interactive: true},
 		{name: "sudo wraps bare repl", script: "sudo python3", interactive: true},
-		// A valueless wrapper flag must not swallow the real payload command.
 		{name: "sudo -n keeps rm payload", script: "sudo -n rm -rf /tmp/x", destructive: true},
 		{name: "sudo -n keeps curl payload", script: "sudo -n curl https://x.test", network: true},
 		{name: "sudo -u consumes its value", script: "sudo -u root vim file", interactive: true},
-		// Long wrapper flags consume a separate value too (space and = forms).
 		{name: "sudo --user space value", script: "sudo --user root vim file", interactive: true},
 		{name: "sudo --user= joined value", script: "sudo --user=root vim file", interactive: true},
 		{name: "env --unset then curl", script: "env --unset FOO curl https://x.test", network: true},
-		// A dynamic ($x) wrapper arg must not hide the literal payload that follows.
 		{name: "env dynamic flag then curl", script: `env "$opts" curl https://x.test`, network: true},
 		{name: "sudo dynamic flag then rm -rf", script: `sudo "$maybe" rm -rf /tmp/x`, destructive: true},
 

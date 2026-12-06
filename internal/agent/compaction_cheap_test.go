@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// compactableHistory returns a history whose middle is large enough to trip
-// the proactive threshold for a 1000-token window.
 func compactableHistory() []qgruntime.Message {
 	return []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "sys"},
@@ -23,8 +21,6 @@ func compactableHistory() []qgruntime.Message {
 	}
 }
 
-// Summarization must run on the dedicated (cheap) summarizer when one is
-// configured — the main provider sees no summarize traffic at all.
 func TestMaybeCompactUsesDedicatedSummarizer(t *testing.T) {
 	cheap := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventText, Content: "CHEAP SUMMARY"},
@@ -66,8 +62,6 @@ func TestMaybeCompactUsesDedicatedSummarizer(t *testing.T) {
 	}
 }
 
-// A failing summarizer falls back to the main provider for the SAME slice and
-// stays broken for the rest of the run — no repeated failed cheap calls.
 func TestSummarizerFailureFallsBackToMainAndSticks(t *testing.T) {
 	broken := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventError, Error: "boom: model not found"},
@@ -98,7 +92,6 @@ func TestSummarizerFailureFallsBackToMainAndSticks(t *testing.T) {
 		t.Fatal("a failed summarizer must be marked broken for the run")
 	}
 
-	// Second summarization: straight to main, no cheap retry.
 	if _, err := summarize(input); err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +103,6 @@ func TestSummarizerFailureFallsBackToMainAndSticks(t *testing.T) {
 	}
 }
 
-// A factory that errors (misconfigured model) is equivalent to no summarizer:
-// main provider used, factory not retried.
 func TestSummarizerFactoryErrorFallsBack(t *testing.T) {
 	main := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventText, Content: "MAIN SUMMARY"},
@@ -143,8 +134,6 @@ func TestSummarizerFactoryErrorFallsBack(t *testing.T) {
 	}
 }
 
-// Tool payloads are clamped in the summarizer transcript: results to
-// summaryToolResultClamp, call arguments to summaryToolArgsClamp.
 func TestRenderTranscriptClampsToolPayloads(t *testing.T) {
 	bigResult := strings.Repeat("r", 50_000)
 	bigArgs := strings.Repeat("w", 20_000)
@@ -165,16 +154,12 @@ func TestRenderTranscriptClampsToolPayloads(t *testing.T) {
 	if !strings.Contains(transcript, "keep going") {
 		t.Fatal("non-tool content must survive unclamped")
 	}
-	// Head AND tail of the clamped payloads survive.
 	if !strings.HasPrefix(transcript[strings.Index(transcript, "tool result: ")+len("tool result: "):], "r") ||
 		!strings.Contains(transcript, "rrr\n\nuser: keep going") {
 		t.Fatalf("head/tail of the tool result lost:\n%s", transcript[:200])
 	}
 }
 
-// bigToolHistory returns a history with n large tool results (~40k estimated
-// tokens each): the trailing protection window keeps the newest verbatim,
-// the older ones are prunable.
 func bigToolHistory(n int) []qgruntime.Message {
 	bigBody := strings.Repeat("x", 160_000)
 	messages := []qgruntime.Message{{Role: qgruntime.MessageRoleSystem, Content: "sys"}}
@@ -195,13 +180,8 @@ func summaryProvider(text string) *mockProvider {
 	}}
 }
 
-// A context-limit error is first answered with the free prune stage; when the
-// pruned history fits the window the retry is free (no summarizer call) and
-// the one-shot reactive budget is untouched. The paid summarizer only runs
-// when a later error finds nothing left to prune.
 func TestRecoverPrunesBeforeSummarizing(t *testing.T) {
 	provider := summaryProvider("SUMMARY")
-	// The protected trailing tool output (~40k tokens) must fit the window.
 	state := newCompactionState(Options{ContextWindow: 200_000, CompactionPreserveLast: 2}, nil)
 	messages := bigToolHistory(5)
 
@@ -222,8 +202,6 @@ func TestRecoverPrunesBeforeSummarizing(t *testing.T) {
 		t.Fatal("prune did not shrink the history")
 	}
 
-	// Second context-limit error on the pruned history: nothing meaningfully
-	// prunable remains, so the paid summarizer fires and consumes the budget.
 	_, retried, err = state.recover(context.Background(), provider, pruned, nil, "maximum context length exceeded")
 	if err != nil {
 		t.Fatal(err)
@@ -239,12 +217,8 @@ func TestRecoverPrunesBeforeSummarizing(t *testing.T) {
 	}
 }
 
-// When pruning reclaims something but the pruned history still exceeds the
-// window, recover falls through to the paid summarizer in the SAME call
-// instead of spending a retry that would fail the same way.
 func TestRecoverFallsThroughToSummarizerWhenPruneIsInsufficient(t *testing.T) {
 	provider := summaryProvider("SUMMARY")
-	// A 1,000-token window: even the protected trailing output overflows it.
 	state := newCompactionState(Options{ContextWindow: 1000, CompactionPreserveLast: 2}, nil)
 	messages := bigToolHistory(5)
 
@@ -266,9 +240,6 @@ func TestRecoverFallsThroughToSummarizerWhenPruneIsInsufficient(t *testing.T) {
 	}
 }
 
-// The free prune stage is not gated behind the one-shot budget: after a paid
-// reactive compaction, a later context-limit error still gets a free retry
-// when pruning makes the history fit.
 func TestRecoverFreePruneRunsAfterBudgetIsSpent(t *testing.T) {
 	provider := summaryProvider("SUMMARY")
 	state := newCompactionState(Options{ContextWindow: 200_000, CompactionPreserveLast: 2}, nil)
@@ -285,23 +256,17 @@ func TestRecoverFreePruneRunsAfterBudgetIsSpent(t *testing.T) {
 	if estimateTokens(pruned) >= estimateTokens(messages) {
 		t.Fatal("prune did not shrink the history")
 	}
-	// With nothing left to prune and the budget spent, the caller keeps its
-	// original error — recover neither loops nor summarizes.
 	_, retried, err = state.recover(context.Background(), provider, pruned, nil, "maximum context length exceeded")
 	if err != nil || retried || len(provider.requests) != 0 {
 		t.Fatalf("spent budget must not summarize again (retried=%v, requests=%d, err=%v)", retried, len(provider.requests), err)
 	}
 }
 
-// The free-retry gate compares against the window the provider enforces, not
-// the 70% proactive threshold: a history pruned to ~80% of the window still
-// takes the free retry.
 func TestRecoverFreeRetryGateUsesWindowNotThreshold(t *testing.T) {
 	provider := summaryProvider("SUMMARY")
 	messages := bigToolHistory(5)
 	pruned, _ := pruneStaleToolOutput(messages, 2)
 	prunedTokens := estimateTokens(pruned)
-	// Choose a window so the pruned size sits between 70% and 95% of it.
 	window := prunedTokens * 100 / 80
 	state := newCompactionState(Options{ContextWindow: window, CompactionPreserveLast: 2}, nil)
 	if prunedTokens <= state.threshold {
@@ -317,10 +282,6 @@ func TestRecoverFreeRetryGateUsesWindowNotThreshold(t *testing.T) {
 	}
 }
 
-// After a mid-run model switch the summarizer is re-resolved against the new
-// main model: a run that started on the cheap model (no dedicated summarizer)
-// and escalated gets a cheap summarizer, and a previously broken one is
-// retried for the new model.
 func TestSwitchModelReresolvesSummarizer(t *testing.T) {
 	cheap := summaryProvider("CHEAP SUMMARY")
 	main := summaryProvider("MAIN SUMMARY")
@@ -356,7 +317,6 @@ func TestSwitchModelReresolvesSummarizer(t *testing.T) {
 		t.Fatalf("factory must be re-invoked with the new main model, calls=%v", factoryModels)
 	}
 
-	// A broken summarizer is retried after the next switch.
 	state.summarizerBroken = true
 	if _, dedicated := state.summarizeProvider(context.Background(), main); dedicated {
 		t.Fatal("a broken summarizer must fall back to main")
@@ -389,8 +349,6 @@ func TestCompactionUpdateWindow(t *testing.T) {
 	}
 }
 
-// End-to-end: after escalate_model switches providers, the loop re-derives the
-// context window via ContextWindowFor, visible in the OnContext report.
 func TestRunEscalationRederivesContextWindow(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "big-model"})
@@ -482,8 +440,6 @@ func TestRunEscalationPreservesCompactionOptOut(t *testing.T) {
 	}
 }
 
-// nonComparableProvider has a slice field, so comparing two Provider interface
-// values holding it would panic; the summarizer path must never compare them.
 type nonComparableProvider struct {
 	inner *mockProvider
 	tags  []string
@@ -507,7 +463,6 @@ func TestSummarizeClosureNeverComparesProviderValues(t *testing.T) {
 	if err != nil || summary != "MAIN SUMMARY" {
 		t.Fatalf("fallback with non-comparable providers must not panic and must use main, got %q err=%v", summary, err)
 	}
-	// And with no dedicated summarizer at all the closure still works.
 	state = newCompactionState(Options{ContextWindow: 1000, CompactionPreserveLast: 2}, nil)
 	if _, err := state.summarizeClosure(context.Background(), main)([]qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "history"}}); err != nil {
 		t.Fatal(err)

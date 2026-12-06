@@ -1,19 +1,3 @@
-// Package usercommands loads user-defined slash commands from markdown files.
-//
-// A user drops a file at `.qg/commands/<name>.md` (project, checked into the
-// repo and shared with the team) or `<userConfigDir>/qg/commands/<name>.md`
-// (personal), with optional YAML-style frontmatter:
-//
-//	---
-//	description: Open a PR for the current branch
-//	model: claude-sonnet-4.5
-//	---
-//	Create a pull request for the current branch. Title: $1. Summarize: $ARGUMENTS
-//
-// Typing `/<name> some args` expands the body template ($ARGUMENTS, $1..$N) and
-// submits it as a normal prompt. This turns QG's model-pulled skills into
-// user-invokable, repo-checked-in team workflows. Project commands override
-// user commands of the same name (mirrors the specialist scope precedence).
 package usercommands
 
 import (
@@ -23,25 +7,21 @@ import (
 	"strings"
 )
 
-// Command is a user-defined slash command parsed from a markdown file.
 type Command struct {
-	Name        string // the `/name` (file basename, lowercased, sans .md)
-	Description string // frontmatter `description:`, for help + autocomplete
-	Model       string // optional frontmatter `model:` override
-	Agent       string // optional frontmatter `agent:`/`mode:` routing
-	Template    string // the markdown body, expanded on invocation
-	Path        string // source file, for diagnostics
-	Project     bool   // true if from the project `.qg/commands` dir
+	Name        string
+	Description string
+	Model       string
+	Agent       string
+	Template    string
+	Path        string
+	Project     bool
 }
 
-// Paths are the directories scanned for command files, project first.
 type Paths struct {
 	ProjectDir string
 	UserDir    string
 }
 
-// DefaultPaths returns the project and user command directories. workspaceRoot
-// is the repo root; userConfigDir is the OS config dir (os.UserConfigDir).
 func DefaultPaths(workspaceRoot, userConfigDir string) Paths {
 	p := Paths{}
 	if strings.TrimSpace(workspaceRoot) != "" {
@@ -53,13 +33,8 @@ func DefaultPaths(workspaceRoot, userConfigDir string) Paths {
 	return p
 }
 
-// Load reads every `*.md` command file under the given paths and returns them
-// keyed by lowercased name, sorted by name. A project command shadows a user
-// command of the same name. Unreadable files are skipped (best-effort);
-// directories that do not exist are simply empty.
 func Load(paths Paths) []Command {
 	byName := map[string]Command{}
-	// User first, then project — so the project entry overwrites on collision.
 	for _, dir := range []string{paths.UserDir, paths.ProjectDir} {
 		project := dir == paths.ProjectDir && dir != ""
 		for _, cmd := range loadDir(dir, project) {
@@ -101,9 +76,6 @@ func loadDir(dir string, project bool) []Command {
 	return cmds
 }
 
-// validCommandName keeps file-sourced names to a safe slash-command shape so a
-// stray file can't shadow a builtin via odd characters: lowercase letters,
-// digits, and hyphens, non-empty.
 func validCommandName(name string) bool {
 	if name == "" {
 		return false
@@ -135,14 +107,6 @@ func parseCommand(name, path string, project bool, raw string) Command {
 	return cmd
 }
 
-// Expand substitutes the argument placeholders in a command template:
-//
-//	$ARGUMENTS      → all args, space-joined (the whole arg string)
-//	$1 .. $9        → the Nth whitespace-separated positional arg ("" if absent)
-//	$$              → a literal "$"
-//
-// A template with no placeholders is returned with the raw arg string appended
-// on its own line, so a trivial command still receives the user's input.
 func Expand(template, args string) string {
 	args = strings.TrimSpace(args)
 	positional := strings.Fields(args)
@@ -181,8 +145,6 @@ func Expand(template, args string) string {
 	}
 	return b.String()
 }
-
-// --- frontmatter helpers (self-contained; mirror internal/skills) ------------
 
 func splitFrontmatter(normalized string) (string, string, bool) {
 	if !strings.HasPrefix(normalized, "---\n") {

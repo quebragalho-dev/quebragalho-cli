@@ -103,7 +103,6 @@ func TestGrantStoreSerializesWritesAcrossStores(t *testing.T) {
 		unlock()
 		t.Fatalf("Grant completed while another store held the file lock: %v", err)
 	case <-time.After(100 * time.Millisecond):
-		// Expected: storeB is waiting for storeA to release the lock.
 	}
 
 	unlock()
@@ -117,9 +116,6 @@ func TestGrantStoreSerializesWritesAcrossStores(t *testing.T) {
 	}
 }
 
-// TestGrantStoreSerializesMigrationNoticeAcrossStores covers the other
-// read-modify-write on the state file: clearing the pending flag. Two frontends
-// starting at once must not both read it as pending and clobber each other.
 func TestGrantStoreSerializesMigrationNoticeAcrossStores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sandbox-grants.json")
 	if err := writeText(path, `{"schemaVersion":1,"grants":{"write_file":{"toolName":"write_file","decision":"allow","approvedAt":"2026-06-05T14:30:00Z"}}}`); err != nil {
@@ -133,8 +129,6 @@ func TestGrantStoreSerializesMigrationNoticeAcrossStores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGrantStore B returned error: %v", err)
 	}
-	// Migrate first, so the notice is pending and the lock contention below is
-	// about consuming it rather than about the migration write.
 	if _, err := storeA.List(); err != nil {
 		t.Fatalf("List returned error: %v", err)
 	}
@@ -157,7 +151,6 @@ func TestGrantStoreSerializesMigrationNoticeAcrossStores(t *testing.T) {
 		unlock()
 		t.Fatalf("ConsumeMigrationNotice completed while another store held the file lock: %v", err)
 	case <-time.After(100 * time.Millisecond):
-		// Expected: storeB is waiting for storeA to release the lock.
 	}
 
 	unlock()
@@ -169,23 +162,12 @@ func TestGrantStoreSerializesMigrationNoticeAcrossStores(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("ConsumeMigrationNotice did not complete after file lock release")
 	}
-	// The flag write landed, so the notice is not reported twice.
 	if again, err := storeA.ConsumeMigrationNotice(); err != nil || again != "" {
 		t.Fatalf("second ConsumeMigrationNotice = %q err=%v, want empty", again, err)
 	}
 }
 
-// TestConsumeMigrationNoticeWritesNothingWithoutAPendingNotice is the regression
-// test for jatmn's #755 finding: ConsumeMigrationNotice took the interprocess
-// lock unconditionally, and acquiring that lock MkdirAlls the grants directory
-// and creates <grants>.lockfile. Every startup and every `qg exec` calls this,
-// so it turned "read the grants state" into "require a writable grants
-// directory" — a user with no grants file whose grants path sat on a read-only
-// mount failed outright with "failed to migrate sandbox grants".
-//
-// Asserting that nothing is created is the portable form of that requirement: it
-// holds identically on every OS and as any user, unlike a read-only-directory
-// test (see the sibling test, which cannot run everywhere).
+// Regression test for #755: ConsumeMigrationNotice must not require a writable grants directory when nothing is pending.
 func TestConsumeMigrationNoticeWritesNothingWithoutAPendingNotice(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "config")
 	path := filepath.Join(dir, "sandbox-grants.json")
@@ -201,8 +183,6 @@ func TestConsumeMigrationNoticeWritesNothingWithoutAPendingNotice(t *testing.T) 
 	if notice != "" {
 		t.Fatalf("notice = %q, want empty when nothing was migrated", notice)
 	}
-	// Nothing at all may be created: not the lock file, not the grants file, not
-	// even the directory that would hold them.
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		entries, _ := os.ReadDir(dir)
 		names := make([]string, 0, len(entries))
@@ -213,14 +193,6 @@ func TestConsumeMigrationNoticeWritesNothingWithoutAPendingNotice(t *testing.T) 
 	}
 }
 
-// TestConsumeMigrationNoticeToleratesAReadOnlyGrantsDirectory exercises the
-// actual failure from the same finding, rather than only its portable proxy
-// above: with the grants directory read-only and no grants file, the pre-fix
-// code failed at MkdirAll/OpenFile for the lock file.
-//
-// It cannot run everywhere — Windows ignores the mode bits used here, and root
-// bypasses directory permissions entirely — so it skips instead of pretending to
-// cover those platforms.
 func TestConsumeMigrationNoticeToleratesAReadOnlyGrantsDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix directory mode bits do not deny writes on Windows")
@@ -237,10 +209,7 @@ func TestConsumeMigrationNoticeToleratesAReadOnlyGrantsDirectory(t *testing.T) {
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Skipf("cannot make the grants directory read-only: %v", err)
 	}
-	// Restore write permission so t.TempDir's cleanup can remove the directory.
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	// Confirm the directory really is read-only here; otherwise this test would
-	// pass without exercising anything.
 	if probe, err := os.OpenFile(filepath.Join(dir, ".probe"), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
 		_ = probe.Close()
 		t.Skip("this filesystem still allows writes to a 0500 directory")
@@ -255,10 +224,6 @@ func TestConsumeMigrationNoticeToleratesAReadOnlyGrantsDirectory(t *testing.T) {
 	}
 }
 
-// TestGrantStoreMigrationTakesTheFileLock covers the migrations that write
-// through readState: a legacy file must not be rewritten (nor its backup written)
-// while another process holds the lock, or two processes could both migrate and
-// one would clobber the other's result.
 func TestGrantStoreMigrationTakesTheFileLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sandbox-grants.json")
 	original := `{"schemaVersion":1,"grants":{"write_file":{"toolName":"write_file","decision":"allow","approvedAt":"2026-06-05T14:30:00Z"}}}`
@@ -410,11 +375,6 @@ func TestGrantStorePolicyChangePreservesDeniesAndInvalidatesApprovals(t *testing
 	}
 }
 
-// A prefix grant recorded before launcher-name normalization existed (a
-// versioned or .exe-suffixed interpreter) no longer validates. It must reach
-// the user through the policy migration — backup, denies preserved, one notice
-// — and never make the whole grants file unreadable, which would silently drop
-// their persisted deny grants too.
 func TestGrantStoreMigratesPreNormalizationPrefixInsteadOfRejectingTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sandbox-grants.json")
 	original := `{"schemaVersion":3,"policyVersion":1,"grants":{"bash":[{"toolName":"bash","decision":"deny","approvedAt":"2026-06-05T14:30:00Z"}]},"commandPrefixes":{"bash":[{"toolName":"bash","prefix":["python3.11","-c"],"approvedAt":"2026-06-05T14:30:00Z"},{"toolName":"bash","prefix":["cargo","build"],"approvedAt":"2026-06-05T14:30:00Z"}]}}`
@@ -441,9 +401,6 @@ func TestGrantStoreMigratesPreNormalizationPrefixInsteadOfRejectingTheFile(t *te
 	}
 }
 
-// The legacy-schema path is a separate migration from the policy bump above and
-// prunes per grant rather than wholesale, so a pre-normalization prefix must be
-// dropped there while the valid prefix beside it survives.
 func TestGrantStoreLegacyMigrationDropsOnlyThePreNormalizationPrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sandbox-grants.json")
 	original := `{"schemaVersion":2,"grants":{},"commandPrefixes":{"bash":[{"toolName":"bash","prefix":["python3.11","-c"],"approvedAt":"2026-06-05T14:30:00Z"},{"toolName":"bash","prefix":["git","status"],"approvedAt":"2026-06-05T14:30:00Z"}]}}`
@@ -486,7 +443,6 @@ func TestGrantStorePersistsCommandPrefixes(t *testing.T) {
 		t.Fatalf("approvedAt = %q, want fixed timestamp", grant.ApprovedAt)
 	}
 
-	// Re-granting the same prefix updates instead of duplicating.
 	if _, err := store.GrantCommandPrefix(CommandPrefixInput{ToolName: "bash", Prefix: []string{"git", "status"}, Reason: "updated"}); err != nil {
 		t.Fatalf("GrantCommandPrefix update returned error: %v", err)
 	}
@@ -683,7 +639,6 @@ func TestGrantStoreRevokePathRemovesOnlyMatchingScope(t *testing.T) {
 			t.Fatalf("Grant %s: %v", scope, err)
 		}
 	}
-	// A tool-wide grant for the same tool must survive a path-scoped revoke.
 	if _, err := store.Grant(GrantInput{ToolName: "write_file", Decision: GrantAllow}); err != nil {
 		t.Fatalf("Grant tool-wide: %v", err)
 	}
@@ -704,7 +659,6 @@ func TestGrantStoreRevokePathRemovesOnlyMatchingScope(t *testing.T) {
 			t.Fatalf("fileA grant should have been revoked: %#v", grants)
 		}
 	}
-	// A path with no matching grant removes nothing (and does not error).
 	if removed, err := store.RevokePath("write_file", filepath.Join(dir, "nope.txt")); err != nil || removed != 0 {
 		t.Fatalf("RevokePath(nonexistent) = (%d,%v), want (0,nil)", removed, err)
 	}

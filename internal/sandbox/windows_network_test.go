@@ -115,6 +115,3 @@ func assertWindowsWFPCommonFilter(t *testing.T, specs map[string]WindowsWFPFilte
 	}
 	return spec
 }
-
-// Coverage for the network infra plan + hash and the per-mode token-SID
-// composition lives in windows_online_offline_test.go.

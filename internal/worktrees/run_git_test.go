@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// The constructor every git call goes through must carry the hardening, so a
-// future call site cannot get an unhardened command by using it.
 func TestTheGitConstructorHardens(t *testing.T) {
 	command := newHardenedCommand(context.Background(), t.TempDir(), "git", "status")
 	if command.WaitDelay == 0 {
@@ -20,16 +18,11 @@ func TestTheGitConstructorHardens(t *testing.T) {
 	if command.Dir == "" {
 		t.Fatal("the working directory was dropped")
 	}
-	// The process-group half is POSIX-only and is asserted in
-	// run_git_unix_test.go, which can name Setpgid at all — this file must
-	// compile on Windows, where it does not exist.
 	if runtime.GOOS != "windows" && command.Cancel == nil {
 		t.Fatal("Cancel is unset; the process group is never signalled")
 	}
 }
 
-// ...and the git runner itself still works, so the hardening did not break the
-// ordinary path.
 func TestHardenedGitStillRuns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("no git: %v", err)
@@ -43,17 +36,6 @@ func TestHardenedGitStillRuns(t *testing.T) {
 	}
 }
 
-// EXACTLY ONE PLACE BUILDS A SUBPROCESS IN THIS PACKAGE.
-//
-// Every behavioural test above goes through newHardenedCommand, so all of them
-// pass against a defaultRunGit that quietly builds its own unhardened command —
-// which is the wiring gap this feature has produced five times, and the only one
-// no runtime assertion here can reach: defaultRunGit returns a result, not the
-// command it used.
-//
-// So the invariant is enforced at the SOURCE. This is the small, local form of
-// the AST enforcement the repo-wide hardening sweep would need, applied to the
-// one package a plan reaches.
 func TestOnlyTheHardenedConstructorBuildsSubprocesses(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -75,8 +57,6 @@ func TestOnlyTheHardenedConstructorBuildsSubprocesses(t *testing.T) {
 			if !strings.Contains(line, "exec.Command") {
 				continue
 			}
-			// The one permitted site is inside newHardenedCommand, which
-			// hardens what it builds.
 			if name == "worktrees.go" && strings.Contains(line, "exec.CommandContext(ctx, name, args...)") {
 				continue
 			}

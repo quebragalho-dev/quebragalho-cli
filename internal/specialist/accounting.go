@@ -12,15 +12,6 @@ import (
 
 const specialistAccountingSource = "specialist"
 
-// accountingMu serializes the stop/usage accounting paths within this process as
-// a cheap fast path. The real dedup guarantee, however, comes from
-// appendSpecialistEventOnce → Store.AppendEventUnlessExists, which performs the
-// existence check and the append atomically under the session lock (in-process
-// mutex + cross-process file lock). That closes the check-then-append race even
-// across processes — e.g. a foreground onExit racing a TaskOutput poll or a
-// background reaper in a separate process — which accountingMu alone (process-
-// local) could not. Executor is used by value, so a struct field would not be
-// shared across copies; a single process-wide lock is sufficient here.
 var accountingMu sync.Mutex
 
 type specialistAccountingInput struct {
@@ -57,8 +48,6 @@ func (executor Executor) recordSpecialistStop(input specialistAccountingInput, s
 	if len(summary.Errors) > 0 {
 		payload["errors"] = append([]string(nil), summary.Errors...)
 	}
-	// Atomic check+append under the session lock so a concurrent stop path cannot
-	// also pass the existence check and write a duplicate stop event.
 	_, _ = appendSpecialistEventOnce(store, input.ParentSessionID, sessions.EventSpecialistStop, payload, input.ChildSessionID, summary.RunID)
 }
 
@@ -102,8 +91,6 @@ func appendSpecialistUsageRollup(store *sessions.Store, input specialistAccounti
 	payload["completionTokens"] = summary.Usage.CompletionTokens
 	payload["totalTokens"] = summary.Usage.EffectiveTotalTokens()
 	payload["usageEvents"] = summary.Usage.Events
-	// Atomic check+append under the session lock so the TaskOutput poll and the
-	// onExit path cannot both pass the existence check and double-count usage.
 	return appendSpecialistEventOnce(store, input.ParentSessionID, sessions.EventUsage, payload, input.ChildSessionID, summary.RunID)
 }
 
@@ -116,9 +103,6 @@ func appendSpecialistSessionEvent(store *sessions.Store, parentSessionID string,
 	return store.AppendEvent(parentSessionID, sessions.AppendEventInput{Type: eventType, Payload: payload})
 }
 
-// specialistEventMatcher returns a predicate reporting whether a "record once"
-// specialist event of eventType has already been written for this child/run. The
-// catch-all runId rules mirror the dedup the accounting paths depend on.
 func specialistEventMatcher(eventType sessions.EventType, childSessionID, runID string) func([]sessions.Event) bool {
 	childSessionID = strings.TrimSpace(childSessionID)
 	runID = strings.TrimSpace(runID)
@@ -140,11 +124,6 @@ func specialistEventMatcher(eventType sessions.EventType, childSessionID, runID 
 			if specialistPayloadString(payload, "childSessionId") != childSessionID && specialistPayloadString(payload, "taskId") != childSessionID {
 				continue
 			}
-			// An already-recorded event with NO runId is a catch-all for this child
-			// (e.g. the immediate stop written when a PID couldn't be registered) and
-			// must match a later event that does carry a runId — otherwise the same
-			// child gets two stop/usage events. We match when: querying without a runId,
-			// the existing event has none, or the runIds are equal.
 			existingRunID := specialistPayloadString(payload, "runId")
 			if runID == "" || existingRunID == "" || existingRunID == runID {
 				return true
@@ -154,11 +133,6 @@ func specialistEventMatcher(eventType sessions.EventType, childSessionID, runID 
 	}
 }
 
-// appendSpecialistEventOnce atomically records a "record once" specialist event:
-// it appends payload only if no matching event already exists, under the session
-// store's lock so concurrent stop/usage callers (even cross-process) cannot both
-// pass an existence check and each write a duplicate. Returns appended=false when
-// an equivalent event was already present.
 func appendSpecialistEventOnce(store *sessions.Store, parentSessionID string, eventType sessions.EventType, payload map[string]any, childSessionID, runID string) (bool, error) {
 	parentSessionID = strings.TrimSpace(parentSessionID)
 	if parentSessionID == "" || !sessions.ValidSessionID(parentSessionID) {

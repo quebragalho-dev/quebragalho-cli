@@ -42,9 +42,6 @@ func TestScrubWorkerEnvRemovesReentrancyMarkers(t *testing.T) {
 	}
 }
 
-// TestExecLauncherScrubsEnvEndToEnd proves the spawned WORKER PROCESS actually
-// receives an environment without the re-entrancy markers — the security
-// invariant. It uses /bin/sh to dump the worker env, so it is POSIX-only.
 func TestExecLauncherScrubsEnvEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses the POSIX env dumper /bin/sh -c env")
@@ -94,8 +91,6 @@ func TestExecLauncherScrubsEnvEndToEnd(t *testing.T) {
 }
 
 func TestNewExecLauncherDefaults(t *testing.T) {
-	// With no Executable it resolves the test binary's own path (os.Executable),
-	// and constructs without error.
 	if _, err := NewExecLauncher(ExecLauncherConfig{}); err != nil {
 		t.Fatalf("NewExecLauncher with defaults: %v", err)
 	}

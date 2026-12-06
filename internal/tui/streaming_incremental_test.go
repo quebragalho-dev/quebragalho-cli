@@ -6,12 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-// streamingIncrementalCorpus covers the block shapes whose rendering can
-// change as a stream grows: open/closed fences, lists split by blank lines,
-// tables that gain rows, quotes, headings, rules, inline spans, wide runes
-// and stray carriage returns. A2/A4/A5 pin unhighlighted fenced blocks
-// (no language, unknown language) whose last code line is blank: the head
-// must keep that blank line so it survives composition with the tail.
 func streamingIncrementalCorpus() []string {
 	fence := "\x60\x60\x60"
 	longCode := ""
@@ -47,8 +41,6 @@ func streamingIncrementalCorpus() []string {
 	}
 }
 
-// runeAlignedPrefixes returns every ~step bytes of text, snapped forward to a
-// rune boundary so prefixes are always valid UTF-8, plus the full text.
 func runeAlignedPrefixes(text string, step int) []string {
 	out := []string{""}
 	for offset := step; offset < len(text); offset += step {
@@ -114,12 +106,6 @@ func TestStreamingIncrementalSurvivesThemeChange(t *testing.T) {
 	}
 }
 
-// TestStreamingRenderDoesNotChurnSharedCache pins the perf fix: repeated
-// streaming frames must not insert a new giant entry per frame into the
-// shared LRU (the old sha-of-whole-text key missed on every frame while the
-// text grew). It supersedes TestStreamingMarkdownStablePrefixUsesRenderCache,
-// which asserted LRU hits that no longer exist by design: repeat renders are
-// served from the incremental cache, and the shared LRU is untouched.
 func TestStreamingRenderDoesNotChurnSharedCache(t *testing.T) {
 	cache := replaceDefaultRenderCache(t, newStaticRenderCache(8, 1000))
 	resetStreamingMarkdownCache()
@@ -136,10 +122,6 @@ func TestStreamingRenderDoesNotChurnSharedCache(t *testing.T) {
 	}
 }
 
-// TestStreamingIncrementalBackwardHeadRecompute pins the trailing-blank
-// transition: a whitespace-only final line that receives text absorbs the
-// phantom trailing blank run, so the head resets instead of growing and the
-// frame recomputes from scratch. Output stays byte-identical either way.
 func TestStreamingIncrementalBackwardHeadRecompute(t *testing.T) {
 	for _, width := range []int{16, 50, 80, 120} {
 		resetStreamingMarkdownCache()
@@ -154,10 +136,6 @@ func TestStreamingIncrementalBackwardHeadRecompute(t *testing.T) {
 	}
 }
 
-// TestStreamingIncrementalBareFlipRecomputes pins the whole-text bare-code
-// contract across a flip: an all-code head standing while the tail turns the
-// whole answer into a bare code block must fall back to the integral render,
-// not compose a prose head with a highlighted tail.
 func TestStreamingIncrementalBareFlipRecomputes(t *testing.T) {
 	full := "import os\n\nimport sys\nprint(os.getcwd())"
 	for _, width := range []int{50, 80} {
@@ -172,11 +150,6 @@ func TestStreamingIncrementalBareFlipRecomputes(t *testing.T) {
 	}
 }
 
-// TestStreamingHeadProseGuardsBareFlip pins the headHasProse guard: a
-// code-only head standing while the tail turns the whole answer into a bare
-// code block must fall back to the integral render. Forcing headHasProse true
-// skips that fallback and composes plain head lines with a plain tail,
-// missing the highlight the integral render applies.
 func TestStreamingHeadProseGuardsBareFlip(t *testing.T) {
 	doc := "func main() {\n  \n    x = 1"
 	frames := []string{doc[:20], doc}
@@ -192,10 +165,6 @@ func TestStreamingHeadProseGuardsBareFlip(t *testing.T) {
 	}
 }
 
-// TestStreamingFenceDepthInTableRow pins fence tracking inside table rows: a
-// fence marker that appears as a table cell must not toggle the open-fence
-// state, or the head split goes fence-safe the wrong way and the composition
-// diverges from the integral render.
 func TestStreamingFenceDepthInTableRow(t *testing.T) {
 	docs := []string{
 		"| a | b |\n|---|---|\n```|x|\n\nPara depois.\n\n```\ncodigo 1\n\ncodigo 2\n\ncodigo 3\n```\n\nFim do texto aqui.",
@@ -216,9 +185,6 @@ func TestStreamingFenceDepthInTableRow(t *testing.T) {
 	}
 }
 
-// TestStreamingSmallMeasuresMatchIntegral pins the prose floor: measures below
-// 16 wrap at 16 like the integral renderer, so narrow frames stay
-// byte-identical instead of rewrapping the resumed paragraph at 12/15.
 func TestStreamingSmallMeasuresMatchIntegral(t *testing.T) {
 	docs := []string{
 		"Hello world, this is a simple paragraph that wraps across lines and continues here with more words to force several wraps.",

@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// serverCommands maps a file extension to the language-server command (argv) QG
-// will spawn. The first element is the binary looked up on PATH; missing binaries
-// are not an error, the agent just degrades to text-only for that file. Every
-// command is the language's community-standard server invoked in stdio mode, so
-// a wrong guess can never spawn something surprising — only fail the PATH check.
 var serverCommands = map[string][]string{
 	".go":     {"gopls", "serve"},
 	".ts":     {"typescript-language-server", "--stdio"},
@@ -65,7 +60,6 @@ var serverCommands = map[string][]string{
 	".astro":  {"astro-ls", "--stdio"},
 }
 
-// languageIDs maps a file extension to the LSP languageId used in didOpen.
 var languageIDs = map[string]string{
 	".go":     "go",
 	".ts":     "typescript",
@@ -120,10 +114,6 @@ var languageIDs = map[string]string{
 	".astro":  "astro",
 }
 
-// coreServerBinaries are the tier-1 servers for the languages agents hit most;
-// `qg doctor` treats their absence as warn-worthy. The long tail of servers
-// configured above for breadth is reported informationally only — warning about
-// a missing zls on a machine with no Zig code would be permanent noise.
 var coreServerBinaries = []string{
 	"gopls",
 	"typescript-language-server",
@@ -131,16 +121,12 @@ var coreServerBinaries = []string{
 	"rust-analyzer",
 }
 
-// CoreServerBinaries returns the tier-1 server binaries (sorted copy).
 func CoreServerBinaries() []string {
 	binaries := append([]string(nil), coreServerBinaries...)
 	sort.Strings(binaries)
 	return binaries
 }
 
-// ServerBinaries returns the unique set of language-server binaries QG may
-// spawn, sorted for stable output. It is the canonical list `qg doctor` checks
-// against PATH, so the configured commands stay the single source of truth.
 func ServerBinaries() []string {
 	seen := map[string]bool{}
 	binaries := make([]string, 0, len(serverCommands))
@@ -159,8 +145,6 @@ func ServerBinaries() []string {
 	return binaries
 }
 
-// ServerFor returns the server command for a path's extension, and whether one is
-// configured. It does not check PATH (use Available for that).
 func ServerFor(path string) ([]string, bool) {
 	cmd, ok := serverCommands[extKey(path)]
 	if !ok {
@@ -169,7 +153,6 @@ func ServerFor(path string) ([]string, bool) {
 	return append([]string(nil), cmd...), true
 }
 
-// LanguageID returns the LSP languageId for a path's extension.
 func LanguageID(path string) (string, bool) {
 	id, ok := languageIDs[extKey(path)]
 	return id, ok

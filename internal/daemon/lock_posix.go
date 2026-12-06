@@ -7,9 +7,7 @@ import (
 	"syscall"
 )
 
-// osProcessAlive reports whether pid is a live process on POSIX. Signal 0 does
-// not deliver a signal; it only checks existence/permission. ESRCH means no such
-// process (dead); EPERM means it exists but we may not signal it (alive).
+// Signal 0 delivers nothing; it only checks existence/permission: ESRCH means dead, EPERM means alive-but-unsignallable.
 func osProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false

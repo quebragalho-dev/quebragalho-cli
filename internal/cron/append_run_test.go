@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// AppendRun on a job removed mid-run must NOT resurrect its directory (which the
-// old unconditional MkdirAll did, leaving an orphaned runs.jsonl with no
-// metadata.json).
 func TestAppendRunDoesNotResurrectRemovedJob(t *testing.T) {
 	store := NewStore(StoreOptions{RootDir: t.TempDir()})
 	job, err := store.Add(Job{Expr: "* * * * *", Prompt: "x"})

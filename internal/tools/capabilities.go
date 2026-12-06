@@ -1,32 +1,16 @@
 package tools
 
-// EffectClass classifies a tool's side effects for concurrency safety.
-// Concurrent execution (a later PR) must only consider tools that are both
-// ThreadSafe and EffectReadOnly; this package only declares metadata.
-// ThreadSafe is force-cleared for every non-ReadOnly effect at read time
-// (see normalizeCapabilities).
 type EffectClass int
 
 const (
-	// EffectUnknown is the fail-closed default for unclassified tools.
-	// Never concurrency-eligible; always serialized.
 	EffectUnknown EffectClass = iota
-	// EffectReadOnly reads local or remote state without mutating it.
-	// The only effect class that may set ThreadSafe=true after audit.
 	EffectReadOnly
-	// EffectProcessRead observes a retained process, PTY, or terminal.
 	EffectProcessRead
-	// EffectWorkspaceWrite mutates the local repository or workspace.
-	// Includes one-shot shell commands that can rewrite the workspace.
 	EffectWorkspaceWrite
-	// EffectExternalWrite mutates state outside the local workspace.
 	EffectExternalWrite
-	// EffectInteractive uses browser, PTY/terminal, prompts, or other
-	// session-bound interaction where ordering matters.
 	EffectInteractive
 )
 
-// String returns a stable diagnostic name for the effect class.
 func (e EffectClass) String() string {
 	switch e {
 	case EffectUnknown:
@@ -46,28 +30,20 @@ func (e EffectClass) String() string {
 	}
 }
 
-// Valid reports whether e is one of the defined effect classes.
 func (e EffectClass) Valid() bool {
 	return e >= EffectUnknown && e <= EffectInteractive
 }
 
-// ToolCapabilities is the concurrency-safety contract for a tool.
-// ResourceKeys, when set, returns deterministic conflict keys for a call's
-// arguments. Returning no keys does NOT make a tool parallel-safe.
 type ToolCapabilities struct {
 	Effect       EffectClass
 	ThreadSafe   bool
 	ResourceKeys func(args map[string]any) []string
 }
 
-// CapabilityProvider is the optional interface tools implement to declare
-// effect metadata. Tools that do not implement it are treated as EffectUnknown
-// and not thread-safe (fail-closed).
 type CapabilityProvider interface {
 	Capabilities() ToolCapabilities
 }
 
-// UnknownCapabilities is the fail-closed default for tools without metadata.
 func UnknownCapabilities() ToolCapabilities {
 	return ToolCapabilities{
 		Effect:     EffectUnknown,
@@ -75,11 +51,6 @@ func UnknownCapabilities() ToolCapabilities {
 	}
 }
 
-// normalizeCapabilities is the single read path for capability metadata.
-// ThreadSafe is cleared unless Effect is a valid EffectReadOnly — mutators,
-// interactive tools, process readers, unknown, and invalid effects must never
-// appear concurrency-eligible to a future batch planner that only checks
-// ThreadSafe && Effect.
 func normalizeCapabilities(caps ToolCapabilities) ToolCapabilities {
 	if !caps.Effect.Valid() || caps.Effect != EffectReadOnly {
 		caps.ThreadSafe = false
@@ -87,8 +58,6 @@ func normalizeCapabilities(caps ToolCapabilities) ToolCapabilities {
 	return caps
 }
 
-// CapabilitiesOf returns a tool's declared capabilities, or the fail-closed
-// unknown default when the tool does not implement CapabilityProvider.
 func CapabilitiesOf(tool Tool) ToolCapabilities {
 	if tool == nil {
 		return UnknownCapabilities()
@@ -99,16 +68,10 @@ func CapabilitiesOf(tool Tool) ToolCapabilities {
 	return UnknownCapabilities()
 }
 
-// (baseTool).Capabilities exposes the capabilities field set at construction,
-// normalized so ThreadSafe cannot surface on non-ReadOnly effects.
-// Tools that embed baseTool inherit this method.
 func (tool baseTool) Capabilities() ToolCapabilities {
 	return normalizeCapabilities(tool.capabilities)
 }
 
-// Registry.Capabilities looks up a registered tool's capabilities by name.
-// Unknown tools return the fail-closed default (not an error) so callers can
-// treat missing tools as non-concurrent without panicking.
 func (registry *Registry) Capabilities(name string) ToolCapabilities {
 	if registry == nil {
 		return UnknownCapabilities()

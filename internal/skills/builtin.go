@@ -5,13 +5,11 @@ import (
 	"io/fs"
 	"path"
 	"sort"
-	"strings"
 )
 
 //go:embed builtin/*/SKILL.md
 var builtinSkillsFS embed.FS
 
-// BuiltinSkills returns the skills embedded directly in the QG binary.
 func BuiltinSkills() []Skill {
 	entries, err := fs.ReadDir(builtinSkillsFS, "builtin")
 	if err != nil {
@@ -35,15 +33,10 @@ func BuiltinSkills() []Skill {
 	return out
 }
 
-// MergeBuiltins appends embedded skills not already present in loaded and
-// returns the combined slice sorted by name. User, agent, and plugin skills
-// take precedence over built-ins with the same name.
 func MergeBuiltins(loaded []Skill) []Skill {
 	return mergeBuiltins(loaded, true)
 }
 
-// MergeBuiltinsListed is like MergeBuiltins but strips Content from appended
-// built-in entries, matching List/ListFromRoots callers.
 func MergeBuiltinsListed(listed []Skill) []Skill {
 	return mergeBuiltins(listed, false)
 }
@@ -68,9 +61,4 @@ func mergeBuiltins(existing []Skill, keepContent bool) []Skill {
 		return merged[left].Name < merged[right].Name
 	})
 	return merged
-}
-
-// IsBuiltinPath reports whether a skill Path refers to an embedded built-in skill.
-func IsBuiltinPath(p string) bool {
-	return strings.HasPrefix(p, "builtin/")
 }

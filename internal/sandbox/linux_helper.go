@@ -189,8 +189,6 @@ func buildLinuxSandboxBwrapPlan(options LinuxSandboxBwrapOptions) (linuxSandboxB
 		"--unshare-user",
 		"--unshare-pid",
 	)
-	// Keep IPC and UTS shared for compatibility with the host CLI environment;
-	// network isolation is still applied below when the policy denies egress.
 	if shouldUnshareLinuxNetwork(config.PermissionProfile.Network) {
 		args = append(args, "--unshare-net")
 	}
@@ -216,14 +214,6 @@ func validateLinuxBwrapPermissionProfile(profile PermissionProfile) error {
 	if files := profile.FileSystem.ProcessTrustedDenyReadFiles; len(files) > 0 {
 		return fmt.Errorf("bubblewrap cannot securely deny credential files outside the QG config directory across atomic replacement: %s; move the store under $XDG_CONFIG_HOME/qg or add its path to sandbox allowRead", strings.Join(files, ", "))
 	}
-	// The same limitation, for a token store named by the command's own
-	// environment. A /dev/null bind over the pathname is detached by the store's
-	// next atomic rename, and an absent one is skipped entirely — so plaintext
-	// published during the run stays readable. Refusing the command is the only
-	// honest answer bubblewrap can give; a pathname-policy backend enforces
-	// these without help. The path is not created or mutated to make the mask
-	// work: doing that for a command-supplied value would let a command steer
-	// QG into creating host directories.
 	if files := profile.FileSystem.CommandDenyReadFinalFiles; len(files) > 0 {
 		return fmt.Errorf("bubblewrap cannot securely deny command-supplied credential files outside the QG config directory across atomic replacement: %s; move the store under $XDG_CONFIG_HOME/qg or add its path to sandbox allowRead", strings.Join(files, ", "))
 	}
@@ -239,9 +229,6 @@ func validateLinuxBwrapPermissionProfile(profile PermissionProfile) error {
 func buildLinuxBwrapFilesystemPlan(profile PermissionProfile) linuxBwrapFilesystemPlan {
 	fs := profile.FileSystem
 	if fs.Kind == FileSystemUnrestricted {
-		// Disabled filesystem policy means no write jail: expose the host root
-		// read-write, including the host /dev tree, rather than synthesizing a
-		// restricted bubblewrap filesystem.
 		args := []string{"--bind", "/", "/"}
 		for _, root := range fs.WriteRoots {
 			if pathExists(root.Root) {
@@ -294,19 +281,9 @@ func buildLinuxBwrapFilesystemPlan(profile PermissionProfile) linuxBwrapFilesyst
 	for _, path := range fs.DenyRead {
 		args = appendUnreadableLinuxPathArgs(args, path, fs.DenyReadCarveouts)
 	}
-	// The profile includes only trusted, process-environment-derived directories
-	// here. Command-controlled credential roots remain deny-if-present and must
-	// never cause host filesystem mutations before sandbox launch.
 	ensureLinuxDenyReadDirs(fs.EnsureDenyReadDirs)
 	for _, path := range fs.DenyReadIfExists {
 		if !pathExists(path) {
-			// A baseline credential path is emitted for every run, so an absent
-			// entry is the common case on a fresh machine — a third-party store
-			// such as ~/.aws that QG must not create. The read-all profile starts
-			// from a read-only host-root bind where bubblewrap cannot create a
-			// missing mount destination, and masking the nearest existing parent
-			// could hide HOME, /tmp, or the workspace. Path-based backends
-			// (seatbelt) still deny these paths before they exist.
 			continue
 		}
 		args = appendUnreadableLinuxPathArgs(args, path, fs.DenyReadCarveouts)
@@ -397,11 +374,6 @@ func appendUnreadableLinuxPathArgs(args []string, path string, carveouts []strin
 	if len(nested) == 0 {
 		return append(args, "--perms", "000", "--tmpfs", path, "--remount-ro", path)
 	}
-	// A carveout has to stay reachable, and traversing into a directory needs the
-	// execute bit, so the mask is 111 (--x--x--x) instead of 000: the directory's
-	// contents remain unlistable and unreadable, while an explicitly re-bound
-	// subpath below it can still be resolved. The binds must precede the
-	// --remount-ro, which is what freezes the tmpfs.
 	args = append(args, "--perms", "111", "--tmpfs", path)
 	for _, carveout := range nested {
 		if info, err := os.Lstat(carveout); err == nil && info.IsDir() {
@@ -411,8 +383,6 @@ func appendUnreadableLinuxPathArgs(args []string, path string, carveouts []strin
 	return append(args, "--remount-ro", path)
 }
 
-// nestedCarveoutPaths returns the carveouts that sit strictly inside root,
-// shallowest first so a parent bind is created before a nested one.
 func nestedCarveoutPaths(root string, carveouts []string) []string {
 	if len(carveouts) == 0 {
 		return nil
@@ -422,9 +392,6 @@ func nestedCarveoutPaths(root string, carveouts []string) []string {
 	return dedupeStrings(out)
 }
 
-// ensureLinuxDenyReadDirs creates trusted QG-process directories a deny mask
-// needs to exist for. Best effort: a failure leaves the path unmasked and never
-// blocks the command.
 func ensureLinuxDenyReadDirs(dirs []string) {
 	for _, dir := range dirs {
 		dir = strings.TrimSpace(dir)
@@ -459,13 +426,6 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-// ResolveLinuxSandboxHelperCommand locates qg-linux-sandbox beside the running
-// binary first (the installer and npm platform-package layout, where bin/qg.js
-// execs the sibling qg without touching PATH), then on PATH. This is the single
-// resolution shared by backend selection (manager.go), the doctor, and the
-// execution fallback below — there is no second list of paths. The `go run`
-// repo fallback stays only in findLinuxSandboxHelperCommand, which backs the
-// execution path.
 func ResolveLinuxSandboxHelperCommand(lookup func(string) (string, error)) (LinuxSandboxHelperCommand, error) {
 	if lookup == nil {
 		lookup = lookupExecutable

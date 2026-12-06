@@ -31,10 +31,6 @@ func normalizeWorkspaceRoot(workspaceRoot string) string {
 	return root
 }
 
-// unsafeMode reports whether tool calls run without workspace confinement:
-// the operator accepted unconfined execution. Only the workspace-boundary
-// denial is lifted; traversal, symlink, deny-list and unvalidatable-path
-// blocks are enforced by their own checks.
 func unsafeMode(options RunOptions) bool {
 	return options.PermissionMode == string(sandbox.PermissionUnsafe)
 }
@@ -71,11 +67,6 @@ func resolveWorkspacePath(workspaceRoot string, requestedPath string, unsafe boo
 	if err != nil {
 		return crossVolumeTarget(target, requestedPath, unsafe)
 	}
-	// Unsafe runs are unconfined: the workspace boundary does not apply, so a
-	// path outside the root (including a relative one that escapes it) is
-	// allowed through and the OS call itself arbitrates. Every other failure
-	// above still fails closed; traversal, symlink and deny-list blocks are
-	// enforced by their own checks (and by the sandbox engine before tools run).
 	if !unsafe && (relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative)) {
 		return "", "", outsideWorkspaceError(requestedPath)
 	}
@@ -141,11 +132,6 @@ func resolveWorkspaceTargetPath(workspaceRoot string, requestedPath string, unsa
 	if err != nil {
 		return crossVolumeTarget(resolved, requestedPath, unsafe)
 	}
-	// Unsafe runs are unconfined: the workspace boundary does not apply, so a
-	// path outside the root (including a relative one that escapes it) is
-	// allowed through and the OS call itself arbitrates; every other failure
-	// above still fails closed. Traversal, symlink and deny-list blocks are
-	// enforced by their own checks (and by the sandbox engine before tools run).
 	if !unsafe && (relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative)) {
 		return "", "", outsideWorkspaceError(requestedPath)
 	}
@@ -184,18 +170,11 @@ func recheckWorkspaceWriteTarget(workspaceRoot string, requestedPath string, uns
 		if _, _, refusal := crossVolumeTarget(target, requestedPath, unsafe); refusal != nil {
 			return refusal
 		}
-		// Another volume has no path from the workspace root, so the symlink
-		// walk below starts at that volume's own root.
 		walkRoot = filepath.VolumeName(target) + string(filepath.Separator)
 		if relative, err = filepath.Rel(walkRoot, target); err != nil {
 			return outsideWorkspaceError(requestedPath)
 		}
 	}
-	// Unsafe runs are unconfined: the workspace boundary does not apply, so a
-	// path outside the root (including a relative one that escapes it) is
-	// allowed through and the OS call itself arbitrates; every other failure
-	// above still fails closed. Traversal, symlink and deny-list blocks are
-	// enforced by their own checks (and by the sandbox engine before tools run).
 	if !unsafe && (relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative)) {
 		return outsideWorkspaceError(requestedPath)
 	}
@@ -233,12 +212,6 @@ func outsideWorkspaceError(requestedPath string) error {
 	return fmt.Errorf("%s must stay inside the workspace", requestedPath)
 }
 
-// crossVolumeTarget decides a target that has no path relative to the
-// workspace root. Only Windows gets here: filepath.Rel fails between two
-// volumes (workspace on C:, target on D:). Such a target is outside the
-// workspace by definition, so it is refused like any other outside path,
-// except in an unsafe run, where the boundary does not apply; the absolute
-// path, in slash form, then stands in for the relative one.
 func crossVolumeTarget(target string, requestedPath string, unsafe bool) (string, string, error) {
 	if !unsafe {
 		return "", "", outsideWorkspaceError(requestedPath)
@@ -254,10 +227,6 @@ func shouldSkipWorkspaceFile(path string) bool {
 	return workspaceindex.ShouldSkipFile(path)
 }
 
-// PathScope is the multi-root write scope shared with the sandbox engine.
-// *sandbox.Scope satisfies it; nil means workspace-only (today's behavior).
-// Roots()[0] must be the workspace root (sandbox.Scope guarantees this
-// ordering); relative paths and error messages key off it.
 type PathScope interface {
 	Roots() []string
 }
@@ -266,13 +235,6 @@ type readPathScope interface {
 	ReadRoots() []string
 }
 
-// scopedRoots returns the ordered roots to try for an absolute path: the
-// scope's roots when present, else just the workspace root. A non-nil scope
-// must expose at least one root (the workspace root first, per PathScope); an
-// empty Roots() is a contract block that fails closed with an error so the
-// scoped helpers never silently accept a path with no root to validate against.
-// Returning success there would resolve to an empty path and, e.g., run bash
-// with Cmd.Dir == "" (the process cwd) instead of an allowed root.
 func scopedRoots(workspaceRoot string, scope PathScope) ([]string, error) {
 	if scope == nil {
 		return []string{workspaceRoot}, nil
@@ -299,11 +261,6 @@ func scopedReadRoots(workspaceRoot string, scope PathScope) ([]string, error) {
 }
 
 func resolveScopedReadPath(workspaceRoot string, scope PathScope, requestedPath string, unsafe bool) (string, string, error) {
-	// Spill files (truncated tool output saved under the per-uid temp dir) are
-	// readable regardless of scope: the truncation notice tells the model to
-	// read_file/grep them, which must actually work. resolveSpillReadPath
-	// verifies containment after symlink resolution, so this cannot be used to
-	// reach anything outside the spill dir.
 	if spillPath, ok := resolveSpillReadPath(requestedPath); ok {
 		return spillPath, spillPath, nil
 	}
@@ -331,21 +288,6 @@ func resolveScopedReadPath(workspaceRoot string, scope PathScope, requestedPath 
 	return "", "", firstErr
 }
 
-// resolveScopedPath is resolveWorkspacePath generalized to a scope: relative
-// paths resolve against the workspace root only; an absolute path resolves
-// against the first root that contains it. The workspace root's error is
-// returned when no root matches so messages stay stable. Prefix symlinks
-// outside a root are resolved per root (macOS /var aliasing); symlinks INSIDE
-// a root stay visible to the single-root checks, so a write target may resolve
-// through a symlink only when its final location lies inside a DIFFERENT
-// granted root — mirroring sandbox.Scope.validate's documented widening.
-// When the matched root is an extra (non-workspace) root the second return
-// value is the absolute path rather than a per-root-relative path; "relative
-// to which root" is ambiguous for downstream consumers (ChangedFiles, cwd
-// meta, display summaries) that document workspace-relative paths.
-// When all roots deny, the workspace root's error is returned; unlike
-// sandbox.Scope.validate this does not prefer traversal blocks — the
-// engine layer reports those with full fidelity before tools run.
 func resolveScopedPath(workspaceRoot string, scope PathScope, requestedPath string, unsafe bool) (string, string, error) {
 	if requestedPath == "" || !filepath.IsAbs(requestedPath) || scope == nil {
 		return resolveWorkspacePath(workspaceRoot, requestedPath, unsafe)
@@ -356,16 +298,10 @@ func resolveScopedPath(workspaceRoot string, scope PathScope, requestedPath stri
 	}
 	var firstErr error
 	for index, root := range roots {
-		// Normalize platform-level symlinks (e.g. macOS /var -> /private/var)
-		// in the prefix outside this root only, leaving in-root components
-		// verbatim for the single-root symlink checks.
 		candidate := sandbox.NormalizePrefixForRoot(requestedPath, root)
 		absolute, relative, err := resolveWorkspacePath(root, candidate, unsafe)
 		if err == nil {
 			if index > 0 {
-				// Extra-root matches report the absolute path: "relative to
-				// which root" is ambiguous downstream (ChangedFiles, cwd
-				// meta, display), and consumers document workspace-relative.
 				return absolute, absolute, nil
 			}
 			return absolute, relative, nil
@@ -377,15 +313,6 @@ func resolveScopedPath(workspaceRoot string, scope PathScope, requestedPath stri
 	return "", "", firstErr
 }
 
-// resolveScopedTargetPath mirrors resolveWorkspaceTargetPath for write targets
-// (the target may not exist yet) across all scope roots. When the matched root
-// is an extra (non-workspace) root the second return value is the absolute
-// path rather than a per-root-relative path; "relative to which root" is
-// ambiguous for downstream consumers (ChangedFiles, cwd meta, display
-// summaries) that document workspace-relative paths.
-// When all roots deny, the workspace root's error is returned; unlike
-// sandbox.Scope.validate this does not prefer traversal blocks — the
-// engine layer reports those with full fidelity before tools run.
 func resolveScopedTargetPath(workspaceRoot string, scope PathScope, requestedPath string, unsafe bool) (string, string, error) {
 	if requestedPath == "" || !filepath.IsAbs(requestedPath) || scope == nil {
 		return resolveWorkspaceTargetPath(workspaceRoot, requestedPath, unsafe)
@@ -396,16 +323,10 @@ func resolveScopedTargetPath(workspaceRoot string, scope PathScope, requestedPat
 	}
 	var firstErr error
 	for index, root := range roots {
-		// Normalize platform-level symlinks (e.g. macOS /var -> /private/var)
-		// in the prefix outside this root only; in-root components stay
-		// verbatim so the per-segment write-target symlink checks apply.
 		candidate := sandbox.NormalizePrefixForRoot(requestedPath, root)
 		absolute, relative, err := resolveWorkspaceTargetPath(root, candidate, unsafe)
 		if err == nil {
 			if index > 0 {
-				// Extra-root matches report the absolute path: "relative to
-				// which root" is ambiguous downstream (ChangedFiles, cwd
-				// meta, display), and consumers document workspace-relative.
 				return absolute, absolute, nil
 			}
 			return absolute, relative, nil
@@ -417,12 +338,6 @@ func resolveScopedTargetPath(workspaceRoot string, scope PathScope, requestedPat
 	return "", "", firstErr
 }
 
-// recheckScopedWriteTarget mirrors recheckWorkspaceWriteTarget across roots.
-// Prefix symlinks outside a root are resolved per root (macOS /var aliasing);
-// symlinks INSIDE a root stay visible to the single-root checks, so a write
-// target may resolve through a symlink only when its final location lies
-// inside a DIFFERENT granted root — mirroring sandbox.Scope.validate's
-// documented widening.
 func recheckScopedWriteTarget(workspaceRoot string, scope PathScope, requestedPath string, unsafe bool) error {
 	if requestedPath == "" || !filepath.IsAbs(requestedPath) || scope == nil {
 		return recheckWorkspaceWriteTarget(workspaceRoot, requestedPath, unsafe)

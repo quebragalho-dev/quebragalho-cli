@@ -7,8 +7,6 @@ import (
 )
 
 func TestURIRoundTrip(t *testing.T) {
-	// Use an OS-appropriate absolute path so the round-trip is platform-correct,
-	// including a space to exercise percent-encoding.
 	path := "/home/dev/a b.go"
 	if runtime.GOOS == "windows" {
 		path = `C:\Users\dev\a b.go`

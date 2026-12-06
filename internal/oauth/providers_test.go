@@ -58,7 +58,6 @@ func TestResolveConfigRequiresClientID(t *testing.T) {
 
 func TestResolveConfigRequiresEndpointsOrIssuer(t *testing.T) {
 	r := NewRegistry()
-	// client id but no token endpoint and no issuer => error.
 	_, _, err := r.ResolveConfig("demo", map[string]string{"QG_OAUTH_DEMO_CLIENT_ID": "c"})
 	if err == nil {
 		t.Fatal("missing endpoints/issuer must error")
@@ -70,7 +69,7 @@ func TestResolveConfigRejectsInsecureEndpoint(t *testing.T) {
 	env := map[string]string{
 		"QG_OAUTH_DEMO_CLIENT_ID":     "c",
 		"QG_OAUTH_DEMO_AUTHORIZE_URL": "https://auth.example.com/authorize",
-		"QG_OAUTH_DEMO_TOKEN_URL":     "http://insecure.example/token", // non-https, non-loopback
+		"QG_OAUTH_DEMO_TOKEN_URL":     "http://insecure.example/token",
 	}
 	_, _, err := r.ResolveConfig("demo", env)
 	if !errors.Is(err, ErrInsecureTokenEndpoint) {

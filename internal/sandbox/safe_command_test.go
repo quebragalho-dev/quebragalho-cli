@@ -17,8 +17,6 @@ func TestDetectInteractiveCommandBlocksEditors(t *testing.T) {
 		{name: "less pager", command: "less /var/log/syslog", wantCmd: "less", wantSuggHint: "cat"},
 		{name: "python repl", command: "python", wantCmd: "python", wantSuggHint: "-c"},
 		{name: "node repl", command: "node", wantCmd: "node", wantSuggHint: "-e"},
-		// -v is "verbose" for mysql (NOT "version"), so it must still open the
-		// prompt — the info-exit allowance is for unambiguous --version/--help only.
 		{name: "mysql verbose not version", command: "mysql -v", wantCmd: "mysql", wantSuggHint: "-e"},
 		{name: "ssh interactive", command: "ssh host.example.com", wantCmd: "ssh"},
 		{name: "top", command: "top", wantCmd: "top"},
@@ -79,7 +77,6 @@ func TestDetectInteractiveCommandAllowsNonInteractive(t *testing.T) {
 }
 
 func TestDetectInteractiveCommandHonorsWindows(t *testing.T) {
-	// edit and notepad are Windows-only interactive launchers.
 	if result := DetectInteractiveCommand("notepad config.ini", "windows"); !result.Interactive {
 		t.Fatalf("expected notepad to be interactive on windows")
 	}
@@ -117,16 +114,12 @@ func TestDetectInteractiveCommandSuggestsWindowsAlternativesOnWindows(t *testing
 		}
 	}
 
-	// The same commands on Linux should keep the original POSIX suggestion.
 	result := DetectInteractiveCommand("more file.txt", "linux")
 	if !strings.Contains(result.Suggestion, "cat") {
 		t.Fatalf("DetectInteractiveCommand(more, linux).Suggestion = %q, want the POSIX suggestion unchanged", result.Suggestion)
 	}
 }
 
-// TestDetectInteractiveCommandPagerSuggestionIsPlatformSpecific covers a fix
-// for suggesting POSIX-only tools (cat/head/tail) as the escape hatch for a
-// blocked pager on Windows, where cmd.exe has none of them.
 func TestDetectInteractiveCommandPagerSuggestionIsPlatformSpecific(t *testing.T) {
 	for _, pager := range []string{"less", "more", "most"} {
 		linux := DetectInteractiveCommand(pager+" notes.txt", "linux")
@@ -147,7 +140,6 @@ func TestDetectInteractiveCommandPagerSuggestionIsPlatformSpecific(t *testing.T)
 }
 
 func TestDetectInteractiveCommandFindsAcrossSeparators(t *testing.T) {
-	// Interactive commands hidden after a shell operator should still be caught.
 	for _, command := range []string{
 		"git pull && vim conflict.txt",
 		"echo hi; less log.txt",
@@ -160,9 +152,6 @@ func TestDetectInteractiveCommandFindsAcrossSeparators(t *testing.T) {
 	}
 }
 
-// Finding 3: firstProgram must skip additional wrappers (nice/timeout/stdbuf/
-// setsid/ionice/xargs), skip leading option tokens for sudo/env, and recurse
-// into `sh -c`/`bash -c <payload>`.
 func TestDetectInteractiveThroughWrappersAndShellC(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -195,9 +184,6 @@ func TestDetectInteractiveThroughWrappersAndShellC(t *testing.T) {
 	}
 }
 
-// Audit finding (MED): the interactive-program detector must not be bypassed by
-// quote/escape characters embedded INSIDE the program token (e.g. `vi\m`,
-// `v"i"m`, `'v'im`), not just surrounding it.
 func TestDetectInteractiveStripsEmbeddedQuotingFromToken(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -222,19 +208,12 @@ func TestDetectInteractiveStripsEmbeddedQuotingFromToken(t *testing.T) {
 	}
 }
 
-// Audit finding (LOW): interactive SEGMENTS (e.g. "git rebase -i", "tail -f")
-// must match only on a real command/segment boundary, not anywhere as a raw
-// substring of the whole command. Otherwise the text appearing inside a quoted
-// argument produces a false positive.
 func TestDetectInteractiveSegmentBoundary(t *testing.T) {
-	// False positives: the segment text appears only inside an argument/quotes.
 	allowed := []string{
 		`echo "git rebase -i is interactive"`,
 		`grep "tail -f" notes.txt`,
 		`echo run docker attach later`,
 		`printf 'kubectl logs -f streams'`,
-		// A literal ')' that does not close a $(...) must not split the command
-		// into a fake `less` segment (regression for unconditional ')' splitting).
 		`echo "a) less"`,
 		`echo "(done) vim later"`,
 	}
@@ -243,7 +222,6 @@ func TestDetectInteractiveSegmentBoundary(t *testing.T) {
 			t.Errorf("expected %q NOT to be flagged interactive (got %q)", cmd, got.Command)
 		}
 	}
-	// True positives must still be caught at a real boundary.
 	blocked := []struct {
 		command string
 		wantCmd string
@@ -262,12 +240,9 @@ func TestDetectInteractiveSegmentBoundary(t *testing.T) {
 }
 
 func TestSplitShellSegmentsParenOnlySplitsInsideSubstitution(t *testing.T) {
-	// A literal ')' that does not close a $(...) must not be a segment boundary,
-	// otherwise text like "a) less" splits into a fake `less` segment.
 	if segs := splitShellSegments(`echo "a) less"`); len(segs) != 1 {
 		t.Fatalf(`splitShellSegments(echo "a) less") = %#v, want a single segment`, segs)
 	}
-	// A real $(...) still isolates the substituted command so it can be analyzed.
 	segs := splitShellSegments(`echo $(less foo)`)
 	found := false
 	for _, s := range segs {
@@ -278,8 +253,6 @@ func TestSplitShellSegmentsParenOnlySplitsInsideSubstitution(t *testing.T) {
 	if !found {
 		t.Fatalf(`splitShellSegments(echo $(less foo)) = %#v, want a "less foo" segment`, segs)
 	}
-	// Nested substitutions track depth correctly: the inner ')' closes $(b ...),
-	// the outer ')' closes $(a ...), and neither leaks an empty/garbage segment.
 	nested := splitShellSegments(`a $(b $(c) d) e`)
 	for _, s := range nested {
 		if s == "" {
@@ -287,16 +260,12 @@ func TestSplitShellSegmentsParenOnlySplitsInsideSubstitution(t *testing.T) {
 		}
 	}
 
-	// A ')' inside a double-quoted argument WITHIN a substitution is literal and
-	// must not close the $(...) early — otherwise a fake `less` segment appears.
 	for _, seg := range splitShellSegments(`echo $(printf "a) less")`) {
 		if seg == "less\"" || seg == "less" || strings.HasPrefix(seg, "less") {
 			t.Fatalf(`a quoted ')' closed the substitution early, producing %q in %#v`, seg, splitShellSegments(`echo $(printf "a) less")`))
 		}
 	}
 
-	// A real substitution still spanning double quotes (`"$(vim)"`) isolates the
-	// inner command so an interactive program inside it is still caught.
 	foundVim := false
 	for _, seg := range splitShellSegments(`echo "$(vim x)"`) {
 		if seg == "vim x" {
@@ -309,16 +278,12 @@ func TestSplitShellSegmentsParenOnlySplitsInsideSubstitution(t *testing.T) {
 }
 
 func TestSplitShellSegmentsIsEscapeAware(t *testing.T) {
-	// An escaped operator outside quotes is literal and must not split.
 	if segs := splitShellSegments(`echo foo\|less`); len(segs) != 1 {
 		t.Fatalf(`splitShellSegments(echo foo\|less) = %#v, want a single segment`, segs)
 	}
-	// An escaped quote inside double quotes must not toggle quoting, so the '|'
-	// stays quoted and does not manufacture a fake `less` segment.
 	if segs := splitShellSegments(`printf "use \"| less"`); len(segs) != 1 {
 		t.Fatalf(`splitShellSegments(printf "use \"| less") = %#v, want a single segment`, segs)
 	}
-	// A real, unescaped operator still splits.
 	if segs := splitShellSegments(`a | less`); len(segs) != 2 {
 		t.Fatalf(`splitShellSegments(a | less) = %#v, want two segments`, segs)
 	}
@@ -326,25 +291,24 @@ func TestSplitShellSegmentsIsEscapeAware(t *testing.T) {
 
 func TestDetectInteractiveBypasses(t *testing.T) {
 	blocked := []string{
-		"/usr/bin/vim file.txt",     // absolute path
-		"\"vim\" file.txt",          // double-quoted program
-		"'vim' file.txt",            // single-quoted program
-		"echo $(vim file.txt)",      // command substitution
-		"echo `vim file.txt`",       // backtick substitution
-		"echo \"`true | less`\"",    // backtick in double quotes hides an inner pager
-		"echo \"$(true | less)\"",   // $() in double quotes hides an inner pager
-		"/bin/less /var/log/syslog", // absolute pager
+		"/usr/bin/vim file.txt",
+		"\"vim\" file.txt",
+		"'vim' file.txt",
+		"echo $(vim file.txt)",
+		"echo `vim file.txt`",
+		"echo \"`true | less`\"",
+		"echo \"$(true | less)\"",
+		"/bin/less /var/log/syslog",
 	}
 	for _, cmd := range blocked {
 		if got := DetectInteractiveCommand(cmd, "linux"); !got.Interactive {
 			t.Errorf("expected %q to be detected as interactive", cmd)
 		}
 	}
-	// must NOT over-block legitimate non-interactive commands
 	allowed := []string{
-		"python script.py",   // script, not REPL
-		"cat vim.txt",        // file named vim, not the editor
-		"grep ssh config.go", // 'ssh' as a search term
+		"python script.py",
+		"cat vim.txt",
+		"grep ssh config.go",
 		"echo hello",
 	}
 	for _, cmd := range allowed {
@@ -354,16 +318,12 @@ func TestDetectInteractiveBypasses(t *testing.T) {
 	}
 }
 
-// Audit finding (MED): splitShellSegments must be quote-aware. A shell operator
-// inside quotes is a literal argument, not a separator, so it must not split the
-// command and falsely flag a quoted program name — while real, unquoted operators
-// must still split (no new false negatives).
 func TestDetectInteractiveQuoteAwareSeparators(t *testing.T) {
 	allowed := []string{
-		`git commit -m "use top | less"`, // | inside double quotes
-		`echo "a; vim b"`,                // ; inside double quotes
-		`echo 'pipe it: a | less'`,       // | inside single quotes
-		`git commit -m "vim && nano"`,    // && inside double quotes
+		`git commit -m "use top | less"`,
+		`echo "a; vim b"`,
+		`echo 'pipe it: a | less'`,
+		`git commit -m "vim && nano"`,
 	}
 	for _, cmd := range allowed {
 		if got := DetectInteractiveCommand(cmd, "linux"); got.Interactive {
@@ -375,10 +335,10 @@ func TestDetectInteractiveQuoteAwareSeparators(t *testing.T) {
 		command string
 		wantCmd string
 	}{
-		{`echo hi | less`, "less"},            // real unquoted pipe
-		{`echo "safe" | vim`, "vim"},          // real pipe after a quoted arg
-		{`git commit -m "msg"; vim x`, "vim"}, // real ; after a quoted arg
-		{`echo "$(vim x)"`, "vim"},            // substitution still active in double quotes
+		{`echo hi | less`, "less"},
+		{`echo "safe" | vim`, "vim"},
+		{`git commit -m "msg"; vim x`, "vim"},
+		{`echo "$(vim x)"`, "vim"},
 	}
 	for _, tc := range blocked {
 		got := DetectInteractiveCommand(tc.command, "linux")
@@ -396,8 +356,8 @@ func TestDetectInteractiveMongoEvalAndFullPaths(t *testing.T) {
 		{"mongo --eval 'db.test.find()'", false},
 		{"mongosh --eval 'db.test.find()'", false},
 		{"mongo", true},
-		{"/usr/bin/python script.py", false}, // full-path program + script arg -> not a REPL
-		{"/bin/bash -c 'vim file'", true},    // full-path shell -c with nested interactive program
+		{"/usr/bin/python script.py", false},
+		{"/bin/bash -c 'vim file'", true},
 	}
 	for _, tc := range cases {
 		got := DetectInteractiveCommand(tc.command, "linux").Interactive
@@ -407,14 +367,11 @@ func TestDetectInteractiveMongoEvalAndFullPaths(t *testing.T) {
 	}
 }
 
-// The hand-written segment splitter misses interactive programs hidden by
-// constructs only a real shell parser resolves (a newline separator collapsed
-// to a space; a brace group that shifts the real command position). The AST
-// second opinion must catch them (issue #473).
+// See #473.
 func TestDetectInteractiveCommandCatchesParserBypasses(t *testing.T) {
 	for _, cmd := range []string{
-		"echo hi\nvim file.txt", // newline separator collapsed to a space by the regex path
-		"{ vim file.txt; }",     // brace group hides the real program position
+		"echo hi\nvim file.txt",
+		"{ vim file.txt; }",
 	} {
 		got := DetectInteractiveCommand(cmd, "linux")
 		if !got.Interactive {
@@ -427,9 +384,6 @@ func TestDetectInteractiveCommandCatchesParserBypasses(t *testing.T) {
 	}
 }
 
-// The AST second opinion must not flag an interactive program NAME that appears
-// only inside a quoted argument (not a real command position) — the parser
-// distinguishes program from argument, so this must stay non-interactive.
 func TestDetectInteractiveCommandNoFalsePositiveOnQuotedArgument(t *testing.T) {
 	got := DetectInteractiveCommand(`echo "please run vim later"`, "linux")
 	if got.Interactive {
@@ -437,14 +391,11 @@ func TestDetectInteractiveCommandNoFalsePositiveOnQuotedArgument(t *testing.T) {
 	}
 }
 
-// The AST second opinion must run the FULL pipeline — multi-word interactive
-// segments and sh -c payload recursion, not just the per-program lookup — so a
-// grouped/nested bypass is caught; and it must not fabricate a program name from
-// a command substitution concatenated with a literal (issue #473, review).
+// See #473.
 func TestDetectInteractiveCommandASTPipelineBoundaries(t *testing.T) {
 	interactive := []struct{ cmd, wantCmd string }{
-		{"{ git rebase -i HEAD~1; }", "git rebase -i"}, // multi-word segment in a brace group
-		{"{ sh -c 'vim file.txt'; }", "vim"},           // sh -c payload in a brace group
+		{"{ git rebase -i HEAD~1; }", "git rebase -i"},
+		{"{ sh -c 'vim file.txt'; }", "vim"},
 	}
 	for _, tc := range interactive {
 		got := DetectInteractiveCommand(tc.cmd, "linux")
@@ -454,10 +405,6 @@ func TestDetectInteractiveCommandASTPipelineBoundaries(t *testing.T) {
 	}
 }
 
-// The AST pass must not fabricate a program name from a dynamic (non-literal)
-// program word: `$(printf '%s' foo)vim` runs as `foovim`, not vim. Tested at the
-// extractor so the hand-written pass (which pre-empts DetectInteractiveCommand
-// with its own, separate handling of that construct) does not mask the guard.
 func TestAstCommandFieldsSkipsDynamicProgram(t *testing.T) {
 	for _, fields := range astCommandFields("$(printf '%s' foo)vim file.txt") {
 		if firstProgram(fields) == "vim" {
@@ -466,13 +413,6 @@ func TestAstCommandFieldsSkipsDynamicProgram(t *testing.T) {
 	}
 }
 
-// The literalness guard covers every word, not just the program name. A dynamic
-// ARGUMENT is dropped by wordText the same way a dynamic program word is, so
-// `git $(printf foo)rebase -i HEAD~1` (which runs as `git foorebase -i`, a
-// non-existent and non-interactive subcommand) would otherwise be reconstructed
-// as `git rebase -i` and blocked — a false positive on a command the user never
-// wrote. Asserted through DetectInteractiveCommand as well as the extractor,
-// because the whole point is what the caller ends up blocking.
 func TestAstCommandFieldsSkipsDynamicArgument(t *testing.T) {
 	const dynamic = "{ git $(printf foo)rebase -i HEAD~1 ; }"
 	for _, fields := range astCommandFields(dynamic) {
@@ -483,8 +423,6 @@ func TestAstCommandFieldsSkipsDynamicArgument(t *testing.T) {
 	if got := DetectInteractiveCommand(dynamic, "linux"); got.Interactive {
 		t.Errorf("DetectInteractiveCommand(%q) = %+v, want not interactive", dynamic, got)
 	}
-	// The genuine form must still be detected — the guard skips lossy
-	// reconstructions, it does not weaken real detection.
 	const genuine = "{ git rebase -i HEAD~1 ; }"
 	if got := DetectInteractiveCommand(genuine, "linux"); !got.Interactive || got.Command != "git rebase -i" {
 		t.Errorf("DetectInteractiveCommand(%q) = %+v, want interactive Command=%q", genuine, got, "git rebase -i")

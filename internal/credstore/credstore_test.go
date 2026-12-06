@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// fakeKeyring is an in-memory KeyringClient so tests never touch the real OS
-// keychain.
 type fakeKeyring struct {
 	available bool
 	data      map[string]string
@@ -41,14 +39,14 @@ func roundTrip(t *testing.T, s *Store) {
 	if _, ok, _ := s.Get("openai"); ok {
 		t.Fatal("expected no key initially")
 	}
-	if err := s.Set("OpenAI", "sk-abc-123"); err != nil { // mixed case normalizes
+	if err := s.Set("OpenAI", "sk-abc-123"); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	got, ok, err := s.Get("openai")
 	if err != nil || !ok || got != "sk-abc-123" {
 		t.Fatalf("get = %q,%v,%v; want sk-abc-123,true,nil", got, ok, err)
 	}
-	if err := s.Set("openai", "sk-new-456"); err != nil { // overwrite
+	if err := s.Set("openai", "sk-new-456"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _, _ := s.Get("openai"); got != "sk-new-456" {
@@ -89,7 +87,6 @@ func TestEncryptedFileBackendRoundTripAndAtRest(t *testing.T) {
 	if err := s.Set("anthropic", "sk-ant-SECRET"); err != nil {
 		t.Fatal(err)
 	}
-	// The on-disk file must NOT contain the plaintext key, and must be 0600.
 	raw, err := os.ReadFile(filepath.Join(dir, encryptedFileName))
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +94,7 @@ func TestEncryptedFileBackendRoundTripAndAtRest(t *testing.T) {
 	if strings.Contains(string(raw), "sk-ant-SECRET") {
 		t.Fatal("encrypted-file leaked the plaintext key on disk")
 	}
-	if runtime.GOOS != "windows" { // Windows doesn't honor Unix permission bits
+	if runtime.GOOS != "windows" {
 		info, _ := os.Stat(filepath.Join(dir, encryptedFileName))
 		if info.Mode().Perm() != 0o600 {
 			t.Fatalf("perm = %o, want 600", info.Mode().Perm())
@@ -122,18 +119,14 @@ func TestPlaintextFileBackendIsOptOut(t *testing.T) {
 }
 
 func TestAutoPrefersKeyringThenEncryptedFile(t *testing.T) {
-	// macOS + keyring available -> keyring
 	s, err := New(Options{Dir: t.TempDir(), Keyring: newFakeKeyring(true), GOOS: "darwin", Env: noEnv})
 	if err != nil || s.Backend() != "keyring" {
 		t.Fatalf("auto on darwin with keyring = %q,%v; want keyring", s.Backend(), err)
 	}
-	// macOS but keyring unavailable -> encrypted-file (never plaintext)
 	s2, err := New(Options{Dir: t.TempDir(), Keyring: newFakeKeyring(false), GOOS: "darwin", Env: noEnv})
 	if err != nil || s2.Backend() != "encrypted-file" {
 		t.Fatalf("auto on darwin without keyring = %q,%v; want encrypted-file", s2.Backend(), err)
 	}
-	// Non-macOS (e.g. Linux) -> encrypted-file even when a keyring is available, since
-	// secret-tool needs a running secret service (keyring stays opt-in via env).
 	s3, err := New(Options{Dir: t.TempDir(), Keyring: newFakeKeyring(true), GOOS: "linux", Env: noEnv})
 	if err != nil || s3.Backend() != "encrypted-file" {
 		t.Fatalf("auto on linux = %q,%v; want encrypted-file", s3.Backend(), err)
@@ -154,7 +147,7 @@ func TestEnvSelectsStorage(t *testing.T) {
 		}
 		return ""
 	}
-	s, err := New(Options{Dir: dir, Keyring: newFakeKeyring(true), Env: env}) // keyring available, but env forces encrypted-file
+	s, err := New(Options{Dir: dir, Keyring: newFakeKeyring(true), Env: env})
 	if err != nil || s.Backend() != "encrypted-file" {
 		t.Fatalf("env override = %q,%v; want encrypted-file", s.Backend(), err)
 	}

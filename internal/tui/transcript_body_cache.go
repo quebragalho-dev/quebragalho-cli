@@ -7,10 +7,6 @@ import (
 
 const defaultTranscriptBodyHeightCacheMaxEntries = 512
 
-// transcriptHeightKey is the exact identity of one measured body item. Block
-// items carry their rendered block as a string header (no copy of the bytes);
-// row items embed the render row key itself. Struct equality is exact, so two
-// different items never share a height.
 type transcriptHeightKey struct {
 	version string
 	kind    transcriptBodyItemKind
@@ -80,14 +76,6 @@ func (c *transcriptBodyHeightCache) set(key transcriptHeightKey, height int) {
 	}
 }
 
-// reserve grows the cache so that one measuring pass over items entries can
-// never evict its own entries. Measurement walks the transcript in order, and an
-// LRU smaller than the walk is the worst case for that pattern: each entry is
-// evicted just before the walk comes back to it, so a long session missed on
-// every row of every frame and re-rendered its whole history. Twice the walk
-// also keeps the entries of the snapshot being replaced while a rebuilt one is
-// measured, and lets the chat, detailed and subchat views share the cache
-// without evicting each other. A cache built with no room stays disabled.
 func (c *transcriptBodyHeightCache) reserve(items int) {
 	if c == nil || items <= 0 {
 		return
@@ -102,18 +90,8 @@ func (c *transcriptBodyHeightCache) reserve(items int) {
 	}
 }
 
-// transcriptSettledLayout memoizes the measured geometry of one settled
-// alt-screen snapshot (altScreenSettledItems). A settled row can never change
-// again, so each item is measured once and every later frame, hover and scroll
-// reuses the spans instead of rendering the history again to learn its height.
-// Only items whose height is declared unstable (heightCacheStable false, such as
-// a running specialist card) are measured on every call, and the spans are
-// rebuilt only when one of them actually changed height. A rebuilt snapshot gets
-// a new layout, so a layout never has to be invalidated.
 type transcriptSettledLayout struct {
-	mu sync.Mutex
-	// count is the number of snapshot items this layout describes; they are
-	// always the first count items of a measured slice.
+	mu       sync.Mutex
 	count    int
 	measured bool
 	heights  []int
@@ -125,11 +103,6 @@ func newTranscriptSettledLayout(count int) *transcriptSettledLayout {
 	return &transcriptSettledLayout{count: count}
 }
 
-// settledLayoutPrefix returns the memoized layout of the settled snapshot that
-// items starts with, or nil. Every snapshot item carries its layout and the
-// snapshot is always placed first and whole: the live tail is appended after it
-// and never carries one. Checking both ends keeps a slice that merely starts with
-// snapshot items, or holds only part of the snapshot, on the generic path.
 func settledLayoutPrefix(items []transcriptBodyItem) *transcriptSettledLayout {
 	if len(items) == 0 {
 		return nil
@@ -141,10 +114,6 @@ func settledLayoutPrefix(items []transcriptBodyItem) *transcriptSettledLayout {
 	return layout
 }
 
-// measure returns the spans of the snapshot items, measuring each stable item
-// only on the first call. The returned slice is shared by every caller and must
-// be treated as read-only; when a volatile item changes height a new slice is
-// built, so spans handed out earlier never change under their holder.
 func (l *transcriptSettledLayout) measure(items []transcriptBodyItem, cache *transcriptBodyHeightCache) []transcriptBodyItemSpan {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -173,12 +142,6 @@ func (l *transcriptSettledLayout) measure(items []transcriptBodyItem, cache *tra
 	return l.spans
 }
 
-// transcriptDetailedSnapshot holds the detailed view's (Ctrl+O) items for a
-// settled snapshot. The detailed view used to rebuild every row descriptor and
-// re-measure the whole transcript on each frame; built once instead, its items
-// share one memoized layout just like the chat view's snapshot. It is created
-// empty with each snapshot and filled the first time the detailed view is drawn,
-// so sessions that never open the detailed view pay nothing.
 type transcriptDetailedSnapshot struct {
 	mu    sync.Mutex
 	built bool
@@ -194,9 +157,6 @@ func (s *transcriptDetailedSnapshot) load() ([]transcriptBodyItem, bool) {
 	return s.items[:len(s.items):len(s.items)], s.built
 }
 
-// store keeps the first set of items built for the snapshot, tagged with their
-// memoized layout, and returns what is stored. The slice is capped at its
-// length so a caller appending to it can never write into the shared array.
 func (s *transcriptDetailedSnapshot) store(items []transcriptBodyItem) []transcriptBodyItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()

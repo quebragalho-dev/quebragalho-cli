@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// DefaultDir returns the per-user directory for the daemon's runtime files:
-// $XDG_RUNTIME_DIR/qg when set (a tmpfs owned by the user on Linux), otherwise
-// ~/.qg. Mirrors supervisor.js / config.js choosing a per-user runtime dir.
 func DefaultDir() (string, error) {
 	if rt := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); rt != "" {
 		return filepath.Join(rt, "qg"), nil
@@ -20,15 +17,12 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".qg"), nil
 }
 
-// Paths bundles the daemon's socket, lock, and status file paths.
 type Paths struct {
 	Socket string
 	Lock   string
 	Status string
 }
 
-// DefaultPaths returns the daemon control-socket, lock, and status file paths
-// under DefaultDir.
 func DefaultPaths() (Paths, error) {
 	dir, err := DefaultDir()
 	if err != nil {

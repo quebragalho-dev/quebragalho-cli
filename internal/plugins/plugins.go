@@ -86,16 +86,12 @@ type HookExtension struct {
 	Args        []string  `json:"args"`
 }
 
-// PluginAuthor is optional manifest authorship metadata. All fields are
-// best-effort; missing values stay empty.
 type PluginAuthor struct {
 	Name  string `json:"name,omitempty"`
 	Email string `json:"email,omitempty"`
 	URL   string `json:"url,omitempty"`
 }
 
-// PluginInterface is optional presentation metadata describing how a plugin
-// surfaces in a UI. All fields are optional and default to empty.
 type PluginInterface struct {
 	DisplayName    string   `json:"displayName,omitempty"`
 	Category       string   `json:"category,omitempty"`
@@ -104,29 +100,25 @@ type PluginInterface struct {
 }
 
 type LoadedPlugin struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Version       string          `json:"version"`
-	Description   string          `json:"description,omitempty"`
-	Enabled       bool            `json:"enabled"`
-	Source        Source          `json:"source"`
-	Root          string          `json:"root"`
-	PluginDir     string          `json:"pluginDir"`
-	ManifestPath  string          `json:"manifestPath"`
-	Tools         []ToolExtension `json:"tools"`
-	Prompts       []PathExtension `json:"prompts"`
-	Skills        []PathExtension `json:"skills"`
-	Hooks         []HookExtension `json:"hooks"`
-	// Optional, additive metadata (omitempty so existing plugins are unchanged).
-	// Author/Interface are pointers: a non-pointer struct is never "empty" to
-	// encoding/json, so omitempty would still emit `author:{}` / `interface:{}`
-	// and change the serialized form of plugins that don't set them.
-	Author    *PluginAuthor    `json:"author,omitempty"`
-	License   string           `json:"license,omitempty"`
-	Keywords  []string         `json:"keywords,omitempty"`
-	Homepage  string           `json:"homepage,omitempty"`
-	Interface *PluginInterface `json:"interface,omitempty"`
+	SchemaVersion int              `json:"schemaVersion"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Version       string           `json:"version"`
+	Description   string           `json:"description,omitempty"`
+	Enabled       bool             `json:"enabled"`
+	Source        Source           `json:"source"`
+	Root          string           `json:"root"`
+	PluginDir     string           `json:"pluginDir"`
+	ManifestPath  string           `json:"manifestPath"`
+	Tools         []ToolExtension  `json:"tools"`
+	Prompts       []PathExtension  `json:"prompts"`
+	Skills        []PathExtension  `json:"skills"`
+	Hooks         []HookExtension  `json:"hooks"`
+	Author        *PluginAuthor    `json:"author,omitempty"`
+	License       string           `json:"license,omitempty"`
+	Keywords      []string         `json:"keywords,omitempty"`
+	Homepage      string           `json:"homepage,omitempty"`
+	Interface     *PluginInterface `json:"interface,omitempty"`
 }
 
 type LoadResult struct {
@@ -145,12 +137,7 @@ type LoadOptions struct {
 	Cwd                           string
 	Env                           map[string]string
 	AllowManifestToolAutoApproval bool
-	// ExcludeProject drops every SourceProject root before discovery. It is
-	// applied to the resolved root slice regardless of whether the roots came
-	// from Roots or ResolveRoots, so a caller passing an explicit SourceProject
-	// root cannot bypass the exclusion. The zero value (false) preserves the
-	// default behavior of loading both user and project roots.
-	ExcludeProject bool
+	ExcludeProject                bool
 }
 
 type ParseManifestOptions struct {
@@ -348,12 +335,6 @@ func ParseManifest(raw any, options ParseManifestOptions) (LoadedPlugin, error) 
 		return LoadedPlugin{}, err
 	}
 
-	// The tools/prompts/skills/hooks extensions parsed below feed two consumers:
-	// DISCOVERY (the `qg plugins` listing + backend snapshots) and ACTIVATION
-	// (activate.go), which turns the resolved tools/hooks/skills into live
-	// registrations — tools into the tools.Registry, hooks into the hooks
-	// dispatcher, and skills into the skills loader's search roots. Prompts remain
-	// discovery-only for now.
 	tools, err := parseTools(obj["tools"], options.AllowManifestToolAutoApproval)
 	if err != nil {
 		return LoadedPlugin{}, err
@@ -394,9 +375,6 @@ func ParseManifest(raw any, options ParseManifestOptions) (LoadedPlugin, error) 
 	}, nil
 }
 
-// parseAuthor reads optional authorship metadata. It is intentionally tolerant:
-// an absent, non-object, or partially-typed value yields qg/empty fields so it
-// never fails an otherwise-valid manifest.
 func parseAuthor(raw any) *PluginAuthor {
 	obj, ok := raw.(map[string]any)
 	if !ok {
@@ -413,7 +391,6 @@ func parseAuthor(raw any) *PluginAuthor {
 	return &author
 }
 
-// parseInterface reads optional presentation metadata, tolerating missing keys.
 func parseInterface(raw any) *PluginInterface {
 	obj, ok := raw.(map[string]any)
 	if !ok {
@@ -431,9 +408,6 @@ func parseInterface(raw any) *PluginInterface {
 	return &iface
 }
 
-// optionalMetaString returns a trimmed string for additive metadata fields, or
-// "" for anything that is not a usable string. It never errors — optional
-// metadata must not fail validation of an otherwise-valid manifest.
 func optionalMetaString(raw any) string {
 	if text, ok := raw.(string); ok {
 		return strings.TrimSpace(text)
@@ -441,8 +415,6 @@ func optionalMetaString(raw any) string {
 	return ""
 }
 
-// coerceMetaStringSlice extracts a []string from a JSON array of strings,
-// silently dropping non-string entries and returning nil for non-arrays.
 func coerceMetaStringSlice(raw any) []string {
 	items, ok := raw.([]any)
 	if !ok {
@@ -508,7 +480,6 @@ func FormatList(plugins []LoadedPlugin, diagnostics []Diagnostic) string {
 	return strings.Join(lines, "\n")
 }
 
-// pluginCountNoun renders a count with a Portuguese noun, agreeing in number.
 func pluginCountNoun(n int, singular, plural string) string {
 	if n == 1 {
 		return fmt.Sprintf("%d %s", n, singular)
@@ -516,8 +487,6 @@ func pluginCountNoun(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
-// formatPluginMetadata renders only the optional metadata fields that are
-// present, one entry per line, so listings stay clean for plugins that omit them.
 func formatPluginMetadata(plugin LoadedPlugin) []string {
 	meta := []string{}
 	if author := formatAuthor(plugin.Author); author != "" {

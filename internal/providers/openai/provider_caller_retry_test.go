@@ -45,8 +45,6 @@ func testProvider(t *testing.T, server *httptest.Server) *Provider {
 	return provider
 }
 
-// Outside the agent loop (no caller-retry marker) the provider keeps its
-// internal transport/status retries: title calls and friends behave as today.
 func TestStreamCompletionWithoutMarkerKeepsInternalRetry(t *testing.T) {
 	server, hits := flakyStatusServer(t, 2, http.StatusServiceUnavailable, nil)
 	stream, err := testProvider(t, server).StreamCompletion(context.Background(), qgruntime.CompletionRequest{})
@@ -65,8 +63,6 @@ func TestStreamCompletionWithoutMarkerKeepsInternalRetry(t *testing.T) {
 	}
 }
 
-// Under the caller-retry marker the provider issues one attempt and hands the
-// 503 back: the agent loop owns the wait and the budget.
 func TestStreamCompletionWithMarkerMakesOneAttempt(t *testing.T) {
 	server, hits := flakyStatusServer(t, 99, http.StatusServiceUnavailable, nil)
 	ctx := providerio.WithCallerRetry(context.Background())
@@ -83,8 +79,6 @@ func TestStreamCompletionWithMarkerMakesOneAttempt(t *testing.T) {
 	}
 }
 
-// The 429's Retry-After header travels structured on the error event so the
-// agent waits the server's delay instead of re-parsing text.
 func TestStreamCompletionErrorCarriesStructuredRetryAfter(t *testing.T) {
 	server, _ := flakyStatusServer(t, 99, http.StatusTooManyRequests, map[string]string{"Retry-After": "12"})
 	ctx := providerio.WithCallerRetry(context.Background())

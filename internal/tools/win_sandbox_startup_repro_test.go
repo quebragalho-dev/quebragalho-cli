@@ -6,13 +6,6 @@ import (
 	"unicode/utf16"
 )
 
-// Reproduction for win-startup-hint-forja: Windows process output arrives as
-// UTF-16LE and startup failures inside the restricted sandbox get no hint.
-// These tests assert the desired behavior through the real bash and
-// exec_command formatting paths; they fail on dev intocado.
-
-// encodeUTF16LE renders s as UTF-16LE bytes kept in a Go string (one byte per
-// char, NUL high bytes for the BMP range used here).
 func encodeUTF16LE(s string) string {
 	units := utf16.Encode([]rune(s))
 	buf := make([]byte, 0, len(units)*2)
@@ -117,8 +110,6 @@ func TestReproBashStartupHintForMeasuredFailures(t *testing.T) {
 		output   string
 		exitCode int
 	}{
-		// CLR marker text still hints through the generic branch; the bare
-		// pwsh BCrypt crash no longer does (pwsh starts normally now).
 		{"powershell CLR", measuredCLRUTF16(), 4294901760},
 		{"native dll init", "", 3221225794},
 	}

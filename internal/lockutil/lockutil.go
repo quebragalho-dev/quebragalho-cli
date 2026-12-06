@@ -1,8 +1,3 @@
-// Package lockutil provides cross-process advisory file locks used by cron,
-// daemon, hooks, oauth, and swarm. Locks are held by the kernel for the lifetime
-// of an open file handle, so process exit releases them without a stale-file
-// reclaim protocol. The lock file itself is stable: holders never rename or
-// remove it while another process may still have its inode locked.
 package lockutil
 
 import (
@@ -16,18 +11,12 @@ import (
 )
 
 var (
-	// ErrLockHeld reports that another process or goroutine currently holds the
-	// advisory lock. Callers may wait and retry until their own deadline.
-	ErrLockHeld = errors.New("lockutil: lock is held")
-	// ErrLockReleased reports an attempt to update metadata after Release.
+	ErrLockHeld     = errors.New("lockutil: lock is held")
 	ErrLockReleased = errors.New("lockutil: lock is released")
 )
 
 var holderSequence atomic.Uint64
 
-// FileLock is an exclusive advisory lock held through an open file handle.
-// Release is idempotent. The lock path remains on disk after release; deleting
-// or replacing it would let different processes lock different inodes.
 type FileLock struct {
 	mu         sync.Mutex
 	file       *os.File
@@ -36,17 +25,10 @@ type FileLock struct {
 	releaseErr error
 }
 
-// TryAcquireFileLock attempts to take an exclusive advisory lock without
-// waiting. A contended lock returns ErrLockHeld. The kernel releases a lock if
-// its process exits, so an old unlocked file never needs stale reclamation.
 func TryAcquireFileLock(path string) (*FileLock, error) {
 	return TryAcquireFileLockAt(filepath.Dir(path), path)
 }
 
-// TryAcquireFileLockAt attempts to lock path while confining every component
-// below root to a handle-relative traversal. root is the caller's trusted
-// boundary and may itself be reached through a legitimate link; links and
-// reparse points below it are rejected before metadata can be written.
 func TryAcquireFileLockAt(root, path string) (*FileLock, error) {
 	if root == "" {
 		return nil, errors.New("lockutil: lock root is empty")
@@ -67,9 +49,6 @@ func TryAcquireFileLockAt(root, path string) (*FileLock, error) {
 	return acquireOpenedFileLock(file)
 }
 
-// TryAcquireFileLockRoot attempts to lock name relative to an already-bound
-// directory root. It is intended for lifecycle owners that must not resolve the
-// root pathname again between validation and lock acquisition.
 func TryAcquireFileLockRoot(root *os.Root, name, displayPath string) (*FileLock, error) {
 	if root == nil {
 		return nil, errors.New("lockutil: lock root is nil")
@@ -139,8 +118,6 @@ func openLockFileRoot(root *os.Root, name, displayPath string) (*os.File, error)
 	return file, nil
 }
 
-// WriteMetadata replaces the diagnostic contents of the lock file while the
-// caller holds it. Metadata does not establish ownership; the kernel lock does.
 func (lock *FileLock) WriteMetadata(data []byte) error {
 	if lock == nil {
 		return ErrLockReleased
@@ -162,8 +139,6 @@ func (lock *FileLock) WriteMetadata(data []byte) error {
 	return nil
 }
 
-// Release unlocks and closes the held file handle. It deliberately leaves the
-// stable lock file in place. Repeated calls return the first release result.
 func (lock *FileLock) Release() error {
 	if lock == nil {
 		return nil

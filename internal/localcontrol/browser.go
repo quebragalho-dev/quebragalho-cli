@@ -66,8 +66,6 @@ type CommandRunner interface {
 	Run(ctx context.Context, path string, args []string, env []string, timeout time.Duration) (CommandResult, error)
 }
 
-// StdinCommandRunner is an optional CommandRunner extension for helpers that
-// accept text on standard input (such as agent-desktop --stdin).
 type StdinCommandRunner interface {
 	CommandRunner
 	RunWithStdin(ctx context.Context, path string, args []string, env []string, stdin string, timeout time.Duration) (CommandResult, error)

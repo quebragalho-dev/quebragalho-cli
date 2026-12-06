@@ -21,40 +21,21 @@ import (
 
 const defaultBaseURL = "https://api.openai.com/v1"
 
-// Options configures an OpenAI-compatible chat completions provider.
 type Options struct {
-	APIKey  string
-	BaseURL string
-	// Endpoint, when non-empty, overrides the default `{BaseURL}/chat/completions`
-	// request URL. Used by flavors (notably the Codex provider) that speak a
-	// different path on the same host — e.g. `/responses` on the ChatGPT Codex
-	// backend. When empty, the openai provider falls back to its default
-	// chat-completions path so every existing caller is unchanged.
-	Endpoint        string
-	Model           string
-	AuthHeader      string
-	AuthScheme      string
-	AuthHeaderValue string
-	CustomHeaders   map[string]string
-	HTTPClient      *http.Client
-	UserAgent       string
-	// MaxTokens caps the model's output tokens. QG omits the cap (the model's
-	// own default applies). Resolved from the model registry by the factory.
-	MaxTokens int
-	// StreamIdleTimeout aborts the stream if no data arrives for this long.
-	// When unset, QG uses providerio.ResolveStreamIdleTimeout — the
-	// QG_STREAM_IDLE_TIMEOUT override or providerio.DefaultStreamIdleTimeout.
+	APIKey            string
+	BaseURL           string
+	Endpoint          string
+	Model             string
+	AuthHeader        string
+	AuthScheme        string
+	AuthHeaderValue   string
+	CustomHeaders     map[string]string
+	HTTPClient        *http.Client
+	UserAgent         string
+	MaxTokens         int
 	StreamIdleTimeout time.Duration
-	// ParseThinkTags converts streamed <think>...</think> content into reasoning
-	// events for OpenAI-compatible models known to emit that legacy format.
-	ParseThinkTags bool
-	// SetRequestExtra, when non-nil, is invoked on every outgoing request after
-	// the provider's built-in headers (Content-Type, User-Agent) are set, so a
-	// wrapper (notably the Codex provider) can inject request-specific headers
-	// — e.g. an account id resolved from the OAuth token, or a hard-coded
-	// "originator" value. It is also called on the 401-refresh retry, so any
-	// per-request state must be re-derivable from the live request.
-	SetRequestExtra func(*http.Request)
+	ParseThinkTags    bool
+	SetRequestExtra   func(*http.Request)
 	// DisablePromptCacheKey omits OpenAI's prompt_cache_key even when the
 	// caller supplies a session identity. Used for openai-compatible gateways
 	// (NVIDIA NIM, strict local proxies, …) that validate and reject unknown
@@ -62,13 +43,9 @@ type Options struct {
 	// enabled; the QG_DISABLE_PROMPT_CACHE_KEY env kill switch still applies
 	// on top for any endpoint.
 	DisablePromptCacheKey bool
-	// SessionHeader, when non-empty, names the request header that carries
-	// the caller's session identity (QG gateway affinity). Empty or invalid
-	// identities are never sent.
-	SessionHeader string
+	SessionHeader         string
 }
 
-// Provider streams completions from an OpenAI-compatible chat completions API.
 type Provider struct {
 	apiKey                string
 	baseURL               string
@@ -88,7 +65,6 @@ type Provider struct {
 	sessionHeader         providerio.SessionHeader
 }
 
-// New creates an OpenAI-compatible provider.
 func New(options Options) (*Provider, error) {
 	model := strings.TrimSpace(options.Model)
 	if model == "" {
@@ -104,19 +80,11 @@ func New(options Options) (*Provider, error) {
 		return nil, fmt.Errorf("invalid OpenAI base URL: %w", err)
 	}
 
-	// Endpoint overrides the default chat-completions path. When empty we
-	// append `/chat/completions` to the (trimmed) baseURL. When non-empty we
-	// trust the caller's value verbatim so a flavor (Codex) can target a
-	// sibling path on the same host without re-implementing the transport.
 	endpoint := strings.TrimSpace(options.Endpoint)
 	if endpoint == "" {
 		endpoint = baseURL + "/chat/completions"
 	}
 
-	// Route through providerio.HTTPClient so a missing client gets the shared,
-	// stall-hardened transport (bounded response-header wait + shorter idle-conn
-	// reuse) rather than the raw http.DefaultClient, which hangs on a reused-dead
-	// pooled connection (the macOS-only "both providers stall" bug).
 	httpClient := providerio.HTTPClient(options.HTTPClient)
 
 	maxTokens := options.MaxTokens
@@ -144,7 +112,6 @@ func New(options Options) (*Provider, error) {
 	}, nil
 }
 
-// StreamCompletion sends one streaming chat completion request.
 func (provider *Provider) StreamCompletion(
 	ctx context.Context,
 	request qgruntime.CompletionRequest,
@@ -167,15 +134,9 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 	started := time.Now()
 	endpoint := provider.endpoint
 
-	// streamCtx lets the idle watchdog abort an in-flight body read by cancelling
-	// the request, rather than closing response.Body directly (which would race
-	// with the deferred Close below). Cancelling unblocks the reader goroutine.
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 
-	// Retry transient failures (network errors, 429, and 5xx) before surfacing
-	// them — hosted gateways return intermittent 500s and rate limits that
-	// succeed on a quick retry. Shared with the Anthropic/Gemini providers.
 	auth := providerio.AuthHeaders{
 		APIKey:            provider.apiKey,
 		DefaultAuthHeader: "Authorization",
@@ -198,18 +159,10 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 			providerio.ApplyAuthHeaders(request, auth)
 		}, 0)
 	if err != nil {
-		// A caller-driven cancel/deadline (parent ctx done) surfaces here as a
-		// transport error whose string can contain "context deadline exceeded" plus
-		// the request host — which UpstreamUnreachable would mislabel as an upstream
-		// outage. Check the parent context first and surface its error verbatim, so
-		// only genuine connect failures (ctx still live) get humanized.
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + ctxErr.Error())})
 			return
 		}
-		// A direct connection that never completes (e.g. a hosted endpoint blocked
-		// by the local network) surfaces as a transport error; humanize it the same
-		// way as a proxy's gateway error so the user sees a clear connectivity cause.
 		if humanized, ok := providerio.UpstreamUnreachable(err.Error()); ok {
 			sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized)})
 			return
@@ -228,9 +181,6 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 
 	state := newToolState(provider.parseThinkTags)
 	state.callStarted = started
-	// Use the shared SSE reader (also used by the Anthropic/Gemini providers) so
-	// multi-line "data:" continuation fields are joined into one payload, and the
-	// idle watchdog / context cancellation are handled uniformly.
 	err = providerio.ScanSSEDataWithContext(streamCtx, cancelStream, response.Body, provider.streamIdleTimeout, func(data string) bool {
 		return provider.emitPayload(ctx, data, state, events)
 	})
@@ -246,10 +196,6 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 		return
 	}
 	if err != nil {
-		// A clean EOF without [DONE] ends legitimately only when the model
-		// already finished generating (finish_reason seen): anything else is
-		// a truncated transport and re-enters the retry policy, with the
-		// partial output discarded.
 		if errors.Is(err, io.ErrUnexpectedEOF) && state.isTerminated() {
 			err = nil
 		} else {
@@ -284,15 +230,6 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 	}
 }
 
-// openAIStreamErrorStatusByCode maps a streamed error payload's "code" field
-// to the HTTP status classifiedError expects, covering both the numeric-string
-// codes some providers send ("429") and the semantic string codes OpenAI-
-// compatible providers commonly send instead (rate_limit_exceeded). Both
-// forms of the same condition must classify identically, or retry/backoff
-// logic downstream would only kick in for whichever form a given provider
-// happens to use. insufficient_quota maps to 429 (Too Many Requests) to match
-// OpenAI's own API, which returns that code with a 429 status when a caller
-// has exceeded their billing quota.
 var openAIStreamErrorStatusByCode = map[string]int{
 	"429":                 http.StatusTooManyRequests,
 	"401":                 http.StatusUnauthorized,
@@ -302,9 +239,6 @@ var openAIStreamErrorStatusByCode = map[string]int{
 	"invalid_api_key":     http.StatusUnauthorized,
 }
 
-// emitPayload handles one accumulated SSE data payload ([DONE]/blank lines are
-// already filtered by the shared reader). It returns false to abort the stream
-// after emitting a terminal error.
 func (provider *Provider) emitPayload(ctx context.Context, data string, state *toolState, events chan<- qgruntime.StreamEvent) bool {
 	var chunk streamChunk
 	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -374,9 +308,6 @@ func (provider *Provider) emitChunk(
 			state.flushContent(ctx, events)
 			state.closeOpen(ctx, events)
 		}
-		// Any finish_reason (stop, length, tool_calls, content_filter, …) means
-		// the model finished generating: the stream may end legitimately even
-		// when no [DONE] payload follows.
 		if choice.FinishReason != "" {
 			_, _ = state.transition(streamEvFinish, mapFinishReason(choice.FinishReason))
 		}
@@ -408,8 +339,6 @@ func (delta streamDelta) reasoningText() string {
 	return delta.Reasoning
 }
 
-// mapFinishReason maps OpenAI's finish_reason onto the runtime's normalized
-// terminal reasons. A normal finish ("stop"/"tool_calls"/"") returns "".
 func mapFinishReason(reason string) string {
 	switch reason {
 	case "length":
@@ -433,9 +362,6 @@ func (provider *Provider) emitHTTPError(ctx context.Context, response *http.Resp
 	if message == "" {
 		message = response.Status
 	}
-	// A local proxy (e.g. an Ollama daemon serving a "-cloud" model) answers on
-	// localhost but returns a gateway error when it cannot reach its own backend.
-	// Surface that as a clear connectivity message instead of the raw proxied body.
 	if humanized, ok := providerio.UpstreamUnreachable(message); ok {
 		sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized), Err: &providerio.StatusError{
 			StatusCode: response.StatusCode,
@@ -487,10 +413,6 @@ func sendBufferedEvent(events chan<- qgruntime.StreamEvent, event qgruntime.Stre
 func (provider *Provider) openAIRequest(request qgruntime.CompletionRequest) chatCompletionRequest {
 	messages := make([]chatMessage, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		// Drop a degenerate assistant turn that carries neither text nor tool calls
-		// (e.g. a sub-agent that failed with no output). The Anthropic/Gemini mappers
-		// already skip empty turns; without this, the contentless message reaches
-		// strict OpenAI-compatible servers and is rejected.
 		if message.Role == qgruntime.MessageRoleAssistant &&
 			strings.TrimSpace(message.Content) == "" && len(message.ToolCalls) == 0 {
 			continue
@@ -539,9 +461,6 @@ func (provider *Provider) openAIRequest(request qgruntime.CompletionRequest) cha
 	return mapped
 }
 
-// normalizeToolParameters keeps schemas accepted by strict OpenAI-compatible
-// servers such as LM Studio. No-argument tools still need an object-valued
-// parameters.properties field instead of an omitted field.
 func normalizeToolParameters(parameters map[string]any) map[string]any {
 	normalized := make(map[string]any, len(parameters)+1)
 	for key, value := range parameters {
@@ -554,17 +473,10 @@ func normalizeToolParameters(parameters map[string]any) map[string]any {
 	return normalized
 }
 
-// promptCacheKeyDisabled reports whether the QG_DISABLE_PROMPT_CACHE_KEY
-// kill switch is set to a truthy value. Explicitly-false words (0, false, no,
-// off) are no-ops; any other non-empty value flips the behavior it names, so
-// unrecognized values keep the legacy "set means on" behavior.
 func promptCacheKeyDisabled() bool {
 	return envbool.Loose(os.Getenv("QG_DISABLE_PROMPT_CACHE_KEY"))
 }
 
-// openAIReasoningEffort normalizes a requested effort to a value the OpenAI chat
-// completions API accepts, or "" to omit the field. "none" (and anything else)
-// is dropped rather than risking a 400 on an unrecognized enum.
 func openAIReasoningEffort(requested string) string {
 	switch strings.ToLower(strings.TrimSpace(requested)) {
 	case "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
@@ -580,17 +492,7 @@ func mapMessage(message qgruntime.Message) chatMessage {
 		ToolCallID: message.ToolCallID,
 	}
 
-	// Image content-parts are only valid on a user turn. Anthropic/Gemini emit
-	// images solely from their user branches; OpenAI funnels every role through
-	// this one mapper, so guard the parts path to the user role. A non-user
-	// message that happens to carry Images keeps the plain string/nil content
-	// path (its images are simply not serialized).
 	if len(message.Images) == 0 || message.Role != qgruntime.MessageRoleUser {
-		// Always set content (to "" when empty) so it serializes as `"content":""`
-		// rather than being dropped. Strict OpenAI-compatible servers reject a
-		// message with no content field; tool results and assistant-with-tool-calls
-		// turns must still carry an (empty) content. Truly empty assistant turns are
-		// dropped upstream in openAIRequest.
 		mapped.Content = message.Content
 	} else {
 		parts := make([]contentPart, 0, len(message.Images)+1)

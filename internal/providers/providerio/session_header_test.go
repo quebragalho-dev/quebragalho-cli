@@ -16,7 +16,6 @@ func applyConversationHeader(t *testing.T, name, sessionID string) http.Header {
 
 const conversationHeaderName = "X-QG-Conversation-ID"
 
-// A valid session id reaches the gateway verbatim.
 func TestSessionHeaderSendsValidConversationID(t *testing.T) {
 	got := applyConversationHeader(t, conversationHeaderName, "qg_20260101120000_1234567890_1").Get(conversationHeaderName)
 	if got != "qg_20260101120000_1234567890_1" {
@@ -24,7 +23,6 @@ func TestSessionHeaderSendsValidConversationID(t *testing.T) {
 	}
 }
 
-// No session means no header: the CLI must not invent a value.
 func TestSessionHeaderOmitsEmptySessionID(t *testing.T) {
 	header := NewSessionHeader(conversationHeaderName)
 	for _, sessionID := range []string{"", "   "} {
@@ -36,8 +34,6 @@ func TestSessionHeaderOmitsEmptySessionID(t *testing.T) {
 	}
 }
 
-// The contract rejects over-long, padded, and control-byte values silently:
-// none of them may reach the wire.
 func TestSessionHeaderOmitsInvalidConversationID(t *testing.T) {
 	header := NewSessionHeader(conversationHeaderName)
 	invalid := []string{
@@ -58,8 +54,6 @@ func TestSessionHeaderOmitsInvalidConversationID(t *testing.T) {
 	}
 }
 
-// A 128-byte printable value without padding or controls is the contract
-// ceiling, so it still goes out.
 func TestSessionHeaderSendsMaxLengthConversationID(t *testing.T) {
 	sessionID := strings.Repeat("a", 128)
 	got := applyConversationHeader(t, conversationHeaderName, sessionID).Get(conversationHeaderName)
@@ -68,7 +62,6 @@ func TestSessionHeaderSendsMaxLengthConversationID(t *testing.T) {
 	}
 }
 
-// An unnamed header is a no-op for every session id.
 func TestSessionHeaderUnnamedSendsNothing(t *testing.T) {
 	header := NewSessionHeader("")
 	request := httptest.NewRequest(http.MethodPost, "https://api.quebragalho.dev/v1/chat/completions", nil)

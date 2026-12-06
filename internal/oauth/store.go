@@ -26,18 +26,12 @@ import (
 
 const (
 	storeSchemaVersion = 1
-	// KeyPrefixProvider namespaces provider-login tokens; MCP server tokens live
-	// under KeyPrefixMCP in the same format (so a future MCP migration is a key
-	// rename, not a format change).
-	KeyPrefixProvider = "provider:"
-	KeyPrefixMCP      = "mcp:"
+	KeyPrefixProvider  = "provider:"
+	KeyPrefixMCP       = "mcp:"
 )
 
-// keyPattern bounds a token key to a safe, single-segment namespaced identifier
-// so a key can never traverse or collide with store internals.
 var keyPattern = regexp.MustCompile(`^(provider|mcp):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// ValidateKey reports whether key is a well-formed namespaced token key.
 func ValidateKey(key string) error {
 	if !keyPattern.MatchString(key) {
 		return fmt.Errorf("oauth: invalid token key %q (want \"provider:<name>\" or \"mcp:<name>\")", key)
@@ -45,24 +39,10 @@ func ValidateKey(key string) error {
 	return nil
 }
 
-// ProviderKey builds the store key for a provider login, normalizing the name
-// to lower case. Every write and every
-// lookup (FirstStored, GetFresh, logout, status filters) funnels through here,
-// so normalizing at this one choke point keeps them symmetric: without it,
-// `qg auth login xAI` stored "provider:xAI" while the profile scaffolded for
-// it looked up "provider:xai" case-sensitively — a fresh, successful login
-// that was invisible to the runtime.
 func ProviderKey(name string) string {
 	return KeyPrefixProvider + strings.ToLower(strings.TrimSpace(name))
 }
 
-// FirstStored returns the token and its ProviderKey for the FIRST candidate name
-// that has a token in the store, with ok=false when none do. Callers pass
-// ProviderProfile.OAuthLoginCandidates() so that everything derived from a login
-// — the bearer token AND any header claim like chatgpt-account-id — comes from
-// the SAME login; selecting independently per consumer could otherwise pair a
-// bearer from one login with an account header from another. A load error on a
-// candidate is treated as a miss (skip to the next), never a hard failure.
 func FirstStored(store *Store, candidates []string) (Token, string, bool) {
 	if store == nil {
 		return Token{}, "", false
@@ -76,7 +56,6 @@ func FirstStored(store *Store, candidates []string) (Token, string, bool) {
 	return Token{}, "", false
 }
 
-// Status is a redaction-safe summary of a stored token (no secret material).
 type Status struct {
 	Key             string    `json:"key"`
 	HasToken        bool      `json:"hasToken"`
@@ -88,77 +67,39 @@ type Status struct {
 	Expired         bool      `json:"expired"`
 }
 
-// StoreOptions configures where provider OAuth tokens are persisted.
 type StoreOptions struct {
-	FilePath string
-	Env      map[string]string
-	Now      func() time.Time
-	// Storage selects the backend: "" / "file" => a 0600 JSON file (default);
-	// "encrypted-file" => an AES-256-GCM encrypted file; "keyring" => the OS
-	// keyring. When empty it falls back to QG_OAUTH_STORAGE.
-	Storage string
-	// Encrypted is a legacy alias for Storage=="encrypted-file" (AES-256-GCM at
-	// rest). Ignored when Storage is set.
-	Encrypted bool
-	// Keyring is the client used when Storage=="keyring"; nil => keyring.New().
-	// Injected by tests to avoid touching a real keychain.
-	Keyring KeyringClient
-	// KeyringLockPath overrides the cross-process lock file used by the keyring
-	// backend. When empty, it is derived from the keyring storage identity
-	// via ResolveKeyringLockPath(Env).
+	FilePath        string
+	Env             map[string]string
+	Now             func() time.Time
+	Storage         string
+	Encrypted       bool
+	Keyring         KeyringClient
 	KeyringLockPath string
 }
 
-// KeyringClient is the minimal OS-keyring surface the store needs. *keyring.Keyring
-// satisfies it; tests inject a fake.
 type KeyringClient interface {
 	Get(service, account string) (string, bool, error)
 	Set(service, account, secret string) error
 	Delete(service, account string) (bool, error)
-	// MaxSecretLen reports the largest secret, in bytes, Set accepts under
-	// (service, account); ok is false when the backend has no practical limit.
-	// keyringBlob needs it because macOS caps a keychain write well below the
-	// size of a multi-provider token blob (see the keyringBlob doc).
 	MaxSecretLen(service, account string) (int, bool)
 }
 
-// Keyring storage anchors the token blob at one fixed entry, which holds either
-// the whole blob or, once that no longer fits, the manifest naming the chunks
-// that do (see keyringBlob).
 const (
 	keyringService = "qg"
 	keyringAccount = "oauth-tokens"
 )
 
-// Chunked keyring layout.
-//
-// keyringManifestPrefix marks the anchor entry as a manifest rather than a
-// whole blob. ":" is outside the base64 alphabet, so a stored blob can never
-// begin with this prefix and the two layouts are distinguishable without a
-// schema migration.
-//
-// keyringChunkFamilyA and B name the two generations a write alternates
-// between; keyringMaxChunks bounds both the accounts a read will probe and the
-// blob size the backend will accept.
 const (
 	keyringManifestPrefix = "zc1:"
 	keyringChunkFamilyA   = "a"
 	keyringChunkFamilyB   = "b"
 	keyringMaxChunks      = 64
-	// keyringMinChunkLen is the smallest per-entry budget worth splitting into.
-	// Below it the service and account names have eaten the command line, so no
-	// chunk count would fit the blob and the store says so instead of writing
-	// hundreds of tiny entries.
-	keyringMinChunkLen = 256
+	keyringMinChunkLen    = 256
 )
 
-// Store persists OAuth tokens (provider + MCP namespaces) as one JSON blob,
-// written atomically through a pluggable backend (a 0600 file guarded by a
-// cross-process lock, or the OS keyring). When crypter is non-nil the file blob
-// is AES-256-GCM ciphertext at rest.
 type Store struct {
 	blob    blobStore
-	crypter *securefile.Crypter // nil => plaintext blob
+	crypter *securefile.Crypter
 	now     func() time.Time
 	mu      sync.Mutex
 }
@@ -168,8 +109,6 @@ type storeFile struct {
 	Tokens        map[string]Token `json:"tokens"`
 }
 
-// ResolveStorePath determines the on-disk location for provider OAuth tokens,
-// honoring QG_OAUTH_TOKENS_PATH, then XDG_CONFIG_HOME, then the home dir.
 func ResolveStorePath(env map[string]string) (string, error) {
 	if override := strings.TrimSpace(envstr.Value(env, "QG_OAUTH_TOKENS_PATH")); override != "" {
 		if filepath.IsAbs(override) {
@@ -198,11 +137,6 @@ func ResolveStorePath(env map[string]string) (string, error) {
 	return filepath.Join(configHome, "qg", "oauth-tokens.json"), nil
 }
 
-// ResolveKeyringLockPath determines the on-disk cross-process lock file for the
-// keyring backend. Unlike file-backed storage, keyring entries are anchored to
-// the user's OS keychain (qg/oauth-tokens) and are shared across all processes
-// for that OS user, regardless of file-store overrides such as
-// QG_OAUTH_TOKENS_PATH, FilePath, or XDG_CONFIG_HOME.
 func ResolveKeyringLockPath(env map[string]string) (string, error) {
 	if override := strings.TrimSpace(envstr.Value(env, "QG_OAUTH_KEYRING_LOCK_PATH")); override != "" {
 		if filepath.IsAbs(override) {
@@ -220,8 +154,6 @@ func ResolveKeyringLockPath(env map[string]string) (string, error) {
 	return filepath.Join(home, ".qg", "oauth-keyring.lockfile"), nil
 }
 
-// NewStore builds a token store with the configured backend (file by default,
-// or the OS keyring when Storage/QG_OAUTH_STORAGE selects it).
 func NewStore(options StoreOptions) (*Store, error) {
 	now := options.Now
 	if now == nil {
@@ -232,7 +164,7 @@ func NewStore(options StoreOptions) (*Store, error) {
 		storage = strings.TrimSpace(envstr.Value(options.Env, "QG_OAUTH_STORAGE"))
 	}
 	if storage == "" && options.Encrypted {
-		storage = "encrypted-file" // legacy alias
+		storage = "encrypted-file"
 	}
 	switch storage {
 	case "", "file":
@@ -246,10 +178,6 @@ func NewStore(options StoreOptions) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The file blob holds AES-256-GCM ciphertext; the per-user secret lives in
-		// a sibling ".secret" file managed by internal/securefile. The secret's
-		// temp file is published through "<secret>.publish", the directory
-		// sandbox profiles deny by name, exactly like the pre-migration backend.
 		return &Store{blob: fileBlob{path: path}, crypter: securefile.NewCrypterWithTempDir(path+".secret", PublicationDir(path+".secret")), now: now}, nil
 	case "keyring":
 		kr := options.Keyring
@@ -260,11 +188,6 @@ func NewStore(options StoreOptions) (*Store, error) {
 			}
 			kr = osKeyring
 		}
-		// Serialize the keyring's read-modify-write across processes with a lock
-		// file derived from the keyring storage identity ("qg"/"oauth-tokens").
-		// Unlike the file backend, the keyring does not vary with file configuration
-		// (QG_OAUTH_TOKENS_PATH, FilePath, or XDG_CONFIG_HOME). Best-effort: if no
-		// home location resolves, fall back to in-process serialization only.
 		lockPath := strings.TrimSpace(options.KeyringLockPath)
 		if lockPath == "" {
 			lp, perr := ResolveKeyringLockPath(options.Env)
@@ -279,7 +202,6 @@ func NewStore(options StoreOptions) (*Store, error) {
 	}
 }
 
-// resolveStoreFilePath resolves the absolute file path for the file backend.
 func resolveStoreFilePath(options StoreOptions) (string, error) {
 	filePath := options.FilePath
 	var err error
@@ -298,11 +220,8 @@ func resolveStoreFilePath(options StoreOptions) (string, error) {
 	return filepath.Clean(filePath), nil
 }
 
-// FilePath returns the resolved token store location (a path for the file
-// backend, or a "keyring:..." identifier for the keyring backend).
 func (s *Store) FilePath() string { return s.blob.location() }
 
-// Save persists a token under key, replacing any existing entry.
 func (s *Store) Save(key string, token Token) error {
 	if err := ValidateKey(key); err != nil {
 		return err
@@ -319,7 +238,6 @@ func (s *Store) Save(key string, token Token) error {
 	})
 }
 
-// Load returns the token for key; the bool is false when none is stored.
 func (s *Store) Load(key string) (Token, bool, error) {
 	if err := ValidateKey(key); err != nil {
 		return Token{}, false, err
@@ -334,7 +252,6 @@ func (s *Store) Load(key string) (Token, bool, error) {
 	return token, ok, nil
 }
 
-// Delete removes the token for key, reporting whether one was present.
 func (s *Store) Delete(key string) (bool, error) {
 	if err := ValidateKey(key); err != nil {
 		return false, err
@@ -357,7 +274,6 @@ func (s *Store) Delete(key string) (bool, error) {
 	return removed, err
 }
 
-// Reset clears all persistent state in the store (removing files or deleting all keyring entries).
 func (s *Store) Reset() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -366,8 +282,6 @@ func (s *Store) Reset() error {
 	})
 }
 
-// Status returns redaction-safe summaries of every stored token, sorted by key.
-// An optional prefix filters to one namespace (e.g. KeyPrefixProvider).
 func (s *Store) Status(prefix string) ([]Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -409,7 +323,6 @@ func (s *Store) readState() (storeFile, error) {
 		return emptyStoreFile(), nil
 	}
 	if s.crypter != nil {
-		// Encrypted backend: the blob is AES-256-GCM ciphertext, not JSON.
 		data, err = s.crypter.Open(data)
 		if err != nil {
 			return storeFile{}, fmt.Errorf("oauth: decrypt token store at %s: %w", s.blob.location(), err)
@@ -438,8 +351,6 @@ func (s *Store) writeState(state storeFile) error {
 	if err != nil {
 		return err
 	}
-	// Plaintext keeps the trailing newline for a tidy file; the encrypted backend
-	// writes opaque ciphertext instead.
 	payload := append(data, '\n')
 	if s.crypter != nil {
 		payload, err = s.crypter.Seal(data)
@@ -454,25 +365,14 @@ func emptyStoreFile() storeFile {
 	return storeFile{SchemaVersion: storeSchemaVersion, Tokens: map[string]Token{}}
 }
 
-// blobStore abstracts the persistence of the whole token blob behind the Store,
-// so the same store logic backs either a 0600 file or the OS keyring.
 type blobStore interface {
-	// read returns the stored blob; ok is false when nothing is stored yet.
 	read() (data []byte, ok bool, err error)
-	// write replaces the stored blob.
 	write(data []byte) error
-	// reset removes all stored state and entries.
 	reset() error
-	// withLock runs fn under whatever cross-process exclusion the backend offers
-	// (a lock file for the file backend; none for the keyring, which is the
-	// authoritative store and is serialized within the process by Store.mu).
 	withLock(now func() time.Time, fn func() error) error
-	// location is a human-readable identifier for diagnostics/errors.
 	location() string
 }
 
-// fileBlob persists the blob as a 0600 JSON file, written atomically and guarded
-// by a cross-process lock file. Behavior matches the original file store.
 type fileBlob struct{ path string }
 
 func (b fileBlob) reset() error {
@@ -520,26 +420,14 @@ func (b fileBlob) write(data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(b.path), 0o700); err != nil {
 		return err
 	}
-	// Durable publish through the dedicated publication directory (same
-	// filesystem, random name): fsync before the atomic rename, retried on
-	// transient Windows sharing violations, so a power loss cannot leave an
-	// empty token file.
 	if err := fsutil.WriteFileAtomicallyInDir(PublicationDir(b.path), b.path, data, 0o600); err != nil {
 		return err
 	}
 	return nil
 }
 
-// PublicationDirSuffix names the per-store directory a token store publishes new
-// contents through. Sandbox profiles deny it by name (see
-// internal/sandbox.credentialPublicationDir), which is why the directory name is
-// derived from the store path while the file inside it is randomly named: the
-// deterministic part is what a deny rule can reference, and the random part is
-// what stops a same-user process from waiting for the plaintext to appear at a
-// path it can open or rename away.
 const PublicationDirSuffix = ".publish"
 
-// PublicationDir returns the publication directory for a store path.
 func PublicationDir(path string) string { return path + PublicationDirSuffix }
 
 func (b fileBlob) withLock(now func() time.Time, fn func() error) error {
@@ -553,40 +441,13 @@ func (b fileBlob) withLock(now func() time.Time, fn func() error) error {
 
 func (b fileBlob) location() string { return b.path }
 
-// keyringBlob persists the blob in the OS keyring, base64-encoded (base64 keeps
-// the multi-line JSON a single, control-character-free value).
-//
-// macOS caps a keychain write at securityMaxLine bytes, because the secret
-// rides inside a `security -i` command line, and the blob holds every provider
-// and MCP login at once. That budget is 4039 bytes of base64 under the anchor
-// account, which is 3027 bytes of JSON: one OIDC login carrying an access
-// token, an ID token and a refresh token can fill it on its own, and two
-// reliably do. Storing the blob as one entry therefore turned a second login
-// into a hard "secret too large" failure with nothing saved.
-//
-// So a blob that does not fit is split across numbered entries and the anchor
-// account holds a manifest instead. Chunks live under two alternating
-// generations ("families"): a write fills the family that is NOT live, then
-// replaces the manifest. That single Set is the commit point, so until it lands
-// read() still returns the previous generation intact and a crash mid-write
-// loses nothing. Cleanup of the retired generation runs after the commit and
-// correctness never depends on it: the manifest states how many chunks each
-// family holds, and it is only ever written with a count it has already made
-// true, so a failed cleanup over-states and the next write deletes the excess.
-//
-// Backends with no size limit (Linux secret-tool reads the secret from stdin)
-// never reach the chunked layout, so their stored form is unchanged.
 type keyringBlob struct {
-	kr      KeyringClient
-	service string
-	account string
-	// lockPath, when set, is a cross-process lock file serializing the keyring's
-	// read-modify-write so concurrent processes don't clobber each other's tokens.
+	kr       KeyringClient
+	service  string
+	account  string
 	lockPath string
 }
 
-// keyringManifest describes which chunk generation is live and how many entries
-// each generation currently holds.
 type keyringManifest struct {
 	live   string
 	counts map[string]int
@@ -646,9 +507,6 @@ func (b keyringBlob) read() ([]byte, bool, error) {
 			lastErr = b.corruptError("contains invalid chunk data: " + err.Error())
 			continue
 		}
-		// The corruption this guards against is the one that motivated chunking:
-		// `security -i` splits an overlong line into two garbage commands rather
-		// than refusing it, so a stored chunk can come back truncated.
 		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != manifest.digest {
 			lastErr = b.corruptError("failed its integrity check")
 			continue
@@ -660,8 +518,6 @@ func (b keyringBlob) read() ([]byte, bool, error) {
 
 func (b keyringBlob) write(data []byte) error {
 	encoded := base64.StdEncoding.EncodeToString(data)
-	// Read the live manifest before overwriting anything: it names the
-	// generation this write must avoid, and the counts cleanup needs afterwards.
 	previous, err := b.readManifest()
 	if err != nil {
 		return err
@@ -672,17 +528,6 @@ func (b keyringBlob) write(data []byte) error {
 	return b.writeChunked(data, encoded, previous)
 }
 
-// writeWhole stores the blob under the anchor account, the layout every backend
-// without a size limit uses and the one a shrinking store returns to. The Set
-// is the commit point; the chunks it retires are deleted after it lands.
-//
-// A delete that fails here leaves residue the manifest can no longer describe,
-// because the anchor now holds the blob rather than the counts. Nothing
-// reclaims it until the store next outgrows a single entry, where writeChunked
-// sweeps both generations; a store that shrinks once and never grows again
-// keeps it. Sweeping on every whole write would close that, but it costs a
-// keyringMaxChunks-wide probe per save — 128 `security` invocations on macOS —
-// for residue that only an already-failed delete can produce.
 func (b keyringBlob) writeWhole(encoded string, previous keyringManifest) error {
 	if err := b.kr.Set(b.service, b.account, encoded); err != nil {
 		return err
@@ -701,10 +546,6 @@ func (b keyringBlob) writeChunked(data []byte, encoded string, previous keyringM
 	if previous.live == keyringChunkFamilyA {
 		family = keyringChunkFamilyB
 	}
-	// Size every chunk against the LONGEST account name the family can produce.
-	// On macOS the account shares the command line with the secret, so a budget
-	// derived from chunk 0 would overflow once the index grew a digit; pinning
-	// it to the highest index keeps the size independent of the final count.
 	budget, bounded := b.kr.MaxSecretLen(b.service, b.chunkAccount(family, keyringMaxChunks-1))
 	if !bounded || budget < keyringMinChunkLen {
 		return fmt.Errorf("oauth: keyring entries at %s hold at most %d bytes, too small to store the token blob; use file storage", b.location(), budget)
@@ -714,27 +555,7 @@ func (b keyringBlob) writeChunked(data []byte, encoded string, previous keyringM
 	}
 
 	count := (len(encoded) + budget - 1) / budget
-	// Make the manifest cover the range this write is about to occupy BEFORE
-	// occupying it. Without that, a write that dies partway through leaves
-	// chunks above the count the manifest records, and no later cleanup would
-	// know to delete them: a fragment of a token blob would sit in the keychain
-	// for good. Raising the count of a generation that is not live changes
-	// nothing a reader looks at, so the reservation is invisible until the
-	// commit below.
 	if previous.live == "" {
-		// Nothing to reserve against: the anchor still holds the whole blob, so
-		// writing a manifest here would destroy the only copy. Sweep both
-		// generations instead. This runs once, when a store first outgrows a
-		// single entry, and only has anything to find if an earlier shrink was
-		// interrupted before its cleanup finished.
-		//
-		// Both, not just the target: writeWhole replaced the anchor with the
-		// blob, so the counts that named the chunks a failed cleanup left
-		// behind are gone. The manifest cannot state the range any more and no
-		// later write derives it, so this is the only sweep that will ever
-		// reach them. Sweeping just the target would leave the other
-		// generation's chunks, and the token material in them, unreferenced
-		// for good.
 		other := keyringChunkFamilyB
 		if family == keyringChunkFamilyB {
 			other = keyringChunkFamilyA
@@ -755,9 +576,6 @@ func (b keyringBlob) writeChunked(data []byte, encoded string, previous keyringM
 	writtenChunks := 0
 	defer func() {
 		if retErr != nil && previous.live == "" && writtenChunks > 0 {
-			// During the first migration from whole-entry to chunked layout,
-			// a failure before the manifest commit point must clean up any chunks
-			// written so far to avoid leaving orphaned credential material in the keychain.
 			if err := b.deleteChunkRange(family, 0, writtenChunks, nil); err != nil {
 				_ = b.kr.Set(b.service, b.cleanupAccount(), fmt.Sprintf("%s:%d", family, writtenChunks))
 				retErr = errors.Join(retErr, fmt.Errorf("cleanup orphaned migration chunks: %w", err))
@@ -774,9 +592,6 @@ func (b keyringBlob) writeChunked(data []byte, encoded string, previous keyringM
 		}
 		writtenChunks++
 	}
-	// This generation is not live yet, so trimming a longer previous one of it
-	// now is safe, and it makes the count the manifest is about to publish true
-	// before the manifest claims it.
 	if err := b.deleteChunkRange(family, count, previous.counts[family], nil); err != nil {
 		return err
 	}
@@ -787,11 +602,6 @@ func (b keyringBlob) writeChunked(data []byte, encoded string, previous keyringM
 		return err
 	}
 
-	// Committed. The retired generation is now unreferenced, so deleting it is
-	// secret hygiene rather than correctness. Its count deliberately stays in
-	// the manifest afterwards: over-stating is the safe direction, it saves the
-	// next write a reservation, and if a delete here failed the next cleanup
-	// retries the same range.
 	retired := previous.live
 	if retired == "" || next.counts[retired] == 0 {
 		return nil
@@ -856,10 +666,6 @@ func (b keyringBlob) sweepCleanupAccount() {
 					if err != nil {
 						return
 					}
-					// A successful migration can adopt chunks whose cleanup failed.
-					// The manifest owns them even if removing the stale marker fails.
-					// Any surplus beyond its count is left orphaned rather than
-					// risking deletion of a live generation during recovery.
 					if manifest.live == family {
 						_, _ = b.kr.Delete(b.service, b.cleanupAccount())
 						return
@@ -877,10 +683,6 @@ func (b keyringBlob) sweepCleanupAccount() {
 	_, _ = b.kr.Delete(b.service, b.cleanupAccount())
 }
 
-// readManifest returns the live manifest, or a qg manifest when the anchor
-// holds a whole blob or nothing at all. A malformed manifest is an error: the
-// chunks it names are unreachable without it, and overwriting it would strand
-// them in the keychain.
 func (b keyringBlob) readManifest() (keyringManifest, error) {
 	head, ok, err := b.kr.Get(b.service, b.account)
 	if err != nil || !ok {
@@ -897,9 +699,6 @@ func (b keyringBlob) readManifest() (keyringManifest, error) {
 	return m, nil
 }
 
-// deleteChunkRange removes chunks [from, to) of family, joining onto prior. It
-// takes prior so the two-family cleanup in writeWhole reports the first failure
-// without either delete being skipped.
 func (b keyringBlob) deleteChunkRange(family string, from, to int, prior error) error {
 	for index := from; index < to; index++ {
 		account := b.chunkAccount(family, index)
@@ -914,18 +713,6 @@ func (b keyringBlob) chunkAccount(family string, index int) string {
 	return b.account + "." + family + "." + strconv.Itoa(index)
 }
 
-// withLock serializes the keyring's read-modify-write. Store.mu covers the
-// in-process case; lockPath (when set) adds cross-process exclusion so two
-// processes can't both read the blob, modify, and write — dropping a token.
-// The chunked layout needs it for a second reason: it makes a write's chunk
-// fills and its manifest commit one indivisible sequence to other processes.
-//
-// Readers (Load, Status) take it as well, which is deliberate and not a
-// leftover: the generational layout already hands them a consistent view
-// without it, but holding it keeps a read from observing a torn manifest on a
-// backend whose Set is not atomic, and it bounds a reader behind at most one
-// writer. acquireFileLock reclaims after fileLockStaleAfter, so a crashed
-// holder cannot wedge the hot path.
 func (b keyringBlob) withLock(now func() time.Time, fn func() error) error {
 	if b.lockPath == "" {
 		return fn()
@@ -953,7 +740,6 @@ func hexDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// formatKeyringManifest renders "zc1:<live>:<countA>:<countB>:<sha256hex>".
 func formatKeyringManifest(m keyringManifest) string {
 	return keyringManifestPrefix + m.live +
 		":" + strconv.Itoa(m.counts[keyringChunkFamilyA]) +
@@ -992,8 +778,6 @@ func parseKeyringManifest(head string) (keyringManifest, error) {
 	return m, nil
 }
 
-// FormatStatuses renders a human-readable status table without leaking token
-// material.
 func FormatStatuses(statuses []Status) string {
 	if len(statuses) == 0 {
 		return "No OAuth provider logins are stored."

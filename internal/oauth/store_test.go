@@ -40,7 +40,6 @@ func TestStoreSaveLoadDelete(t *testing.T) {
 	if _, ok, _ := s.Load(ProviderKey("demo")); ok {
 		t.Fatal("token should be gone after delete")
 	}
-	// The mcp-namespaced token is untouched.
 	if _, ok, _ := s.Load(KeyPrefixMCP + "server1"); !ok {
 		t.Fatal("mcp token should survive provider delete")
 	}
@@ -93,10 +92,6 @@ func TestStoreFileMode0600(t *testing.T) {
 	}
 }
 
-// TestStorePublishesThroughProtectedDirectory pins the publication contract the
-// sandbox profile relies on: the plaintext blob is never written to a path a
-// same-user process can predict (a fixed `.tmp` sibling), only to a random name
-// inside the directory the profile denies by name, and nothing is left behind.
 func TestStorePublishesThroughProtectedDirectory(t *testing.T) {
 	s, path := newTestStore(t)
 	if err := os.WriteFile(path+".tmp", []byte("stale"), 0o600); err != nil {
@@ -105,8 +100,6 @@ func TestStorePublishesThroughProtectedDirectory(t *testing.T) {
 	if err := s.Save(ProviderKey("x"), Token{AccessToken: "secret"}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	// A predictable sibling is never used, so a pre-existing one is untouched
-	// rather than becoming the file the plaintext passes through.
 	if data, err := os.ReadFile(path + ".tmp"); err != nil || string(data) != "stale" {
 		t.Fatalf("fixed sibling data = %q, err = %v, want the untouched placeholder", data, err)
 	}
@@ -132,9 +125,6 @@ func TestEncryptedStorePublishesSecretThroughProtectedDirectory(t *testing.T) {
 	assertEmptyPublicationDir(t, path+".secret")
 }
 
-// assertEmptyPublicationDir asserts the store's publication directory exists
-// (so the sandbox has a mount target to mask on Linux) and holds no leftover
-// copy of the secret it published.
 func assertEmptyPublicationDir(t *testing.T, storePath string) {
 	t.Helper()
 	dir := PublicationDir(storePath)
@@ -159,20 +149,15 @@ func TestStoreMalformedFailsClosed(t *testing.T) {
 
 func TestEnvValueHermetic(t *testing.T) {
 	t.Setenv("QG_OAUTH_DEMO_CLIENT_ID", "ambient")
-	// A non-nil map omitting the key must NOT leak the ambient process value.
 	if got := envstr.Value(map[string]string{}, "QG_OAUTH_DEMO_CLIENT_ID"); got != "" {
 		t.Fatalf("non-nil env map must be hermetic, got %q", got)
 	}
-	// A nil map reads the process environment.
 	if got := envstr.Value(nil, "QG_OAUTH_DEMO_CLIENT_ID"); got != "ambient" {
 		t.Fatalf("nil env map should read os env, got %q", got)
 	}
 }
 
 func TestResolveStorePathHonorsOverride(t *testing.T) {
-	// Use an OS-appropriate absolute path: a unix-style "/tmp/..." literal is not
-	// absolute on Windows (no drive), so it would be resolved against the current
-	// drive and a verbatim comparison would fail there.
 	override := filepath.Join(t.TempDir(), "custom", "tok.json")
 	path, err := ResolveStorePath(map[string]string{"QG_OAUTH_TOKENS_PATH": override})
 	if err != nil {
@@ -183,10 +168,6 @@ func TestResolveStorePathHonorsOverride(t *testing.T) {
 	}
 }
 
-// TestProviderKeyNormalizesCase: every provider-login write and lookup funnels
-// through ProviderKey, so `qg auth login xAI` and the scaffolded profile's
-// candidate "xai" must resolve to the SAME store entry — the raw-typed casing
-// previously produced an invisible login.
 func TestProviderKeyNormalizesCase(t *testing.T) {
 	if got := ProviderKey(" xAI "); got != "provider:xai" {
 		t.Fatalf("ProviderKey must trim and lower-case, got %q", got)
@@ -208,12 +189,10 @@ func TestStoreFileResetCleansPublicationResiduesAndSecretLock(t *testing.T) {
 		t.Fatalf("NewStore: %v", err)
 	}
 
-	// 1. Perform initial save to establish encrypted store and .secret
 	if err := s.Save(ProviderKey("svc"), Token{AccessToken: "initial"}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
-	// 2. Simulate crash residues: publish-* in .publish and .secret.publish, and stale .secret.lock
 	pubDir := path + ".publish"
 	secPubDir := path + ".secret.publish"
 	if err := os.MkdirAll(pubDir, 0o700); err != nil {
@@ -235,25 +214,21 @@ func TestStoreFileResetCleansPublicationResiduesAndSecretLock(t *testing.T) {
 		t.Fatalf("write staleLock: %v", err)
 	}
 
-	// 3. Reset the store
 	if err := s.Reset(); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
 
-	// 4. Verify all secret-bearing artifacts and locks are removed
 	for _, p := range []string{path, path + ".secret", strandedToken, strandedSecret, staleLock} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("file %s should be removed by Reset, stat err=%v", p, err)
 		}
 	}
-	// Publication dirs themselves should be preserved
 	for _, d := range []string{pubDir, secPubDir} {
 		if _, err := os.Stat(d); err != nil {
 			t.Errorf("publication directory %s should be preserved, stat err=%v", d, err)
 		}
 	}
 
-	// 5. Verify fresh encrypted Save/Load succeeds
 	if err := s.Save(ProviderKey("svc2"), Token{AccessToken: "fresh"}); err != nil {
 		t.Fatalf("Save after Reset: %v", err)
 	}

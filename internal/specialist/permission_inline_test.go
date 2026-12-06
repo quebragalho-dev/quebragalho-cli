@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestTaskToolForwardsPermissionMode guards the fix for the Task tool dropping the
-// parent's permission mode: a non-unsafe parent must yield a non-unsafe ("--auto
-// low") child so an approved sub-agent never gains more authority than its parent.
 func TestTaskToolForwardsPermissionMode(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -57,10 +54,6 @@ func TestTaskToolForwardsPermissionMode(t *testing.T) {
 	}
 }
 
-// TestRunFreshUsesInlineManifestWithoutRegistryLookup guards the fix that lets a
-// caller (the swarm launcher) supply an inline manifest so a member whose agent
-// type is NOT a registered specialist still executes — instead of failing with
-// "specialist ... not found".
 func TestRunFreshUsesInlineManifestWithoutRegistryLookup(t *testing.T) {
 	qg := 0
 	var ran bool
@@ -68,7 +61,6 @@ func TestRunFreshUsesInlineManifestWithoutRegistryLookup(t *testing.T) {
 	executor := Executor{
 		BinaryPath:   "/usr/local/bin/qg",
 		NewSessionID: func() (string, error) { return "child_task", nil },
-		// Registry has NO "subagent" specialist: a name lookup would fail.
 		Load: func(LoadOptions) (LoadResult, error) {
 			return LoadResult{Specialists: []Manifest{}}, nil
 		},
@@ -100,8 +92,6 @@ func TestRunFreshUsesInlineManifestWithoutRegistryLookup(t *testing.T) {
 	if res.Result.Status != tools.StatusOK {
 		t.Fatalf("status = %s output = %s", res.Result.Status, res.Result.Output)
 	}
-	// The inline manifest drove the run: its name titles the session and its
-	// tool groups resolve into the child's enabled-tools allowlist.
 	if !containsSequence(gotArgs, []string{"--session-title", "subagent"}) {
 		t.Fatalf("inline manifest name not used: %#v", gotArgs)
 	}

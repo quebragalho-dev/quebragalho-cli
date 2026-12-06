@@ -4,8 +4,6 @@ import (
 	"testing"
 )
 
-// Exhaustive phase x event table: pins exactly which transitions are legal.
-// Must match dictLegal; any new phase or event has to update both.
 func TestDictationPhaseTable(t *testing.T) {
 	phases := []dictationPhase{dictIdle, dictStarting, dictRecording, dictTranscribing}
 	events := []DictEvent{DictEvStart, DictEvStartedOK, DictEvStartedErr, DictEvStop, DictEvTranscribed, DictEvCancel, DictEvVoiceDefer}
@@ -30,7 +28,6 @@ func TestDictationPhaseTable(t *testing.T) {
 		for _, ev := range events {
 			legal := want[ph][ev]
 			d := dictationController{sessionID: 5, phase: ph}
-			// Seed twins so reset events prove they zero together.
 			if legal && (ev == DictEvCancel || ev == DictEvTranscribed || ev == DictEvStartedErr) {
 				d.voiceStopPending = true
 				d.spaceHeld = true
@@ -70,7 +67,6 @@ func TestDictationPhaseTable(t *testing.T) {
 	}
 }
 
-// Stale async completions keep state even when the phase would allow them.
 func TestDictationPhaseStaleGuard(t *testing.T) {
 	d := dictationController{sessionID: 9, phase: dictStarting}
 	if err := d.transition(DictEvStartedOK, dictArgs{sessionID: 8}); err == nil {
@@ -88,8 +84,6 @@ func TestDictationPhaseStaleGuard(t *testing.T) {
 	}
 }
 
-// Deferred voice stop: release in Starting lands straight in Transcribing on
-// StartedOK, firing the transcribe command from the handler.
 func TestDictationPhaseDeferredVoiceStop(t *testing.T) {
 	d := dictationController{sessionID: 4, phase: dictStarting}
 	if err := d.transition(DictEvVoiceDefer, dictArgs{}); err != nil {
@@ -106,8 +100,6 @@ func TestDictationPhaseDeferredVoiceStop(t *testing.T) {
 	}
 }
 
-// Start writes the voice twins from its args: the transition owns
-// spaceHeld/voiceStopPending, so a dirty Idle is overwritten, not inherited.
 func TestDictationPhaseStartWritesVoiceTwins(t *testing.T) {
 	d := dictationController{sessionID: 4, phase: dictIdle, voiceStopPending: true}
 	if err := d.transition(DictEvStart, dictArgs{spaceHeld: true, voiceStop: false}); err != nil {

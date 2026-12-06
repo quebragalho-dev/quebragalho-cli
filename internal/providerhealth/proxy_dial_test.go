@@ -15,10 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/proxydial"
 )
 
-// connectivityClientWithProxy builds the real connectivity client and swaps in
-// a proxy function, which is how the transport learns its route. The
-// environment is left alone deliberately: http.ProxyFromEnvironment reads it
-// once per process, so an environment-driven test would depend on test order.
 func connectivityClientWithProxy(t *testing.T, resolver Resolver, proxyFor func(*http.Request) (*url.URL, error)) *http.Client {
 	t.Helper()
 	client := newConnectivityClient(3*time.Second, resolver, nil, false)
@@ -30,8 +26,6 @@ func connectivityClientWithProxy(t *testing.T, resolver Resolver, proxyFor func(
 	return client
 }
 
-// recordingProxy is a listener standing in for a local forward proxy. It
-// records the first line it receives and hangs up.
 func recordingProxy(t *testing.T) (*url.URL, <-chan string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -57,14 +51,7 @@ func recordingProxy(t *testing.T) (*url.URL, <-chan string) {
 	return proxyURL, arrived
 }
 
-// THE PROXY IS NOT THE TARGET, AND THE GUARD HAS TO KNOW THE DIFFERENCE.
-//
-// With HTTPS_PROXY set to a local forward proxy, the transport dials the proxy
-// first and tunnels the request through it. This dialer refused that dial as a
-// loopback address, so `qg doctor --connectivity` failed with "proxyconnect
-// tcp: ... loopback hosts are blocked" for a target that had already been
-// validated and was public (#569). Driven through the real client, so the route
-// is the transport's own decision.
+// #569: a proxied dial to a validated public target must not fail as loopback.
 func TestConnectivityClientTunnelsThroughTheConfiguredProxy(t *testing.T) {
 	proxyURL, arrived := recordingProxy(t)
 	client := connectivityClientWithProxy(t,
@@ -86,14 +73,6 @@ func TestConnectivityClientTunnelsThroughTheConfiguredProxy(t *testing.T) {
 	}
 }
 
-// AND A DIRECT REQUEST STAYS GUARDED, EVEN WHEN ITS ORIGIN IS THE PROXY'S OWN
-// ADDRESS.
-//
-// This is the NO_PROXY shape: the proxy function sends one host direct. An
-// exemption derived from asking that function about a request of our own
-// invention would answer "proxied" for the excluded host too, and this dial,
-// whose address equals the configured proxy endpoint, would skip the resolver
-// and reach whatever the name resolves to at connect time.
 func TestDirectRequestToTheProxyEndpointIsStillGuarded(t *testing.T) {
 	proxyURL, err := url.Parse("http://rebind.example:80")
 	if err != nil {
@@ -126,9 +105,6 @@ func TestDirectRequestToTheProxyEndpointIsStillGuarded(t *testing.T) {
 	}
 }
 
-// A proxy configured with a Unicode hostname is dialed by its IDNA-encoded
-// name, and it is still the proxy: the request must reach it rather than be
-// refused as an ordinary private address.
 func TestUnicodeProxyHostnameIsStillTheProxy(t *testing.T) {
 	dialed := ""
 	client := connectivityClientWithProxy(t,
@@ -156,7 +132,6 @@ func TestUnicodeProxyHostnameIsStillTheProxy(t *testing.T) {
 	}
 }
 
-// Without a proxy the guard is exactly what it was: loopback is refused.
 func TestSafeDialContextStillRefusesLoopbackWithoutAProxy(t *testing.T) {
 	dial := safeDialContext(staticResolver{err: errors.New("resolver must not be called")}, false)
 	conn, err := dial(context.Background(), "tcp", "127.0.0.1:3067")
@@ -170,14 +145,11 @@ func TestSafeDialContextStillRefusesLoopbackWithoutAProxy(t *testing.T) {
 	}
 }
 
-// A sibling loopback port is not the proxy, and the guard is unchanged for it.
 func TestSafeDialContextRefusesALoopbackPortThatIsNotTheProxy(t *testing.T) {
 	proxyURL, arrived := recordingProxy(t)
 	client := connectivityClientWithProxy(t,
 		staticResolver{err: errors.New("resolver must not be called")},
 		func(request *http.Request) (*url.URL, error) {
-			// Only the https probe is proxied; the http one below is direct and
-			// happens to point at the neighbouring port.
 			if request.URL.Scheme == "https" {
 				return proxyURL, nil
 			}
@@ -203,8 +175,6 @@ func TestSafeDialContextRefusesALoopbackPortThatIsNotTheProxy(t *testing.T) {
 	}
 }
 
-// countingResolver answers with one address and reports each lookup, so a test
-// can tell a skipped guard from a guard that ran and allowed the address.
 type countingResolver struct {
 	onLookup func()
 	addr     netip.Addr

@@ -15,9 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestPlanCommandEntersAndExitsPlanMode drives /plan on then /plan off and
-// confirms m.permissionMode actually flips to PermissionModePlan and back —
-// the entry/exit path the previous /plan (display-only) command was missing.
 func TestPlanCommandEntersAndExitsPlanMode(t *testing.T) {
 	m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAuto})
 
@@ -46,8 +43,6 @@ func TestPlanCommandEntersAndExitsPlanMode(t *testing.T) {
 	}
 }
 
-// TestPlanCommandRestoresPriorModeOnExit confirms /plan off restores whatever
-// mode was active before /plan on, not a hardcoded default.
 func TestPlanCommandRestoresPriorModeOnExit(t *testing.T) {
 	m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAsk})
 
@@ -72,8 +67,6 @@ func TestPlanCommandStatusDoesNotChangeMode(t *testing.T) {
 	}
 }
 
-// TestPlanCommandOffWithoutActivePlanIsNoop confirms /plan off is a harmless
-// no-op (not an error, not a mode change) when plan mode was never entered.
 func TestPlanCommandOffWithoutActivePlanIsNoop(t *testing.T) {
 	m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAuto})
 
@@ -87,9 +80,6 @@ func TestPlanCommandOffWithoutActivePlanIsNoop(t *testing.T) {
 	}
 }
 
-// TestPlanCommandOnTwiceDoesNotClobberSavedMode confirms a redundant /plan on
-// doesn't overwrite the saved prior mode with Plan itself, which would strand
-// /plan off unable to restore the real original mode.
 func TestPlanCommandOnTwiceDoesNotClobberSavedMode(t *testing.T) {
 	m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAsk})
 
@@ -108,22 +98,12 @@ func TestPlanCommandOnTwiceDoesNotClobberSavedMode(t *testing.T) {
 	}
 }
 
-// TestNextPermissionModeLeavesPlanUntouched confirms the shift+tab Auto<->Ask
-// toggle cannot silently exit plan mode: folding Plan to Ask would be a LESS
-// strict landing (Ask still permits write/shell tools with a prompt), so the
-// read-only guarantee must only be given up via the explicit /plan off exit.
 func TestNextPermissionModeLeavesPlanUntouched(t *testing.T) {
 	if got := nextPermissionMode(agent.PermissionModePlan); got != agent.PermissionModePlan {
 		t.Fatalf("nextPermissionMode(Plan) = %s, want Plan unchanged", got)
 	}
 }
 
-// TestPlanModeBlocksRewindMutation guards the coderabbitai finding that /plan
-// on only flips the agent permission mode: local TUI commands bypass tool
-// filtering entirely, so /rewind — which restores workspace files straight
-// from a checkpoint — needed its own gate. This drives a real checkpoint and
-// confirms the file on disk is untouched (and no rewind summary appears)
-// while plan mode is active.
 func TestPlanModeBlocksRewindMutation(t *testing.T) {
 	store := testSessionStore(t)
 	ws := t.TempDir()
@@ -161,8 +141,6 @@ func TestPlanModeBlocksRewindMutation(t *testing.T) {
 	}
 }
 
-// TestPlanModeBlocksExportMutation guards the same finding for /export, which
-// writes a transcript file to disk outside the agent tool gate.
 func TestPlanModeBlocksExportMutation(t *testing.T) {
 	dir := t.TempDir()
 	m := newModel(context.Background(), Options{Cwd: dir, PermissionMode: agent.PermissionModePlan})
@@ -180,10 +158,6 @@ func TestPlanModeBlocksExportMutation(t *testing.T) {
 	}
 }
 
-// TestPlanModeBlocksSandboxSetupProcess guards the same finding for
-// /sandbox-setup, which spawns a native host process outside the agent tool
-// gate: the injected SandboxSetupCommand must never run while plan mode is
-// active, and the command must be handled synchronously (no async tea.Cmd).
 func TestPlanModeBlocksSandboxSetupProcess(t *testing.T) {
 	called := false
 	m := newModel(context.Background(), Options{
@@ -207,9 +181,6 @@ func TestPlanModeBlocksSandboxSetupProcess(t *testing.T) {
 	}
 }
 
-// TestPlanModeBlocksInitCommand: /init's sole job is writing AGENTS.md, which
-// plan mode then denies at the tool gate. Block the command up front so the
-// operator gets a clear "exit plan mode first" instead of a failed turn.
 func TestPlanModeBlocksInitCommand(t *testing.T) {
 	m := newModel(context.Background(), Options{Cwd: t.TempDir(), PermissionMode: agent.PermissionModePlan})
 
@@ -226,8 +197,6 @@ func TestPlanModeBlocksInitCommand(t *testing.T) {
 	}
 }
 
-// TestPlanModeAllowsBareMCPManagerView: bare /mcp only opens the read-only
-// manager overlay and must stay available while planning.
 func TestPlanModeAllowsBareMCPManagerView(t *testing.T) {
 	m := newModel(context.Background(), Options{Cwd: t.TempDir(), PermissionMode: agent.PermissionModePlan})
 
@@ -244,8 +213,6 @@ func TestPlanModeAllowsBareMCPManagerView(t *testing.T) {
 	}
 }
 
-// TestPlanModeBlocksMCPSubcommands: /mcp <sub> mutates server configuration
-// and must stay blocked while plan mode is active.
 func TestPlanModeBlocksMCPSubcommands(t *testing.T) {
 	m := newModel(context.Background(), Options{Cwd: t.TempDir(), PermissionMode: agent.PermissionModePlan})
 
@@ -262,9 +229,6 @@ func TestPlanModeBlocksMCPSubcommands(t *testing.T) {
 	}
 }
 
-// TestPlanModeCommandGuardDoesNotBlockOutsideMode confirms the guard is
-// scoped to plan mode: the same commands must behave normally (not be
-// swallowed by the new check) once plan mode is off.
 func TestPlanModeCommandGuardDoesNotBlockOutsideMode(t *testing.T) {
 	dir := t.TempDir()
 	m := newModel(context.Background(), Options{Cwd: dir, PermissionMode: agent.PermissionModeAuto})
@@ -286,16 +250,11 @@ func newPlanModeTestModel(root string, provider qgruntime.Provider) model {
 		registry.Register(tool)
 	}
 	return newModel(context.Background(), Options{
-		Cwd:          root,
-		ProviderName: "openai",
-		ModelName:    "gpt-4.1",
-		Provider:     provider,
-		Registry:     registry,
-		// Ask (not Auto) is the base mode here so the "write_file is advertised
-		// again after /plan off" check is unambiguous: ToolAdvertised only
-		// exposes prompt-permission tools like write_file/bash unconditionally
-		// under Ask (Auto hides them from advertisement entirely unless a tool
-		// opts into AdvertiseInAuto, which write_file does not).
+		Cwd:            root,
+		ProviderName:   "openai",
+		ModelName:      "gpt-4.1",
+		Provider:       provider,
+		Registry:       registry,
 		PermissionMode: agent.PermissionModeAsk,
 	})
 }
@@ -304,10 +263,6 @@ func TestPlanModeGatesWriteToolAndRestoresOnExit(t *testing.T) {
 	root := t.TempDir()
 	targetPath := filepath.Join(root, "notes.txt")
 	provider := &scriptedProvider{scripts: [][]qgruntime.StreamEvent{
-		// The write attempt is denied before it reaches the sandbox, so the loop
-		// makes a second request for the model's next move within THIS run —
-		// hence two scripts for run 1, matching the write/deny/react shape used
-		// elsewhere (see TestPromptSubmitPersistsPermissionSessionEvents).
 		writeFileToolScript("call_write", "notes.txt", "hello from plan mode"),
 		textScript("understood, staying read-only"),
 		textScript("nothing to report"),

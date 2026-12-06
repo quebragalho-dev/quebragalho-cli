@@ -56,12 +56,10 @@ func TestWebSearchClampsAndDefaultsLimit(t *testing.T) {
 	backend := &fakeSearchBackend{}
 	tool := newWebSearchToolWithBackend(backend)
 
-	// Above the cap clamps to 10 rather than erroring.
 	tool.Run(context.Background(), map[string]any{"query": "q", "limit": 50})
 	if backend.gotLimit != maxWebSearchLimit {
 		t.Fatalf("limit = %d, want clamp to %d", backend.gotLimit, maxWebSearchLimit)
 	}
-	// Missing limit falls back to the default.
 	tool.Run(context.Background(), map[string]any{"query": "q"})
 	if backend.gotLimit != defaultWebSearchLimit {
 		t.Fatalf("default limit = %d, want %d", backend.gotLimit, defaultWebSearchLimit)
@@ -103,7 +101,6 @@ func TestWebSearchRedactsBackendError(t *testing.T) {
 }
 
 func TestWebSearchRegisteredInCoreNetworkTools(t *testing.T) {
-	// web_search is registered only when a backend is configured.
 	t.Setenv("QG_WEBSEARCH_BASE_URL", "https://search.example/api")
 	found := false
 	for _, tool := range CoreNetworkTools() {
@@ -182,7 +179,6 @@ func TestHTTPSearchBackendSendsProviderAndParsesResults(t *testing.T) {
 	if len(results) != 1 || results[0].Title != "Title" || results[0].URL != "https://x.dev" {
 		t.Fatalf("results = %#v", results)
 	}
-	// The configured provider and query must reach the backend.
 	if gotBody["provider"] != "exa" {
 		t.Fatalf("QG_WEBSEARCH_PROVIDER not forwarded: %#v", gotBody)
 	}
@@ -242,8 +238,6 @@ func TestSameHostRedirectPolicy(t *testing.T) {
 	if err := sameHostRedirectPolicy(cross, []*http.Request{orig}); err == nil {
 		t.Fatal("cross-host redirect must be refused so host checks cannot be bypassed via a hop")
 	}
-	// A same-host HTTPS→HTTP downgrade must be refused (it would leak the query and
-	// bearer token over plaintext).
 	downgrade, _ := http.NewRequest(http.MethodGet, "http://search.example/api", nil)
 	if err := sameHostRedirectPolicy(downgrade, []*http.Request{orig}); err == nil {
 		t.Fatal("https→http downgrade redirect must be refused")
@@ -256,8 +250,6 @@ func TestSameHostRedirectPolicy(t *testing.T) {
 		t.Fatal("redirect limit must be enforced")
 	}
 }
-
-// ---- new: domains allowlist + score field ----------------------------------
 
 func TestWebSearchDomainsFilterKeepsOnlyAllowedHosts(t *testing.T) {
 	backend := &fakeSearchBackend{results: []searchResult{
@@ -301,7 +293,6 @@ func TestWebSearchDomainsFilterEmptyResultIsError(t *testing.T) {
 }
 
 func TestWebSearchDomainsFilterToleratesStringSlice(t *testing.T) {
-	// Some providers send []string instead of []any. The tool must accept both.
 	backend := &fakeSearchBackend{results: []searchResult{
 		{Title: "ok", URL: "https://react.dev/x"},
 	}}
@@ -334,7 +325,6 @@ func TestWebSearchDomainsFilterStripsWWWFromResult(t *testing.T) {
 		{Title: "ok", URL: "https://www.react.dev/x"},
 	}}
 	tool := newWebSearchToolWithBackend(backend)
-	// Allowlist "react.dev" must still match a result that has www. in the URL.
 	res := tool.Run(context.Background(), map[string]any{
 		"query":   "x",
 		"domains": []any{"react.dev"},
@@ -376,7 +366,7 @@ func TestWebSearchDomainsFilterRejectsBadArgType(t *testing.T) {
 func TestWebSearchRendersScoreWhenPresent(t *testing.T) {
 	backend := &fakeSearchBackend{results: []searchResult{
 		{Title: "ranked", URL: "https://react.dev/rsc", Score: 0.91},
-		{Title: "unranked", URL: "https://react.dev/other"}, // qg score, must be omitted
+		{Title: "unranked", URL: "https://react.dev/other"},
 	}}
 	tool := newWebSearchToolWithBackend(backend)
 	res := tool.Run(context.Background(), map[string]any{"query": "x"})
@@ -386,7 +376,6 @@ func TestWebSearchRendersScoreWhenPresent(t *testing.T) {
 	if !strings.Contains(res.Output, "score 0.91") {
 		t.Errorf("expected 'score 0.91' in output, got: %s", res.Output)
 	}
-	// The zero-score row must NOT render "score 0.00" — that would be noisy.
 	if strings.Contains(res.Output, "score 0.00") {
 		t.Errorf("zero score must not be rendered, got: %s", res.Output)
 	}
@@ -428,7 +417,7 @@ func TestCanonicalizeWebSearchHost(t *testing.T) {
 		{"", ""},
 		{"   ", ""},
 		{"https://", ""},
-		{"react .dev", ""}, // space inside
+		{"react .dev", ""},
 	}
 	for _, c := range cases {
 		if got := canonicalizeWebSearchHost(c.in); got != c.want {
@@ -463,7 +452,6 @@ func TestFilterWebSearchByDomains(t *testing.T) {
 	if len(filtered) != 2 {
 		t.Fatalf("filtered len = %d, want 2; got %v", len(filtered), filtered)
 	}
-	// Empty allowlist must be rejected when called directly with no rows that match.
 	_, err = filterWebSearchByDomains([]searchResult{{URL: "https://x.test"}}, []string{"nope.test"})
 	if err == nil {
 		t.Fatal("expected error when allowlist is non-empty and no rows match")
@@ -484,12 +472,6 @@ func TestWebSearchSchemaHasDomainsField(t *testing.T) {
 	}
 }
 
-// TestWebSearchDomainsFilterRejectsAllInvalidInputs covers the fail-closed
-// contract: when the caller passes a 'domains' argument but every entry is
-// invalid (e.g. all whitespace, all with embedded spaces), the tool must
-// error rather than silently return unfiltered results. The whole point of
-// the parameter is the prompt-injection defense; an unfiltered result set
-// would defeat it.
 func TestWebSearchDomainsFilterRejectsAllInvalidInputs(t *testing.T) {
 	backend := &fakeSearchBackend{results: []searchResult{
 		{Title: "x", URL: "https://react.dev/x"},
@@ -524,14 +506,6 @@ func TestWebSearchDomainsFilterRejectsAllInvalidInputs(t *testing.T) {
 	}
 }
 
-// TestWebSearchDomainsFilterAcceptsHostPort covers the canonicalization
-// contract: an allowlist entry that includes a port WITH a scheme (e.g. the
-// result of a model passing "https://react.dev:443/path") must still match
-// a result URL on the same hostname. The CodeRabbit-flagged bug was that
-// the canonicalizer was using parsed.Host (which includes ":443") rather
-// than parsed.Hostname() (which strips the port), so a "react.dev" allowlist
-// silently never matched results from "https://react.dev:443/...". The fix
-// uses Hostname(), so this test locks in the corrected contract.
 func TestWebSearchDomainsFilterAcceptsHostPort(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -540,7 +514,7 @@ func TestWebSearchDomainsFilterAcceptsHostPort(t *testing.T) {
 	}{
 		{"with explicit https port", []any{"https://react.dev:443/path"}, true},
 		{"with explicit http port", []any{"http://react.dev:80/x"}, true},
-		{"scheme-less host:port is rejected", []any{"react.dev:9999"}, false}, // not a valid hostname
+		{"scheme-less host:port is rejected", []any{"react.dev:9999"}, false},
 		{"port on different host", []any{"github.com:443"}, false},
 	}
 	for _, c := range cases {
@@ -570,8 +544,6 @@ func TestWebSearchDomainsFilterAcceptsHostPort(t *testing.T) {
 }
 
 func TestCanonicalizeWebSearchHostStripsPort(t *testing.T) {
-	// Lock in the contract that parsed.Host (which includes ":443") is NOT
-	// used; parsed.Hostname() is. CodeRabbit flagged this inconsistency.
 	cases := []struct {
 		in, want string
 	}{
@@ -587,7 +559,6 @@ func TestCanonicalizeWebSearchHostStripsPort(t *testing.T) {
 	}
 }
 
-// Test added to verify mixed-type array handling
 func TestStringListArgWebSearchRejectsMixedTypes(t *testing.T) {
 	args := map[string]any{
 		"domains": []any{"react.dev", 123, "github.com"},
@@ -611,7 +582,6 @@ func TestStringListArgWebSearchRejectsMixedTypes(t *testing.T) {
 }
 
 func TestWebSearchRejectsMixedTypeDomainsE2E(t *testing.T) {
-	// End-to-end test: web_search tool rejects mixed-type array
 	tool := newWebSearchToolWithBackend(&fakeSearchBackend{results: []searchResult{
 		{Title: "ok", URL: "https://react.dev/x"},
 	}})
@@ -629,9 +599,6 @@ func TestWebSearchRejectsMixedTypeDomainsE2E(t *testing.T) {
 	}
 }
 
-// ---- fix/web-search-209: robustness + rendering + normalization -------------
-
-// #1: a stringified or malformed score must not discard the whole response.
 func TestParseSearchResultsToleratesNonNumericScore(t *testing.T) {
 	body := []byte(`{"results":[
 		{"title":"num","url":"https://a.test","snippet":"s","score":0.77},
@@ -655,9 +622,6 @@ func TestParseSearchResultsToleratesNonNumericScore(t *testing.T) {
 	if results[1].Score != 0.5 {
 		t.Errorf("numeric-string score = %v, want 0.5", results[1].Score)
 	}
-	// Indices 5 and 6 cover ParseFloat-accepted non-finite values ("NaN"/"Inf"),
-	// which must be rejected so the documented filter holds and the renderer never
-	// emits a non-finite score.
 	for _, i := range []int{2, 3, 4, 5, 6} {
 		if results[i].Score != 0 {
 			t.Errorf("unparseable/null/non-finite score[%d] = %v, want 0 (absent)", i, results[i].Score)
@@ -665,7 +629,6 @@ func TestParseSearchResultsToleratesNonNumericScore(t *testing.T) {
 	}
 }
 
-// #2: tiny positive and negative scores must not render; >=0.005 rounds in.
 func TestWebSearchScoreRenderingGate(t *testing.T) {
 	backend := &fakeSearchBackend{results: []searchResult{
 		{Title: "tiny", URL: "https://a.test/1", Score: 0.0001},
@@ -688,16 +651,13 @@ func TestWebSearchScoreRenderingGate(t *testing.T) {
 	}
 }
 
-// #4: trailing-dot FQDN entries/results normalize symmetrically.
 func TestWebSearchDomainsFilterTrailingDotSymmetry(t *testing.T) {
-	// allowlist has the dot, result does not
 	res := newWebSearchToolWithBackend(&fakeSearchBackend{results: []searchResult{
 		{Title: "ok", URL: "https://react.dev/x"},
 	}}).Run(context.Background(), map[string]any{"query": "x", "domains": []any{"react.dev."}})
 	if res.Status != StatusOK {
 		t.Fatalf("allowlist 'react.dev.' should match 'react.dev' result, got %v: %s", res.Status, res.Output)
 	}
-	// result has the dot, allowlist does not
 	res = newWebSearchToolWithBackend(&fakeSearchBackend{results: []searchResult{
 		{Title: "ok", URL: "https://react.dev./x"},
 	}}).Run(context.Background(), map[string]any{"query": "x", "domains": []any{"react.dev"}})

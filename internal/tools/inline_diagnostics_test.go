@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// A wired Diagnostics callback must surface its block in the tool output for
-// both mutating tools, and a clean file (empty block) must leave the output
-// byte-identical to the pre-diagnostics behavior.
 func TestMutatingToolsAppendInlineDiagnostics(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644); err != nil {

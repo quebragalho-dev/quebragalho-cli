@@ -9,7 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// testAskUserRequest is a two-question request used by model_test.go too.
 func testAskUserRequest() agent.AskUserRequest {
 	return agent.AskUserRequest{
 		ToolCallID: "call_1",
@@ -52,8 +51,6 @@ func askUserTwoQuestions() agent.AskUserRequest {
 	}
 }
 
-// --- single question (no Confirm step) -------------------------------------
-
 func TestAskUserSinglePickerDefaultsToRecommendedAndSubmits(t *testing.T) {
 	var answers [][]string
 	next := newAskUserModel(t, askUserSingle([]string{"Postgres", "SQLite", "MySQL"}, "SQLite"), &answers)
@@ -68,7 +65,6 @@ func TestAskUserSinglePickerDefaultsToRecommendedAndSubmits(t *testing.T) {
 	for _, want := range []string{"Postgres", "SQLite", "MySQL", "(recomendado)", askUserTypeMyOwnLabel} {
 		assertContains(t, view, want)
 	}
-	// A single question has no tab row / Confirm step.
 	assertNotContains(t, view, "Confirmar")
 
 	updated, _ := next.Update(testKey(tea.KeyEnter))
@@ -85,7 +81,6 @@ func TestAskUserSingleTypeMyOwnSubmitsTypedText(t *testing.T) {
 	var answers [][]string
 	next := newAskUserModel(t, askUserSingle([]string{"Postgres", "SQLite", "MySQL"}, "SQLite"), &answers)
 
-	// Move from SQLite (1) to the "type your own" entry (index 3).
 	for i := 0; i < 2; i++ {
 		updated, _ := next.Update(testKey(tea.KeyDown))
 		next = updated.(model)
@@ -187,7 +182,6 @@ func TestAskUserTypeMyOwnEscReturnsToPicker(t *testing.T) {
 	if len(answers) != 0 {
 		t.Fatalf("Esc back to the picker must not deliver answers, got %#v", answers)
 	}
-	// Pick a real option from the picker.
 	updated, _ = next.Update(testKey(tea.KeyUp)) // 3 -> 2 (MySQL)
 	next = updated.(model)
 	updated, _ = next.Update(testKey(tea.KeyEnter))
@@ -197,8 +191,6 @@ func TestAskUserTypeMyOwnEscReturnsToPicker(t *testing.T) {
 	}
 }
 
-// A single-question prompt has no tab strip / Confirm tab, so Tab / Shift+Tab must
-// be no-ops (not advance into the hidden Confirm state).
 func TestAskUserSingleQuestionTabIsNoOp(t *testing.T) {
 	var answers [][]string
 	next := newAskUserModel(t, askUserSingle([]string{"A", "B"}, "A"), &answers)
@@ -217,13 +209,10 @@ func TestAskUserSingleQuestionTabIsNoOp(t *testing.T) {
 	}
 }
 
-// --- multi-question (tabs + Confirm) ---------------------------------------
-
 func TestAskUserMultiQuestionTabbedSubmit(t *testing.T) {
 	var answers [][]string
 	next := newAskUserModel(t, askUserTwoQuestions(), &answers)
 
-	// Q1: select React (cursor 0), advances to Q2.
 	updated, _ := next.Update(testKey(tea.KeyEnter))
 	next = updated.(model)
 	if next.pendingAskUser == nil || next.pendingAskUser.active != 1 {
@@ -232,14 +221,12 @@ func TestAskUserMultiQuestionTabbedSubmit(t *testing.T) {
 	if len(answers) != 0 {
 		t.Fatalf("must not deliver before Confirm, got %#v", answers)
 	}
-	// Q2: select Yes (cursor 0), advances to Confirm tab.
 	updated, _ = next.Update(testKey(tea.KeyEnter))
 	next = updated.(model)
 	if !next.pendingAskUser.onConfirmTab() {
 		t.Fatalf("expected to land on the Confirm tab, active=%d", next.pendingAskUser.active)
 	}
 	assertContains(t, next.View(), "Revise e envie")
-	// Confirm: submit all.
 	updated, _ = next.Update(testKey(tea.KeyEnter))
 	next = updated.(model)
 	if next.pendingAskUser != nil {
@@ -283,7 +270,6 @@ func TestAskUserEscDismissDeliversPartialAnswers(t *testing.T) {
 	var answers [][]string
 	next := newAskUserModel(t, askUserTwoQuestions(), &answers)
 
-	// Answer Q1, advance to Q2, then Esc (Q2 is a picker, so Esc dismisses).
 	updated, _ := next.Update(testKey(tea.KeyEnter))
 	next = updated.(model)
 	updated, _ = next.Update(testKey(tea.KeyEsc))
@@ -298,8 +284,6 @@ func TestAskUserEscDismissDeliversPartialAnswers(t *testing.T) {
 		t.Fatal("dismiss cancels only the questionnaire; the run keeps running")
 	}
 }
-
-// --- rendering -------------------------------------------------------------
 
 func TestAskUserMultiQuestionShowsTabsAndOptions(t *testing.T) {
 	var answers [][]string
@@ -332,8 +316,6 @@ func TestAskUserOptionDescriptionsRender(t *testing.T) {
 		assertContains(t, view, want)
 	}
 }
-
-// --- regressions preserved -------------------------------------------------
 
 func TestAskUserPromptBlocksNormalSubmit(t *testing.T) {
 	var answers [][]string
@@ -424,7 +406,6 @@ func TestAskUserStaleRequestResolvesEmpty(t *testing.T) {
 	m.pending = true
 	m.activeRunID = 7 // current run
 
-	// Message for stale runID = 5
 	updated, _ := m.Update(askUserRequestMsg{
 		runID:   5,
 		request: agent.AskUserRequest{ToolCallID: "c", Questions: []agent.AskUserQuestion{{Question: "Proceed?"}}},
@@ -445,7 +426,6 @@ func TestAskUserCompleteClearsAndResolves(t *testing.T) {
 	m.pending = true
 	m.activeRunID = 7
 
-	// Start a prompt
 	updated, _ := m.Update(askUserRequestMsg{
 		runID:   7,
 		request: agent.AskUserRequest{ToolCallID: "c", Questions: []agent.AskUserQuestion{{Question: "Proceed?"}}},
@@ -456,7 +436,6 @@ func TestAskUserCompleteClearsAndResolves(t *testing.T) {
 		t.Fatal("expected pendingAskUser to be populated")
 	}
 
-	// Receive run completion event before prompt is manually answered
 	finalized, _ := next.Update(agentResponseMsg{
 		runID: 7,
 		err:   context.Canceled,

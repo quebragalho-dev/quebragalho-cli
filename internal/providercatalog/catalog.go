@@ -22,14 +22,8 @@ const (
 
 var ErrUnknownProvider = errors.New("unknown provider")
 
-// KeyEnvHint is the user-facing spelling of the gateway credential env vars
-// in precedence order: QG_API_KEY wins, QUEBRAGALHO_API_KEY is accepted as an
-// alias. Advice messages embed it so both names stay discoverable.
 const KeyEnvHint = "QG_API_KEY (or QUEBRAGALHO_API_KEY)"
 
-// DisplayKeyEnv expands a configured env-var name into its user-facing hint:
-// QG-family names become KeyEnvHint; any other name (custom providers' own
-// variables) passes through unchanged.
 func DisplayKeyEnv(name string) string {
 	switch strings.TrimSpace(name) {
 	case "QG_API_KEY", "QUEBRAGALHO_API_KEY":
@@ -39,8 +33,6 @@ func DisplayKeyEnv(name string) string {
 	}
 }
 
-// QGID is the single provider catalog identifier. Etapa 2 removes every
-// multi-provider preset: qg is the only entry.
 const QGID = "qg"
 
 type Descriptor struct {
@@ -58,9 +50,6 @@ type Descriptor struct {
 	SupportedAPIFormats []APIFormat
 	Aliases             []string
 
-	// Recommended marks a provider surfaced at the top and badged in
-	// catalog-ordered lists and pickers. The recommended descriptors are the first
-	// entries in the catalog, in order.
 	Recommended bool
 }
 
@@ -81,9 +70,6 @@ func RuntimeUnsupportedReason(descriptor Descriptor) string {
 }
 
 var descriptors = []Descriptor{
-	// QG — single provider. OpenAI-compatible endpoint at
-	// https://api.quebragalho.dev/v1 with a Bearer QUEBRAGALHO_API_KEY key;
-	// default model muse-spark-1.3-contributor.
 	recommended(openAICompat(QGID, "Quebra Galho", "https://api.quebragalho.dev/v1", "muse-spark-1.3-contributor", []string{"QUEBRAGALHO_API_KEY"}, "quebragalho", "quebra-galho")),
 }
 

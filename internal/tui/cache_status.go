@@ -16,26 +16,18 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usage"
 )
 
-// cacheDrop journals one session-cache miss: a non-first call whose cache
-// read fell below 80% of its input, with the detected cause.
 type cacheDrop struct {
 	at     time.Time
 	hit    float64
 	reason string
 }
 
-// maxCacheDropsShown caps the /usage drops list (and the journal) at the most
-// recent entries.
 const maxCacheDropsShown = 5
 
-// cacheMissThreshold is the per-call hit below which a call counts as a drop.
 const cacheMissThreshold = 0.8
 
-// cacheStaleGap is the silence after which a miss blames a cold server cache.
 const cacheStaleGap = 5 * time.Minute
 
-// cacheStatusData is the isolated input of the statusline cache segment, so
-// an alternate catalog can plug its own gathering behind it.
 type cacheStatusData struct {
 	hasData  bool
 	hit      float64
@@ -43,15 +35,10 @@ type cacheStatusData struct {
 	reason   string
 }
 
-// cacheHitPercent renders a session hit as the single displayed integer,
-// rounding half up. Text and color band always derive from this one value
-// so "cache 95%" is never amber and "cache 80%" never orange.
 func cacheHitPercent(hit float64) int {
 	return int(hit*100 + 0.5)
 }
 
-// cacheHitBand names the statusline color band for a session hit, from the
-// same displayed integer the text shows.
 func cacheHitBand(hit float64) string {
 	switch pct := cacheHitPercent(hit); {
 	case pct >= 95:
@@ -63,15 +50,8 @@ func cacheHitBand(hit float64) string {
 	}
 }
 
-// cacheOrange renders the below-80 band. #F29B4E has no theme equivalent,
-// so the spec's hex rides here verbatim (the suite pins the exact triple
-// "242;155;78"); lipgloss degrades it under NO_COLOR/Ascii like every
-// other styled segment.
 var cacheOrange = lipgloss.NewStyle().Foreground(lipgloss.Color("#F29B4E"))
 
-// statusBranchFull renders the branch segment at its full capped width for
-// width-independent layout budgets. The on-screen branch may still truncate
-// when space runs out; the budget always assumes the whole segment.
 func (m model) statusBranchFull() string {
 	if branch := strings.TrimSpace(m.gitBranch); branch != "" {
 		return qgTheme.line.Render(" │ ") + qgTheme.muted.Render(" "+truncateDisplayWidth(branch, 24))
@@ -79,8 +59,6 @@ func (m model) statusBranchFull() string {
 	return ""
 }
 
-// statusReserveRight renders the full right side (context plus cache) for
-// width-independent layout budgets.
 func (m model) statusReserveRight(cacheSeg string) string {
 	reserveRight := m.contextStatusFull()
 	if cacheSeg != "" {
@@ -92,9 +70,6 @@ func (m model) statusReserveRight(cacheSeg string) string {
 	return reserveRight
 }
 
-// cacheStatusSegment renders the statusline cache segment: "cache —" before
-// the first priced call, else "cache 97%" in the band color, plus " · <motivo>"
-// while the last call is an unexplained-by-recovery drop.
 func cacheStatusSegment(data cacheStatusData) (string, int) {
 	if !data.hasData {
 		seg := qgTheme.muted.Render("cache —")
@@ -116,8 +91,6 @@ func cacheStatusSegment(data cacheStatusData) (string, int) {
 	return seg, lipgloss.Width(seg)
 }
 
-// cacheCall is one session-cache observation: token counts plus the model
-// that served it, priced or not. The hit math never depends on pricing.
 type cacheCall struct {
 	modelID string
 	input   int
@@ -125,7 +98,6 @@ type cacheCall struct {
 	output  int
 }
 
-// cacheStatusData gathers the segment input from the session call journal.
 func (m model) cacheStatusData() cacheStatusData {
 	if len(m.cacheCalls) == 0 {
 		return cacheStatusData{}
@@ -142,8 +114,6 @@ func (m model) cacheStatusData() cacheStatusData {
 	if last := m.cacheCalls[len(m.cacheCalls)-1]; last.input > 0 &&
 		float64(last.cached)/float64(last.input) < cacheMissThreshold &&
 		len(m.cacheDrops) > 0 {
-		// The journal's tail belongs to this same last call: drops are only
-		// appended for non-first sub-80 calls, in order.
 		drop := m.cacheDrops[len(m.cacheDrops)-1]
 		data.showDrop = true
 		data.reason = drop.reason
@@ -151,9 +121,6 @@ func (m model) cacheStatusData() cacheStatusData {
 	return data
 }
 
-// cacheDropInputs names everything a drop explanation may depend on. Tool
-// and system hashes come from the agent's per-request fingerprint; empty
-// means unknown (never a mismatch).
 type cacheDropInputs struct {
 	prevModel, curModel   string
 	compacted             bool
@@ -162,9 +129,6 @@ type cacheDropInputs struct {
 	prevSystem, curSystem string
 }
 
-// decideCacheDropReason names a sub-80 non-first call's cause in spec priority
-// order. Unknown state reports "motivo desconhecido", never "prefixo mudou":
-// that one stays reserved for a proven fingerprint mismatch (a bug).
 func decideCacheDropReason(in cacheDropInputs) string {
 	toolsChanged := in.prevTools != "" && in.curTools != "" && in.prevTools != in.curTools
 	systemChanged := in.prevSystem != "" && in.curSystem != "" && in.prevSystem != in.curSystem
@@ -184,12 +148,6 @@ func decideCacheDropReason(in cacheDropInputs) string {
 	}
 }
 
-// trackCacheUsage records one priced or unpriced usage event in the session
-// call journal and updates the drop journal and the previous-call memory.
-// callsBefore is the journal length before this event; boundary reports the
-// first call of a cleared conversation, which never gains a drop motive.
-// receipt carries the agent's per-request cache attribution in its meta
-// ("cache_prefix_tools", "cache_prefix_system", "cache_compacted").
 func (m model) trackCacheUsage(normalized usage.Normalized, receipt transcriptRow, callsBefore int, boundary bool) model {
 	modelID := strings.TrimSpace(receipt.meta["model"])
 	m.cacheCalls = append(m.cacheCalls, cacheCall{
@@ -243,8 +201,6 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 	m.usageTracker.Reset()
 	m.unpricedRequests = 0
 	m.unpricedTokens = 0
-	// Only totals are recomposed: the drop journal needs live prefix data,
-	// and unknown pre-resume hashes must never read as a mismatch.
 	m.cacheDrops = nil
 	m.cacheCalls = nil
 	m.lastCacheTools = ""
@@ -272,10 +228,6 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 				output:  normalized.OutputTokens,
 			})
 		}
-		// Recompute cost with the current catalog, like the live path: a
-		// resumed session keeps its token totals; unknown models ride the
-		// unpriced counters instead of a fabricated $0.00. The summarizer's
-		// cost stays in the total, but it never enters the cache stats.
 		record, err := m.usageTracker.Record(usage.RecordInput{
 			ModelID: modelID,
 			Usage:   runtimeUsage,
@@ -297,9 +249,6 @@ func (m model) seedUsageFromSessionEvents(events []sessions.Event) model {
 	return m
 }
 
-// parseUsageEventUsage reads the token fields of a saved provider_usage event.
-// The returned flag marks compaction-summarizer calls, which ride the usage
-// stream for cost accounting but stay out of the session-cache stats.
 func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, bool, bool) {
 	var call struct {
 		Input      *int   `json:"promptTokens"`
@@ -322,10 +271,6 @@ func parseUsageEventUsage(payload json.RawMessage) (string, qgruntime.Usage, boo
 	}, call.Summarizer, true
 }
 
-// cacheSessionLines builds the "Cache desta sessão" panel block: a banded bar
-// with the session hit and the 95% goal, the cached input totals, the
-// estimated savings (only when every served model has a cached BRL rate),
-// and the most recent drops. Nil when there is nothing to show yet.
 func (m model) cacheSessionLines() []string {
 	if len(m.cacheCalls) == 0 {
 		return nil
@@ -376,9 +321,6 @@ func (m model) cacheSessionLines() []string {
 	return lines
 }
 
-// cacheEconomy renders the estimated savings line from live BRL pricing, or
-// reports false when any served model lacks a cached-input BRL rate (the spec
-// forbids inventing prices).
 func (m model) cacheEconomy() (string, bool) {
 	if len(m.cacheCalls) == 0 {
 		return "", false
@@ -411,8 +353,6 @@ func (m model) cacheEconomy() (string, bool) {
 	return "Economia estimada: ~" + formatCacheBRL(saved) + " (sem cache seria ~" + formatCacheBRL(without) + ")", true
 }
 
-// brlPricingForModel finds the live BRL price table for a model id, requiring
-// a published cached-input rate. False when the catalog has nothing usable.
 func (m model) brlPricingForModel(modelID string) (qgaccount.ModelPricing, bool) {
 	for _, candidate := range m.discoveredModelsForActiveProvider() {
 		if candidate.Source == "live" && strings.EqualFold(candidate.ID, strings.TrimSpace(modelID)) && candidate.APIModel != nil {
@@ -426,7 +366,6 @@ func (m model) brlPricingForModel(modelID string) (qgaccount.ModelPricing, bool)
 	return qgaccount.ModelPricing{}, false
 }
 
-// formatCacheLastCall renders the spec's one-line last-call summary.
 func formatCacheLastCall(u usage.Normalized, amount, currency string) string {
 	line := "Entrada: " + formatCacheCount(u.InputTokens) +
 		" · cache lido: " + formatCacheCount(u.CachedInputTokens)
@@ -442,9 +381,6 @@ func formatCacheLastCall(u usage.Normalized, amount, currency string) string {
 	return line
 }
 
-// cacheLastCallCost renders the last call's exact cost: BRL amounts keep full
-// precision (R$ 0,006), other priced currencies reuse the panel's existing
-// receipt format, and missing costs are omitted.
 func cacheLastCallCost(amount, currency string) string {
 	if rat, ok := new(big.Rat).SetString(strings.TrimSpace(amount)); ok && rat.Sign() >= 0 && strings.EqualFold(strings.TrimSpace(currency), "BRL") {
 		return formatCacheBRL(rat)
@@ -455,9 +391,6 @@ func cacheLastCallCost(amount, currency string) string {
 	return ""
 }
 
-// formatCacheCount renders token counts the pt-BR way the cache UI wants:
-// 999, 2,1k, 181k, 84,9M. Thousands drop a zero decimal; millions always
-// carry one (87,0M), matching the spec examples.
 func formatCacheCount(n int) string {
 	if n < 0 {
 		n = 0
@@ -471,21 +404,16 @@ func formatCacheCount(n int) string {
 	return strings.ReplaceAll(fmt.Sprintf("%.1f", float64(n)/1_000_000), ".", ",") + "M"
 }
 
-// trimZeroTenths renders one decimal, dropping ".0".
 func trimZeroTenths(value float64) string {
 	text := fmt.Sprintf("%.1f", value)
 	return strings.TrimSuffix(text, ".0")
 }
 
-// formatCacheBRL renders a BRL amount: centavos normally, thousandths below
-// one centavo (R$ 0,006) so tiny last-call costs stay exact.
 func formatCacheBRL(amount *big.Rat) string {
 	if amount == nil || amount.Sign() <= 0 {
 		return "R$ 0,00"
 	}
 	if new(big.Rat).Mul(amount, big.NewRat(100, 1)).Cmp(big.NewRat(1, 1)) < 0 {
-		// Below one centavo: thousandths, rounded half away from zero; dust
-		// that rounds to zero keeps the old "< R$ 0,01" floor.
 		milli := new(big.Rat).Mul(amount, big.NewRat(1000, 1))
 		num, den := milli.Num(), milli.Denom()
 		rounded := new(big.Int).Quo(new(big.Int).Add(new(big.Int).Mul(num, big.NewInt(2)), den), new(big.Int).Mul(den, big.NewInt(2)))

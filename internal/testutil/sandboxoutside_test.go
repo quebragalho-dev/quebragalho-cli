@@ -45,9 +45,6 @@ func TestResolveTempRoot(t *testing.T) {
 	}
 }
 
-// TestEnclosingTempRootDetectsCheckoutUnderTemp pins the skip trigger: a path
-// under $TMPDIR (%TEMP% on Windows) is reported as enclosed. The full skip is
-// proven by running a suite from a /tmp checkout (see the CI job notes).
 func TestEnclosingTempRootDetectsCheckoutUnderTemp(t *testing.T) {
 	base := t.TempDir()
 	sub := filepath.Join(base, "pkg")

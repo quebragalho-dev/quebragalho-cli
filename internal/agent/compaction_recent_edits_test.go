@@ -8,8 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// recentEdits extracts each mutated file's path and a one-line note from the
-// matching tool result, latest note per path in last-seen order.
 func TestRecentEditsExtractsPathsAndNotes(t *testing.T) {
 	messages := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleAssistant, ToolCalls: []qgruntime.ToolCall{
@@ -41,8 +39,6 @@ func TestRecentEditsExtractsPathsAndNotes(t *testing.T) {
 	}
 }
 
-// After compaction elides the editing turns, the preserved-state block still
-// names the edited files and what changed, so the model needn't re-read them.
 func TestCompactionPreservesRecentEdits(t *testing.T) {
 	messages := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "system"},
@@ -66,17 +62,12 @@ func TestCompactionPreservesRecentEdits(t *testing.T) {
 	}
 }
 
-// A fresh edit note for a path overrides the one carried from an earlier
-// compaction (newer wins) and moves the path to the newest position rather than
-// duplicating it or leaving it pinned to its old slot.
 func TestRecentEditsMergeNewerWins(t *testing.T) {
 	prior := preservedState{RecentEdits: []preservedEdit{{Path: "a.go", Note: "old note"}, {Path: "z.go", Note: "z"}}}
 	older := preservedEditsToEntries(prior.RecentEdits)
 	newer := []skillEntry{{name: "a.go", body: "new note"}, {name: "b.go", body: "added"}}
 
 	merged := mergeRecentEdits(older, newer)
-	// z.go (untouched) keeps its lead; a.go is re-edited so it takes the new note
-	// and moves behind z.go, ahead of the brand-new b.go: [z.go, a.go, b.go].
 	if len(merged) != 3 {
 		t.Fatalf("expected z.go + refreshed a.go + b.go, got %#v", merged)
 	}
@@ -91,18 +82,11 @@ func TestRecentEditsMergeNewerWins(t *testing.T) {
 	}
 }
 
-// Regression: once more than maxRecentEdits distinct files are tracked, re-editing
-// an early file must move it into the capped tail rather than leaving it to be
-// dropped — otherwise the next compaction omits exactly the file the model most
-// recently touched.
 func TestRecentEditsCapKeepsReeditedFile(t *testing.T) {
-	// Earlier compaction preserved exactly maxRecentEdits files, f0 the oldest.
 	older := make([]skillEntry, 0, maxRecentEdits)
 	for i := 0; i < maxRecentEdits; i++ {
 		older = append(older, skillEntry{name: fmt.Sprintf("f%d.go", i), body: "old"})
 	}
-	// Fresh window re-edits the OLDEST file (f0) and adds a brand-new file, so the
-	// merged list exceeds the cap and something must be dropped.
 	newer := []skillEntry{{name: "f0.go", body: "re-edited"}, {name: "fresh.go", body: "new"}}
 
 	merged := capRecentEdits(mergeRecentEdits(older, newer))

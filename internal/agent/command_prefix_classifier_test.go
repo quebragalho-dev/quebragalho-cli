@@ -11,10 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestKnownSafeCommandSegmentRejectsGitOptionsThatRunProgramsOrWriteFiles
-// ensures git global options that redirect configuration or helper programs,
-// and subcommand options that run a program or write a file, are never
-// classified as known-safe.
 func TestKnownSafeCommandSegmentRejectsGitOptionsThatRunProgramsOrWriteFiles(t *testing.T) {
 	cases := [][]string{
 		{"git", "-c", "core.fsmonitor=./payload.sh", "status"},
@@ -42,9 +38,6 @@ func TestKnownSafeCommandSegmentRejectsGitOptionsThatRunProgramsOrWriteFiles(t *
 	}
 }
 
-// TestMatchCommandPrefixDoesNotCarryGitConfigOverride ensures a git segment
-// carrying a config override does not ride along an approved prefix outside
-// the sandbox.
 func TestMatchCommandPrefixDoesNotCarryGitConfigOverride(t *testing.T) {
 	engine := sandbox.NewEngine(sandbox.EngineOptions{WorkspaceRoot: t.TempDir()})
 	engine.GrantCommandPrefixForSession("bash", []string{"ps", "aux"})
@@ -55,8 +48,6 @@ func TestMatchCommandPrefixDoesNotCarryGitConfigOverride(t *testing.T) {
 	}
 }
 
-// TestKnownSafeCommandSegmentKeepsReadOnlyForms pins the behavior of plain
-// read-only forms, which must stay known-safe exactly as today.
 func TestKnownSafeCommandSegmentKeepsReadOnlyForms(t *testing.T) {
 	cases := []struct {
 		command []string
@@ -244,11 +235,9 @@ func TestMatchCommandPrefixChecksEffectiveGitRepoConfig(t *testing.T) {
 
 		engine := sandbox.NewEngine(sandbox.EngineOptions{WorkspaceRoot: root})
 		engine.GrantCommandPrefixForSession("bash", []string{"ps", "aux"})
-		// `cd sub` in pipe runs in a subshell; outer `git status` still runs in clean `root`.
 		if _, ok, _ := matchCommandPrefix("bash", map[string]any{"command": "ps aux && cd sub | true && git status"}, Options{Sandbox: engine, Cwd: root}); !ok {
 			t.Fatal("pipe subshell cd should not affect outer git status in clean root")
 		}
-		// `cd sub` before pipe runs `git status` inside unsafe `sub`.
 		if _, ok, _ := matchCommandPrefix("bash", map[string]any{"command": "ps aux && cd sub && echo ok | git status"}, Options{Sandbox: engine, Cwd: root}); ok {
 			t.Fatal("git status inside pipe after `cd sub` must see unsafe sub config")
 		}
@@ -336,7 +325,6 @@ func TestMatchCommandPrefixChecksEffectiveGitRepoConfig(t *testing.T) {
 
 		engine := sandbox.NewEngine(sandbox.EngineOptions{WorkspaceRoot: root})
 		engine.GrantCommandPrefixForSession("bash", []string{"ps", "aux"})
-		// Before .githooks/post-index-change exists, the clean repo remains automatic.
 		if _, ok, _ := matchCommandPrefix("bash", map[string]any{"command": "ps aux && cd sub && git status"}, Options{Sandbox: engine, Cwd: root}); !ok {
 			t.Fatal("clean repo with global relative core.hooksPath and no post-index-change hook should stay automatic")
 		}

@@ -16,21 +16,14 @@ import (
 )
 
 const (
-	ExecCommandToolName       = "exec_command"
-	WriteStdinToolName        = "write_stdin"
-	defaultExecYieldTimeMS    = 10000
-	defaultPollYieldTimeMS    = 5000
-	maxExecYieldTimeMS        = 30000
-	maxPollYieldTimeMS        = 300000
-	defaultMaxOutputTokens    = 10000
-	maxExecOutputTokenRequest = 200000
-	// maxExecOutputBufferBytes caps the undrained output an unpolled session can
-	// accumulate. Without a cap, a long-lived background session nobody polls
-	// again (e.g. a dev server left running after its initiating run was
-	// cancelled) grows this buffer forever as long as the process keeps writing
-	// output, with no ceiling — this previously ran a session's memory into the
-	// tens of gigabytes over several hours and got the whole qg process
-	// OOM-killed by the OS.
+	ExecCommandToolName              = "exec_command"
+	WriteStdinToolName               = "write_stdin"
+	defaultExecYieldTimeMS           = 10000
+	defaultPollYieldTimeMS           = 5000
+	maxExecYieldTimeMS               = 30000
+	maxPollYieldTimeMS               = 300000
+	defaultMaxOutputTokens           = 10000
+	maxExecOutputTokenRequest        = 200000
 	maxExecOutputBufferBytes         = 2 * 1024 * 1024
 	execOutputBufferTruncatedMessage = "[qg] output buffer truncated: undrained output exceeded 2MiB, oldest output dropped"
 )
@@ -109,7 +102,6 @@ func NewScopedExecCommandTool(workspaceRoot string, scope PathScope, manager *ex
 				Reason:          "Shell commands can read, write, or execute programs.",
 				AdvertiseInAuto: true,
 			},
-			// PTY/shell session — never concurrent.
 			capabilities: ToolCapabilities{Effect: EffectInteractive, ThreadSafe: false, ResourceKeys: processResourceKeys},
 		},
 		workspaceRoot: normalizeWorkspaceRoot(workspaceRoot),
@@ -179,16 +171,10 @@ func (tool execCommandTool) run(ctx context.Context, args map[string]any, engine
 	if err != nil {
 		return errorResult("Error: Invalid arguments for exec_command: " + err.Error())
 	}
-	// Resolve the command engine before the MSYS preflight check so an
-	// approved require_escalated call (commandEngine == nil, truly
-	// unsandboxed) can actually bypass the MSYS guard instead of being
-	// hard-blocked by the same check it was meant to escalate past.
 	commandEngine := commandEngineForSandboxPermissions(engine, sandboxPermissions)
 	if issue := detectShellCommandIssueForRuntime(commandText, detectShellRuntime(runtimeGOOS())); issue != nil && !msysGuardBypassed(issue, commandEngine) {
 		return shellIssueBlockResult(*issue)
 	}
-	// tty:true exists exactly to run prompting commands, so the
-	// non-interactive guard steps aside and the PTY path gets the session.
 	if !ttyRequested {
 		if interactive := qgSandbox.DetectInteractiveCommand(commandText, runtimeGOOS()); interactive.Interactive {
 			result := interactiveBlockResult(interactive)
@@ -230,14 +216,9 @@ func (tool execCommandTool) run(ctx context.Context, args map[string]any, engine
 		TTY: ttyRequested, Metadata: meta,
 		AfterWait: func() []byte {
 			if command.ProcessState != nil && !command.ProcessState.Success() {
-				// A denial can land just after the process exits; wait for
-				// the tag (bounded). Successful sessions skip the wait.
 				monitor.AwaitTag()
 			}
 			blocks := monitor.Stop()
-			// Record a network denial for the structured report the agent
-			// loop turns into a permission retry. Attribution comes from the
-			// monitor tag; the output fallback below runs after Start.
 			_ = plan.WriteNetworkDenialReport(blocks)
 			if len(blocks) == 0 {
 				return nil
@@ -250,9 +231,6 @@ func (tool execCommandTool) run(ctx context.Context, args map[string]any, engine
 		return errorResult("Error starting exec_command: " + err.Error())
 	}
 	if processResult.Report.Denial == nil && processResult.Exited && processResult.ExitCode != 0 {
-		// Same output fallback as bash: when the tagged feed missed after
-		// idle, a synchronous output signature offers the same prompt.
-		// Synchronous and cheap, never off macOS, never for allow plans.
 		if fallback := qgSandbox.NetworkOutputFallbackDenial(processResult.ExitCode, false, plan.Wrapped, plan.TargetBackend, plan.PermissionProfile.Network.Mode, plan.MonitorTag, runtimeGOOS(), processResult.Output); fallback != nil {
 			processResult.Report.Denial = fallback
 		}
@@ -282,14 +260,6 @@ type writeStdinTool struct {
 	manager *execSessionManager
 }
 
-// UnknownExecSessionError is the result returned when write_stdin targets a
-// session_id with no live exec session. The stable recovery guidance leads and
-// the numeric id trails on purpose: the agent's repeated-failure guard keys on
-// a normalized, truncated prefix of the error string, so keeping the id out of
-// that prefix makes a model probing ids 1, 2, 3, … produce ONE signature that
-// finally trips the halt instead of a fresh signature per id — while also
-// telling the model how to actually recover. See TestUnknownExecSessionErrorSignatureIsIDInvariant
-// in internal/agent, which pins this invariant against the real guard.
 func UnknownExecSessionError(sessionID int) string {
 	return fmt.Sprintf("Error: write_stdin needs a session_id returned by a still-running exec_command; do not guess or probe session ids. Start a process with exec_command, or use write_file/edit_file/apply_patch for file changes. (no live session %d)", sessionID)
 }
@@ -323,7 +293,6 @@ func NewWriteStdinTool(manager *execSessionManager) Tool {
 				Reason:          "Sending stdin can drive an existing shell process beyond the original command; empty polling and Ctrl-C interrupts are allowed automatically.",
 				AdvertiseInAuto: true,
 			},
-			// Writes to a retained process stdin — process interaction.
 			capabilities: ToolCapabilities{Effect: EffectInteractive, ThreadSafe: false, ResourceKeys: processResourceKeys},
 		},
 		manager: manager,
@@ -350,16 +319,6 @@ func (tool writeStdinTool) Run(ctx context.Context, args map[string]any) Result 
 }
 
 func (tool writeStdinTool) RunWithOptions(ctx context.Context, args map[string]any, _ RunOptions) Result {
-	// A missing, non-integer, or < 1 session_id all mean the same thing: the model
-	// has no live session to write to. Route them to the SAME recovery guidance the
-	// no-live-session case uses (UnknownExecSessionError) instead of a terse
-	// "session_id must be at least 1". The terse error gives no way forward and, by
-	// naming the minimum, nudges the model to try 1, 2, 3... — the exact id-probing
-	// #749 works to suppress. The recovery message instead tells it to start a
-	// session or edit files directly, and because that message is id-invariant, the
-	// missing/qg/non-integer entry points and id-probing collapse to ONE
-	// repeated-failure signature, so any mix of them accumulates toward the halt
-	// rather than resetting the streak on each class of mistake.
 	value, present := args["session_id"]
 	sessionID, sessionErr := intArg(args, "session_id", 0, 1, 0)
 	if !present || value == nil || sessionErr != nil {
@@ -432,13 +391,8 @@ func shouldInterruptExecSession(chars string, tty bool) bool {
 }
 
 type execToolResultInput struct {
-	commandText string
-	output      string
-	// outputBufferTruncated is true when the session's undrained output buffer
-	// had to drop bytes to stay within maxExecOutputBufferBytes since it was
-	// last collected — data that is gone for good, unlike the head/tail
-	// truncation below (which the caller can recover by polling again or
-	// raising max_output_tokens).
+	commandText           string
+	output                string
 	outputBufferTruncated bool
 	sessionID             int
 	exitCode              int
@@ -510,10 +464,6 @@ func execToolResultWithBudgetForRuntime(input execToolResultInput, directBudget 
 		}
 	}
 	if input.outputBufferTruncated {
-		// Appended after truncateExecOutput's own head/tail slicing, not
-		// embedded in the text that goes through it — a marker inside that
-		// text can land in the discarded middle or get chopped at a small
-		// max_output_tokens budget. Appending here guarantees it survives.
 		body += "\n" + execOutputBufferTruncatedMessage
 	}
 	return Result{
@@ -667,11 +617,6 @@ func truncateExecOutput(output string, maxOutputTokens int) (string, bool) {
 	return truncateExecOutputSpill(output, maxOutputTokens, "exec_command")
 }
 
-// truncateExecOutputSpill keeps a head/tail window of the output within the
-// token budget and, on truncation, spills the full output to disk so the model
-// can grep/read the elided middle instead of re-running the command with a
-// bigger budget. The spill is best-effort: when it fails the notice simply
-// omits the file hint.
 func truncateExecOutputSpill(output string, maxOutputTokens int, toolName string) (string, bool) {
 	if maxOutputTokens <= 0 {
 		maxOutputTokens = defaultMaxOutputTokens
@@ -742,14 +687,6 @@ func wrappedFromSandboxMeta(meta map[string]string) bool {
 	return wrapped
 }
 
-// execCommandDescription is exec_command's description as a host running goos
-// would see it. The shell guidance is appended on Windows only.
-//
-// Taking goos as an argument rather than reading it is what lets the guidance
-// contract be checked for every platform from any one of them. internal/agent's
-// token ratchet removes exactly this appended text before charging the schemas,
-// so the condition here and hostExecCommandShellGuidance have to agree on all
-// three platforms, not only on whichever one the test happens to run on.
 func execCommandDescription(goos string) string {
 	description := "Runs a command in a PTY, returning output or a session ID for ongoing interaction."
 	if goos == "windows" {

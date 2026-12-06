@@ -20,36 +20,24 @@ const WindowsSandboxCommandRunnerName = "qg-windows-command-runner.exe"
 
 const windowsCapabilitySIDSchemaVersion = 2
 
-// Hidden subcommands the main qg binary answers to when it acts as its own
-// Windows sandbox helper (self-dispatch). The "__" prefix can never collide with
-// a real user subcommand; internal/cli/app.go routes these before normal CLI
-// parsing.
 const (
 	WindowsCommandRunnerSubcommand = "__windows-command-runner"
 	WindowsSandboxSetupSubcommand  = "__windows-sandbox-setup"
 )
 
-// WindowsSandboxHelper locates a Windows sandbox helper to launch. Name is the
-// executable; ArgsPrefix is prepended to the helper's own arguments. For a
-// standalone helper .exe (the release layout) ArgsPrefix is empty; for
-// self-dispatch — the running qg binary acting as its own helper — Name is
-// os.Executable() and ArgsPrefix carries the hidden subcommand token.
 type WindowsSandboxHelper struct {
 	Name       string
 	ArgsPrefix []string
 }
 
-// Available reports whether a helper executable was resolved.
 func (helper WindowsSandboxHelper) Available() bool {
 	return strings.TrimSpace(helper.Name) != ""
 }
 
-// ResolveWindowsSandboxCommandRunner locates the command-runner helper.
 func ResolveWindowsSandboxCommandRunner(lookup func(string) (string, error)) WindowsSandboxHelper {
 	return resolveWindowsSandboxHelper(WindowsSandboxCommandRunnerName, WindowsCommandRunnerSubcommand, lookup)
 }
 
-// ResolveWindowsSandboxSetupHelper locates the one-time setup helper.
 func ResolveWindowsSandboxSetupHelper(lookup func(string) (string, error)) WindowsSandboxHelper {
 	return resolveWindowsSandboxHelper(WindowsSandboxSetupName, WindowsSandboxSetupSubcommand, lookup)
 }
@@ -62,18 +50,8 @@ func findWindowsSandboxSetupHelper(lookup func(string) (string, error)) WindowsS
 	return ResolveWindowsSandboxSetupHelper(lookup)
 }
 
-// osExecutable resolves the running binary's path. A package var so tests can
-// pin it deterministically (self-dispatch resolution depends on it).
 var osExecutable = os.Executable
 
-// resolveWindowsSandboxHelper resolves a helper in three tiers, mirroring the
-// Linux helper resolution (linux_helper.go): (1) a standalone .exe adjacent to
-// the running binary — the release layout, kept first so a packaged helper still
-// wins; (2) the same name on PATH; (3) SELF-DISPATCH — the running qg binary
-// itself, invoked with the hidden subcommand. Tier 3 is what makes the sandbox
-// reachable under `go run`/plain `go build` (no separate helper shipped),
-// fixing the dev-only "command runner is not available" failure that hard-failed
-// every bash command. Returns an empty helper only if os.Executable() fails.
 func resolveWindowsSandboxHelper(name, subcommand string, lookup func(string) (string, error)) WindowsSandboxHelper {
 	if exe, err := osExecutable(); err == nil {
 		if candidate := filepath.Join(filepath.Dir(exe), name); regularFile(candidate) {
@@ -100,56 +78,21 @@ type WindowsSandboxLevel string
 
 const (
 	WindowsSandboxLevelRestrictedToken WindowsSandboxLevel = "restricted-token"
-	// WindowsSandboxLevelUnelevated is the restricted-token tier without the
-	// elevated setup: the runner applies the workspace ACL plan itself before
-	// launching (no Administrator rights needed) and skips the elevated setup
-	// marker check. Network is NOT enforced at this level — the WFP filters need
-	// the elevated setup — so callers must keep network behind the approval gate.
+	// WindowsSandboxLevelUnelevated skips the elevated setup and does NOT enforce network; keep network behind the approval gate.
 	WindowsSandboxLevelUnelevated WindowsSandboxLevel = "unelevated"
 	WindowsSandboxLevelElevated   WindowsSandboxLevel = "elevated"
 	WindowsSandboxLevelDisabled   WindowsSandboxLevel = "disabled"
 )
 
-// WindowsShellArgs returns cmd.exe's argv (after the executable name) for
-// running commandText as a shell command on Windows: no wrapping quotes and
-// no /S, so commandText reaches cmd.exe's own /C remainder parsing exactly as
-// written. See WindowsShellCommandLine for why that matters. Used both as
-// CommandSpec.Args for the plain (unwrapped) path and, via
-// windowsShellCommandLineFromArgs, to recognize this same shape once it has
-// round-tripped through the sandboxed runner's CLI argv.
 func WindowsShellArgs(commandText string) []string {
 	return []string{"/d", "/c", commandText}
 }
 
-// WindowsShellCommandLine builds the raw command line a Windows CreateProcess
-// call should receive to run commandText as a shell command: "cmd.exe /d /c "
-// followed by commandText completely unescaped.
-//
-// cmd.exe's own /C remainder parsing is not CommandLineToArgvW-compatible: it
-// applies its own quote-stripping heuristic (documented in `cmd /?`) whenever
-// the remainder starts with a literal quote, and that heuristic does not
-// understand backslash-escaped inner quotes the way a normal argv consumer
-// would. A command like `python -c "print(15 / 3)"` passed through the
-// standard exec.Cmd Args mechanism gets wrapped in an outer pair of quotes
-// (because it contains spaces) with its own quotes escaped as \" — exactly
-// the shape that heuristic corrupts, stripping the outer quotes but leaving
-// the literal backslashes behind. Passing commandText through raw, exactly as
-// the model wrote it, means cmd.exe parses it the same way it would if typed
-// directly at an interactive prompt: a leading quoted executable path like
-// `"C:\Program Files\foo.exe" arg` is preserved correctly by cmd.exe's own
-// quote-preserving special case, and a command with no leading quote at all,
-// like the python example above, is never touched by the stripping heuristic
-// in the first place.
+// WindowsShellCommandLine passes commandText to cmd.exe raw: its /C quote-stripping heuristic (see cmd /?) corrupts re-quoted text.
 func WindowsShellCommandLine(commandText string) string {
 	return "cmd.exe /d /c " + commandText
 }
 
-// windowsShellCommandLineFromArgs reports whether args is exactly
-// ["cmd.exe"]+WindowsShellArgs(text) for some text and, if so, returns
-// WindowsShellCommandLine's result for that text. The sandboxed runner path
-// only has the deserialized argv (WindowsSandboxCommandConfig.Command) to
-// work from, not the original commandText, so it recovers the raw command
-// line by recognizing the shape instead.
 func windowsShellCommandLineFromArgs(args []string) (string, bool) {
 	if len(args) != 4 {
 		return "", false
@@ -322,9 +265,6 @@ func ParseWindowsSandboxCommandArgs(args []string) (WindowsSandboxCommandConfig,
 }
 
 func windowsRestrictedTokenCommandPlan(execRequest SandboxExecutionRequest, policy Policy) (CommandPlan, error) {
-	// Reject DenyRead before provisioning either restricted-token runner level.
-	// Both elevated and unelevated build the same fully restricted narrow-SID
-	// token for DenyRead profiles, which cannot load ordinary system binaries.
 	if err := windowsDenyReadRestrictedTokenUnsupportedProfile(execRequest.PermissionProfile); err != nil {
 		return CommandPlan{}, err
 	}
@@ -337,15 +277,8 @@ func windowsRestrictedTokenCommandPlan(execRequest SandboxExecutionRequest, poli
 	if err != nil {
 		return CommandPlan{}, err
 	}
-	// Servidores MCP recebem variáveis configuradas de forma explícita na config
-	// do projeto confiável (por ex. ACCEPT_TOKEN já expandido de ${VAR}), então
-	// seguem o mesmo caminho do Linux/macOS: sem a heurística de credenciais.
-	// Comandos do modelo mantêm o bloqueio ligado (decisão de produto).
 	childEnv := sandboxEnvironmentForCommandWithScrubMode(spec.Env, policy, BackendWindowsRestrictedToken, execRequest.WorkspaceRoot, !spec.skipHeuristicEnvScrub, spec.sensitiveEnvKeys)
 	childEnv = sandboxRuntimeEnvironment(childEnv, execRequest.PermissionProfile.Runtime)
-	// The unelevated enforcement tier maps to the runner's unelevated level: same
-	// restricted token, but the runner applies the workspace ACL plan itself instead
-	// of requiring the elevated setup marker.
 	level := WindowsSandboxLevelRestrictedToken
 	if execRequest.EnforcementLevel == EnforcementUnelevated {
 		level = WindowsSandboxLevelUnelevated
@@ -362,10 +295,6 @@ func windowsRestrictedTokenCommandPlan(execRequest SandboxExecutionRequest, poli
 	if err != nil {
 		return CommandPlan{}, err
 	}
-	// Prepend the helper's args prefix: for self-dispatch this is the hidden
-	// subcommand token (Name is the running qg binary), so the launched command
-	// is `qg __windows-command-runner <sandbox args>`. Empty for a standalone
-	// helper .exe, where args are passed unchanged.
 	fullArgs := append(append([]string{}, execRequest.Backend.ExecutableArgsPrefix...), args...)
 	return withSandboxExecutionMetadata(CommandPlan{
 		Backend:           execRequest.Backend,
@@ -451,11 +380,7 @@ type WindowsCapabilitySIDs struct {
 	ReadOnly           string            `json:"readOnly"`
 	WorkspaceByRoot    map[string]string `json:"workspaceByRoot,omitempty"`
 	WritableRootByPath map[string]string `json:"writableRootByPath,omitempty"`
-	// Offline is a synthetic SID that carries NO filesystem ACL. The persistent
-	// WFP outbound-block filter is scoped to it, so a command's network is gated
-	// purely by whether its restricted token carries this SID: offline (deny)
-	// commands include it and are blocked; online (approved) commands omit it and
-	// reach the network — both still write-jailed by the capability SIDs.
+	// Offline is a synthetic SID with no filesystem ACL; the WFP block filter matches it to gate network.
 	Offline string `json:"offline,omitempty"`
 }
 
@@ -483,9 +408,6 @@ func LoadOrCreateWindowsCapabilitySIDs(sandboxHome string) (WindowsCapabilitySID
 		return WindowsCapabilitySIDs{}, errors.New("windows sandbox home is required")
 	}
 	path := WindowsCapabilitySIDPath(sandboxHome)
-	// Serialized across processes with the stable lockfile sibling: concurrent
-	// runner spawns otherwise race between the read and the atomic save, so one
-	// of them hits a Windows sharing violation or mints disagreeing SIDs.
 	unlock, err := lockWindowsCapabilitySIDFile(path)
 	if err != nil {
 		return WindowsCapabilitySIDs{}, err
@@ -495,9 +417,6 @@ func LoadOrCreateWindowsCapabilitySIDs(sandboxHome string) (WindowsCapabilitySID
 }
 
 func loadOrCreateWindowsCapabilitySIDsLocked(path string) (WindowsCapabilitySIDs, error) {
-	// The inter-process lock above serializes our own writers, but antivirus
-	// scanners and indexers can still hold the file transiently; retry those
-	// Windows lock errors like the sibling marker readers do.
 	if bytes, err := fsutil.ReadFileWithRetry(path, nil); err == nil {
 		var caps WindowsCapabilitySIDs
 		if err := json.Unmarshal(bytes, &caps); err != nil {
@@ -505,9 +424,6 @@ func loadOrCreateWindowsCapabilitySIDsLocked(path string) (WindowsCapabilitySIDs
 		}
 		normalizeWindowsCapabilitySIDs(&caps)
 		if caps.ReadOnly != "" {
-			// Back-compat: an older (schema 1) file has no offline-marker SID.
-			// Mint one and persist so the setup helper and the runner agree on a
-			// single value for the WFP filter scope across processes.
 			if caps.Offline == "" {
 				caps.Offline = randomWindowsCapabilitySID()
 				caps.SchemaVersion = windowsCapabilitySIDSchemaVersion
@@ -533,10 +449,6 @@ func loadOrCreateWindowsCapabilitySIDsLocked(path string) (WindowsCapabilitySIDs
 	return caps, nil
 }
 
-// WindowsOfflineMarkerSID returns the sandbox home's offline-marker SID (minting
-// and persisting it on first use). The persistent WFP block filter is scoped to
-// this SID; a deny-mode command's token carries it, an allow-mode command's does
-// not.
 func WindowsOfflineMarkerSID(sandboxHome string) (string, error) {
 	caps, err := LoadOrCreateWindowsCapabilitySIDs(sandboxHome)
 	if err != nil {
@@ -548,11 +460,6 @@ func WindowsOfflineMarkerSID(sandboxHome string) (string, error) {
 	return caps.Offline, nil
 }
 
-// windowsRuntimeTokenSIDs composes the restricting-SID set for the sandbox's
-// restricted token. Both modes carry the write-capability SIDs (so the workspace
-// write-jail holds in either case); DENY additionally carries the offline-marker
-// SID that the persistent WFP block filter matches, so an offline command has no
-// network while an approved online command does.
 func windowsRuntimeTokenSIDs(capabilitySIDs []string, offlineSID string, mode NetworkMode) []string {
 	out := append([]string(nil), capabilitySIDs...)
 	if mode == NetworkDeny && strings.TrimSpace(offlineSID) != "" {
@@ -621,11 +528,6 @@ func WindowsWritableRootCapabilitySID(sandboxHome string, root string) (string, 
 	return sid, saveWindowsCapabilitySIDs(path, caps)
 }
 
-// lockWindowsCapabilitySIDFile serializes access to the capability SID file
-// across processes with the stable "<file>.lockfile" sibling, mirroring
-// GrantStore.lockStateFile: the lock covers the whole read-mint-save sequence
-// and is never held while a sandboxed command runs. Timeout fails closed and
-// names the lock path.
 func lockWindowsCapabilitySIDFile(path string) (func(), error) {
 	lockPath := path + ".lockfile"
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -728,9 +630,6 @@ func saveWindowsCapabilitySIDs(path string, caps WindowsCapabilitySIDs) error {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("close windows capability SID temp file: %w", err)
 	}
-	// Lock holders serialize our own writers, but a concurrent reader (or
-	// scanner) can still deny the rename on Windows; retry with the long
-	// budget.
 	if err := fsutil.RenameWithLongRetry(tmpPath, path, nil); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace windows capability SID file: %w", err)

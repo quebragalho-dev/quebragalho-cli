@@ -8,10 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// A turn launched with leftover queued messages seeds them as SEPARATE
-// consecutive user messages after the first prompt, in order — never merged
-// into one text and never dropped. OpenAI-compatible providers accept
-// consecutive user messages.
 func TestRunSeedsExtraUserMessagesAsSeparateConsecutiveUserMessages(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
 		{
@@ -55,8 +51,6 @@ func TestRunSeedsExtraUserMessagesAsSeparateConsecutiveUserMessages(t *testing.T
 	}
 }
 
-// The continuation seed path ([...continuation, bare prompt]) appends the
-// extra user messages after the replayed history and the bare prompt, in order.
 func TestRunSeedsExtraUserMessagesAfterContinuation(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
 		{
@@ -84,10 +78,6 @@ func TestRunSeedsExtraUserMessagesAfterContinuation(t *testing.T) {
 	for _, message := range messages {
 		flat = append(flat, string(message.Role)+":"+message.Content)
 	}
-	// The prompt-carrying user message may carry a [context update] drift
-	// note (the fake frozen system lacks every section), so assert its
-	// suffix rather than byte equality. The extra messages must follow it,
-	// separate and in order.
 	if len(messages) != 5 {
 		t.Fatalf("seed has %d messages, want 5: %#v", len(messages), flat)
 	}
@@ -105,8 +95,6 @@ func TestRunSeedsExtraUserMessagesAfterContinuation(t *testing.T) {
 	}
 }
 
-// Extra messages that are empty or not user-role are dropped, mirroring the
-// interleave filter; the run seeds exactly what the wire can carry.
 func TestRunSkipsEmptyAndNonUserExtraMessages(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
 		{

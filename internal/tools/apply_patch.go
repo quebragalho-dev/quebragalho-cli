@@ -18,11 +18,6 @@ type applyPatchTool struct {
 
 func (applyPatchTool) isBuiltInApplyPatch() {}
 
-// PrepareFreeformApplyPatchArguments converts native structured-patch input
-// into the ordinary apply_patch argument map used by permission checks and tool
-// execution. Absolute patch-header paths select a granted write root and are
-// rewritten relative to that root; relative-only patches keep workspace-root
-// behavior.
 func PrepareFreeformApplyPatchArguments(tool Tool, patch string) (map[string]any, error) {
 	preparer, ok := tool.(interface {
 		prepareFreeformArguments(string) (map[string]any, error)
@@ -154,9 +149,6 @@ func (tool applyPatchTool) RunWithOptions(ctx context.Context, args map[string]a
 	if isStructuredPatch(patch) {
 		return tool.runStructuredPatch(applyRoot, relativeRoot, patch, options)
 	}
-	// Unified diffs are translated into the same operations and applied by
-	// the same os.Root engine, so neither format opens a target by pathname
-	// after validation (no check-to-use window) and git is not needed.
 	operations, err := parseUnifiedPatch(patch)
 	if err != nil {
 		return errorResult("Error applying patch: " + err.Error())
@@ -164,14 +156,6 @@ func (tool applyPatchTool) RunWithOptions(ctx context.Context, args map[string]a
 	return applyPatchOperations(applyRoot, relativeRoot, operations, options)
 }
 
-// changedFilesFromPatch extracts the unique, WORKSPACE-relative paths a patch
-// touches, reusing the same per-line parser used for validation. Patch paths are
-// relative to the apply cwd, so relativeRoot (the workspace-relative cwd, e.g.
-// "sub/dir", or "." for the workspace root) is prefixed so callers get true
-// workspace-relative paths regardless of cwd. When the apply cwd resolves to an
-// extra write root, resolveScopedPath returns the absolute path as relativeRoot;
-// in that case the entries in the returned slice are absolute paths, since
-// workspace-relative would be ambiguous there.
 func changedFilesFromPatch(relativeRoot string, patch string) []string {
 	seen := map[string]bool{}
 	var paths []string
@@ -215,8 +199,6 @@ func validatePatchPaths(root string, patch string) error {
 		if path == "" || path == "/dev/null" {
 			continue
 		}
-		// Relative traversal is rejected here; an absolute path is checked by
-		// resolveWorkspaceTargetPath, which only accepts one inside the root.
 		if path == ".." || strings.HasPrefix(path, "../") {
 			return fmt.Errorf("patch path %q must stay inside the workspace", path)
 		}
@@ -227,12 +209,6 @@ func validatePatchPaths(root string, patch string) error {
 	return nil
 }
 
-// patchHeaderPaths returns the file paths declared in a unified diff's headers
-// (`diff --git` and `---`/`+++` lines). It tracks hunk state by counting body
-// lines from each `@@ -a,b +c,d @@` header, so a removed/added content line that
-// merely begins with "--- "/"+++ " (e.g. the removal of a markdown line "-- x")
-// is NOT mistaken for a file header. This mirrors how `git apply` parses hunks,
-// so a line this skips is content git won't write to either — no security gap.
 func patchHeaderPaths(patch string) []string {
 	var paths []string
 	oldRemaining, newRemaining := 0, 0
@@ -245,8 +221,7 @@ func patchHeaderPaths(patch string) []string {
 			case strings.HasPrefix(line, "+"):
 				newRemaining--
 			case strings.HasPrefix(line, "\\"):
-				// "\ No newline at end of file" — not a content line.
-			default: // context line (" ...") or a blank context line
+			default:
 				oldRemaining--
 				newRemaining--
 			}
@@ -282,16 +257,6 @@ func patchFileHeaderPath(line string) string {
 	return strings.TrimSpace(unquoteGitPath(rest))
 }
 
-// parseHunkCounts reads the old/new line counts from a "@@ -a,b +c,d @@" header.
-// A missing count (e.g. "@@ -a +c @@") means 1 per unified-diff convention.
-//
-// Only the range section BETWEEN the opening and closing "@@" is parsed. A hunk
-// header may carry a free-form section heading after the closing "@@" (e.g.
-// "@@ -1,1 +1,1 @@ func foo()"), and that text can itself contain "+"/"-"
-// tokens. Scanning the whole line would let a crafted heading like
-// "@@ -1,1 +1,1 @@ +1,999999" overwrite the real count, keep the parser stuck in
-// hunk mode, and swallow later "--- "/"+++ " file headers so they escape
-// validatePatchPaths — a workspace-confinement bypass.
 func parseHunkCounts(line string) (int, int) {
 	_, rest, ok := strings.Cut(line, "@@")
 	if !ok {
@@ -338,8 +303,6 @@ func unquoteGitPath(s string) string {
 
 func stripPatchPrefix(path string) string {
 	path = strings.TrimSpace(path)
-	// A unified-diff path carries exactly one of the a/ or b/ prefixes; strip a
-	// single one so a real directory literally named "a" or "b" is preserved.
 	if strings.HasPrefix(path, "a/") || strings.HasPrefix(path, "b/") {
 		path = path[2:]
 	}

@@ -52,8 +52,6 @@ func TestBackendPlanCarriesPhase0ManagerFields(t *testing.T) {
 		}
 	}
 
-	// Force the Windows backend genuinely unavailable (no self-dispatch) to
-	// exercise the degraded/unwrapped plan representation here.
 	restoreExe := osExecutable
 	osExecutable = func() (string, error) { return "", errors.New("no exe") }
 	windows := SelectBackend(BackendOptions{

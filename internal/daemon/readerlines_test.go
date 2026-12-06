@@ -7,9 +7,7 @@ import (
 )
 
 func TestReaderLinesHandlesLargeLine(t *testing.T) {
-	// A stream-json line far larger than the old 1 MiB scanner cap must be read in
-	// full, not dropped, and must not abort the rest of the stream (D1).
-	big := strings.Repeat("x", 2<<20) // 2 MiB
+	big := strings.Repeat("x", 2<<20)
 	rl := &readerLines{r: bufio.NewReaderSize(strings.NewReader(big+"\nsecond\n"), 64*1024)}
 	line, ok, err := rl.Next()
 	if err != nil || !ok || len(line) != len(big) {

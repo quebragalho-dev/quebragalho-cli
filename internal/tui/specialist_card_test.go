@@ -188,31 +188,25 @@ func TestRenderSpecialistCard(t *testing.T) {
 		t.Fatal("expected non-empty specialist card")
 	}
 	plain := ansiPattern.ReplaceAllString(got, "")
-	// Left-rule: every line starts with │.
 	for _, line := range strings.Split(plain, "\n") {
 		if !strings.HasPrefix(line, "│") {
 			t.Errorf("card line %q should start with │ (left-rule)", line)
 		}
 	}
-	// No rounded border characters.
 	for _, ch := range "╭╮╰╯" {
 		if strings.ContainsRune(plain, ch) {
 			t.Errorf("card must not contain rounded border %q", ch)
 		}
 	}
-	// No hint line.
 	if strings.Contains(plain, "[Enter]") || strings.Contains(plain, "view subchat") {
 		t.Error("card must not contain the old [Enter] view subchat hint")
 	}
-	// Content present.
 	if !strings.Contains(plain, "worker") {
 		t.Error("card should contain specialist name")
 	}
 }
 
 func TestRenderSpecialistCardOmitsZeroTokens(t *testing.T) {
-	// Until usage is bridged from the child, tokenCount stays 0; the card must show
-	// the (now-wired) tool-call count without advertising a misleading "0 tokens" (M18).
 	m := newModel(t.Context(), Options{ModelName: "gpt-4"})
 	m.width = 80
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
@@ -237,8 +231,6 @@ func TestRenderSpecialistCardOmitsZeroTokens(t *testing.T) {
 }
 
 func TestSpecialistTrackerIncrementToolCountByCallID(t *testing.T) {
-	// The progress handler increments by the tool-call id while the entry is still
-	// keyed by it (before completion reconciles it to the session id) (M18).
 	var tracker specialistTracker
 	tracker.start("worker", "desc", "call-1", time.Now())
 	tracker.incrementToolCount("call-1")
@@ -258,7 +250,6 @@ func TestParseTaskCallArgs(t *testing.T) {
 		t.Errorf("description = %q, want 'fix tests'", desc)
 	}
 
-	// Fall back to prompt when description is missing
 	name2, desc2 := parseTaskCallArgs(`{"name":"explorer","prompt":"map the codebase"}`)
 	if name2 != "explorer" {
 		t.Errorf("name = %q, want explorer", name2)
@@ -275,26 +266,22 @@ func TestRenderLeftRuleCard(t *testing.T) {
 		t.Fatal("expected non-empty left-rule card")
 	}
 	plain := ansiPattern.ReplaceAllString(got, "")
-	// Left rule present on every line.
 	for _, line := range strings.Split(plain, "\n") {
 		if !strings.HasPrefix(line, "│") {
 			t.Errorf("line %q should start with left rule │", line)
 		}
 	}
-	// No rounded border characters.
 	for _, ch := range "╭╮╰╯" {
 		if strings.ContainsRune(plain, ch) {
 			t.Errorf("left-rule card must not contain %q", ch)
 		}
 	}
-	// Two input lines → two output lines.
 	if len(strings.Split(plain, "\n")) != 2 {
 		t.Errorf("expected 2 lines, got %d", len(strings.Split(plain, "\n")))
 	}
 }
 
 func TestRenderSpecialistSummary(t *testing.T) {
-	// Empty → no output.
 	if got := renderSpecialistSummary(nil, "⠙"); got != "" {
 		t.Errorf("empty specialists should produce empty string, got %q", got)
 	}
@@ -319,19 +306,16 @@ func TestRenderSpecialistSummary(t *testing.T) {
 	if !strings.Contains(got, "7,050") {
 		t.Errorf("summary should contain total tokens, got %q", got)
 	}
-	// No errors → no error segment.
 	if strings.Contains(got, "error") {
 		t.Errorf("summary should omit errors when qg, got %q", got)
 	}
 
-	// With an error.
 	specialists = append(specialists, specialistInfo{status: specialistError, tokenCount: 100})
 	got = renderSpecialistSummary(specialists, "⠙")
 	if !strings.Contains(got, "1 error") {
 		t.Errorf("summary should contain error count, got %q", got)
 	}
 
-	// Pluralization: two errored specialists → "2 errors", not "2 error".
 	specialists = append(specialists, specialistInfo{status: specialistError, tokenCount: 50})
 	got = renderSpecialistSummary(specialists, "⠙")
 	if !strings.Contains(got, "2 errors") {

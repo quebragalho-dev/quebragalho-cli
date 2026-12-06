@@ -9,9 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// holdTestModel builds a voice-mode model on a fake clock for the Space-hold
-// tests. Callers advance at before each press; the clock starts at its
-// current value.
 func holdTestModel(t *testing.T, at *time.Time) *model {
 	t.Helper()
 	m := newModel(t.Context(), Options{})
@@ -21,9 +18,6 @@ func holdTestModel(t *testing.T, at *time.Time) *model {
 	return &m
 }
 
-// holdSpace presses bare Space once per gap, advancing the fake clock by each
-// gap first, and returns one command per press. Callers never execute the
-// returned commands: an activation command would start a real capture tool.
 func holdSpace(t *testing.T, m *model, at *time.Time, gaps ...time.Duration) []tea.Cmd {
 	t.Helper()
 	cmds := make([]tea.Cmd, 0, len(gaps))
@@ -36,10 +30,6 @@ func holdSpace(t *testing.T, m *model, at *time.Time, gaps ...time.Duration) []t
 	return cmds
 }
 
-// holdToActivation runs a full 2s Space hold (t0, t0+400ms, then every 30ms)
-// until a press activates dictation. It returns the activating command, which
-// is nil when activation only posts a notice (engine downloading). The
-// returned command is never executed.
 func holdToActivation(t *testing.T, m *model, at *time.Time) tea.Cmd {
 	t.Helper()
 	holdSpace(t, m, at, 0)
@@ -49,9 +39,6 @@ func holdToActivation(t *testing.T, m *model, at *time.Time) tea.Cmd {
 		if cmds[0] != nil {
 			return cmds[0]
 		}
-		// Activation reset the run: count is zero again until the next press
-		// starts a new one. (A downloading engine activates without a
-		// command, leaving the phase idle, so the phase alone is not enough.)
 		if m.dictation.phase != dictIdle || m.dictation.hold.count == 0 {
 			return nil
 		}
@@ -60,7 +47,6 @@ func holdToActivation(t *testing.T, m *model, at *time.Time) tea.Cmd {
 	return nil
 }
 
-// pressKey delivers one key press at the current clock time.
 func pressKey(t *testing.T, m *model, key tea.Key) tea.Cmd {
 	t.Helper()
 	updated, cmd := m.Update(tea.KeyPressMsg(key))
@@ -81,7 +67,6 @@ func TestVoiceHoldStartsDictationAtThreshold(t *testing.T) {
 	if got := m.composerValue(); got != "oi  " {
 		t.Fatalf("composer before threshold = %q, want two typed spaces", got)
 	}
-	// Ten more repeats are still silence, not a hold: consumed, still idle.
 	for _, cmd := range holdSpace(t, m, &at,
 		30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond,
 		30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond, 30*time.Millisecond) {
@@ -201,7 +186,6 @@ func TestVoiceHoldOtherKeyEndsRun(t *testing.T) {
 	}
 	holdSpace(t, m, &at, gaps...)
 	pressKey(t, m, tea.Key{Code: 'x', Text: "x"})
-	// A fresh run from here would need 2s; pressing only to t0+2.5s stays idle.
 	at = t0.Add(1600 * time.Millisecond)
 	gaps = nil
 	for i := 0; i < 30; i++ {
@@ -277,8 +261,6 @@ func TestVoiceHoldSlowRepeatNeverStarts(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// A repeat rate of 400ms looks like slow manual tapping, not auto-repeat:
-	// nothing may activate no matter how long the key stays down.
 	gaps := []time.Duration{0, 500 * time.Millisecond}
 	for i := 0; i < 8; i++ {
 		gaps = append(gaps, 400*time.Millisecond)
@@ -303,8 +285,6 @@ func TestVoiceHoldJitterTolerated(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// Mostly 30ms repeats with every 10th pause at 300ms (jitter): the run
-	// still looks like auto-repeat and activates at 2s.
 	holdSpace(t, m, &at, 0, 400*time.Millisecond)
 	var cmd tea.Cmd
 	pauses := 0
@@ -335,7 +315,6 @@ func TestVoiceHoldJitterTolerated(t *testing.T) {
 	*m = updated.(model)
 	lastPress := at
 
-	// The widest pause was 300ms, so the release timeout is 3 * 300ms.
 	at = lastPress.Add(700 * time.Millisecond)
 	updated, _ = m.Update(voiceHoldTickMsg{sessionID: m.dictation.sessionID})
 	*m = updated.(model)
@@ -489,8 +468,6 @@ func TestVoiceHoldManualTappingNeverStarts(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// Tapped by hand every 350ms for >4s: evenly spaced but too slow to be
-	// auto-repeat, so nothing may activate.
 	gaps := []time.Duration{0}
 	for i := 0; i < 14; i++ {
 		gaps = append(gaps, 350*time.Millisecond)
@@ -516,8 +493,6 @@ func TestVoiceHoldSpentSwallowsAfterFailedStart(t *testing.T) {
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
 	holdToActivation(t, m, &at)
-	// 100 more auto-repeats (3s, enough for a second activation): one physical
-	// hold activates once, so all of them are swallowed.
 	for i, cmd := range holdSpace(t, m, &at, repeatGaps(100, 30*time.Millisecond)...) {
 		if cmd != nil {
 			t.Fatalf("swallowed repeat %d returned a command", i)
@@ -549,8 +524,6 @@ func TestVoiceHoldEndedRecordingDoesNotRestart(t *testing.T) {
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
 	holdToActivation(t, m, &at)
-	// The recording fails to start (missing capture tool): back to idle with
-	// the hold still down and latched.
 	updated, cmd := m.Update(dictationStartedMsg{sessionID: m.dictation.sessionID, err: errors.New("mic busy")})
 	*m = updated.(model)
 	if cmd != nil {
@@ -573,8 +546,6 @@ func TestVoiceHoldEndedRecordingDoesNotRestart(t *testing.T) {
 }
 
 func TestVoiceHoldReleaseEndsLatch(t *testing.T) {
-	// Latch, then a long pause and one more press: the key went up in between,
-	// so the press types and the latch is gone.
 	at := time.Unix(1_700_000_000, 0)
 	m := holdTestModel(t, &at)
 	m.dictation.downloading = true
@@ -592,7 +563,6 @@ func TestVoiceHoldReleaseEndsLatch(t *testing.T) {
 		t.Error("hold.spent still set after the key went up")
 	}
 
-	// A tick past the release timeout clears the latch too.
 	at = time.Unix(1_700_000_000, 0)
 	m = holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
@@ -609,7 +579,6 @@ func TestVoiceHoldReleaseEndsLatch(t *testing.T) {
 		t.Error("hold.spent still set after the release tick")
 	}
 
-	// A real Space release event clears the latch.
 	m.dictation.hold.spent = true
 	updated, _ = m.Update(tea.KeyReleaseMsg(tea.Key{Code: tea.KeySpace}))
 	*m = updated.(model)
@@ -640,9 +609,6 @@ func TestVoiceHoldAutoRepeatBoundaries(t *testing.T) {
 	}
 }
 
-// holdRepeatSpace presses bare Space with IsRepeat set once per gap,
-// advancing the fake clock by each gap first. It models a terminal that
-// reports key repeats.
 func holdRepeatSpace(t *testing.T, m *model, at *time.Time, gaps ...time.Duration) []tea.Cmd {
 	t.Helper()
 	cmds := make([]tea.Cmd, 0, len(gaps))
@@ -655,7 +621,6 @@ func holdRepeatSpace(t *testing.T, m *model, at *time.Time, gaps ...time.Duratio
 	return cmds
 }
 
-// repeatGaps returns n identical gaps for holdSpace.
 func repeatGaps(n int, gap time.Duration) []time.Duration {
 	gaps := make([]time.Duration, 0, n)
 	for i := 0; i < n; i++ {
@@ -670,9 +635,6 @@ func TestVoiceHoldMostlySlowPausesStillStart(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// 70% rapid pauses average 111 ms: a held key delivered unevenly, not
-	// manual tapping (nobody taps every 30 ms). It activates at the first
-	// press at or after t0+2s whose average qualifies.
 	gaps := []time.Duration{0, 100 * time.Millisecond}
 	for c := 0; c < 4; c++ {
 		gaps = append(gaps, repeatGaps(7, 30*time.Millisecond)...)
@@ -707,8 +669,6 @@ func TestVoiceHoldOtherKeyEndsLatch(t *testing.T) {
 
 	holdToActivation(t, m, &at)
 	holdSpace(t, m, &at, repeatGaps(10, 30*time.Millisecond)...)
-	// Another key ends the hold (the system only repeats the last key), so
-	// the latch must not swallow the next Space typed right after.
 	at = at.Add(100 * time.Millisecond)
 	if cmd := pressKey(t, m, tea.Key{Code: 'a', Text: "a"}); cmd != nil {
 		t.Fatal("the other key returned a command")
@@ -731,8 +691,6 @@ func TestVoiceHoldBurstyDeliveryStillStarts(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// A busy interface delivers a held key in bursts: only two thirds of the
-	// pauses are rapid, but the average is fast.
 	holdSpace(t, m, &at, 0, 400*time.Millisecond)
 	var cmd tea.Cmd
 	for i := 0; i < 100; i++ {
@@ -767,8 +725,6 @@ func TestVoiceHoldMacOSJitterStillStarts(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// Default macOS timing (375ms delay, 90ms rate) with jitter: a third of
-	// the pauses are over the rapid limit, but the average is 90ms.
 	holdSpace(t, m, &at, 0, 375*time.Millisecond)
 	var cmd tea.Cmd
 	for i := 0; i < 100 && cmd == nil; i++ {
@@ -794,7 +750,6 @@ func TestVoiceHoldMacOSJitterStillStarts(t *testing.T) {
 }
 
 func TestVoiceHoldAverageAtTheLimit(t *testing.T) {
-	// Exactly 300ms on average: the boundary qualifies.
 	at := time.Unix(1_700_000_000, 0)
 	t0 := at
 	m := holdTestModel(t, &at)
@@ -815,7 +770,6 @@ func TestVoiceHoldAverageAtTheLimit(t *testing.T) {
 		t.Fatalf("phase after 300ms-average hold = %v, want starting", m.dictation.phase)
 	}
 
-	// 301ms on average for 6s: just over the limit, never activates.
 	at = time.Unix(1_700_000_000, 0)
 	m = holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
@@ -837,8 +791,6 @@ func TestVoiceHoldLongInitialDelayExcluded(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// A 1s initial delay is not part of the average: the 100ms rate activates
-	// at the first press at or after 2s.
 	holdSpace(t, m, &at, 0, 1000*time.Millisecond)
 	var cmd tea.Cmd
 	for i := 0; i < 100 && cmd == nil; i++ {
@@ -857,7 +809,6 @@ func TestVoiceHoldLongInitialDelayExcluded(t *testing.T) {
 }
 
 func TestVoiceHoldFlaggedRepeatStarts(t *testing.T) {
-	// The terminal flags repeats: a slow 350ms rate still counts as held.
 	at := time.Unix(1_700_000_000, 0)
 	t0 := at
 	m := holdTestModel(t, &at)
@@ -878,7 +829,6 @@ func TestVoiceHoldFlaggedRepeatStarts(t *testing.T) {
 		t.Fatalf("phase after flagged hold = %v, want starting", m.dictation.phase)
 	}
 
-	// The same timing without the flag never activates (manual tapping).
 	at = time.Unix(1_700_000_000, 0)
 	m = holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
@@ -901,8 +851,6 @@ func TestVoiceHoldFlagClearedWithRun(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// A flagged second press, then another key ends the run: the flag must
-	// not outlive it, so later unflagged tapping stays tapping.
 	holdRepeatSpace(t, m, &at, 0, 500*time.Millisecond)
 	pressKey(t, m, tea.Key{Code: 'a', Text: "a"})
 	gaps := repeatGaps(12, 350*time.Millisecond)
@@ -921,13 +869,10 @@ func TestVoiceHoldNewRunResetsMaxGap(t *testing.T) {
 	m := holdTestModel(t, &at)
 	m.setComposerState(composerState{text: "oi", cursor: 2})
 
-	// Three slow taps leave a run with a 400ms maxGap behind.
 	holdSpace(t, m, &at, 0, 400*time.Millisecond, 400*time.Millisecond)
 	if m.dictation.phase != dictIdle {
 		t.Fatalf("phase after slow taps = %v, want idle", m.dictation.phase)
 	}
-	// A long pause, then a normal hold: the new run measures its own fast
-	// rate from zero instead of inheriting the 400ms.
 	at = at.Add(2 * time.Second)
 	holdSpace(t, m, &at, 0, 400*time.Millisecond)
 	var cmd tea.Cmd
@@ -963,8 +908,6 @@ func TestVoiceHoldNewRunResetsMaxGap(t *testing.T) {
 	}
 }
 
-// TestVoiceHoldWarmsMicrophoneOnce: a held Space asks for the microphone as
-// soon as the run proves to be auto-repeat, once per hold; two taps never do.
 func TestVoiceHoldWarmsMicrophoneOnce(t *testing.T) {
 	at := time.Unix(1_700_000_000, 0)
 	m := holdTestModel(t, &at)
@@ -1024,8 +967,6 @@ func TestVoiceHoldSlowKeyboardRepeatRatesStartDictation(t *testing.T) {
 				t.Fatalf("composer after activation at %v = %q, want %q", rate, got, "oi")
 			}
 
-			// Recording stays alive across ticks spaced within the repeat rate,
-			// then stops once the key is released past releaseTimeout.
 			updated, _ := m.Update(dictationStartedMsg{sessionID: m.dictation.sessionID})
 			*m = updated.(model)
 			at = at.Add(rate)
@@ -1051,8 +992,6 @@ func TestVoiceHoldHumanTypingDoesNotStartDictation(t *testing.T) {
 		at := time.Unix(1_700_000_000, 0)
 		m := holdTestModel(t, &at)
 
-		// Human typing over >3s including normal word spaces and two consecutive
-		// spaces typed 180ms apart after punctuation.
 		const want = "bom dia.  tudo bem por aqui  sim"
 		prevSpace := false
 		for _, r := range want {

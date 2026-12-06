@@ -77,7 +77,6 @@ func TestProcTransitionWritesTwinsTogether(t *testing.T) {
 	if !res.Exited || res.ExitCode != 3 {
 		t.Fatalf("collectResult done = %#v, want exited 3", res)
 	}
-	// Terminal with no outgoing edges and no panic.
 	if process.transition(procEvWaitReturned, nil) || process.transition(procEvPublished, payload) {
 		t.Fatalf("transicao saindo de done deveria ser ilegal")
 	}
@@ -86,7 +85,6 @@ func TestProcTransitionWritesTwinsTogether(t *testing.T) {
 func TestProcTransitionIllegalWritesNothing(t *testing.T) {
 	process := newTestProc()
 	payload := &procDonePayload{exitCode: 7}
-	// running --publish--> illegal: nothing changes, channels open, no exit.
 	if process.transition(procEvPublished, payload) {
 		t.Fatalf("running--publish deveria ser ilegal")
 	}
@@ -96,7 +94,6 @@ func TestProcTransitionIllegalWritesNothing(t *testing.T) {
 	if got := process.collectResult(context.TODO(), 0, false); got.Exited {
 		t.Fatalf("transicao ilegal publicou exit")
 	}
-	// Nil payload never publishes and never panics.
 	if process.transition(procEvWaitReturned, nil) != true {
 		t.Fatalf("reap legal falhou")
 	}
@@ -106,7 +103,6 @@ func TestProcTransitionIllegalWritesNothing(t *testing.T) {
 	if process.doneClosed() {
 		t.Fatalf("payload nil nao deveria fechar done")
 	}
-	// Double reap is illegal and panic-free (second returns false, no re-close).
 	dup := newTestProc()
 	if !dup.transition(procEvWaitReturned, nil) {
 		t.Fatalf("primeiro reap falhou")

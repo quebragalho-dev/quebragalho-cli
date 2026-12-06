@@ -140,7 +140,6 @@ func TestUpdateHoverTargetOnPermissionOptionMovesCursor(t *testing.T) {
 
 	updated, _ := m.Update(testMouseMotion(tea.MouseNone, target.textStart, top+target.bodyY-start))
 	m = updated.(model)
-	// Permission-option hover reuses the existing cursor highlight, not m.hover.
 	if m.hover.kind != hoverNone {
 		t.Fatalf("hover.kind = %v, want hoverNone (permission options use pendingPermission.cursor)", m.hover.kind)
 	}
@@ -207,9 +206,3 @@ func TestHoverClearsOnSubchatExit(t *testing.T) {
 		t.Fatalf("hover should clear on subchat exit (bodyY numbering differs), got %#v", m.hover)
 	}
 }
-
-// A sidebar row can disappear between when it was hovered and the next render
-// (a swarm member's linger window elapsing) with no mouse motion in between to
-// re-target the hover. hoveredSidebarLineOffset must not paint a highlight on
-// whatever unrelated row now occupies that identity's old slot — it must find
-// nothing and skip painting entirely.

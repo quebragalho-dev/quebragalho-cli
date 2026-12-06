@@ -12,13 +12,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// controllableLauncher records every launched spec and lets a test control each
-// member's outcome and (optionally) gate completion until a channel is closed.
 type controllableLauncher struct {
 	mu        sync.Mutex
 	specs     []MemberSpec
 	attempts  map[string]int
-	gate      chan struct{} // nil => members return immediately
+	gate      chan struct{}
 	result    func(spec MemberSpec, attempt int) (MemberResult, error)
 	launchErr error
 }
@@ -135,7 +133,7 @@ func TestConcurrencyCapAndQueueDrains(t *testing.T) {
 	gate := make(chan struct{})
 	l := newLauncher(okFor)
 	l.gate = gate
-	sw := newSwarmFor(t, l) // MaxTeamSize 2
+	sw := newSwarmFor(t, l)
 	pol := Policy{Model: "m"}
 	for i := 0; i < 5; i++ {
 		if _, err := sw.Spawn(pol, "team", "teammate", "task", ""); err != nil {
@@ -146,7 +144,6 @@ func TestConcurrencyCapAndQueueDrains(t *testing.T) {
 	if team.Running() != 2 || team.QueueDepth() != 3 {
 		t.Fatalf("cap not enforced: running=%d queue=%d, want 2/3", team.Running(), team.QueueDepth())
 	}
-	// Release everyone; the queue should drain one-per-slot until all are done.
 	close(gate)
 	testutil.WaitFor(t, "all tasks done", func() bool { return sw.Coordinator().Summarize().Done == 5 })
 	if team.Running() != 0 || team.QueueDepth() != 0 {
@@ -351,7 +348,7 @@ func TestCloseWaitsForMemberWatchers(t *testing.T) {
 func TestHandoffDeliversNoteAndRetiresOriginal(t *testing.T) {
 	gate := make(chan struct{})
 	l := newLauncher(okFor)
-	l.gate = gate // keep the original member running so it is non-terminal
+	l.gate = gate
 	sw := newSwarmFor(t, l)
 	pol := Policy{Model: "m"}
 	origID, _ := sw.Spawn(pol, "team", "teammate", "original task", "/w")
@@ -364,12 +361,10 @@ func TestHandoffDeliversNoteAndRetiresOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handoff: %v", err)
 	}
-	// Original retired.
 	orig, _ := sw.Coordinator().Get(origID)
 	if orig.Status != StatusHandedOff {
 		t.Fatalf("original status = %v, want handed-off", orig.Status)
 	}
-	// Note delivered to the new member's inbox.
 	msgs, err := sw.Mailbox().ReadAndConsume("team", newID)
 	if err != nil {
 		t.Fatalf("read new inbox: %v", err)
@@ -377,7 +372,6 @@ func TestHandoffDeliversNoteAndRetiresOriginal(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Body != "please continue" || msgs[0].Type != "handoff" {
 		t.Fatalf("handoff note not delivered: %+v", msgs)
 	}
-	// The new member carries the handoff note in its task and preserves cwd.
 	close(gate)
 	testutil.WaitFor(t, "spec for new member", func() bool {
 		for _, s := range l.recorded() {
@@ -394,7 +388,6 @@ func TestHandoffDeliversNoteAndRetiresOriginal(t *testing.T) {
 			}
 		}
 	}
-	// A handoff of an already-terminal task is rejected.
 	testutil.WaitFor(t, "new task done", func() bool {
 		task, ok := sw.Coordinator().Get(newID)
 		return ok && task.Status == StatusDone
@@ -465,7 +458,6 @@ func TestHandoffMailboxFailureRestoresSourceCompletion(t *testing.T) {
 		return ok && task.Status == StatusRunning
 	})
 
-	// The successor id is deterministic: the original consumed sequence 1.
 	sw.Mailbox().MaxMessages = 1
 	if err := sw.Mailbox().Send("team", "subagent-2", Message{From: "test", Body: "occupy inbox"}); err != nil {
 		t.Fatalf("prefill successor inbox: %v", err)
@@ -526,8 +518,6 @@ func TestHandoffSuccessorCollisionDoesNotStopSource(t *testing.T) {
 		task, ok := coord.Get(origID)
 		return ok && task.Status == StatusRunning
 	})
-	// Handoff will mint subagent-2. A shared coordinator can already contain it
-	// because each Swarm has an independent id sequence.
 	if _, err := coord.Register("subagent-2", "other-agent", "other-team", "existing task"); err != nil {
 		t.Fatalf("register collision: %v", err)
 	}
@@ -898,8 +888,6 @@ func TestHandoffRemovesQueuedOriginalBeforeDispatchingSuccessor(t *testing.T) {
 func TestAdoptOrphans(t *testing.T) {
 	l := newLauncher(okFor)
 	sw := newSwarmFor(t, l)
-	// Simulate a crashed member: a running task in the coordinator whose owning
-	// agent has no live member in the team.
 	if _, err := sw.Coordinator().Register("orphan-1", "ghost", "team", "stranded work"); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -912,7 +900,6 @@ func TestAdoptOrphans(t *testing.T) {
 	if len(adopted) != 1 || adopted[0] != "orphan-1" {
 		t.Fatalf("adopted = %v, want [orphan-1]", adopted)
 	}
-	// The orphan is relaunched under a fresh agent and completes.
 	testutil.WaitFor(t, "orphan completed", func() bool {
 		task, ok := sw.Coordinator().Get("orphan-1")
 		return ok && task.Status == StatusDone
@@ -921,7 +908,6 @@ func TestAdoptOrphans(t *testing.T) {
 	if task.AgentID == "ghost" {
 		t.Fatal("orphan should be reassigned to a new agent")
 	}
-	// A second adoption finds nothing (the task now has a live/owned outcome).
 	again, _ := sw.AdoptOrphans(Policy{}, "team", "subagent")
 	if len(again) != 0 {
 		t.Fatalf("second adoption = %v, want none", again)
@@ -929,9 +915,6 @@ func TestAdoptOrphans(t *testing.T) {
 }
 
 func TestLiveAgentsIncludesQueuedSpecs(t *testing.T) {
-	// H1 regression: a spec queued over the concurrency cap is owned and about to
-	// launch, so it must count as a live agent. Otherwise AdoptOrphans sees its
-	// task as orphaned and re-dispatches it — double-executing the same task.
 	team := &Team{Name: "t", members: map[string]*Member{}, maxSize: 1}
 	if !team.admit(MemberSpec{ID: "a1", TaskID: "t1"}) {
 		t.Fatal("first spec should take the only slot and launch immediately")
@@ -965,8 +948,6 @@ func TestCollectScopesToTeam(t *testing.T) {
 }
 
 func TestFuncLauncherRecoversPanic(t *testing.T) {
-	// A panic inside a member's Run must surface as that member's error, never
-	// escape the goroutine and crash the orchestrator.
 	l := FuncLauncher{Run: func(context.Context, MemberSpec) (MemberResult, error) {
 		panic("boom in member")
 	}}
@@ -987,9 +968,6 @@ func TestSpawnUnknownAgentType(t *testing.T) {
 	}
 }
 
-// blockingLauncher blocks inside Launch until its context is cancelled — the
-// shape of a real launcher that waits on a slot, a daemon connection, or a
-// sandbox handshake before it can return a handle.
 type blockingLauncher struct {
 	entered chan struct{}
 	once    sync.Once
@@ -1001,15 +979,6 @@ func (l *blockingLauncher) Launch(ctx context.Context, spec MemberSpec) (MemberH
 	return nil, ctx.Err()
 }
 
-// TestCloseCancelsLauncherBlockedInLaunch is the regression test for holding
-// lifecycle admission across MemberLauncher.Launch. When admission was a read lock
-// held for the caller's whole duration, this deadlocked: the spawn sat inside
-// Launch waiting for its context, while Close waited for the write lock it needed
-// before it could cancel that very context. Neither side could progress, so both
-// the spawn and every Close caller hung.
-//
-// Admission is now a counted ticket, so Close can flip the flag, cancel, and then
-// wait the ticket out.
 func TestCloseCancelsLauncherBlockedInLaunch(t *testing.T) {
 	launcher := &blockingLauncher{entered: make(chan struct{})}
 	sw := newSwarmFor(t, launcher)
@@ -1042,9 +1011,6 @@ func TestCloseCancelsLauncherBlockedInLaunch(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForAdmittedSpawn pins the other half of the contract: Close is a
-// barrier, so it must not return while an admitted spawn is still running. Without
-// the lifecycleWork wait, Close could finish while this launch was mid-flight.
 func TestCloseWaitsForAdmittedSpawn(t *testing.T) {
 	entered := make(chan struct{})
 	finish := make(chan struct{})
@@ -1078,10 +1044,6 @@ func TestCloseWaitsForAdmittedSpawn(t *testing.T) {
 	}
 }
 
-// TestAdmittedDispatchDoesNotLaunchAfterClose covers an operation that won a
-// lifecycle ticket before shutdown but did not reach dispatch until after Close
-// set closed. The ticket keeps Close from returning early, but it must not permit
-// a new external launch with the already-cancelled swarm context.
 func TestAdmittedDispatchDoesNotLaunchAfterClose(t *testing.T) {
 	l := newLauncher(okFor)
 	sw := newSwarmFor(t, l)
@@ -1132,10 +1094,6 @@ func TestAdmittedDispatchDoesNotLaunchAfterClose(t *testing.T) {
 	}
 }
 
-// TestCloseBetweenLaunchPrecheckAndReturn rejects and reaps a handle created by
-// a Launch that straddles shutdown. The launch has passed the pre-check when it
-// enters the gate; Close then sets closed and cancels its context before the
-// launcher is allowed to return successfully.
 func TestCloseBetweenLaunchPrecheckAndReturn(t *testing.T) {
 	launcher := &closeRaceLauncher{
 		entered: make(chan struct{}),
@@ -1228,12 +1186,6 @@ func (h *closeRaceHandle) Wait() (MemberResult, error) {
 	return MemberResult{}, h.ctx.Err()
 }
 
-// TestCloseBetweenRetryLaunchPrecheckAndReturn is the retry counterpart of
-// TestCloseBetweenLaunchPrecheckAndReturn: a bounded relaunch wins admission and
-// passes the pre-check, then Close lands while the launcher is inside Launch. The
-// relaunched handle must be reaped rather than adopted, so the watcher never
-// resumes supervising a member started after shutdown began — a relaunch whose
-// member goes on to succeed must not be recorded as the task's outcome.
 func TestCloseBetweenRetryLaunchPrecheckAndReturn(t *testing.T) {
 	launcher := &retryCloseRaceLauncher{
 		entered: make(chan struct{}),
@@ -1246,7 +1198,6 @@ func TestCloseBetweenRetryLaunchPrecheckAndReturn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	// The first member exits retryable, so the watcher is now inside the relaunch.
 	select {
 	case <-launcher.entered:
 	case <-time.After(3 * time.Second):
@@ -1296,8 +1247,6 @@ func TestCloseBetweenRetryLaunchPrecheckAndReturn(t *testing.T) {
 	}
 }
 
-// retryCloseRaceLauncher fails its first member with a retryable error, then
-// blocks inside the relaunch's Launch until the test releases it.
 type retryCloseRaceLauncher struct {
 	mu      sync.Mutex
 	calls   int
@@ -1326,8 +1275,6 @@ func (l *retryCloseRaceLauncher) launchCount() int {
 	return l.calls
 }
 
-// temporaryHandle exits immediately with a retryable error, driving the watcher
-// into its bounded relaunch path.
 type temporaryHandle struct{ id string }
 
 func (h *temporaryHandle) ID() string { return h.id }
@@ -1336,10 +1283,6 @@ func (h *temporaryHandle) Wait() (MemberResult, error) {
 	return MemberResult{}, ErrMemberTemporary
 }
 
-// retryLateHandle models a member whose work does not consult the cancelled
-// launch context and reports success. Adopting it after shutdown would record a
-// post-close result on the task, so a correct shutdown reaps it exactly once and
-// discards what it returns.
 type retryLateHandle struct {
 	id    string
 	mu    sync.Mutex
@@ -1417,15 +1360,6 @@ func TestCloseRacesLifecycleAdmission(t *testing.T) {
 	}
 }
 
-// TestCloseFailsQueuedSpecOnLateCreatedTeam is the regression test for queue
-// sweeping after shutdown begins. Spawn/Handoff/AdoptOrphans calls that obtained
-// tickets before closed flipped can still create a team and append to its queue.
-// Close must wait for those calls before both snapshotting teams and sweeping
-// their queues, or a late-created team's queued task remains pending forever.
-//
-// This drives that interleaving directly: two operations obtain tickets before
-// Close, then the first creates and fills a previously unseen one-slot team and
-// the second queues behind it after Close has flipped closed.
 func TestCloseFailsQueuedSpecOnLateCreatedTeam(t *testing.T) {
 	sw := newSwarmFor(t, newLauncher(okFor))
 	sw.maxTeamSize = 1
@@ -1461,10 +1395,6 @@ func TestCloseFailsQueuedSpecOnLateCreatedTeam(t *testing.T) {
 	default:
 	}
 
-	// Neither operation touched a team before Close took its old, buggy snapshot.
-	// Finish the team-admission portion of both operations while their tickets are
-	// still held: the first creates the team and fills its only slot; the second
-	// appends to that late-created team's queue.
 	team := sw.team("team")
 	if !team.admit(runningSpec) {
 		t.Fatal("first spec should take the late-created team's only slot")
@@ -1496,13 +1426,7 @@ func TestCloseFailsQueuedSpecOnLateCreatedTeam(t *testing.T) {
 	}
 }
 
-// TestAfterExitAdmittedFailsDequeuedSpecAfterClose is the regression test for
-// jatmn's second #776 finding: afterExitAdmitted used to dequeue a queued spec
-// (t.onExit) and launch it unconditionally once its own ticket was granted,
-// even though Close can flip closed in the gap between that dequeue — which
-// makes the spec invisible to Close's clearQueue sweep — and the launch. A
-// launcher that performs work before honoring its cancelled context could then
-// start a brand new worker after shutdown had already begun.
+// Regression test for jatmn's second #776 finding: no worker starts after shutdown begins.
 func TestAfterExitAdmittedFailsDequeuedSpecAfterClose(t *testing.T) {
 	l := newLauncher(okFor)
 	sw := newSwarmFor(t, l)
@@ -1512,7 +1436,6 @@ func TestAfterExitAdmittedFailsDequeuedSpecAfterClose(t *testing.T) {
 	}
 	spec := MemberSpec{ID: "queued-agent", TaskID: "queued-task", AgentType: "teammate", Team: "team"}
 
-	// Occupy the only slot, then queue spec behind it.
 	team := &Team{Name: "team", members: map[string]*Member{}, maxSize: 1}
 	if !team.admit(MemberSpec{ID: "running-agent", TaskID: "running-task"}) {
 		t.Fatal("first spec should take the only slot")
@@ -1521,15 +1444,11 @@ func TestAfterExitAdmittedFailsDequeuedSpecAfterClose(t *testing.T) {
 		t.Fatal("second spec should queue, not launch, over the cap")
 	}
 
-	// Simulate shutdown racing in between this call's ticket admission (already
-	// granted, hence no beginLifecycleAdmission call here) and its dequeue+launch,
-	// exactly like the finding describes: closed is already set by the time
-	// afterExitAdmitted's post-dequeue check runs.
 	sw.lifecycleMu.Lock()
 	sw.closed = true
 	sw.lifecycleMu.Unlock()
 
-	sw.afterExitAdmitted(team) // running-agent "exits" -> dequeues spec
+	sw.afterExitAdmitted(team)
 
 	if got := team.Running(); got != 0 {
 		t.Fatalf("team running after close-raced drain = %d, want 0 (slot released, not held for a launch)", got)
@@ -1551,8 +1470,6 @@ func TestAfterExitAdmittedFailsDequeuedSpecAfterClose(t *testing.T) {
 	}
 }
 
-// gatedLaunchLauncher blocks in Launch until the test releases it, ignoring
-// context cancellation so the test controls exactly when the admitted work ends.
 type gatedLaunchLauncher struct {
 	entered chan struct{}
 	finish  chan struct{}

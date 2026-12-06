@@ -215,10 +215,6 @@ func (runner *fakePRRunner) callsSnapshot() []string {
 	return append([]string{}, runner.calls...)
 }
 
-// The repo reuses head `dev` for every release PR (#13-#100): `gh pr view`
-// resolves one PR per branch by its own rule, so the header can show a stale
-// number. The service must list the open PRs for the exact head and show the
-// newest deterministically.
 func TestPrServicePicksNewestOpenPrForBranch(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -251,8 +247,6 @@ func TestPrServicePicksNewestOpenPrForBranch(t *testing.T) {
 	}
 }
 
-// No open PR for the branch: the header shows nothing, it never falls back
-// to another branch's PR.
 func TestPrServiceHidesWhenBranchHasNoOpenPr(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -279,10 +273,6 @@ func TestPrServiceHidesWhenBranchHasNoOpenPr(t *testing.T) {
 	}
 }
 
-// Finishing a turn re-checks the header state without ever blocking the UI:
-// file changes from the run's tools must surface without waiting for the
-// minute ticker, and even if every git/gh call hangs, Update returns at once
-// while the refresh lands afterwards through the service goroutine.
 func TestTurnEndRefreshesPrState(t *testing.T) {
 	release := make(chan struct{})
 	runner := &blockingPRRunner{release: release, results: map[string]fakePRResult{
@@ -330,8 +320,6 @@ func TestTurnEndRefreshesPrState(t *testing.T) {
 	}
 }
 
-// blockingPRRunner records every command like fakePRRunner but holds each
-// call until released, proving callers never wait on it synchronously.
 type blockingPRRunner struct {
 	mu      sync.Mutex
 	calls   []string
@@ -356,8 +344,6 @@ func (runner *blockingPRRunner) Run(ctx context.Context, cwd string, name string
 	return result.output, result.err
 }
 
-// Rendering the title bar never shells out: all git/gh work happens in the
-// background service, never in the render path.
 func TestTitleBarRendersWithoutSubprocess(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{}}
 	service := NewPrService(t.TempDir())
@@ -382,9 +368,6 @@ func TestTitleBarRendersWithoutSubprocess(t *testing.T) {
 	}
 }
 
-// The refresh gate: a fresh branch state performs no subprocess at once; a
-// changed branch (or head) triggers a background refresh. Triggers inside
-// the local interval defer to one trailing refresh (tested separately).
 func TestPrServiceRefreshIfNeededDefersFreshState(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -443,9 +426,6 @@ func TestPrServiceRefreshIfNeededFiresOnBranchChange(t *testing.T) {
 	}
 }
 
-// A background refresh (ticker or trigger, no turn running) delivers the
-// current branch too: an external branch switch shows up at the next refresh
-// without any turn, file read, or subprocess on the UI path.
 func TestBackgroundRefreshDeliversBranchWithoutTurn(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -486,8 +466,6 @@ func TestBackgroundRefreshDeliversBranchWithoutTurn(t *testing.T) {
 	}
 }
 
-// The model takes the branch from the incoming message — never a file read
-// or subprocess on the Update path.
 func TestPrStateMessageCarriesBranch(t *testing.T) {
 	m := limeTestModel()
 	m.cwd = t.TempDir()
@@ -503,16 +481,12 @@ func TestPrStateMessageCarriesBranch(t *testing.T) {
 		t.Fatalf("prState = %#v, want the delivered PR state", next.prState)
 	}
 
-	// An empty branch (service not yet observed) keeps the current segment.
 	updated, _ = next.Update(prStateMsg{state: state})
 	if got := updated.(model).gitBranch; got != "feat/switched-elsewhere" {
 		t.Fatalf("empty branch must keep the segment, got %q", got)
 	}
 }
 
-// A finished tool may have rewritten files the diff counts: the result
-// landing in the transcript re-checks the header without waiting for the
-// turn to end. Coalesced by the service gate — rapid tools share one refresh.
 func TestToolResultRefreshesPrState(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -560,8 +534,6 @@ func TestToolResultRefreshesPrState(t *testing.T) {
 	}
 }
 
-// Triggers inside the minimum local interval must not be dropped: the last
-// one always produces a refresh at the window end (trailing edge).
 func TestRefreshIfNeededCoalescesTrailingEdge(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -598,8 +570,6 @@ func TestRefreshIfNeededCoalescesTrailingEdge(t *testing.T) {
 	}
 }
 
-// Without an open PR for the branch the header still shows the working diff,
-// against the repo default base — only the # segment disappears.
 func TestPrStateWithoutOpenPrShowsDiffAgainstDefaultBase(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -643,8 +613,6 @@ func TestPrStateWithoutOpenPrShowsDiffAgainstDefaultBase(t *testing.T) {
 	}
 }
 
-// Default-base fallback chain: origin/HEAD missing resolves through
-// origin/main before origin/master.
 func TestPrStateWithoutOpenPrFallsBackToOriginMain(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -680,9 +648,6 @@ func TestPrStateWithoutOpenPrFallsBackToOriginMain(t *testing.T) {
 	}
 }
 
-// Negative cache: without an open PR, repeated refreshes must not hit the
-// network every time. A freshly closed PR can linger on the header until the
-// short TTL lapses — documented on prNoPrTTL.
 func TestPrServiceCachesMissingPrBriefly(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -722,8 +687,6 @@ func TestPrServiceCachesMissingPrBriefly(t *testing.T) {
 	}
 }
 
-// A slow refresh must not overwrite a newer one: each Refresh takes a
-// generation and setState drops results older than the last applied one.
 func TestStaleRefreshResultIsDropped(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
@@ -766,13 +729,13 @@ func TestStaleRefreshResultIsDropped(t *testing.T) {
 	service.run = run
 	service.lastBranch = "dev"
 
-	service.Refresh() // gen1: gh blocks until released
+	service.Refresh()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
 		t.Fatal("first refresh never reached gh")
 	}
-	service.Refresh() // gen2: completes fast with PR 101
+	service.Refresh()
 
 	deadline := time.Now().Add(3 * time.Second)
 	for service.GetState().PrNumber != "101" && time.Now().Before(deadline) {
@@ -781,16 +744,13 @@ func TestStaleRefreshResultIsDropped(t *testing.T) {
 	if got := service.GetState(); got.PrNumber != "101" {
 		t.Fatalf("newer refresh must win, got %#v", got)
 	}
-	close(release) // gen1 finishes late with PR 100
+	close(release)
 	time.Sleep(300 * time.Millisecond)
 	if got := service.GetState(); got.PrNumber != "101" {
 		t.Fatalf("stale refresh must not overwrite newer state, got %#v", got)
 	}
 }
 
-// A burst of triggers coalesces: gate git probing runs at most once and a
-// single trailing refresh lands — a 30-tool batch must not shell out 60
-// times.
 func TestRefreshBurstRunsOneGateProbe(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -842,9 +802,6 @@ func TestRefreshBurstRunsOneGateProbe(t *testing.T) {
 	}
 }
 
-// E2E case D: the branch sat without an open PR (negative cache), then PRs
-// appear. A tool result from a PR-mutating command (gh pr create) invalidates
-// the cache, so the next refresh consults gh again and shows the newest #.
 func TestPrMutatingToolResultInvalidatesNegativeCache(t *testing.T) {
 	runner := &fakePRRunner{results: map[string]fakePRResult{
 		"git symbolic-ref --quiet --short HEAD": {
@@ -896,8 +853,6 @@ func TestPrMutatingToolResultInvalidatesNegativeCache(t *testing.T) {
 	}
 }
 
-// The negative cache is short: a 31s-old miss consults gh again, a 29s-old
-// miss does not.
 func TestNegativeCacheExpiresAfterThirtySeconds(t *testing.T) {
 	newServiceWithNegativeCache := func(t *testing.T, age time.Duration) (*PrService, *fakePRRunner) {
 		t.Helper()

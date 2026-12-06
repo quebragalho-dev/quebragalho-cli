@@ -16,9 +16,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeToolGateway serves the account endpoints behind a media generation:
-// catalog, balance, generations plus the pre-signed download. Counters prove
-// what the run did and did not touch on the network.
 type fakeToolGateway struct {
 	modelsHits      *int32
 	generationsHits *int32
@@ -102,9 +99,6 @@ func toolTestProvider(toolArgs string) *mockProvider {
 	}
 }
 
-// TestGenerateImageRunSavesAndReports drives the whole path: named model in
-// the human text, approval with model/price/balance, generation, save inside
-// the workspace, and Meta/Images filled for the model and the TUI.
 func TestGenerateImageRunSavesAndReports(t *testing.T) {
 	gateway := &fakeToolGateway{balance: toolTestBalance, image: toolTestPNG}
 	tool, _, generationsHits, root := toolTestServer(t, gateway)
@@ -167,8 +161,6 @@ func TestGenerateImageRunSavesAndReports(t *testing.T) {
 	}
 }
 
-// TestGenerateImageRunRefusedHeadless: sem quem aprove (qg exec), recusa em
-// português sem tocar o gateway.
 func TestGenerateImageRunRefusedHeadless(t *testing.T) {
 	gateway := &fakeToolGateway{balance: toolTestBalance, image: toolTestPNG}
 	tool, modelsHits, generationsHits, root := toolTestServer(t, gateway)
@@ -202,8 +194,6 @@ func TestGenerateImageRunRefusedHeadless(t *testing.T) {
 	}
 }
 
-// TestGenerateImageRunRefusedWithoutModel: modelo não nomeado recusa sem
-// chamar o gateway — nem o catálogo.
 func TestGenerateImageRunRefusedWithoutModel(t *testing.T) {
 	gateway := &fakeToolGateway{balance: toolTestBalance, image: toolTestPNG}
 	tool, modelsHits, generationsHits, root := toolTestServer(t, gateway)
@@ -231,8 +221,6 @@ func TestGenerateImageRunRefusedWithoutModel(t *testing.T) {
 	}
 }
 
-// TestGenerateImageRunRefusedWithoutPublishedPrice: resolução sem preço
-// publicado recusa na aprovação, sem gerar.
 func TestGenerateImageRunRefusedWithoutPublishedPrice(t *testing.T) {
 	gateway := &fakeToolGateway{balance: toolTestBalance, image: toolTestPNG}
 	tool, _, generationsHits, root := toolTestServer(t, gateway)

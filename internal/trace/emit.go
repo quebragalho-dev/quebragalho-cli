@@ -7,16 +7,6 @@ import (
 	"time"
 )
 
-// WriteNDJSON emits the trace as newline-delimited JSON compatible with the
-// internal/agenteval trace contract: one object per line carrying a "type"
-// and (for spans/counters) a "name" so ParseTraceEventKeys keys them.
-//
-// The first line is a "trace" summary (name "run"), followed by one "span"
-// line per span occurrence and one "counter" line per counter. Span lines
-// carry the wall interval (start/end), inclusive duration, exclusive
-// duration, and parent — the data the harness needs to rank latency sources
-// without double-counting nested/concurrent work. Spans are emitted in stable
-// (name, then start) order for deterministic output; counters are sorted.
 func WriteNDJSON(w io.Writer, t *TurnTrace) error {
 	if w == nil {
 		return nil
@@ -86,14 +76,6 @@ func WriteNDJSON(w io.Writer, t *TurnTrace) error {
 		}
 	}
 
-	// Prefix fingerprints are emitted after counters in insertion (request)
-	// order. The order is the order EmitPrefixHash was called, which is the
-	// order the agent computed each request's fingerprint, which is the
-	// order a downstream consumer needs to reconstruct prefix changes across
-	// main, compaction, and retry requests. Sorting by complete_prefix hash would
-	// destroy that sequence, so we do not
-	// sort. The slice is already a deep copy from Finish (see
-	// Recorder.Finish) so it is safe to range over without copying.
 	for _, p := range t.PrefixHashes {
 		obj := map[string]any{
 			"type":                "prefix_hash",
@@ -113,9 +95,6 @@ func WriteNDJSON(w io.Writer, t *TurnTrace) error {
 			return err
 		}
 	}
-	// Output budget events stay in tool-result emission order. Sorting them by
-	// tool/category would destroy correlation with concurrent calls whose results
-	// are deliberately consumed in original call order.
 	for _, event := range t.OutputBudgets {
 		if err := enc.Encode(map[string]any{
 			"type":                      "output_budget",
@@ -155,12 +134,6 @@ func WriteNDJSON(w io.Writer, t *TurnTrace) error {
 	}
 	return nil
 }
-
-// An OpenTelemetry export path is a documented future addition. It is
-// intentionally not implemented in the baseline: doing so would pull in the
-// OTLP exporter dependency. When added, mirror WriteNDJSON by translating
-// each Span into an OTLP span and each Counter into an attribute, parented
-// under the run's trace.
 
 func ms(d time.Duration) float64 { return round3(float64(d.Microseconds()) / 1000) }
 

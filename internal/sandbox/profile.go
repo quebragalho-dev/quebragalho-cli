@@ -24,93 +24,36 @@ type PermissionProfile struct {
 }
 
 type FileSystemPolicy struct {
-	Kind       FileSystemPolicyKind `json:"kind"`
-	ReadRoots  []string             `json:"readRoots,omitempty"`
-	WriteRoots []WritableRoot       `json:"writeRoots,omitempty"`
-	DenyRead   []string             `json:"denyRead,omitempty"`
-	// DenyReadIfExists contains best-effort baseline paths. Backends with
-	// path-based policies can protect future paths; mount-based Linux only
-	// masks entries that exist when the namespace is assembled.
-	DenyReadIfExists []string `json:"denyReadIfExists,omitempty"`
-	// DenyReadCarveouts are subtrees that stay readable INSIDE a denied root.
-	// They exist so a directory-level credential deny can also cover the files
-	// a store publishes (arbitrary temporary names, files created later in the
-	// session) without hiding the supported non-secret subtrees that live in the
-	// same directory — QG's user plugin/specialist/command roots, whose
-	// commands and scripts are themselves executed through the sandbox.
-	DenyReadCarveouts []string `json:"denyReadCarveouts,omitempty"`
-	// EnsureDenyReadDirs are directories QG owns that a mount-based backend
-	// may create (0700) so a mask exists for them. bubblewrap cannot mount over
-	// a path that is absent when the namespace is assembled, so without this a
-	// store created mid-session would be readable by an already-running sandbox.
-	EnsureDenyReadDirs []string `json:"ensureDenyReadDirs,omitempty"`
-	// ProcessTrustedDenyReadFiles are final credential-store pathnames derived
-	// only from QG's own process environment. Mount-based Linux cannot
-	// durably deny an individual pathname because an atomic rename can replace
-	// and detach the mount; its planner must fail closed while any remain after
-	// profile finalization. Pathname-policy backends enforce these normally.
-	ProcessTrustedDenyReadFiles []string `json:"processTrustedDenyReadFiles,omitempty"`
-	// CommandDenyReadFinalFiles are the same kind of final credential-store
-	// pathname, derived instead from a command-supplied environment (including
-	// MCP-injected env). They stay separate from the process-trusted list
-	// because they earn none of its host-side privileges: no carveouts, and
-	// never an EnsureDenyReadDir, since a command must not be able to make QG
-	// create directories on the host. What they DO share is durability. A
-	// bubblewrap mask over one of these is bypassable by the same atomic rename,
-	// and an absent one is skipped entirely, so a backend that cannot deny them
-	// durably must refuse the command rather than run it behind a mask that does
-	// not hold. Pathname-policy backends enforce them normally, absent or not.
-	CommandDenyReadFinalFiles []string `json:"commandDenyReadFinalFiles,omitempty"`
-	// CommandDenyReadDirs are directory-shaped credential roots derived from a
-	// command-supplied environment. Existing directories can be masked without
-	// host mutation; a mount-based backend must fail closed when one is absent,
-	// because creating an arbitrary command-selected host directory is unsafe.
-	CommandDenyReadDirs  []string `json:"commandDenyReadDirs,omitempty"`
-	DenyWrite            []string `json:"denyWrite,omitempty"`
-	IncludePlatformRoots bool     `json:"includePlatformRoots,omitempty"`
-	AllowTemp            bool     `json:"allowTemp,omitempty"`
+	Kind                        FileSystemPolicyKind `json:"kind"`
+	ReadRoots                   []string             `json:"readRoots,omitempty"`
+	WriteRoots                  []WritableRoot       `json:"writeRoots,omitempty"`
+	DenyRead                    []string             `json:"denyRead,omitempty"`
+	DenyReadIfExists            []string             `json:"denyReadIfExists,omitempty"`
+	DenyReadCarveouts           []string             `json:"denyReadCarveouts,omitempty"`
+	EnsureDenyReadDirs          []string             `json:"ensureDenyReadDirs,omitempty"`
+	ProcessTrustedDenyReadFiles []string             `json:"processTrustedDenyReadFiles,omitempty"`
+	CommandDenyReadFinalFiles   []string             `json:"commandDenyReadFinalFiles,omitempty"`
+	CommandDenyReadDirs         []string             `json:"commandDenyReadDirs,omitempty"`
+	DenyWrite                   []string             `json:"denyWrite,omitempty"`
+	IncludePlatformRoots        bool                 `json:"includePlatformRoots,omitempty"`
+	AllowTemp                   bool                 `json:"allowTemp,omitempty"`
 }
 
 type WritableRoot struct {
 	Root                   string   `json:"root"`
 	ReadOnlySubpaths       []string `json:"readOnlySubpaths,omitempty"`
 	ProtectedMetadataNames []string `json:"protectedMetadataNames,omitempty"`
-	// NoPropagateExisting indicates a shared host root (such as the user's
-	// %TEMP% directory on Windows) whose inheritable write grant should be
-	// written to the directory's own DACL so newly created files inherit it,
-	// without retroactively walking and rewriting DACLs on pre-existing files
-	// owned by other host applications.
-	NoPropagateExisting bool `json:"noPropagateExisting,omitempty"`
+	NoPropagateExisting    bool     `json:"noPropagateExisting,omitempty"`
 }
 
 type NetworkPolicy struct {
 	Mode NetworkMode `json:"mode"`
 }
 
-// protectedMetadataNames marks control-plane directories where the app-level
-// auto-allow gate (see relativePathTouchesProtectedMetadata in engine.go)
-// always requires a prompt for direct file-tool writes (write_file, edit_file,
-// apply_patch): hand-editing git's objects/refs/index or QG's own state
-// bypasses git's and QG's own consistency checks, regardless of subpath.
 var protectedMetadataNames = []string{".git", ".qg", ".agents"}
 
-// sandboxFullyProtectedMetadataNames are the metadata directories the OS-level
-// sandbox write-denies in full for shell-executed commands. .git is
-// deliberately excluded here: git subprocesses (fetch, commit, add, merge,
-// pull, stash, ...) need to write objects, refs, the index, and FETCH_HEAD,
-// and those writes go through git's own invariants, unlike a raw file-tool
-// write. Only .git/hooks (auto-executing scripts) and .git/config (remote
-// URLs, credential.helper, core.hooksPath) stay write-denied, via
-// gitMetadataWriteCarveouts below.
 var sandboxFullyProtectedMetadataNames = []string{".qg", ".agents"}
 
-// gitMetadataWriteCarveouts returns the .git paths that stay write-denied under
-// the OS-level sandbox even though the rest of .git is writable to git
-// subprocesses. Worktrees and submodules store .git as a regular pointer file,
-// so they protect that file itself: constructing .git/hooks below it makes
-// bwrap fail before the command starts. All other entry and error states retain
-// the legacy child paths. The pointer is deliberately not parsed here;
-// repository-controlled metadata must not redirect sandbox rules elsewhere.
 func gitMetadataWriteCarveouts(root string) []string {
 	return gitMetadataWriteCarveoutsWithLstat(root, os.Lstat)
 }
@@ -132,10 +75,6 @@ func PermissionProfileFromPolicy(workspaceRoot string, policy Policy, scope *Sco
 	return permissionProfileFromPolicy(workspaceRoot, policy, scope, "", nil, runtime.GOOS)
 }
 
-// PermissionProfileFromPolicyForGOOS builds the profile for a target platform
-// rather than the host: read roots and the credential baseline are
-// platform-shaped, so a Windows host planning a Linux command (or vice versa)
-// must not plant host-shaped paths into the other platform's plan.
 func PermissionProfileFromPolicyForGOOS(workspaceRoot string, policy Policy, scope *Scope, targetGOOS string) PermissionProfile {
 	return permissionProfileFromPolicy(workspaceRoot, policy, scope, "", nil, targetGOOS)
 }
@@ -188,19 +127,10 @@ func permissionProfileFromPolicy(workspaceRoot string, policy Policy, scope *Sco
 	userDenyRead := normalizeProfilePaths(policy.DenyRead)
 	commandAllowedRoots := append([]string{}, roots...)
 	for _, root := range readRoots {
-		// Filesystem roots ("/", "\", "C:\", ...) must never become
-		// command-allowed: the credential baseline drops denies overlapping
-		// an allowed root, so admitting one would silently drop every
-		// credential deny on that drive.
 		if root != profileRootPath() && !isFilesystemRootPath(root) {
 			commandAllowedRoots = append(commandAllowedRoots, root)
 		}
 	}
-	// The credential baseline resolves host paths (home dirs, env overrides).
-	// A Windows host planning a non-Windows command would plant C:\... paths
-	// into a Linux/macOS plan whose backend fails closed on them, so that
-	// combination stays empty, as before. Windows-target profiles always
-	// populate it: the Windows ACL plan stamps best-effort DACL denies from it.
 	var credentials credentialDenyPaths
 	if targetGOOS == "windows" || runtime.GOOS != "windows" {
 		credentials = credentialDenyReadPaths(policy, credentialCommandDir, credentialEnv, dedupeStrings(commandAllowedRoots))
@@ -246,11 +176,6 @@ func permissionProfileRoots(workspaceRoot string, scope *Scope) []string {
 }
 
 func permissionProfileReadRoots(workspaceRoot string, policy Policy, scope *Scope, writeRoots []string, targetGOOS string) []string {
-	// Workspace-write follows the upstream sandbox model: full disk is readable,
-	// while writes are narrowed to workspace/extra roots below. This is a
-	// deliberate read-all/write-jail posture; callers that must hide secrets use
-	// DenyRead to carve them out. On Windows the read-all half spans every
-	// mounted drive root (C:\, D:\, ...), not just the current drive ("\").
 	readRoots := policyFilesystemReadRootsForGOOS(targetGOOS)
 	readRoots = append(readRoots, writeRoots...)
 	if scope != nil {
@@ -264,57 +189,18 @@ func permissionProfileReadRoots(workspaceRoot string, policy Policy, scope *Scop
 	return dedupeStrings(readRoots)
 }
 
-// credentialDenyPaths is the credential baseline a profile derives from the
-// environment: the paths to deny reads on, the known directory paths among
-// them, the trusted non-secret subtrees that stay readable, and the trusted
-// QG-owned directories a mount-based backend may create so its mask exists.
 type credentialDenyPaths struct {
 	Paths                    []string
 	Carveouts                []string
 	EnsureDirs               []string
 	Dirs                     []string
 	ProcessTrustedFinalFiles []string
-	// CommandFinalFiles are final token pathnames derived from a
-	// command-supplied environment. Kept apart from the trusted list so they
-	// never gain its host-side privileges, but tracked so a backend that cannot
-	// deny a replaceable pathname can fail closed on them too.
-	CommandFinalFiles []string
-	CommandDirs       []string
+	CommandFinalFiles        []string
+	CommandDirs              []string
 }
 
-// credentialDenyReadPaths returns default deny-read entries for well-known
-// credential stores, including tool configuration files discoverable through
-// the preserved caller environment and QG's own config/token stores. Four
-// deliberate limits:
-//
-//   - Windows denies are best-effort DACL entries, not mounts: the Windows ACL
-//     plan stamps deny-write (both token modes) and deny-read (fully
-//     restricted token only) ACEs on the stores that exist when it applies,
-//     and skips the ones that do not rather than planting host directories.
-//     Reads stay unrestricted under WRITE_RESTRICTED, where the kernel skips
-//     restricted-SID deny ACEs for reads (#612).
-//   - A candidate nested under a user-configured AllowRead entry is dropped,
-//     so `allowRead: ["~/.aws"]` remains an explicit opt-out.
-//   - Candidates are emitted whether or not they currently exist on disk.
-//     Pathname-policy backends such as Seatbelt can enforce future paths;
-//     mount-based Linux masks a path only if it exists when the namespace is
-//     assembled, which is why directories derived from QG's own process
-//     environment are also reported as EnsureDirs (command-controlled roots
-//     never are) and why third-party stores such as ~/.aws stay best-effort.
-//   - QG's own config directory is denied WHOLE, with the supported
-//     non-secret subtrees carved back out. Only a directory-level rule covers
-//     the temporary names its stores publish through and the files a concurrent
-//     login creates mid-session; the carveouts keep the user plugin,
-//     specialist, and command roots readable, since those are executed through
-//     the sandbox.
-//
-// These are profile-level rules only; they are intentionally NOT merged into
-// Policy.DenyRead, whose emptiness gates escalated (unsandboxed) execution and
-// must keep reflecting user configuration alone.
+// See #612.
 func credentialDenyReadPaths(policy Policy, commandDir string, commandEnv []string, commandAllowedRoots []string) credentialDenyPaths {
-	// Only roots derived from QG's own process environment may produce
-	// carveouts or host directories. CommandSpec.Env can contain project-controlled
-	// MCP environment overrides, so it contributes deny-if-present paths only.
 	processBaseDirs := credentialProcessBaseDirs()
 	processOptions := credentialPathOptionsFromEnvironment(processBaseDirs, os.Environ())
 	trusted := credentialDenyReadPathsIn(
@@ -324,10 +210,6 @@ func credentialDenyReadPaths(policy Policy, commandDir string, commandEnv []stri
 	processFinalFiles := credentialFinalTokenFiles(processOptions)
 	allowRoots := normalizeProfilePaths(policy.AllowRead)
 	for _, file := range processFinalFiles {
-		// The token blob and encryption key are independently atomically replaced.
-		// Preserve each terminal lexical name: rename replaces a terminal symlink
-		// rather than following it, so allowing only its resolved target must not
-		// expose the replacement pathname (nor does allowing the blob imply its key).
 		for _, final := range []string{file, file + ".secret"} {
 			candidate := normalizeCredentialFinalPath(final)
 			if candidate == "" || credentialPathReincluded(allowRoots, candidate) {
@@ -342,20 +224,11 @@ func credentialDenyReadPaths(policy Policy, commandDir string, commandEnv []stri
 	processDirs := append([]string{}, trusted.Dirs...)
 	appendUntrusted := func(options credentialPathOptions) {
 		paths := credentialDenyReadPathsIn(options, policy.AllowRead)
-		// A command-controlled credential setting cannot revoke a root that was
-		// deliberately granted to that same command. Dropping only overlapping
-		// command candidates preserves all unrelated process and command denies.
 		paths.Paths = pathsOutsideOverlappingRoots(paths.Paths, commandAllowedRoots)
 		paths.Dirs = pathsOutsideOverlappingRoots(paths.Dirs, commandAllowedRoots)
 		trusted.Paths = append(trusted.Paths, paths.Paths...)
 		trusted.Dirs = append(trusted.Dirs, paths.Dirs...)
 		trusted.CommandDirs = append(trusted.CommandDirs, paths.Dirs...)
-		// Carry the final token pathnames too. They are still untrusted — no
-		// carveouts, no EnsureDirs, no host mutation — but a deny that a rename
-		// can detach is not a deny, and skipping an absent one leaves whatever
-		// the run publishes there readable. Recording them lets a backend that
-		// cannot hold them durably fail closed instead, exactly as it already
-		// does for the process-trusted stores.
 		for _, file := range credentialFinalTokenFiles(options) {
 			for _, final := range []string{file, file + ".secret"} {
 				candidate := normalizeCredentialFinalPath(final)
@@ -369,15 +242,9 @@ func credentialDenyReadPaths(policy Policy, commandDir string, commandEnv []stri
 	}
 	commandBaseDirs := credentialCommandBaseDirs(commandDir)
 	if len(commandBaseDirs) > 0 {
-		// A nested QG inherits the process environment but resolves relative
-		// values from the sandboxed command's cwd.
 		appendUntrusted(credentialPathOptionsFromEnvironment(commandBaseDirs, os.Environ()))
 	}
 	if commandEnv != nil {
-		// A supplied environment may also be consumed by code in the running QG
-		// process before exec, so conservatively deny both process- and
-		// command-relative resolutions. These remain untrusted: neither resolution
-		// contributes carveouts or host directory creation.
 		baseDirs := dedupeStrings(append(append([]string{}, processBaseDirs...), commandBaseDirs...))
 		appendUntrusted(credentialPathOptionsFromEnvironment(baseDirs, commandEnv))
 	}
@@ -387,25 +254,8 @@ func credentialDenyReadPaths(policy Policy, commandDir string, commandEnv []stri
 	return trusted
 }
 
-// zeroConfigReadCarveoutNames are the supported non-secret subtrees of
-// <configDir>/qg. Their contents are extension code and prompts that a
-// sandboxed command legitimately executes or reads (a user plugin's tool
-// command lives below the plugin root), so the credential deny must not hide
-// them. Nothing here holds a secret: credentials, tokens, and config live in
-// files directly under <configDir>/qg, not in these subtrees.
 var zeroConfigReadCarveoutNames = []string{"plugins", "specialists", "commands"}
 
-// processCredentialBaseDir is the working directory this process started in,
-// captured once during package initialization.
-//
-// It must not be re-read per call. The token stores resolve a relative override
-// such as QG_OAUTH_TOKENS_PATH with filepath.Abs when the store is opened and
-// then write to that fixed path for the rest of the run, so a deny rule computed
-// from a later os.Getwd() would name a different file than the one being
-// written — denying a path nothing uses while the real store stayed readable.
-// Nothing in QG calls os.Chdir today, which is what keeps this equal to the
-// writers' resolution; pinning it means that stays true if one is ever added,
-// instead of the two drifting apart per BuildCommandPlan.
 var processCredentialBaseDir = func() string {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -414,8 +264,6 @@ var processCredentialBaseDir = func() string {
 	return filepath.Clean(cwd)
 }()
 
-// credentialProcessBaseDirs returns the directory the running QG process uses
-// to resolve relative credential overrides.
 func credentialProcessBaseDirs() []string {
 	if strings.TrimSpace(processCredentialBaseDir) == "" {
 		return nil
@@ -423,8 +271,6 @@ func credentialProcessBaseDirs() []string {
 	return []string{processCredentialBaseDir}
 }
 
-// credentialCommandBaseDirs returns the directory a sandboxed child (including
-// a nested QG) uses to resolve inherited relative credential overrides.
 func credentialCommandBaseDirs(commandDir string) []string {
 	if dir := strings.TrimSpace(commandDir); dir != "" {
 		return []string{filepath.Clean(dir)}
@@ -454,9 +300,6 @@ func credentialPathOptionsFromEnvironment(baseDirs []string, env []string) crede
 		for _, configDir := range configDirs {
 			cloudSDKConfigDirs = append(cloudSDKConfigDirs, filepath.Join(configDir, "gcloud"))
 		}
-		// gcloud's default remains ~/.config/gcloud even when XDG_CONFIG_HOME is
-		// set. Keep both roots so the deny follows the tool as well as the
-		// preserved upstream config-home baseline.
 		for _, home := range homes {
 			cloudSDKConfigDirs = append(cloudSDKConfigDirs, filepath.Join(home, ".config", "gcloud"))
 		}
@@ -548,13 +391,6 @@ type credentialPathOptions struct {
 	MCPOAuthTokens     []string
 }
 
-// credentialFinalTokenFiles returns token pathnames whose selected backend
-// atomically replaces files on disk. QG_OAUTH_TOKENS_PATH still contributes
-// to the ordinary deny baseline when keyring storage is selected, but it must
-// not make bubblewrap fail closed: the keyring backend never publishes the
-// token blob or its encryption-key sibling at that path. The MCP override is a
-// legacy migration input, not an output; the unified store writes through the
-// OAuth path instead.
 func credentialFinalTokenFiles(options credentialPathOptions) []string {
 	if options.OAuthStorage == "keyring" {
 		return nil
@@ -562,8 +398,6 @@ func credentialFinalTokenFiles(options credentialPathOptions) []string {
 	return append([]string{}, options.OAuthTokens...)
 }
 
-// credentialDenyReadPathsIn is the pure core of credentialDenyReadPaths,
-// separated so tests can exercise it against a synthetic home directory.
 func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string) credentialDenyPaths {
 	var candidates []string
 	var carveouts []string
@@ -581,9 +415,6 @@ func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string
 		}
 		candidates = append(candidates, homeDirs...)
 		dirs = append(dirs, homeDirs...)
-		// git's credential store backend and Python's .pypirc, which hold
-		// cleartext credentials. Files only, so they join candidates — dirs
-		// drives directory-shaped handling (bwrap binds, carveouts).
 		candidates = append(candidates,
 			filepath.Join(home, ".git-credentials"),
 			filepath.Join(home, ".pypirc"),
@@ -623,25 +454,7 @@ func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string
 		if strings.TrimSpace(configDir) == "" {
 			continue
 		}
-		// The XDG location of the same git credential store. Denying the file
-		// rather than the directory is deliberate: ~/.config/git also holds
-		// the global git config, which userGitConfigReadPaths grants on
-		// purpose so a sandboxed git can read user.name and aliases instead
-		// of failing outright. Added before the qg-directory handling below
-		// so a normalization failure there cannot drop this deny with it.
 		candidates = append(candidates, filepath.Join(configDir, "git", "credentials"))
-		// Deny the whole directory rather than an itemized file list: QG's
-		// credential, token, and config stores publish through temporary siblings
-		// before an atomic rename, the legacy MCP store leaves a
-		// mcp-oauth-tokens.json.migrated backup behind, and a concurrent login can
-		// add a store that did not exist when this profile was built. Only a
-		// directory rule covers all three. QG owns this directory, so it is also
-		// an EnsureDir: bubblewrap cannot mask a path that is absent when the
-		// namespace is assembled.
-		// Normalize the denied root first, then derive its fixed children
-		// lexically. This keeps nonexistent carveouts under the same canonical
-		// parent (for example macOS /var -> /private/var) without following a
-		// plugins/specialists/commands symlink into a credential file.
 		zeroDir := normalizeProfilePath(filepath.Join(configDir, "qg"))
 		if zeroDir == "" {
 			continue
@@ -655,9 +468,6 @@ func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string
 	}
 	for _, tokenPath := range options.OAuthTokens {
 		if options.OAuthStorage == "keyring" {
-			// The keyring backend does not open the override or any publication
-			// siblings. Keep the pathname as a conservative ordinary deny, but do
-			// not manufacture unused .publish directories on the host.
 			candidates = append(candidates, tokenPath)
 		} else {
 			candidates = append(candidates, credentialTokenStorePaths(tokenPath)...)
@@ -667,10 +477,6 @@ func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string
 		}
 	}
 	for _, tokenPath := range options.MCPOAuthTokens {
-		// This is a legacy migration input. MCP reads it and renames it aside;
-		// normal writes go to the separately resolved unified OAuth store.
-		// Protect both token-bearing names, but do not classify the source as an
-		// atomic writer or create publication directories it never uses.
 		candidates = append(candidates, tokenPath, tokenPath+".migrated")
 	}
 	allowRoots := normalizeProfilePaths(allowRead)
@@ -689,11 +495,6 @@ func credentialDenyReadPathsIn(options credentialPathOptions, allowRead []string
 	}
 }
 
-// credentialTokenStorePaths returns the deny entries for one token-store path:
-// the store, its lock siblings, its encryption-key sibling, and the directory
-// it publishes new contents through. The names are fixed so an override outside
-// QG's config directory is protected by exact rules instead of hiding an
-// arbitrary parent such as the workspace or /tmp.
 func credentialTokenStorePaths(tokenPath string) []string {
 	if strings.TrimSpace(tokenPath) == "" {
 		return nil
@@ -703,19 +504,12 @@ func credentialTokenStorePaths(tokenPath string) []string {
 		tokenPath + ".lockfile",
 		tokenPath + ".secret",
 		tokenPath + ".secret.lock",
-		// Left behind by a QG older than the publication directories below.
 		tokenPath + ".tmp",
 		tokenPath + ".secret.tmp",
 	}
 	return append(paths, credentialPublicationDirs(tokenPath)...)
 }
 
-// credentialPublicationDirs are the per-store directories the OAuth stores
-// create their randomly-named temporary file in (see oauth.PublicationDir) —
-// one for the token blob, one for its encryption key. The directory NAME is
-// derived from the store path so the profile can deny it up front, while the
-// random name inside it is what keeps a sandboxed same-user process from
-// opening, or renaming away, the file that briefly holds the plaintext.
 func credentialPublicationDirs(tokenPath string) []string {
 	if strings.TrimSpace(tokenPath) == "" {
 		return nil
@@ -726,12 +520,8 @@ func credentialPublicationDirs(tokenPath string) []string {
 	}
 }
 
-// credentialPublicationDirSuffix mirrors oauth.PublicationDirSuffix, duplicated
-// because internal/mcp depends on this package and internal/oauth must stay
-// importable from both.
 const credentialPublicationDirSuffix = ".publish"
 
-// pathsOutsideRoots drops every path that lies within one of roots.
 func pathsOutsideRoots(paths []string, roots []string) []string {
 	if len(paths) == 0 || len(roots) == 0 {
 		return paths
@@ -746,9 +536,6 @@ func pathsOutsideRoots(paths []string, roots []string) []string {
 	return out
 }
 
-// pathsOutsideOverlappingRoots drops paths that contain, or are contained by, a
-// root. A credential carveout is an allow-back rule, so either overlap could
-// weaken a user deny after Seatbelt's last-match-wins evaluation.
 func pathsOutsideOverlappingRoots(paths []string, roots []string) []string {
 	if len(paths) == 0 || len(roots) == 0 {
 		return paths
@@ -778,9 +565,6 @@ func credentialPathReincluded(allowRoots []string, path string) bool {
 	return false
 }
 
-// credentialCarveoutPaths keeps only the carveouts that sit inside a path that
-// is actually denied, so an AllowRead opt-out that removed the deny does not
-// leave a stray allow-back rule behind.
 func credentialCarveoutPaths(denied []string, carveouts []string) []string {
 	if len(carveouts) == 0 {
 		return nil
@@ -802,18 +586,11 @@ func credentialCarveoutPaths(denied []string, carveouts []string) []string {
 	return dedupeStrings(out)
 }
 
-// normalizeCredentialCarveoutPath canonicalizes the parent while preserving
-// the fixed terminal name. That keeps the allow under the same canonical root
-// as its deny (for example macOS /var -> /private/var) without ever following a
-// plugins/specialists/commands symlink to a credential target.
 func normalizeCredentialCarveoutPath(entry string) string {
 	carveout := normalizeProfilePathLexically(entry)
 	if carveout == "" {
 		return ""
 	}
-	// A missing fixed subtree may be installed later by trusted host code, but
-	// an existing entry must be a real directory. In particular, never turn a
-	// plugins symlink into an allow rule for its credential-file target.
 	if info, err := os.Lstat(carveout); err == nil {
 		if !info.IsDir() {
 			return ""
@@ -828,7 +605,6 @@ func normalizeCredentialCarveoutPath(entry string) string {
 	return filepath.Join(parent, filepath.Base(carveout))
 }
 
-// credentialRetainedDirs keeps only directories that remain exact deny entries.
 func credentialRetainedDirs(denied []string, dirs []string) []string {
 	if len(dirs) == 0 {
 		return nil
@@ -845,10 +621,6 @@ func credentialRetainedDirs(denied []string, dirs []string) []string {
 	return dedupeStrings(out)
 }
 
-// finalizeCredentialDenyPaths gives user denies precedence and removes nested
-// automatic mounts that an outer automatic directory mask already covers.
-// Children inside a retained carveout stay explicit denies, because the
-// carveout re-allows that subtree.
 func finalizeCredentialDenyPaths(credentials credentialDenyPaths, userDenyRead []string) credentialDenyPaths {
 	credentials.Paths = pathsOutsideRoots(credentials.Paths, userDenyRead)
 	credentials.Carveouts = pathsOutsideOverlappingRoots(credentials.Carveouts, userDenyRead)
@@ -879,24 +651,16 @@ func finalizeCredentialDenyPaths(credentials credentialDenyPaths, userDenyRead [
 		credentials.EnsureDirs,
 		credentials.Carveouts,
 	)
-	// Same retention for the command-derived finals: a file already inside a
-	// user deny or a directory QG will actually mask is durably covered, so it
-	// is not a fail-closed reason. What survives is an override pointing OUTSIDE
-	// every masked directory — the case a bubblewrap bind cannot hold.
 	credentials.CommandFinalFiles = credentialRetainedFiles(
 		credentials.CommandFinalFiles,
 		userDenyRead,
 		credentials.EnsureDirs,
 		credentials.Carveouts,
 	)
-	// A command environment is also resolved against the process base dir, so an
-	// absolute override in QG's own environment lands in both lists. Report it
-	// once, as the process-trusted store it is.
 	credentials.CommandFinalFiles = pathsExcluding(credentials.CommandFinalFiles, credentials.ProcessTrustedFinalFiles)
 	return credentials
 }
 
-// pathsExcluding returns paths with every exact member of excluded removed.
 func pathsExcluding(paths, excluded []string) []string {
 	if len(paths) == 0 || len(excluded) == 0 {
 		return paths
@@ -915,12 +679,6 @@ func pathsExcluding(paths, excluded []string) []string {
 	return out
 }
 
-// credentialRetainedFiles drops fail-closed file markers only when a durable
-// directory mask strictly contains the file. Exact file mounts are vulnerable
-// to atomic replacement, and Dirs may include command-controlled candidates;
-// only user directory ancestors and retained trusted EnsureDirs qualify. A
-// trusted directory does not cover a final file that is re-exposed through a
-// readable carveout below it.
 func credentialRetainedFiles(files, userDenied, trustedDeniedDirs, carveouts []string) []string {
 	var out []string
 	for _, file := range files {
@@ -955,18 +713,6 @@ func credentialFileReincludedByCarveout(deniedDir, file string, carveouts []stri
 	return false
 }
 
-// resolveCredentialOverridePaths mirrors the token stores' own override
-// resolution (oauth.ResolveStorePath, mcp.ResolveTokenStorePath — reimplemented
-// here rather than imported because internal/mcp depends on this package): the
-// value is used literally, NOT tilde-expanded the way normalizeProfilePath
-// expands other candidates. Using normalizeProfilePath here would derive a deny
-// path that doesn't match where the store actually writes — e.g.
-// QG_OAUTH_TOKENS_PATH=~/x resolves to <cwd>/~/x on disk (the store never
-// expands "~"), but normalizeProfilePath would deny $HOME/x instead, leaving
-// the real file unprotected.
-//
-// A relative value yields one candidate per supplied base dir because the
-// process that resolves it is not necessarily the one that writes the store.
 func resolveCredentialOverridePaths(override string, baseDirs []string) []string {
 	override = strings.TrimSpace(override)
 	if override == "" {
@@ -985,14 +731,6 @@ func resolveCredentialOverridePaths(override string, baseDirs []string) []string
 	return dedupeStrings(out)
 }
 
-// userGitConfigReadPaths returns the user's global git config FILES so a
-// sandboxed git can read identity and config (user.name/email, aliases) instead
-// of failing with "unable to access ~/.gitconfig". On macOS, where reads are
-// allow-listed, granting only these files avoids exposing the surrounding
-// configuration directory. Linux uses a read-all profile with explicit
-// credential deny rules. The paths are granted at the macOS seatbelt read rule
-// rather than the cross-platform PermissionProfile so HOME-dependent paths
-// don't leak into the platform-agnostic policy snapshot.
 func userGitConfigReadPaths() []string {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
@@ -1051,9 +789,6 @@ func normalizeProfilePath(entry string) string {
 		return resolved
 	}
 
-	// EvalSymlinks requires the whole path to exist. Resolve the deepest existing
-	// ancestor and append the missing tail lexically so future deny paths still
-	// match canonical aliases such as macOS /var -> /private/var.
 	current := absolute
 	var tail []string
 	for {
@@ -1069,10 +804,6 @@ func normalizeProfilePath(entry string) string {
 	}
 }
 
-// normalizeCredentialFinalPath canonicalizes only the parent of an absolute,
-// already-resolved credential override and rejoins its terminal lexical name.
-// normalizeProfilePath supplies deepest-existing-ancestor handling for a
-// missing parent without following a terminal symlink that os.Rename replaces.
 func normalizeCredentialFinalPath(path string) string {
 	if strings.TrimSpace(path) == "" || !filepath.IsAbs(path) {
 		return ""
@@ -1084,9 +815,6 @@ func normalizeCredentialFinalPath(path string) string {
 	return filepath.Join(parent, filepath.Base(filepath.Clean(path)))
 }
 
-// normalizeProfilePathLexically expands and absolutizes a profile path without
-// resolving symlinks. Credential carveouts use it so their fixed lexical name
-// can never become an allow rule for a symlink target.
 func normalizeProfilePathLexically(entry string) string {
 	trimmed := strings.TrimSpace(entry)
 	if trimmed == "" {

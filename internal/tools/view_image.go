@@ -7,16 +7,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// ViewImageToolName is the canonical registry name of the image viewer.
 const ViewImageToolName = "view_image"
 
-// NewScopedViewImageTool builds the image viewer bound to a path scope.
-//
-// The scope is not optional decoration. imageinput.LoadFile resolves a relative
-// path by joining it to the workspace root and otherwise takes the path as
-// given, so on its own it would happily read outside the workspace. Every path
-// goes through resolveScopedReadPath first, exactly like read_file, so this tool
-// grants no reach that read_file does not already have.
 func NewScopedViewImageTool(workspaceRoot string, scope PathScope) Tool {
 	return viewImageTool{
 		baseTool: baseTool{
@@ -32,9 +24,7 @@ func NewScopedViewImageTool(workspaceRoot string, scope PathScope) Tool {
 				Required:             []string{"path"},
 				AdditionalProperties: false,
 			},
-			safety: readOnlySafety("Reads an image file without modifying anything."),
-			// Same shape as read_file: reads one file, mutates nothing, and is
-			// safe to run concurrently.
+			safety:       readOnlySafety("Reads an image file without modifying anything."),
 			capabilities: ToolCapabilities{Effect: EffectReadOnly, ThreadSafe: true, ResourceKeys: fileResourceKeys},
 		},
 		workspaceRoot: workspaceRoot,
@@ -67,15 +57,10 @@ func (tool viewImageTool) run(args map[string]any, unsafe bool) Result {
 	}
 	image, err := imageinput.LoadFile(absolutePath, tool.workspaceRoot)
 	if err != nil {
-		// LoadFile's errors already name the problem (missing, too large,
-		// unsupported type) and are safe to show: they carry the path the caller
-		// asked for, which it already knows.
 		return errorResult("Error viewing " + relativePath + ": " + err.Error())
 	}
 	return Result{
 		Status: StatusOK,
-		// The text says what arrived; the image itself reaches the model through
-		// the agent loop, which delivers Images on a following user message.
 		Output: "Viewing " + relativePath + " (" + image.MediaType + ").",
 		Images: []qgruntime.ImageBlock{image},
 		Meta:   map[string]string{"media_type": image.MediaType},

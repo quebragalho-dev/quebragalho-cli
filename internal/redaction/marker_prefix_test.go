@@ -5,15 +5,6 @@ import (
 	"testing"
 )
 
-// TestRedactStringMarkerPrefixCoverage pins one minimal example per
-// shaped-secret pattern and per accepted variant. Every case is shaped so
-// that only its own pattern can fire (no "=", quotes, or scheme words that
-// would let an earlier pass redact it first): the secret must be gone from
-// the output while the surrounding text survives. This is also the
-// mutation net for the substring probes that guard each scan — every probe
-// is a necessary condition of its pattern, so weakening a probe (a rarer
-// marker, a longer one, or dropping a variant) leaves one of these inputs
-// unredacted and fails the table.
 func TestRedactStringMarkerPrefixCoverage(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -76,9 +67,6 @@ func TestRedactStringMarkerPrefixCoverage(t *testing.T) {
 			keep:   "bob",
 		},
 		{
-			// Only the query pass can fire here: the "+" keeps the
-			// assignment pass from matching the key, so this is the
-			// query-pattern probe's case (an "&key=" form with no "?").
 			name:   "query amp key without question mark",
 			input:  "cb x=1&api+key=s3cr3t end",
 			secret: "s3cr3t",

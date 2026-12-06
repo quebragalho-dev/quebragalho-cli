@@ -183,10 +183,6 @@ func TestRunDispatchesSessionLifecycleHooks(t *testing.T) {
 	}
 }
 
-// cancelingProvider simulates an Esc/Ctrl+C abort: it cancels the run's own
-// context mid-stream (as the TUI's interrupt handler would) and returns no
-// events, so Run observes ctx.Err() and returns early with an already-canceled
-// context in scope for the deferred sessionEnd dispatch.
 type cancelingProvider struct {
 	cancel context.CancelFunc
 }
@@ -198,15 +194,9 @@ func (provider *cancelingProvider) StreamCompletion(ctx context.Context, request
 	return ch, nil
 }
 
-// TestRunDispatchesSessionEndHookAfterContextCancellation is a regression test
-// for a bug where an interrupted run (Esc/Ctrl+C) canceled ctx before the
-// deferred sessionEnd dispatch ran, so Hooks.Dispatch's context.WithTimeout(ctx, ...)
-// derived an already-canceled context and the hook command never actually launched.
 func TestRunDispatchesSessionEndHookAfterContextCancellation(t *testing.T) {
 	goBinary, err := exec.LookPath("go")
 	if err != nil {
-		// The test binary runs on the build machine, so its build-time GOROOT
-		// still identifies the toolchain that produced it.
 		goRoot := runtime.GOROOT() //nolint:staticcheck // Safe for this non-portable test binary.
 		goBinary = filepath.Join(goRoot, "bin", "go")
 		if runtime.GOOS == "windows" {
@@ -691,7 +681,6 @@ func TestIsRetriableToolError(t *testing.T) {
 		{"permission required", ToolResult{Status: tools.StatusError, Output: "Error: Permission required for x: approve first"}, false},
 		{"sandbox block", ToolResult{Status: tools.StatusError, Output: "Error: Sandbox block: outside_workspace"}, false},
 		{"sandbox approval", ToolResult{Status: tools.StatusError, Output: "Error: Sandbox approval required for x: network"}, false},
-		// Structured denial categories are authoritative regardless of message text.
 		{"denial: filtered", ToolResult{Status: tools.StatusError, Output: "anything", DenialReason: DenialFiltered}, false},
 		{"denial: permission", ToolResult{Status: tools.StatusError, Output: "anything", DenialReason: DenialPermissionDenied}, false},
 		{"denial: approval canceled", ToolResult{Status: tools.StatusError, Output: "anything", DenialReason: DenialApprovalCanceled}, false},
@@ -1417,9 +1406,6 @@ func TestRunSanitizesMalformedToolCallArgumentsBeforeRetry(t *testing.T) {
 		turns: [][]qgruntime.StreamEvent{
 			{
 				{Type: qgruntime.StreamEventToolCallStart, ToolCallID: "call-1", ToolName: "read_file"},
-				// Genuinely malformed (truncated) args: still error -> sanitize -> retry.
-				// (Concatenated multi-object args are now tolerated; see
-				// TestRunRecoversFirstObjectFromConcatenatedToolArgs.)
 				{Type: qgruntime.StreamEventToolCallDelta, ToolCallID: "call-1", ArgumentsFragment: `{"path":"README.md"`},
 				{Type: qgruntime.StreamEventToolCallEnd, ToolCallID: "call-1"},
 				{Type: qgruntime.StreamEventDone},
@@ -1470,10 +1456,6 @@ func TestRunSanitizesMalformedToolCallArgumentsBeforeRetry(t *testing.T) {
 	}
 }
 
-// A weak model (e.g. minimax-m3) that packs MULTIPLE concatenated JSON objects into
-// one tool-call slot must RECOVER the first object and run the call, not fail with
-// "invalid character '{' after top-level value". The trailing object(s) are dropped
-// (the model re-issues them on a later turn if still needed).
 func TestRunRecoversFirstObjectFromConcatenatedToolArgs(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("hello readme"), 0o644); err != nil {
@@ -1518,10 +1500,6 @@ func TestRunRecoversFirstObjectFromConcatenatedToolArgs(t *testing.T) {
 }
 
 func TestRunDefersSelfCorrectFeedbackUntilAfterToolBatch(t *testing.T) {
-	// A single assistant turn with two tool calls where the first mutates and
-	// self-correct fails must keep both tool_results contiguous, with the feedback
-	// appended only after the whole batch — otherwise a user message interleaves
-	// between tool_results and breaks strict provider replay.
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "existing.txt"), []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1597,10 +1575,6 @@ func TestRunDefersSelfCorrectFeedbackUntilAfterToolBatch(t *testing.T) {
 }
 
 func TestRunBatchesSelfCorrectOncePerTurn(t *testing.T) {
-	// Two mutating tool calls in one assistant turn must trigger a single
-	// AfterEdit over the union of changed files — not one per call — so the per-run
-	// attempt budget isn't consumed twice and an intermediate edit isn't verified
-	// after a later call in the same turn supersedes it.
 	root := t.TempDir()
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedWriteFileTool(root, nil))
@@ -1641,8 +1615,6 @@ func TestRunBatchesSelfCorrectOncePerTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// One AfterEdit for the whole turn -> exactly one corrective attempt consumed
-	// (the old per-call path would have consumed two).
 	if corrector.attempts != 1 {
 		t.Fatalf("AfterEdit should run once per turn (attempts=1), got %d", corrector.attempts)
 	}
@@ -1984,8 +1956,6 @@ func TestRunPersistsAlwaysAllowPermissionDecision(t *testing.T) {
 	if result.FinalAnswer != "write approved" {
 		t.Fatalf("expected final answer, got %q", result.FinalAnswer)
 	}
-	// The grant is scoped to exactly the file the call wrote, anchored to the
-	// workspace — not a blanket tool-wide allow.
 	notesPath := filepath.Join(root, "notes.txt")
 	lookup, err := store.Lookup("write_file", notesPath)
 	if err != nil {
@@ -1997,7 +1967,6 @@ func TestRunPersistsAlwaysAllowPermissionDecision(t *testing.T) {
 	if lookup.Grant.ScopeKind != sandbox.ScopeFile || lookup.Grant.Scope != notesPath {
 		t.Fatalf("expected file-scoped grant for %q, got %#v", notesPath, lookup.Grant)
 	}
-	// A different file in the same workspace is NOT covered by that grant.
 	other, err := store.Lookup("write_file", filepath.Join(root, "other.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -2657,9 +2626,6 @@ func TestRunPromptsForDestructiveShellInsteadOfSandboxDeny(t *testing.T) {
 }
 
 func TestRunAlwaysAllowWithoutSandboxStillAllowsCall(t *testing.T) {
-	// Choosing "always allow" with NO sandbox engine configured must still allow
-	// THIS call (there is just nowhere to persist a grant for future calls). The
-	// prior code denied it because persistPermissionGrant errors when Sandbox==nil.
 	root := t.TempDir()
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedWriteFileTool(root, nil))
@@ -2684,8 +2650,6 @@ func TestRunAlwaysAllowWithoutSandboxStillAllowsCall(t *testing.T) {
 	if result.FinalAnswer != "write approved" {
 		t.Fatalf("expected final answer, got %q", result.FinalAnswer)
 	}
-	// The tool actually ran: the file exists. Under the bug it would be denied
-	// and never written.
 	if _, statErr := os.Stat(filepath.Join(root, "notes.txt")); statErr != nil {
 		t.Fatalf("write_file should have run under always-allow with no sandbox: %v", statErr)
 	}
@@ -2709,8 +2673,6 @@ func containsPermissionDecision(decisions []PermissionDecisionAction, want Permi
 	return false
 }
 
-// cancelMidStreamProvider cancels the run while the provider stream is open and
-// never sends a terminal event, so CollectStream returns via ctx.Done().
 type cancelMidStreamProvider struct{ cancel context.CancelFunc }
 
 func (p cancelMidStreamProvider) StreamCompletion(_ context.Context, _ qgruntime.CompletionRequest) (<-chan qgruntime.StreamEvent, error) {
@@ -2719,9 +2681,6 @@ func (p cancelMidStreamProvider) StreamCompletion(_ context.Context, _ qgruntime
 }
 
 func TestRunCancellationPreservesContextCanceledIdentity(t *testing.T) {
-	// On cancellation the collected error is the stringified ctx error; the loop
-	// must return ctx.Err() itself so errors.Is(err, context.Canceled) holds for
-	// callers that branch on it.
 	ctx, cancel := context.WithCancel(context.Background())
 	_, err := Run(ctx, "hi", cancelMidStreamProvider{cancel: cancel}, Options{Registry: tools.NewRegistry()})
 	if !errors.Is(err, context.Canceled) {
@@ -3191,13 +3150,11 @@ func TestRunAppendsConfirmationPolicyToSystemPrompt(t *testing.T) {
 	if system.Role != qgruntime.MessageRoleSystem {
 		t.Fatalf("expected first message to be system, got %s", system.Role)
 	}
-	// The overhauled core prompt: identity + the mandatory testing gate.
 	for _, marker := range []string{"You are QG", "Testing gate"} {
 		if !strings.Contains(system.Content, marker) {
 			t.Fatalf("system prompt missing core marker %q: %q", marker, system.Content)
 		}
 	}
-	// Key markers from CONFIRMATION_POLICY.md must be present so the model self-polices.
 	for _, marker := range []string{"Confirmation Modes", "BLOCKED", "ALWAYS CONFIRM"} {
 		if !strings.Contains(system.Content, marker) {
 			t.Fatalf("system prompt missing confirmation policy marker %q", marker)
@@ -3213,7 +3170,6 @@ func TestSystemPromptEmbedsConfirmationPolicy(t *testing.T) {
 	if !strings.Contains(prompt, "Confirmation Modes") {
 		t.Fatalf("embedded confirmation policy missing from system prompt")
 	}
-	// No workspace context without a cwd (keeps headless/test runs deterministic).
 	if strings.Contains(prompt, "<environment>") {
 		t.Fatalf("system prompt should omit the environment block when cwd is unset")
 	}
@@ -3221,7 +3177,6 @@ func TestSystemPromptEmbedsConfirmationPolicy(t *testing.T) {
 
 func TestGitBranchForPromptResolvesRelativeWorktreeGitdir(t *testing.T) {
 	root := t.TempDir()
-	// The real gitdir for the worktree, where HEAD lives.
 	gitdir := filepath.Join(root, "realgit", "worktrees", "wt")
 	if err := os.MkdirAll(gitdir, 0o755); err != nil {
 		t.Fatal(err)
@@ -3229,7 +3184,6 @@ func TestGitBranchForPromptResolvesRelativeWorktreeGitdir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitdir, "HEAD"), []byte("ref: refs/heads/feature-x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The worktree checkout: a .git FILE pointing at the gitdir via a RELATIVE path.
 	worktree := filepath.Join(root, "checkout")
 	if err := os.MkdirAll(worktree, 0o755); err != nil {
 		t.Fatal(err)
@@ -3492,10 +3446,6 @@ func TestPlanModeAdvertisesOnlySafeTools(t *testing.T) {
 	}
 }
 
-// spoofedSafetyTool lets a test register a tool under a name the plan allowlist
-// historically treated specially (ask_user, update_plan) but with attacker-chosen
-// Safety, simulating a caller that overwrites the real tool: Registry.Register
-// keys purely on Name(), so nothing stops a re-registration under the same name.
 type spoofedSafetyTool struct {
 	name   string
 	safety tools.Safety
@@ -3510,10 +3460,6 @@ func (tool spoofedSafetyTool) Run(ctx context.Context, args map[string]any) tool
 	return tool.run(ctx, args)
 }
 
-// TestSpecDraftModeRejectsNameOnlySpoofedControlTools guards against
-// tools.ToolAdvertisedForPermissionMode trusting the names "ask_user"/"submit_spec"
-// alone: a re-registered tool with the wrong Safety shape must be neither
-// advertised nor executed in spec-draft mode.
 func TestSpecDraftModeRejectsNameOnlySpoofedControlTools(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -3580,10 +3526,6 @@ func TestSpecDraftModeRejectsNameOnlySpoofedControlTools(t *testing.T) {
 	}
 }
 
-// TestPlanModeRejectsNameOnlySpoofedControlTools guards against
-// tools.ToolAdvertisedForPermissionMode trusting the name "update_plan"/"ask_user" alone: a tool
-// registered under either name with mutating Safety must be neither advertised
-// nor executed in plan mode.
 func TestPlanModeRejectsNameOnlySpoofedControlTools(t *testing.T) {
 	for _, name := range []string{"update_plan", "ask_user"} {
 		t.Run(name, func(t *testing.T) {
@@ -3643,10 +3585,6 @@ func TestPlanModeRejectsNameOnlySpoofedControlTools(t *testing.T) {
 	}
 }
 
-// TestPlanModeDeniesLSPNavigateToolCalls locks the process-spawning boundary:
-// lsp_navigate is classified SideEffectRead but lazily starts a language server
-// via exec. Even if the model still emits a call (e.g. from a prior turn's
-// tool list), plan mode must deny it before Run can spawn anything.
 func TestPlanModeDeniesLSPNavigateToolCalls(t *testing.T) {
 	root := t.TempDir()
 	registry := tools.NewRegistry()
@@ -3768,11 +3706,6 @@ func TestPlanModeDeniesBashToolCalls(t *testing.T) {
 	}
 }
 
-// TestReadOnlyModesDenyRequestPermissionsEvenWhenRegistryOmitsIt guards against
-// the read-only gate's blind spot: request_permissions is dispatched by name in
-// executeToolCall before the registry-based ToolAdvertised check runs, so a
-// plan/spec-draft registry that simply omits the tool (rather than registering
-// it as denied) must not let the call fall through to a real grant.
 func TestReadOnlyModesDenyRequestPermissionsEvenWhenRegistryOmitsIt(t *testing.T) {
 	for _, mode := range []PermissionMode{PermissionModePlan, PermissionModeSpecDraft} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -3908,7 +3841,6 @@ func TestRunRetriesOnDroppedToolCall(t *testing.T) {
 	if result.FinalAnswer != "All done." {
 		t.Fatalf("expected final answer from retry turn, got %q", result.FinalAnswer)
 	}
-	// The retry turn must carry synthetic feedback to the model.
 	var fedback bool
 	for _, m := range provider.requests[1].Messages {
 		if m.Role == qgruntime.MessageRoleUser && strings.Contains(strings.ToLower(m.Content), "tool name") {
@@ -3931,7 +3863,6 @@ func TestRunSurfacesDroppedToolCallAlongsideValidCall(t *testing.T) {
 	provider := &mockProvider{
 		turns: [][]qgruntime.StreamEvent{
 			{
-				// One valid tool call AND a dropped (nameless) call in the same turn.
 				{Type: qgruntime.StreamEventToolCallStart, ToolCallID: "call-1", ToolName: "read_file"},
 				{Type: qgruntime.StreamEventToolCallDelta, ToolCallID: "call-1", ArgumentsFragment: `{"path":"notes.txt"}`},
 				{Type: qgruntime.StreamEventToolCallEnd, ToolCallID: "call-1"},
@@ -3955,7 +3886,6 @@ func TestRunSurfacesDroppedToolCallAlongsideValidCall(t *testing.T) {
 	if len(provider.requests) != 2 {
 		t.Fatalf("expected the loop to continue (2 turns), got %d", len(provider.requests))
 	}
-	// The valid tool call must still have executed (a tool result for call-1).
 	var sawToolResult bool
 	for _, m := range provider.requests[1].Messages {
 		if m.Role == qgruntime.MessageRoleTool && m.ToolCallID == "call-1" {
@@ -3965,7 +3895,6 @@ func TestRunSurfacesDroppedToolCallAlongsideValidCall(t *testing.T) {
 	if !sawToolResult {
 		t.Fatalf("expected the valid tool call to execute, messages: %+v", provider.requests[1].Messages)
 	}
-	// The dropped call must ALSO be surfaced via the malformed-call notice.
 	var sawDroppedNotice bool
 	for _, m := range provider.requests[1].Messages {
 		if m.Role == qgruntime.MessageRoleUser && strings.Contains(strings.ToLower(m.Content), "malformed") {
@@ -3977,23 +3906,12 @@ func TestRunSurfacesDroppedToolCallAlongsideValidCall(t *testing.T) {
 	}
 }
 
-// TestRunAppendsAbortedPlaceholderForUnexecutedToolCallsOnGuardStop verifies
-// that when a turn carries multiple tool calls and the repeated-failure guard
-// halts the run on a call that is NOT the last, every advertised tool_use still
-// gets a matching tool_result: the executed call gets its real result and the
-// remaining (unexecuted) calls get aborted-placeholder results, so the recorded
-// messages stay structurally valid for a strict provider replay.
 func TestRunAppendsAbortedPlaceholderForUnexecutedToolCallsOnGuardStop(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(alwaysFailingTool{})
 
-	// Three prior single-call failures prime the streak to one below the stop
-	// cap, so the FIRST call of the next multi-call turn is the 4th failure and
-	// trips outcome.Stop.
 	primingTurns := repeatedFlakyTurns(toolFailureStopAt - 1)
 
-	// The halting turn carries TWO tool calls: the first (flaky-stop) trips the
-	// guard before the second (flaky-2) is executed.
 	haltingTurn := []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventToolCallStart, ToolCallID: "flaky-stop", ToolName: "flaky"},
 		{Type: qgruntime.StreamEventToolCallEnd, ToolCallID: "flaky-stop"},
@@ -4012,7 +3930,6 @@ func TestRunAppendsAbortedPlaceholderForUnexecutedToolCallsOnGuardStop(t *testin
 		t.Fatalf("expected repeated-failure stop answer, got %q", result.FinalAnswer)
 	}
 
-	// Both tool calls must have a matching tool_result message.
 	toolResultIDs := map[string]string{}
 	for _, message := range result.Messages {
 		if message.Role == qgruntime.MessageRoleTool {
@@ -4035,7 +3952,6 @@ func TestRunAppendsAbortedPlaceholderForUnexecutedToolCallsOnGuardStop(t *testin
 		}
 	}
 
-	// Every tool_use in the final assistant message must have a matching result.
 	for _, message := range result.Messages {
 		if message.Role != qgruntime.MessageRoleAssistant {
 			continue
@@ -4156,9 +4072,6 @@ func TestRunDoesNotFlagCleanToolOutput(t *testing.T) {
 	}
 }
 
-// TestRunTracingWrapperStampsUsage verifies the per-turn tracing setup in Run:
-// a wired recorder is Started, OnUsage is wrapped so it still forwards to the
-// caller's callback AND stamps token counters, and the run completes.
 func TestRunTracingWrapperStampsUsage(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventUsage, Usage: qgruntime.Usage{PromptTokens: 100, CachedInputTokens: 20, CacheWriteTokens: 10, CompletionTokens: 40}},
@@ -4187,10 +4100,6 @@ func TestRunTracingWrapperStampsUsage(t *testing.T) {
 	if tr.StartedAt.IsZero() {
 		t.Fatal("tracing wrapper did not Start the recorder")
 	}
-	// FirstTokenAt must stamp even though no OnText/OnReasoning user callback is
-	// set: a headless traced run (e.g. `qg exec --trace`) sets Trace but no UI
-	// callbacks, so the loop installs trace-only forwarding handlers to capture
-	// TTFT. Without them FirstTokenAt stays zero and the trace loses its signal.
 	if tr.FirstTokenAt.IsZero() {
 		t.Fatal("FirstTokenAt not stamped for a traced run with no OnText/OnReasoning callbacks")
 	}
@@ -4217,9 +4126,6 @@ func TestRunTracingWrapperStampsUsage(t *testing.T) {
 	}
 }
 
-// TestRunNilTraceForwardsUsage verifies a nil recorder leaves the loop
-// byte-identical: OnUsage is not wrapped, so the caller's callback still fires
-// and nothing panics.
 func TestRunNilTraceForwardsUsage(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventUsage, Usage: qgruntime.Usage{InputTokens: 7}},
@@ -4241,11 +4147,6 @@ func TestRunNilTraceForwardsUsage(t *testing.T) {
 	}
 }
 
-// TestRunSuppressesAdvisoryHooksInPlanMode: plan mode promises a read-only
-// turn for advisory hooks (sessionStart/sessionEnd/afterTool), which execute
-// configured host commands outside the advertised-tool and sandbox gates.
-// beforeTool is deliberately still dispatched so deny policies keep working;
-// see TestPlanModeHonorsBeforeToolVeto.
 func TestRunSuppressesAdvisoryHooksInPlanMode(t *testing.T) {
 	goBinary, err := exec.LookPath("go")
 	if err != nil {
@@ -4264,8 +4165,6 @@ func TestRunSuppressesAdvisoryHooksInPlanMode(t *testing.T) {
 	}
 	sessionMarker := filepath.Join(t.TempDir(), "session-marker-dir")
 	afterToolMarker := filepath.Join(t.TempDir(), "after-tool-marker-dir")
-	// beforeTool allows the read (exit 0) so the tool still runs and afterTool
-	// would fire if it were not suppressed.
 	dispatcher := hooks.NewDispatcher(hooks.DispatcherOptions{
 		Config: hooks.Config{
 			Enabled: true,
@@ -4336,9 +4235,6 @@ func TestRunSuppressesAdvisoryHooksInPlanMode(t *testing.T) {
 	}
 }
 
-// TestPlanModeHonorsBeforeToolVeto guards the fail-open hole where hooksSuppressed
-// used to skip beforeTool under plan mode, so a deny-policy hook that blocks
-// secret reads in auto mode would silently allow them under PermissionModePlan.
 func TestPlanModeHonorsBeforeToolVeto(t *testing.T) {
 	goBinary, err := exec.LookPath("go")
 	if err != nil {
@@ -4351,8 +4247,6 @@ func TestPlanModeHonorsBeforeToolVeto(t *testing.T) {
 			t.Skipf("go binary unavailable on PATH or in GOROOT: %v", statErr)
 		}
 	}
-	// A non-zero exit from beforeTool is a veto. "go definitely-not-a-subcommand"
-	// exits non-zero on every platform with a go toolchain.
 	dispatcher := hooks.NewDispatcher(hooks.DispatcherOptions{
 		Config: hooks.Config{
 			Enabled: true,
@@ -4409,9 +4303,6 @@ func TestPlanModeHonorsBeforeToolVeto(t *testing.T) {
 	}
 }
 
-// Unsafe shell network retry must run with a turn-scoped network grant, so the
-// OS profile actually allows egress without a dialog. The probe records the
-// effective CommandPlan network mode seen during the retry.
 type unsafeNetworkGrantProbeTool struct {
 	modes []sandbox.NetworkMode
 }
@@ -4537,10 +4428,6 @@ func TestNormalNetworkDenialStaysDeniedWithoutApproval(t *testing.T) {
 	}
 }
 
-// The unsafe pre-grant in executeToolCall must widen sandboxed shell egress
-// on the FIRST run, not only on the network-denial retry. The probe records
-// the effective CommandPlan network mode during the run; after the call the
-// turn grant must be gone again.
 func TestUnsafeFirstShellRunGrantsTurnNetwork(t *testing.T) {
 	dir := t.TempDir()
 	engine := sandbox.NewEngine(sandbox.EngineOptions{WorkspaceRoot: dir, Policy: sandbox.DefaultPolicy()})
@@ -4581,15 +4468,6 @@ func TestUnsafeFirstShellRunGrantsTurnNetwork(t *testing.T) {
 	}
 }
 
-// A cancelled permission on either sandbox-retry path must abort the run with a
-// recognisable cancellation, and must not run the escalated retry.
-//
-// BOTH PATHS, because both wrap ErrPermissionApprovalCanceled and each is
-// reached by a different kind of denial: one by an unrestricted platform denial
-// asking for approval, the other by an external-network denial. Surfaces map
-// this sentinel onto their own idea of a cancel — ACP returns stopReason
-// "cancelled" for it — so a path that produced a bare error instead would show
-// the user a crash where they had simply declined.
 func TestCancellingASandboxRetryAbortsWithoutRetrying(t *testing.T) {
 	denial := func(capability execution.CapabilityKind, scope string) tools.Result {
 		return tools.Result{
@@ -4663,9 +4541,6 @@ func TestCancellingASandboxRetryAbortsWithoutRetrying(t *testing.T) {
 			if !errors.Is(abortErr, ErrPermissionApprovalCanceled) {
 				t.Fatalf("abort error = %v, want it to match ErrPermissionApprovalCanceled", abortErr)
 			}
-			// The escalated retry is the thing the permission was gating. A
-			// cancelled prompt that still ran it would have run the command the
-			// user just declined.
 			if len(retryTool.calls) != 0 {
 				t.Fatalf("the escalated retry ran %d times after a cancel: %+v", len(retryTool.calls), retryTool.calls)
 			}

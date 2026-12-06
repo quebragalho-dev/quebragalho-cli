@@ -98,8 +98,6 @@ func TestClientRefusesCrossHostRedirectSoXAPIKeyNeverLeaks(t *testing.T) {
 	defer target.Close()
 
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 307 replays method + body + headers; a naive client would copy
-		// x-api-key to the target host (Go only strips Authorization).
 		w.Header().Set("Location", target.URL)
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
@@ -111,7 +109,6 @@ func TestClientRefusesCrossHostRedirectSoXAPIKeyNeverLeaks(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the redirect to be refused, got success")
 	}
-	// Give any (wrongly) followed request a moment to land.
 	time.Sleep(50 * time.Millisecond)
 	if targetGotAny.Load() {
 		t.Fatal("client followed a cross-host redirect; credential endpoints must refuse redirects")

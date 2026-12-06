@@ -14,10 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/proxydial"
 )
 
-// webFetchTransportWithProxy builds the guarded web_fetch round tripper and
-// swaps in a proxy function, which is how the transport learns its route. The
-// environment is left alone deliberately: http.ProxyFromEnvironment reads it
-// once per process, so an environment-driven test would depend on test order.
 func webFetchTransportWithProxy(t *testing.T, resolver webFetchResolver, proxyFor func(*http.Request) (*url.URL, error)) *proxydial.Transport {
 	t.Helper()
 	roundTripper := webFetchSafeTransport(nil, resolver)
@@ -29,11 +25,6 @@ func webFetchTransportWithProxy(t *testing.T, resolver webFetchResolver, proxyFo
 	return wrapped
 }
 
-// THE PROXY IS NOT THE TARGET. With HTTPS_PROXY pointing at a local forward
-// proxy, the transport dials the proxy and tunnels the request through it. The
-// dialer used to refuse that dial as a loopback address, so every fetch on a
-// machine behind such a proxy failed with "loopback hosts are blocked" for a
-// public target that had already been validated (#569).
 func TestWebFetchTunnelsThroughTheConfiguredProxy(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -56,8 +47,6 @@ func TestWebFetchTunnelsThroughTheConfiguredProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A proxied fetch never resolves the target on this side; the CONNECT
-	// carries the hostname and the proxy resolves it.
 	transport := webFetchTransportWithProxy(t,
 		webFetchResolverFunc(func(context.Context, string, string) ([]netip.Addr, error) {
 			return nil, errors.New("resolver must not be called for a proxied fetch")
@@ -76,13 +65,6 @@ func TestWebFetchTunnelsThroughTheConfiguredProxy(t *testing.T) {
 	}
 }
 
-// AND A DIRECT FETCH STAYS PINNED, EVEN WHEN ITS ORIGIN IS THE PROXY'S OWN
-// ADDRESS.
-//
-// This is the NO_PROXY shape: the proxy function sends one host direct. An
-// exemption derived from asking that function about a request of our own
-// invention would answer "proxied" for the excluded host too, and this dial
-// would skip the pin and reach whatever the name resolves to at connect time.
 func TestWebFetchDirectRequestToTheProxyEndpointIsStillPinned(t *testing.T) {
 	proxyURL, err := url.Parse("http://rebind.example:80")
 	if err != nil {
@@ -112,8 +94,6 @@ func TestWebFetchDirectRequestToTheProxyEndpointIsStillPinned(t *testing.T) {
 	}
 }
 
-// A proxy configured with a Unicode hostname is dialed by its IDNA-encoded
-// name, and it is still the proxy.
 func TestWebFetchUnicodeProxyHostnameIsStillTheProxy(t *testing.T) {
 	dialed := ""
 	transport := webFetchTransportWithProxy(t,
@@ -138,8 +118,6 @@ func TestWebFetchUnicodeProxyHostnameIsStillTheProxy(t *testing.T) {
 	}
 }
 
-// Without a proxy the guard is exactly what it was: loopback is refused and
-// the dialer never runs.
 func TestWebFetchSafeDialStillRefusesLoopbackWithoutAProxy(t *testing.T) {
 	dialCalled := false
 	dial := webFetchSafeDialContext(

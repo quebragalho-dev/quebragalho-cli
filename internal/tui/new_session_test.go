@@ -15,12 +15,10 @@ func TestStartNewSessionResetsState(t *testing.T) {
 	m.activeSession = sessions.Metadata{SessionID: "sess-old"}
 	m.sessionEvents = []sessions.Event{{Type: sessions.EventMessage}}
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendUser, text: "hello"})
-	// Stage attachments + a queued message that /new must not leak into the new session.
 	m.pendingImages = make([]qgruntime.ImageBlock, 1)
 	m.pendingImageLabels = []string{"pic.png"}
 	m.pendingDocuments = []pendingDocument{{label: "doc.pdf"}}
 	m.queuedMessages = []string{"queued"}
-	// The /retry attachment snapshot is prior-session state too and must not survive.
 	m.lastImages = make([]qgruntime.ImageBlock, 1)
 	m.lastImageLabels = []string{"pic.png"}
 	m.lastDocuments = []pendingDocument{{label: "doc.pdf"}}
@@ -36,16 +34,13 @@ func TestStartNewSessionResetsState(t *testing.T) {
 	if len(next.transcript) != 2 || next.transcript[0].kind != rowWelcome {
 		t.Fatalf("expected transcript reset to welcome + note, got %#v", next.transcript)
 	}
-	// The note must name the prior session id so the user can /resume it.
 	if !transcriptContains(next.transcript, "sess-old") {
 		t.Fatalf("expected note to reference previous session id, got %#v", next.transcript)
 	}
-	// Staged attachments and the queued message must not leak into the new session.
 	if len(next.pendingImages) != 0 || len(next.pendingImageLabels) != 0 || len(next.pendingDocuments) != 0 || len(next.queuedMessages) > 0 {
 		t.Fatalf("startNewSession must clear staged input, got images=%d labels=%d docs=%d queued=%v",
 			len(next.pendingImages), len(next.pendingImageLabels), len(next.pendingDocuments), next.queuedMessages)
 	}
-	// The /retry snapshot must not leak the previous session's attachments.
 	if len(next.lastImages) != 0 || len(next.lastImageLabels) != 0 || len(next.lastDocuments) != 0 {
 		t.Fatalf("startNewSession must clear the retry snapshot, got images=%d labels=%d docs=%d",
 			len(next.lastImages), len(next.lastImageLabels), len(next.lastDocuments))
@@ -74,7 +69,6 @@ func TestNewCommandDoesNotResetDuringRun(t *testing.T) {
 	updated, _ := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 
-	// The safety invariant: /new must never strand an in-flight session.
 	if next.activeSession.SessionID != "sess-old" {
 		t.Fatalf("/new must not reset an in-flight session, got %q", next.activeSession.SessionID)
 	}

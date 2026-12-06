@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// Audit: the scanner must catch every shaped secret the redaction pass
-// catches (GitLab tokens, temporary AWS keys) and must not redact ordinary
-// prose. Keep in sync with internal/redaction/secret_parity_test.go,
-// internal/config/redact_audit_test.go and
-// internal/streamjson/redact_audit_test.go.
 func TestAuditScannerCatchesGitLabAndTemporaryAWSKeys(t *testing.T) {
 	cases := map[string]string{
 		"gitlab_token":      "glpat-abcdefghijklmnop1234",
@@ -30,7 +25,6 @@ func TestAuditScannerCatchesGitLabAndTemporaryAWSKeys(t *testing.T) {
 			t.Errorf("%s: Redact left %q visible: %q", wantType, secret, redacted)
 		}
 	}
-	// The permanent key shape keeps working under the widened pattern.
 	if findings := Scan("log AKIAIOSFODNN7EXAMPLE end"); len(findings) == 0 {
 		t.Errorf("expected a finding for AKIAIOSFODNN7EXAMPLE, got %#v", findings)
 	}

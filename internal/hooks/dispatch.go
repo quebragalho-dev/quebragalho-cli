@@ -14,60 +14,44 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 )
 
-// defaultHookTimeout bounds a single hook command so a hung or slow hook cannot
-// stall the agent indefinitely.
 const defaultHookTimeout = 30 * time.Second
 
-// DispatchInput describes one lifecycle point at which hooks may run.
 type DispatchInput struct {
 	Event      Event
-	ToolName   string // for beforeTool/afterTool matching
+	ToolName   string
 	ToolCallID string
-	// Payload is serialized to JSON and written to each hook command's stdin so a
-	// hook can inspect the tool call, its result, or session context.
-	Payload any
+	Payload    any
 }
 
-// DispatchOutcome reports what happened for one Dispatch call.
 type DispatchOutcome struct {
-	Ran       int    // hooks that executed
-	Blocked   bool   // a blocking-event hook exited non-zero, vetoing the action
-	BlockedBy string // ID of the hook that blocked (empty unless Blocked)
-	Reason    string // the blocking hook's stderr/stdout, for surfacing to the model
-	// Messages collects the output (stdout, else stderr) of each hook that
-	// produced any, in run order. afterTool validators use this to feed results
-	// (e.g. a formatter diff or vet warning) back to the model on the tool result.
-	Messages []string
+	Ran       int
+	Blocked   bool
+	BlockedBy string
+	Reason    string
+	Messages  []string
 }
 
 type commandResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
-	Err      error // set when the command could not be executed (not a non-zero exit)
-	TimedOut bool  // the hook started but its deadline/cancellation fired before it returned
+	Err      error
+	TimedOut bool
 }
 
-// commandRunner executes one hook command. It is injectable so the dispatch
-// logic can be tested without spawning processes.
 type commandRunner func(ctx context.Context, command string, args []string, stdin []byte, cwd string, env []string) commandResult
 
-// DispatcherOptions configures a Dispatcher.
 type DispatcherOptions struct {
 	Config    Config
-	Audit     *AuditStore       // optional; when set, every run is recorded
-	Cwd       string            // working directory for hook commands
-	Env       []string          // extra environment entries appended to the process env
-	Timeout   time.Duration     // per-command timeout (defaults to defaultHookTimeout)
-	Execution *execution.Runner // routes hook subprocesses through sandbox policy
+	Audit     *AuditStore
+	Cwd       string
+	Env       []string
+	Timeout   time.Duration
+	Execution *execution.Runner
 	now       func() time.Time
 	run       commandRunner
 }
 
-// Dispatcher selects and runs the hooks configured for a lifecycle event,
-// recording each run to the audit store. A beforeTool hook that exits non-zero
-// blocks the tool; hooks for other events are advisory (failures are recorded
-// but do not interrupt the run).
 type Dispatcher struct {
 	config  Config
 	audit   *AuditStore
@@ -78,8 +62,6 @@ type Dispatcher struct {
 	run     commandRunner
 }
 
-// NewDispatcher builds a Dispatcher. A qg/empty config yields a dispatcher that
-// runs nothing, so callers can always construct one unconditionally.
 func NewDispatcher(options DispatcherOptions) *Dispatcher {
 	timeout := options.Timeout
 	if timeout <= 0 {
@@ -144,15 +126,10 @@ func executionCommandRunner(runner *execution.Runner) commandRunner {
 	}
 }
 
-// blocksOn reports whether a non-zero exit for this event should veto the action.
-// Only beforeTool gates the tool; other events are observational.
 func blocksOn(event Event) bool {
 	return event == EventBeforeTool
 }
 
-// Dispatch runs every enabled hook configured for the input event (and matcher,
-// for tool events). It returns once all hooks have run, or early if a blocking
-// hook vetoes the action.
 func (dispatcher *Dispatcher) Dispatch(ctx context.Context, input DispatchInput) DispatchOutcome {
 	outcome := DispatchOutcome{}
 	if dispatcher == nil {
@@ -188,7 +165,6 @@ func (dispatcher *Dispatcher) Dispatch(ctx context.Context, input DispatchInput)
 			outcome.Blocked = true
 			outcome.BlockedBy = hook.ID
 			outcome.Reason = blockReason(result)
-			// Stop on the first veto: the action is already denied.
 			return outcome
 		}
 	}
@@ -198,31 +174,18 @@ func (dispatcher *Dispatcher) Dispatch(ctx context.Context, input DispatchInput)
 func (dispatcher *Dispatcher) runWithTimeout(ctx context.Context, hook Definition, stdin []byte) commandResult {
 	runCtx, cancel := context.WithTimeout(ctx, dispatcher.timeout)
 	defer cancel()
-	// Hooks are arbitrary commands (project hooks come from the repo once it is
-	// trusted); they never need the user's QG key, so it is not inherited.
 	env := providercatalog.WithoutQGCredentials(os.Environ())
 	if len(dispatcher.env) > 0 {
 		env = append(env, dispatcher.env...)
 	}
 	result := dispatcher.run(runCtx, hook.Command, hook.Args, stdin, dispatcher.cwd, env)
-	// A deadline or cancellation that fired while the hook was running is distinct
-	// from a launch failure: the hook DID start, we just never got its verdict.
-	// classifyResult must fail CLOSED on this for a blocking event — a hung policy
-	// hook cannot be allowed to wave the tool through.
 	if runCtx.Err() != nil {
 		result.TimedOut = true
 	}
 	return result
 }
 
-// classifyResult maps a command result to an audit status and whether it vetoes
-// the action. A command that ran and exited non-zero blocks a beforeTool hook; a
-// command that could not be executed at all is an error but never blocks (a
-// missing hook binary must not wedge every tool call).
 func classifyResult(event Event, result commandResult) (AuditStatus, bool) {
-	// A hook that started but was killed by its deadline (or a cancellation) never
-	// returned a verdict. For a blocking event we must fail CLOSED and veto: a
-	// hung beforeTool policy hook cannot be treated as approval.
 	if result.TimedOut {
 		if blocksOn(event) {
 			return AuditBlocked, true
@@ -244,8 +207,6 @@ func classifyResult(event Event, result commandResult) (AuditStatus, bool) {
 	return AuditCompleted, false
 }
 
-// hookMessage returns the output worth surfacing from a hook run: stdout when
-// present, else stderr. Empty when the hook produced no output.
 func hookMessage(result commandResult) string {
 	if trimmed := strings.TrimSpace(result.Stdout); trimmed != "" {
 		return trimmed
@@ -296,9 +257,6 @@ func (dispatcher *Dispatcher) recordCompleted(hook Definition, input DispatchInp
 	})
 }
 
-// execCommandRunner runs a hook command directly (no shell), feeding the JSON
-// payload on stdin and capturing stdout/stderr. A non-zero exit is reported via
-// ExitCode (not Err); Err is reserved for commands that could not be launched.
 func execCommandRunner(ctx context.Context, command string, args []string, stdin []byte, cwd string, env []string) commandResult {
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = cwd
@@ -319,7 +277,6 @@ func execCommandRunner(ctx context.Context, command string, args []string, stdin
 		result.ExitCode = exitErr.ExitCode()
 		return result
 	}
-	// Could not launch (binary missing, timeout, etc.).
 	result.ExitCode = -1
 	result.Err = err
 	return result

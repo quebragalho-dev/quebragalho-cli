@@ -8,9 +8,9 @@ import (
 
 func TestResumeTextHandlesNilSessionStore(t *testing.T) {
 	m := newModel(context.Background(), Options{})
-	m.sessionStore = nil // force the defensive path
+	m.sessionStore = nil
 
-	got := m.resumeText() // must not panic
+	got := m.resumeText()
 	if !strings.Contains(got, "indisponível") {
 		t.Fatalf("expected a safe 'store unavailable' message, got %q", got)
 	}

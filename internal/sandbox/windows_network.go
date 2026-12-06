@@ -50,13 +50,6 @@ func ValidateWindowsNetworkPolicy(network NetworkPolicy) error {
 	}
 }
 
-// BuildWindowsNetworkInfraPlan returns the mode-INDEPENDENT network
-// infrastructure that `qg sandbox setup` installs: the persistent outbound
-// block filters scoped to the sandbox home's offline-marker SID. It is identical
-// for allow and deny command configs — the per-command mode is enforced at
-// runtime by whether the restricted token carries the offline-marker SID, not by
-// which filters exist. This is what the setup marker fingerprints, so one setup
-// validly serves both modes.
 func BuildWindowsNetworkInfraPlan(config WindowsSandboxCommandConfig) (WindowsNetworkPlan, error) {
 	offlineSID, err := WindowsOfflineMarkerSID(config.SandboxHome)
 	if err != nil {
@@ -71,9 +64,6 @@ func BuildWindowsNetworkInfraPlan(config WindowsSandboxCommandConfig) (WindowsNe
 	}, nil
 }
 
-// WindowsNetworkInfraHash fingerprints the provisioned (mode-independent) network
-// infrastructure so the setup marker validates against the same setup for BOTH
-// command modes. It never folds in the per-command network mode.
 func WindowsNetworkInfraHash(plan WindowsNetworkPlan) (string, error) {
 	canonical := struct {
 		ProviderKey  string                 `json:"providerKey"`

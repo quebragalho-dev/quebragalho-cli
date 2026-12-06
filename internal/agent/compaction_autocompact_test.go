@@ -2,9 +2,6 @@ package agent
 
 import "testing"
 
-// AutoCompactThreshold maps a context window and a user limit to the
-// proactive trigger: a negative limit turns proactive compaction off (0),
-// anything else follows the automatic threshold ceiling.
 func TestAutoCompactThresholdExported(t *testing.T) {
 	cases := []struct {
 		window int

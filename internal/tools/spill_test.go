@@ -10,7 +10,7 @@ import (
 
 func TestTruncateExecOutputSpillWritesFullOutput(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	long := strings.Repeat("line of build output\n", 5000) // ~100KB > 40KB budget
+	long := strings.Repeat("line of build output\n", 5000)
 
 	truncated, wasTruncated := truncateExecOutputSpill(long, defaultMaxOutputTokens, "bash")
 	if !wasTruncated {
@@ -19,7 +19,6 @@ func TestTruncateExecOutputSpillWritesFullOutput(t *testing.T) {
 	if !strings.Contains(truncated, "full output saved to ") {
 		t.Fatalf("truncation notice missing spill path: %q", truncated[:200])
 	}
-	// Extract the path and verify the file holds the complete output.
 	start := strings.Index(truncated, "full output saved to ") + len("full output saved to ")
 	end := strings.Index(truncated[start:], " (grep")
 	spillPath := truncated[start : start+end]
@@ -63,9 +62,6 @@ func TestSweepSpillDirRemovesOnlyOldFiles(t *testing.T) {
 	}
 }
 
-// A spill happens BEFORE bash's model-facing formatter runs its pattern-based
-// secret scan, so the spill itself must scrub pattern-matched credentials —
-// otherwise the file would hold in cleartext exactly what the transcript hides.
 func TestSpillTruncatedOutputScrubsPatternSecrets(t *testing.T) {
 	setTestTempDir(t)
 	githubToken := "ghp_" + strings.Repeat("a", 36)

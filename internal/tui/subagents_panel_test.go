@@ -258,7 +258,6 @@ func TestSubagentsCompactClickExpands(t *testing.T) {
 	if !mm.subagents.expanded {
 		t.Fatalf("click on the compact line (y=%d) must expand the panel", screenY)
 	}
-	// A click elsewhere must not expand.
 	m2 := newModel(context.Background(), Options{})
 	m2.now = func() time.Time { return base }
 	m2.width = 100
@@ -465,7 +464,6 @@ func TestSubagentsSwarmRowsFromTranscript(t *testing.T) {
 func TestSubagentsEnterRunningResolvesChildSession(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := subchatPanelTestModel(t, base)
-	// Running row: keyed by tool call id, child session only in the log.
 	if _, err := m.sessionStore.Create(sessions.CreateInput{SessionID: "parent-1"}); err != nil {
 		t.Fatalf("create parent session: %v", err)
 	}
@@ -503,8 +501,6 @@ func (fake *subagentBgReconcileFake) BackgroundTask(taskID string) (background.T
 	return fake.task, fake.ok
 }
 
-// a background row must settle once the manager reports it finished, and
-// the 2s throttle must persist between polls.
 func TestSubagentsBackgroundRowReconcilesWithManager(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)
@@ -534,7 +530,6 @@ func TestSubagentsBackgroundRowReconcilesWithManager(t *testing.T) {
 	}
 }
 
-// ending the run fails leftover foreground rows but keeps background ones.
 func TestSubagentsSettleRunFailsForegroundOnly(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)
@@ -552,7 +547,6 @@ func TestSubagentsSettleRunFailsForegroundOnly(t *testing.T) {
 	}
 }
 
-// cancelling stops leftover foreground rows but keeps background ones.
 func TestSubagentsCancelAllStopsForegroundOnly(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)
@@ -570,7 +564,6 @@ func TestSubagentsCancelAllStopsForegroundOnly(t *testing.T) {
 	}
 }
 
-// completion must read the usage rollup from the store through Update.
 func TestSubagentsCompletionReadsStoreRollup(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)
@@ -654,7 +647,6 @@ func TestTaskUsageTotalsSumsDeltasAndKeepsRunStartModel(t *testing.T) {
 	}
 }
 
-// cancelling the run through Update must stop the foreground rows.
 func TestSubagentsCancelRunStopsForegroundRows(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)
@@ -673,7 +665,6 @@ func TestSubagentsCancelRunStopsForegroundRows(t *testing.T) {
 	}
 }
 
-// a finished run through Update must fail the leftover foreground rows.
 func TestSubagentsRunFinishSettlesForegroundRows(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := panelTestModel(base)

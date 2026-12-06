@@ -7,29 +7,17 @@ import (
 	"testing"
 )
 
-// setUserConfigRoot redirects config.UserConfigDir() (via os.UserConfigDir) to a
-// throwaway temp dir on every platform, so the trust store never touches the real
-// user config directory. It mirrors internal/config/paths_test.go: os.UserConfigDir
-// reads APPDATA on Windows, HOME on darwin, and XDG_CONFIG_HOME on Linux, so a single
-// env var is not portable.
 func setUserConfigRoot(t *testing.T) {
 	t.Helper()
 	setUserConfigRootForGOOS(t, runtime.GOOS, t.TempDir())
 }
 
-// setUserConfigRootForGOOS redirects the user-config root for goos to a fresh
-// temp dir. Split out from setUserConfigRoot so the darwin mapping is
-// unit-testable on any platform (runtime.GOOS is fixed per build).
 func setUserConfigRootForGOOS(t *testing.T, goos string, root string) {
 	t.Helper()
 	switch goos {
 	case "windows":
 		t.Setenv("APPDATA", root)
 	case "darwin":
-		// config.UserConfigDir is XDG-first on macOS too (it returns
-		// $XDG_CONFIG_HOME when set, else $HOME/.config), so a HOME-only
-		// redirect leaks to an ambient XDG_CONFIG_HOME and every test in
-		// the package shares one store. Redirect both to stay hermetic.
 		t.Setenv("HOME", root)
 		t.Setenv("XDG_CONFIG_HOME", root)
 	default:
@@ -37,10 +25,6 @@ func setUserConfigRootForGOOS(t *testing.T, goos string, root string) {
 	}
 }
 
-// TestSetUserConfigRootForGOOSIsHermeticOnDarwin pins the darwin mapping: an
-// ambient XDG_CONFIG_HOME (XDG-style dotfiles on a dev Mac) must not survive
-// the redirect, or the trust store escapes the per-test root and tests share
-// state. Runs on every platform since the mapping takes goos as a parameter.
 func TestSetUserConfigRootForGOOSIsHermeticOnDarwin(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "ambient"))
 	root := t.TempDir()
@@ -98,7 +82,6 @@ func TestIsTrustedExactMatchNoInheritance(t *testing.T) {
 		t.Fatalf("Trust() error = %v", err)
 	}
 
-	// Real subdirectories of the trusted repo must NOT be trusted.
 	vendorEvil := filepath.Join(repo, "vendor", "evil")
 	src := filepath.Join(repo, "src")
 	if err := os.MkdirAll(vendorEvil, 0o700); err != nil {
@@ -165,12 +148,10 @@ func TestUntrustAbsentIsNoOp(t *testing.T) {
 	setUserConfigRoot(t)
 	dir := t.TempDir()
 
-	// Untrust on an absent path (empty store) must not error.
 	if err := Untrust(dir); err != nil {
 		t.Fatalf("Untrust() on absent path error = %v, want nil", err)
 	}
 
-	// And also when the store exists but does not contain the path.
 	other := t.TempDir()
 	if err := Trust(other); err != nil {
 		t.Fatalf("Trust() error = %v", err)
@@ -188,7 +169,6 @@ func TestNormalizationTrailingDot(t *testing.T) {
 		t.Fatalf("Trust() error = %v", err)
 	}
 
-	// Query with a non-canonical trailing "/." that resolves to the same target.
 	query := filepath.Join(dir, ".")
 	trusted, err := IsTrusted(query)
 	if err != nil {
@@ -206,7 +186,6 @@ func TestNormalizationSymlinkAlias(t *testing.T) {
 		t.Fatalf("Trust() error = %v", err)
 	}
 
-	// A symlink that resolves to the trusted target must match.
 	link := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("os.Symlink unsupported on this platform: %v", err)
@@ -237,8 +216,6 @@ func TestIsTrustedFailClosedOnReadError(t *testing.T) {
 	setUserConfigRoot(t)
 	dir := t.TempDir()
 
-	// Create trust.json as a DIRECTORY so os.ReadFile fails with a non-ErrNotExist
-	// error. This is portable (unlike chmod 0o000, a no-op under root and on Windows).
 	if err := os.MkdirAll(filepath.Dir(storePath(t)), 0o700); err != nil {
 		t.Fatalf("mkdir store parent: %v", err)
 	}
@@ -282,7 +259,6 @@ func TestPersistedFileAndDirModes(t *testing.T) {
 	}
 }
 
-// storePath returns the on-disk trust store path under the redirected config root.
 func storePath(t *testing.T) string {
 	t.Helper()
 	p, err := storeFilePath()
@@ -292,12 +268,6 @@ func storePath(t *testing.T) string {
 	return p
 }
 
-// TestIsTrustedSymlinkRetargetNotTrusted is a regression test for the false
-// positive an external adversarial review found: IsTrusted must compare stored
-// entries as canonical literals and only normalize the incoming query, so a
-// trusted path later replaced by a symlink to attacker content does NOT stay
-// trusted. If IsTrusted re-normalizes stored entries, the stored path re-resolves
-// through the new symlink and matches (fail-open).
 func TestIsTrustedSymlinkRetargetNotTrusted(t *testing.T) {
 	setUserConfigRoot(t)
 	base := t.TempDir()
@@ -317,7 +287,6 @@ func TestIsTrustedSymlinkRetargetNotTrusted(t *testing.T) {
 		t.Fatalf("real dir should be trusted before retarget: ok=%v err=%v", ok, err)
 	}
 
-	// Replace the trusted real directory with a symlink to attacker content.
 	if err := os.Remove(real); err != nil {
 		t.Fatal(err)
 	}

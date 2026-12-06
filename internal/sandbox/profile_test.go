@@ -58,11 +58,6 @@ func TestCredentialDeniesMatchTokenStoreFallbacks(t *testing.T) {
 	}
 }
 
-// TestCredentialDeniesMatchRelativeTokenOverridesFromStoreResolution runs the
-// sandboxed command from a DIFFERENT directory than the QG process, which is
-// what makes this meaningful: the stores resolve a relative override with
-// filepath.Abs against the process working directory, so that is the path the
-// profile has to deny.
 func TestCredentialDeniesMatchRelativeTokenOverridesFromStoreResolution(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows credential deny-read is tracked separately")
@@ -76,16 +71,10 @@ func TestCredentialDeniesMatchRelativeTokenOverridesFromStoreResolution(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The QG process stays in the workspace root while the command runs in the
-	// nested directory, so the two resolutions differ.
 	if err := os.Chdir(workspace); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chdir(originalDir) }()
-	// Model a process whose stores resolved while it was here. The profile pins
-	// this directory once instead of re-reading it per plan, precisely so it
-	// keeps naming the file oauth.ResolveStorePath below computed — the two
-	// resolutions are asserted equal at the end.
 	sandbox.PinProcessCredentialBaseDir(t, workspace)
 
 	envMap := map[string]string{

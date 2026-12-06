@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// stopping a foreground row must actually terminate its process. Starts
-// a real sleeper in its own process group, points the pid lookup at it,
-// drives the stop command built in Update, and requires the process to be
-// gone. Cleanup kills and reaps the sleeper, so a failing test never leaves
-// a stray process behind.
 func TestSubagentsStopKillsForegroundProcess(t *testing.T) {
 	cmd := exec.Command("sleep", "60")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

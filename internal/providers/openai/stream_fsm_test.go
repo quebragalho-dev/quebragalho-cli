@@ -2,7 +2,6 @@ package openai
 
 import "testing"
 
-// Table test fixing all state x event combos for the stream terminal FSM.
 func TestStreamPhaseTable(t *testing.T) {
 	type expectation struct {
 		next streamPhase
@@ -93,9 +92,6 @@ func TestStreamFinishRecordsReason(t *testing.T) {
 	}
 }
 
-// A mapped-empty finish (stop/tool_calls) must not erase a previous
-// length/content_filter: exact dev semantics (old provider.go only wrote when
-// mapFinishReason returned non-empty).
 func TestStreamFinishEmptyKeepsReason(t *testing.T) {
 	s := newToolState(false)
 	if _, ok := s.transition(streamEvFinish, "length"); !ok {

@@ -2,10 +2,6 @@ package updatenotice
 
 import "testing"
 
-// TestEnabledKillSwitchUnifiesBooleanParsing locks the shared boolean
-// vocabulary for QG_NO_UPDATE_CHECK: the legacy "1"/"true" still disable the
-// check, the new true words (yes/on, any case) disable it too, and false
-// words, empty, and unrecognized values keep it enabled.
 func TestEnabledKillSwitchUnifiesBooleanParsing(t *testing.T) {
 	for _, test := range []struct {
 		name  string

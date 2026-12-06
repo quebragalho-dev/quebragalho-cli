@@ -9,9 +9,6 @@ import (
 )
 
 func TestParseAskUserRecommended(t *testing.T) {
-	// recommended is kept only when it resolves to one of the options (canonical
-	// option text), case-insensitively; otherwise it is dropped so Recommended stays
-	// either empty or a member of Options.
 	cases := []struct {
 		name        string
 		options     []any
@@ -123,8 +120,6 @@ func TestAskUserToolAdvertisesNonEmptyQuestionSchema(t *testing.T) {
 }
 
 func TestAskUserToolRunFallsBackWhenNonInteractive(t *testing.T) {
-	// The tool's own Run() is only reached when nothing intercepted the call,
-	// i.e. there is no interactive user. It must degrade gracefully, never block.
 	result := NewAskUserTool().Run(context.Background(), map[string]any{
 		"questions": []any{
 			map[string]any{"question": "Which framework?"},
@@ -167,7 +162,6 @@ func TestCoreReadOnlyToolsIncludeAskUser(t *testing.T) {
 }
 
 func TestParseAskUserQuestionsLenientOptions(t *testing.T) {
-	// minimax-style: options as array of objects with a label field.
 	qs, err := ParseAskUserQuestions(map[string]any{
 		"questions": []any{
 			map[string]any{"question": "Pick a style", "options": []any{
@@ -184,7 +178,6 @@ func TestParseAskUserQuestionsLenientOptions(t *testing.T) {
 		t.Fatalf("coerced options = %v, want [Modern Classic Minimal]", got)
 	}
 
-	// options as a single newline-delimited string.
 	qs, err = ParseAskUserQuestions(map[string]any{
 		"questions": []any{map[string]any{"question": "q", "options": "A\nB"}},
 	})
@@ -195,15 +188,12 @@ func TestParseAskUserQuestionsLenientOptions(t *testing.T) {
 		t.Fatalf("string-split options = %v, want [A B]", got)
 	}
 
-	// no options at all = valid free-text question.
 	if _, err := ParseAskUserQuestions(map[string]any{
 		"questions": []any{map[string]any{"question": "free text?"}},
 	}); err != nil {
 		t.Fatalf("missing options must be allowed: %v", err)
 	}
 
-	// multiSelect is a UI hint: an uncoercible value must NOT fail the call; it
-	// defaults to false (best-effort, like options).
 	qs, err = ParseAskUserQuestions(map[string]any{
 		"questions": []any{map[string]any{"question": "q", "multiSelect": "maybe"}},
 	})
@@ -216,7 +206,6 @@ func TestParseAskUserQuestionsLenientOptions(t *testing.T) {
 }
 
 func TestParseAskUserQuestionsStringItem(t *testing.T) {
-	// minimax-style: a question item that is a bare string, not an object.
 	qs, err := ParseAskUserQuestions(map[string]any{"questions": []any{"What is your name?"}})
 	if err != nil {
 		t.Fatalf("string question item must not error: %v", err)

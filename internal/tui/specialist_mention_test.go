@@ -52,7 +52,6 @@ func TestLeadingSpecialistSuggestions(t *testing.T) {
 		{Name: "worker", WhenToUse: "Work."},
 	}}}
 
-	// A leading "@exp" suggests the explorer specialist.
 	q := extractPathQuery("@exp", 4)
 	if q == nil {
 		t.Fatal("expected a path query for @exp")
@@ -62,7 +61,6 @@ func TestLeadingSpecialistSuggestions(t *testing.T) {
 		t.Fatalf("expected [@explorer], got %#v", got)
 	}
 
-	// A mid-message "@token" is a file reference, not a specialist mention.
 	value := "look at @wor"
 	q2 := extractPathQuery(value, len([]rune(value)))
 	if q2 == nil {

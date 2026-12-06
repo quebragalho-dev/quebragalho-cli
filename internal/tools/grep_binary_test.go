@@ -11,7 +11,6 @@ import (
 func TestGrepSkipsNullByteFiles(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "keep.txt"), "needle here")
-	// Binary content with NUL byte but a plain extension: ripgrep skips these.
 	binary := append([]byte("needle hidden"), 0, 'x', 'y')
 	if err := os.WriteFile(filepath.Join(root, "binary.txt"), binary, 0o644); err != nil {
 		t.Fatal(err)

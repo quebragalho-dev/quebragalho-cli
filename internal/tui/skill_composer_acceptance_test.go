@@ -1,21 +1,3 @@
-// Package tui acceptance tests for spec item 5 — "Skills no composer"
-// (spec: scratchpad/spec-skills.md, approved 2026-11-11).
-//
-// HOW TO USE (Forja): copy this file into internal/tui/ on your branch and run
-//
-//	go test ./internal/tui/ -run 'TestAcceptSkill' -v
-//
-// On base cb16edce every test tagged RED must fail for the reason stated in
-// its comment; tests tagged REGRESSION LOCK must pass already (they pin
-// current behavior the spec says to preserve).
-//
-// Observable surfaces used (no implementation seams):
-//   - composer content after Enter on a suggestion (m.composerValue / m.input)
-//   - transcript rows (transcriptContains) — what the user sees
-//   - m.queuedMessages — the FIFO, verbatim
-//   - m.lastPrompt + recallHistory — what /retry resends and ↑ recalls
-//   - whether a run was launched at all (no transcript "unknown command",
-//     body inlined, no side effects)
 package tui
 
 import (
@@ -30,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/skills"
 )
 
-// --- helpers (self-contained; do not rely on Forja's helpers existing) ------
-
 func acceptSkillModel(t *testing.T, installed ...skills.Skill) model {
 	t.Helper()
 	infos := make([]agent.SkillInfo, 0, len(installed))
@@ -45,8 +25,6 @@ func acceptSkillModel(t *testing.T, installed ...skills.Skill) model {
 	})
 }
 
-// acceptType types text rune by rune (so autocomplete recomputes like a real
-// key flow) and then presses Enter once.
 func acceptTypeEnter(t *testing.T, m model, text string) model {
 	t.Helper()
 	for _, r := range text {
@@ -57,31 +35,15 @@ func acceptTypeEnter(t *testing.T, m model, text string) model {
 	return updated.(model)
 }
 
-// acceptNoLaunch reports whether NO turn was launched. Checking the transcript
-// alone misfires (error rows quote the input verbatim), so the signal is
-// lastPrompt: launchPromptInternal records every launched prompt there.
 func acceptNoLaunch(m model, marker string) bool {
 	return strings.TrimSpace(m.lastPrompt) == ""
 }
 
-// --- Spec bullet 1 -----------------------------------------------------------
-// "No menu de sugestões (/), Enter numa SKILL insere "/<skill> " no composer e
-//  NÃO envia. Repetível: várias skills, em qualquer posição do texto. Enter
-//  sem menu aberto envia."
-
-// RED(cb16edce): today the palette closes as soon as the token contains a
-// space (commandSuggestionsOpen requires a single token), so a skill can only
-// ever be the FIRST word; and Enter on a skill row goes through
-// chooseSuggestion→handleSubmit for non-argument commands (resolveCommand
-// fails for skills → requiresInput=false → submits immediately). The spec
-// wants insertion without submit for skills, and a palette that still offers
-// skills after the first token.
 func TestAcceptSkill_EnterOnSkillSuggestionInsertsWithoutSending(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{
 		Name: "reviewer", Description: "reviews", Content: "BODY-SENTINEL review instructions.",
 	})
 
-	// Type "/" then enough of the name to filter, then accept the suggestion.
 	updated := m
 	for _, r := range "/rev" {
 		u, _ := updated.Update(testKeyText(string(r)))
@@ -90,7 +52,6 @@ func TestAcceptSkill_EnterOnSkillSuggestionInsertsWithoutSending(t *testing.T) {
 	if !updated.suggestionsActive() {
 		t.Fatalf("palette should be open for /rev, got suggestions=%#v", updated.suggestions)
 	}
-	// Find the skill row and select it.
 	found := false
 	for i, s := range updated.suggestions {
 		if s.Name == "/reviewer" {
@@ -112,9 +73,6 @@ func TestAcceptSkill_EnterOnSkillSuggestionInsertsWithoutSending(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): repeatable — a second skill token must be suggestible and
-// insertable after existing text ("check this /rev" → palette opens on the
-// trailing token; Enter inserts "/reviewer " at the cursor, keeps the rest).
 func TestAcceptSkill_SecondSkillTokenInsertableMidText(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{
 		Name: "reviewer", Content: "BODY-SENTINEL review instructions.",
@@ -151,8 +109,6 @@ func TestAcceptSkill_SecondSkillTokenInsertableMidText(t *testing.T) {
 	}
 }
 
-// REGRESSION LOCK: Enter with NO menu open submits (today's plain prompt
-// path). Pins spec sentence "Enter sem menu aberto envia."
 func TestAcceptSkill_EnterWithoutMenuStillSubmits(t *testing.T) {
 	m := acceptSkillModel(t)
 
@@ -163,16 +119,8 @@ func TestAcceptSkill_EnterWithoutMenuStillSubmits(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 2 -----------------------------------------------------------
-// "Comandos embutidos (/model, /clear, /compact...) e comandos do usuário:
-//  Enter no menu continua como hoje."
-
-// REGRESSION LOCK: Enter on a builtin that requires no args executes it
-// (today chooseSuggestion→handleSubmit). /clear empties the transcript — the
-// observable signal.
 func TestAcceptSkill_BuiltinEnterBehaviorUnchanged(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "x"})
-	// Seed the transcript so /clear has a visible effect.
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "SEED-ROW"})
 
 	updated := m
@@ -198,17 +146,6 @@ func TestAcceptSkill_BuiltinEnterBehaviorUnchanged(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 3 -----------------------------------------------------------
-// "No envio de mensagem comum: TODAS as skills citadas como tokens "/<skill>"
-//  (separados por espaço/quebra de linha) carregam, cada uma 1x (1ª ocorrência),
-//  na ordem de aparição; prompt = corpo1 + corpo2 + ... + texto sem os tokens;
-//  texto vazio → nota de invocação sem args (igual hoje)."
-
-// RED(cb16edce): today a plain message containing skill tokens mid-text is
-// sent verbatim (parseCommand sees commandPrompt; no expansion), and a LEADING
-// skill token short-circuits to handleSkillCommand which treats the REST of
-// the line as opaque args (no second-skill expansion, no dedup, order forced
-// to exactly one skill).
 func TestAcceptSkill_SubmitExpandsAllSkillsInOrderWithDedup(t *testing.T) {
 	m := acceptSkillModel(t,
 		skills.Skill{Name: "alpha", Content: "ALPHA-BODY."},
@@ -218,7 +155,6 @@ func TestAcceptSkill_SubmitExpandsAllSkillsInOrderWithDedup(t *testing.T) {
 	next := acceptTypeEnter(t, m, "please /alpha review and /beta then /alpha again MARKORDER")
 
 	joined := transcriptText(next.transcript)
-	// Both bodies inlined, in appearance order, alpha only once.
 	ia := strings.Index(joined, "ALPHA-BODY.")
 	ib := strings.Index(joined, "BETA-BODY.")
 	if ia < 0 || ib < 0 {
@@ -230,7 +166,6 @@ func TestAcceptSkill_SubmitExpandsAllSkillsInOrderWithDedup(t *testing.T) {
 	if strings.Count(joined, "ALPHA-BODY.") != 1 {
 		t.Fatalf("duplicate /alpha must expand once (1st occurrence), got %d copies", strings.Count(joined, "ALPHA-BODY."))
 	}
-	// The surviving user text keeps its words but not the skill tokens.
 	if !strings.Contains(joined, "MARKORDER") {
 		t.Fatalf("user text must survive, got %#v", next.transcript)
 	}
@@ -239,9 +174,6 @@ func TestAcceptSkill_SubmitExpandsAllSkillsInOrderWithDedup(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): tokens split by newline count as tokens too. (A real
-// multiline message: typed Enter would submit, so the composer is set
-// directly, exactly what a pasted multiline draft looks like at submit.)
 func TestAcceptSkill_SkillTokensSeparatedByNewline(t *testing.T) {
 	m := acceptSkillModel(t,
 		skills.Skill{Name: "alpha", Content: "ALPHA-BODY."},
@@ -262,16 +194,9 @@ func TestAcceptSkill_SkillTokensSeparatedByNewline(t *testing.T) {
 	}
 }
 
-// RED(cb16edce) for shape, REGRESSION for content: a message that is ONLY
-// skill tokens leaves empty user text → the bare-invocation note ("ask for
-// them first") rides along, exactly like today's bare /skill. Spec bullet 1
-// (decided 2026-11-11): Enter on an exact skill match in the menu ALWAYS
-// inserts "/skill " and never sends — sending takes a SECOND Enter with the
-// menu closed.
 func TestAcceptSkill_OnlySkillTokensCarryBareInvocationNote(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 
-	// 1st Enter: the menu is open on the exact match — insert, do NOT send.
 	mid := acceptTypeEnter(t, m, "/reviewer")
 	if transcriptContains(mid.transcript, "REVIEW-BODY.") {
 		t.Fatalf("Enter on an exact skill match must insert, not send (spec bullet 1), got %#v", mid.transcript)
@@ -280,7 +205,6 @@ func TestAcceptSkill_OnlySkillTokensCarryBareInvocationNote(t *testing.T) {
 		t.Fatalf("1st Enter must leave \"/reviewer \" in the composer, got %q", got)
 	}
 
-	// 2nd Enter: menu closed, line ends in space — sends body + bare note.
 	updated, _ := mid.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 
@@ -292,12 +216,6 @@ func TestAcceptSkill_OnlySkillTokensCarryBareInvocationNote(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 4 -----------------------------------------------------------
-// "Primeiro token com / que não resolve nada: comportamento de hoje (aviso de
-//  comando desconhecido, não envia). Token desconhecido em outra posição:
-//  literal, sem aviso. "/docs/SKILL.md" não é token."
-
-// REGRESSION LOCK: unknown leading token → "unknown command", nothing sent.
 func TestAcceptSkill_UnknownLeadingSlashStillWarns(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 
@@ -311,13 +229,6 @@ func TestAcceptSkill_UnknownLeadingSlashStillWarns(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): unknown token in NON-leading position is literal text, sent
-// verbatim, no warning. Today "/reviewer /nosuch go" short-circuits in
-// handleSkillCommand and swallows "/nosuch go" as args (it rides along by
-// accident but through the command path, and a fully-unknown mid token with a
-// KNOWN first token never sees the expansion path the spec defines). The
-// observable spec contract: the message is treated as a normal prompt
-// containing one skill + literal "/nosuch", with NO unknown-command warning.
 func TestAcceptSkill_UnknownMidTokenIsLiteralNoWarning(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 
@@ -332,8 +243,6 @@ func TestAcceptSkill_UnknownMidTokenIsLiteralNoWarning(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): "/docs/SKILL.md" is not a token (slash inside the word) —
-// literal text, no expansion attempt, no warning.
 func TestAcceptSkill_PathLikeSlashIsNotAToken(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "docs", Content: "DOCS-BODY."})
 
@@ -350,13 +259,6 @@ func TestAcceptSkill_PathLikeSlashIsNotAToken(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 5 -----------------------------------------------------------
-// "Builtin no 1º token vence ("/clear /reviewer" = /clear). Comando de usuário
-//  no 1º token: os args são dele; skills NÃO expandem dentro."
-
-// REGRESSION LOCK: "/clear /reviewer" runs /clear; the skill never expands.
-// With the menu open on the trailing skill token, the 1st Enter only inserts
-// "/reviewer " (spec bullet 1, 2026-11-11); the 2nd Enter submits.
 func TestAcceptSkill_BuiltinFirstTokenWins(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "SEED-ROW"})
@@ -376,12 +278,6 @@ func TestAcceptSkill_BuiltinFirstTokenWins(t *testing.T) {
 	}
 }
 
-// RED(cb16edce) partially / LOCK partially: user command first token — its
-// args are its own; a skill token INSIDE the args must not expand. Today the
-// user-command path expands the template with the raw args (so the literal
-// text "/reviewer" is sent as prose — acceptable per spec since the skill must
-// NOT load). The RED part for Forja: the skill body must never be inlined, and
-// no second-pass skill expansion may touch the expanded prompt.
 func TestAcceptSkill_UserCommandArgsDoNotExpandSkills(t *testing.T) {
 	root := t.TempDir()
 	writeUserCommand(t, root, "greet.md", "Say hello to $1.")
@@ -390,9 +286,6 @@ func TestAcceptSkill_UserCommandArgsDoNotExpandSkills(t *testing.T) {
 		LoadSkills: func() []skills.Skill { return []skills.Skill{{Name: "reviewer", Content: "REVIEW-BODY."}} },
 	})
 
-	// 1st Enter inserts the trailing skill token (menu open, spec bullet 1);
-	// 2nd Enter submits. The user-command expansion must see the RAW args,
-	// with no skill expansion inside them.
 	mid := acceptTypeEnter(t, m, "/greet /reviewer")
 	if transcriptContains(mid.transcript, "REVIEW-BODY.") {
 		t.Fatalf("skill tokens inside user-command args must NOT expand, got %#v", mid.transcript)
@@ -408,16 +301,6 @@ func TestAcceptSkill_UserCommandArgsDoNotExpandSkills(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 6 -----------------------------------------------------------
-// "Skill + @especialista: skills expandem, @especialista expande depois sobre
-//  o texto. Skill + anexo: anexos vão junto (como hoje)."
-
-// RED(cb16edce): "/reviewer @explorer fix this" — today handleSkillCommand
-// inlines the body with raw args and launchPromptInternal's specialist
-// expansion only looks at the START of the final prompt (the body now leads),
-// so the @mention expansion silently doesn't fire... or worse, fires on the
-// wrong text. Spec: skill expands first, THEN @especialista expands over the
-// resulting text (the user text still begins with @explorer).
 func TestAcceptSkill_SkillThenSpecialistMention(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.agentOptions.Specialists = []agent.SpecialistInfo{
@@ -438,9 +321,6 @@ func TestAcceptSkill_SkillThenSpecialistMention(t *testing.T) {
 	}
 }
 
-// REGRESSION LOCK (attachment half): staging an attachment and submitting a
-// skill-carrying message keeps the attachment on the request. Observable via
-// the transcript attachment summary chip, same as today's /skill path.
 func TestAcceptSkill_SkillMessageKeepsAttachments(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.pendingImages = []qgruntime.ImageBlock{previewImageBlock(t)}
@@ -455,17 +335,6 @@ func TestAcceptSkill_SkillMessageKeepsAttachments(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 7 -----------------------------------------------------------
-// "Durante um turno: mensagem com skill vai para a FIFO (espera o fim do
-//  turno), nunca intercala nem vai no send-now."
-
-// RED(cb16edce): with m.pending, Enter on "text /reviewer" must APPEND the RAW
-// message to m.queuedMessages (FIFO) — not interleave, not send-now, and the
-// expansion happens when the queue drains, not before. Today a plain prompt
-// queues verbatim (good), but a LEADING "/reviewer ..." goes through
-// handleSkillCommand which queues the EXPANDED prompt (spec violation: the
-// queue must hold the raw text so /retry re-expands from raw; see bullet 8)
-// — and Ctrl+Enter would interleave it.
 func TestAcceptSkill_SkillMessageQueuesRawDuringTurn(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.pending = true
@@ -486,8 +355,6 @@ func TestAcceptSkill_SkillMessageQueuesRawDuringTurn(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): Ctrl+Enter (send-now gesture) on a skill message must NOT
-// interleave; it takes the FIFO path like plain Enter.
 func TestAcceptSkill_CtrlEnterOnSkillMessageDoesNotInterleave(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.pending = true
@@ -504,20 +371,6 @@ func TestAcceptSkill_CtrlEnterOnSkillMessageDoesNotInterleave(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 8 -----------------------------------------------------------
-// "/retry re-expande do texto cru; ↑ devolve o texto cru (nunca o corpo da
-//  skill)."
-
-// RED(cb16edce): after submitting "/reviewer MARKRETRY", ↑ must recall the RAW
-// typed text. Today handleSkillCommand→launchOrDeferExpandedPrompt queues/
-// launches the expanded prompt and launchPromptInternal stores THAT in
-// lastPrompt; rememberInput stores the raw composer line, so ↑ works today
-// only on the plain path — the skill path never calls rememberInput with the
-// raw line before clearComposer (handleSubmit does rememberInput(input)
-// BEFORE dispatch, so ↑ recall of raw text actually holds). The RED half is
-// /retry: lastPrompt is the expanded body, so retry re-sends the body, and if
-// the skill file changed between attempts the retry silently runs the OLD
-// body.
 func TestAcceptSkill_RetryReexpandsFromRawText(t *testing.T) {
 	body := "REVIEW-BODY-V1."
 	installed := []skills.Skill{{Name: "reviewer", Content: body}}
@@ -528,8 +381,6 @@ func TestAcceptSkill_RetryReexpandsFromRawText(t *testing.T) {
 		t.Fatalf("setup: skill should have run, got %#v", next.transcript)
 	}
 
-	// The skill changes on disk (loader returns the new body); /retry must
-	// re-expand from the raw typed text and pick up V2.
 	installed[0].Content = "REVIEW-BODY-V2."
 	next.loadSkills = func() []skills.Skill { return installed }
 
@@ -545,10 +396,6 @@ func TestAcceptSkill_RetryReexpandsFromRawText(t *testing.T) {
 	}
 }
 
-// RED(cb16edce): ↑ recalls the raw line, not the expanded body. (On the plain
-// path rememberInput already stores raw; this test locks the SPEC invariant at
-// the acceptance level — Forja must keep it true once the expansion pipeline
-// moves.)
 func TestAcceptSkill_ArrowUpRecallsRawSkillText(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 
@@ -567,15 +414,6 @@ func TestAcceptSkill_ArrowUpRecallsRawSkillText(t *testing.T) {
 	}
 }
 
-// --- Spec bullet 9 (highlight) ----------------------------------------------
-// "Tokens de skill conhecidos destacados no composer (cor de comando), sem
-//  tocar cursor/seleção."
-
-// RED(cb16edce): the composer render applies the command color to known skill
-// tokens. Observable: the rendered composer line for "/reviewer hi" contains
-// the command style's ANSI sequence around "/reviewer" and plain "hi", and
-// the cursor cell is unchanged. There is no such styling today, so this fails
-// at the first assertion.
 func TestAcceptSkill_KnownSkillTokensHighlightedInComposer(t *testing.T) {
 	m := acceptSkillModel(t, skills.Skill{Name: "reviewer", Content: "REVIEW-BODY."})
 	m.input.SetValue("/reviewer MARKHI there")
@@ -586,16 +424,11 @@ func TestAcceptSkill_KnownSkillTokensHighlightedInComposer(t *testing.T) {
 	if len(rendered) == 0 {
 		t.Fatalf("composer render must style the known skill token with the command color, none found")
 	}
-	// Cursor position is untouched by highlighting.
 	if got := m.input.Position(); got != len([]rune("/reviewer MARKHI there")) {
 		t.Fatalf("highlighting must not move the cursor, got %d", got)
 	}
 }
 
-// --- small utilities the acceptance tests need -------------------------------
-
-// stripToANSIContainingLines renders the composer area and returns the lines
-// that contain BOTH an ANSI escape and the token — i.e. styled.
 func stripToANSIContainingLines(m model, token string) []string {
 	view := m.View().Content
 	var out []string

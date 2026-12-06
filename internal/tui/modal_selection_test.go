@@ -76,7 +76,6 @@ func TestCtrlPNMovesPermissionOptions(t *testing.T) {
 		t.Fatal("permission prompt should stay open")
 	}
 	if m.pendingPermission.cursor == start {
-		// Wrap or multi-option: try another N if single step no-op is impossible.
 		if len(permissionOptions(m.pendingPermission.request)) > 1 {
 			t.Fatalf("Ctrl+N should move permission cursor from %d", start)
 		}
@@ -130,7 +129,6 @@ func TestCtrlPNThemePickerPreview(t *testing.T) {
 	if m.picker == nil || m.picker.kind != pickerTheme {
 		t.Fatalf("setup: expected theme picker, got %#v", m.picker)
 	}
-	// Move with Ctrl+N — should not error; preview path is inside pickerMoved.
 	start := m.picker.selected
 	updated, _ = m.Update(testKeyCtrl('n'))
 	m = updated.(model)

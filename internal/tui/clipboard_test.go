@@ -19,18 +19,11 @@ func TestMouseRightPressDetectsRightClick(t *testing.T) {
 }
 
 func TestRightClickReturnsClipboardReadCmd(t *testing.T) {
-	// A right-click pastes the clipboard directly (no menu): it returns the async
-	// clipboard-read command. Assert at the handleMouse/handleSetupMouse scope
-	// where the contract actually lives — not via Update, which batches unrelated
-	// commands (ticks, etc.) so a nil-check there passes even if the right-click
-	// branch regresses.
 	m := mouseTestModel()
 	if _, cmd := m.handleMouse(testMouseClick(tea.MouseRight, 40, 10)); cmd == nil {
 		t.Fatal("a right-click in the chat should return the clipboard-read command")
 	}
 
-	// Setup mode is routed to handleSetupMouse, which has its own right-click
-	// branch; without it setup would swallow the paste.
 	s := mouseTestModel()
 	if _, cmd := s.handleSetupMouse(testMouseClick(tea.MouseRight, 40, 10)); cmd == nil {
 		t.Fatal("a right-click in setup should return the clipboard-read command")
@@ -38,7 +31,6 @@ func TestRightClickReturnsClipboardReadCmd(t *testing.T) {
 }
 
 func TestClipboardReadRoutesToFocusedField(t *testing.T) {
-	// Composer when no modal field is focused.
 	m2 := newModel(context.Background(), Options{})
 	updated2, _ := m2.Update(clipboardReadMsg{content: "hello world"})
 	if next := updated2.(model); !strings.Contains(next.input.Value(), "hello world") {

@@ -75,9 +75,6 @@ type Options struct {
 	InboundPolicy InboundPolicy
 }
 
-// Service owns one live peer endpoint plus the registry used to discover other
-// local QG sessions. The transport is platform-specific, while framing,
-// identity resolution, limits, and delivery policy remain shared.
 type Service struct {
 	mu              sync.RWMutex
 	root            string
@@ -157,9 +154,6 @@ func New(options Options) (*Service, error) {
 	}, nil
 }
 
-// canonicalRuntimePath normalizes aliases in the existing prefix. It does not
-// establish a security boundary; ensurePrivateDir validates that boundary when
-// the service starts.
 func canonicalRuntimePath(path string) (string, error) {
 	missing := make([]string, 0, 4)
 	existing := filepath.Clean(path)
@@ -188,9 +182,6 @@ func canonicalRuntimePath(path string) (string, error) {
 	return resolved, nil
 }
 
-// WithInboundMessage carries a peer message's relay chain through the agent
-// turn so a deliberate send_message reply or forward can extend it. Ordinary
-// user turns have no chain and start a fresh one.
 func WithInboundMessage(ctx context.Context, message InboundMessage) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -314,8 +305,6 @@ func (service *Service) Close() error {
 	return errors.Join(closeErrs...)
 }
 
-// ResolveHeld settles a message that was parked for local approval and sends a
-// terminal receipt back to its sender. Repeated or stale decisions are ignored.
 func (service *Service) ResolveHeld(ctx context.Context, messageID string, status DeliveryStatus) error {
 	if status != DeliveryDelivered && status != DeliveryDenied && status != DeliveryExpired {
 		return fmt.Errorf("peer messaging: invalid held-message status %q", status)
@@ -488,8 +477,6 @@ func (service *Service) registryPeers() ([]Peer, error) {
 	return append([]Peer(nil), peers...), nil
 }
 
-// registeredPeer replaces all sender-controlled identity metadata with the
-// record published by the live service that owns the claimed endpoint.
 func (service *Service) registeredPeer(claimed Peer) (Peer, error) {
 	peers, err := service.registryPeers()
 	if err != nil {
@@ -1219,8 +1206,6 @@ func validPeerRef(endpoint, ref string) bool {
 	if ref == peerRef(endpoint) {
 		return true
 	}
-	// Accept references from a process that was already running during an
-	// in-place upgrade. New sessions always publish the wider reference.
 	sum := sha256.Sum256([]byte(endpoint))
 	return ref == hex.EncodeToString(sum[:4])
 }

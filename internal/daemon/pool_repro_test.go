@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// Forcing Drain between the draining check and the lease select must still
-// refuse: the select can pick the free slot even with drained closed.
 func TestPoolAcquireNeverAdmitsAfterDrain(t *testing.T) {
 	const trials = 50
 	admits := 0

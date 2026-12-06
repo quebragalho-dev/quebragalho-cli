@@ -10,8 +10,6 @@ import (
 	"syscall"
 )
 
-// statuslineTestProcessAlive reports whether pid still runs (zombies count
-// as gone: the group kill reaps through init).
 func statuslineTestProcessAlive(pid int) bool {
 	if pid <= 1 {
 		return false
@@ -26,8 +24,6 @@ func statuslineTestProcessAlive(pid int) bool {
 	return !statuslineTestProcessZombie(pid)
 }
 
-// statuslineTestProcessZombie reports a zombie state via ps, mirroring the
-// execution package's reap-aware check without importing test-only helpers.
 func statuslineTestProcessZombie(pid int) bool {
 	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {

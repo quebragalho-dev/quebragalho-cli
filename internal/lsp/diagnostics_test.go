@@ -21,7 +21,6 @@ func TestHasErrors(t *testing.T) {
 	if !hasErrors([]Diagnostic{{Severity: SeverityWarning}, {Severity: SeverityError}}) {
 		t.Fatal("an error diagnostic should be detected")
 	}
-	// Unset severity is treated as an error (conservative).
 	if !hasErrors([]Diagnostic{{Message: "no severity"}}) {
 		t.Fatal("unset severity should count as an error")
 	}

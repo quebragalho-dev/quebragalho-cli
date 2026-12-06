@@ -55,11 +55,9 @@ func TestMailboxSendAndConsume(t *testing.T) {
 	if len(msgs) != 2 {
 		t.Fatalf("got %d messages, want 2", len(msgs))
 	}
-	// First read returns them as unread (pre-consume snapshot), with defaults set.
 	if msgs[0].Read || msgs[0].Type != "message" || msgs[0].To != "bob" || msgs[0].Time == "" {
 		t.Fatalf("message defaults wrong: %+v", msgs[0])
 	}
-	// Second read shows them already consumed (read).
 	msgs2, err := mb.ReadAndConsume("team", "bob")
 	if err != nil {
 		t.Fatalf("ReadAndConsume 2: %v", err)
@@ -89,7 +87,6 @@ func TestMailboxOversizeMessageRejected(t *testing.T) {
 	if !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("oversize Send err = %v, want ErrMessageTooLarge", err)
 	}
-	// Nothing should have been written.
 	msgs, _ := mb.ReadAndConsume("team", "bob")
 	if len(msgs) != 0 {
 		t.Fatalf("oversize Send must not persist, got %d messages", len(msgs))
@@ -111,7 +108,6 @@ func TestMailboxFullRejected(t *testing.T) {
 
 func TestMailboxMalformedFailsClosed(t *testing.T) {
 	mb := newTestMailbox(t)
-	// Write a valid message so the inbox path exists, then corrupt the file.
 	if err := mb.Send("team", "bob", Message{From: "a", Body: "ok"}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -125,7 +121,6 @@ func TestMailboxMalformedFailsClosed(t *testing.T) {
 	if _, err := mb.ReadAndConsume("team", "bob"); err == nil {
 		t.Fatal("malformed inbox must fail closed (error), not be treated as empty")
 	}
-	// A subsequent Send also fails closed rather than clobbering unknown data.
 	if err := mb.Send("team", "bob", Message{From: "a", Body: "x"}); err == nil {
 		t.Fatal("Send into a malformed inbox must fail closed")
 	}
@@ -133,8 +128,6 @@ func TestMailboxMalformedFailsClosed(t *testing.T) {
 
 func TestMailboxPathConfinement(t *testing.T) {
 	mb := newTestMailbox(t)
-	// A traversal-style name is sanitized into a single safe segment; the inbox
-	// stays under BaseDir.
 	path, err := mb.inboxPath("../../evil", "../escape")
 	if err != nil {
 		t.Fatalf("inboxPath: %v", err)
@@ -168,8 +161,6 @@ func TestMailboxTightensDirPerms(t *testing.T) {
 		t.Skip("unix file modes")
 	}
 	base := t.TempDir()
-	// Pre-create the team + inboxes dirs with broad perms; ensureInboxDir must
-	// tighten them to 0700 despite MkdirAll leaving existing dirs untouched.
 	broad := filepath.Join(base, "team", "inboxes")
 	if err := os.MkdirAll(broad, 0o755); err != nil {
 		t.Fatalf("pre-create: %v", err)
@@ -197,9 +188,7 @@ func TestMailboxRejectsSymlinkedInboxDir(t *testing.T) {
 		t.Skip("symlink semantics differ")
 	}
 	base := t.TempDir()
-	outside := t.TempDir() // a dir OUTSIDE base
-	// Plant a symlink: <base>/team/inboxes -> <outside>. A lexical check passes,
-	// but the symlink-aware confinement must reject the write.
+	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(base, "team"), 0o700); err != nil {
 		t.Fatalf("mkdir team: %v", err)
 	}
@@ -213,7 +202,6 @@ func TestMailboxRejectsSymlinkedInboxDir(t *testing.T) {
 	if err := mb.Send("team", "bob", Message{From: "a", Body: "escape"}); err == nil {
 		t.Fatal("Send into a symlinked-out inbox dir must fail closed")
 	}
-	// And nothing was written outside the base.
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Fatalf("write escaped base via symlink: %d entries in %s", len(entries), outside)
 	}
@@ -237,8 +225,6 @@ func TestMailboxLockReleaseKeepsStablePath(t *testing.T) {
 }
 
 func TestAcquireLockIgnoresOldUnlockedFile(t *testing.T) {
-	// A crashed holder can leave an old file behind, but the kernel releases its
-	// advisory lock. Acquisition must succeed without renaming the stable path.
 	lockPath := filepath.Join(t.TempDir(), "x.lock")
 	if err := os.WriteFile(lockPath, []byte("dead-holder"), 0o600); err != nil {
 		t.Fatalf("seed old lock metadata: %v", err)
@@ -258,7 +244,6 @@ func TestAcquireLockIgnoresOldUnlockedFile(t *testing.T) {
 }
 
 func TestAcquireLockDoesNotBreakHeldLock(t *testing.T) {
-	// File age is irrelevant while the kernel reports an active holder.
 	lockPath := filepath.Join(t.TempDir(), "x.lock")
 	release, err := acquireLock(filepath.Dir(lockPath), lockPath, time.Second)
 	if err != nil {
@@ -293,10 +278,6 @@ func TestAcquireLockRefusesRedirectedPath(t *testing.T) {
 
 func TestMailboxConcurrentSends(t *testing.T) {
 	mb := newTestMailbox(t)
-	// High fan-out exercises heavy contention (a lock regression — e.g. a Windows
-	// sharing-violation treated as fatal — surfaces as lost/failed messages here).
-	// The lock timeout is generous so a slow CI (Windows file ops are slow under
-	// 200-way contention) never times a legitimate send out and flakes.
 	mb.LockTimeout = 60 * time.Second
 	const n = 200
 	var wg sync.WaitGroup
@@ -334,10 +315,8 @@ func TestMailboxRenameRetry(t *testing.T) {
 	mb.rename = func(src, dst string) error {
 		attempts++
 		if attempts < 3 {
-			// Return a retryable Windows sharing violation error
 			return syscall.Errno(32)
 		}
-		// Then succeed
 		return os.Rename(src, dst)
 	}
 

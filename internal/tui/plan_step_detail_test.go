@@ -7,8 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-// lastCardText returns the text of the most recently appended transcript row —
-// the plan-step detail card built by appendPlanStepCard.
 func lastCardText(m model) string {
 	if len(m.transcript) == 0 {
 		return ""
@@ -16,11 +14,6 @@ func lastCardText(m model) string {
 	return m.transcript[len(m.transcript)-1].text
 }
 
-// TestPlanStepDetailByStatus: a completed step reads as "what we did" (outcome,
-// duration, the model's note, and the captured changes/commands); a pending
-// step reads as "what we will do" (forward framing + the planned approach). With
-// no provider configured the explanation falls back to the local summary, so the
-// structured sections and status framing render synchronously.
 func TestPlanStepDetailByStatus(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return t0.Add(5 * time.Minute) }}
@@ -35,7 +28,6 @@ func TestPlanStepDetailByStatus(t *testing.T) {
 		},
 	}
 
-	// Completed step -> "what we did" (local fallback, no provider).
 	m.transcript = m.appendPlanStepCard(0, "", false)
 	done := lastCardText(m)
 	for _, want := range []string{"Concluído em 1m 20s.", "Concluído: 1 arquivo alterado, 1 comando.", "O que foi feito", "wired the click handler", "Arquivos alterados (1)", "Comandos executados (1)", "o que foi feito neste passo"} {
@@ -44,7 +36,6 @@ func TestPlanStepDetailByStatus(t *testing.T) {
 		}
 	}
 
-	// Pending step -> "what we will do".
 	m.transcript = dropTranscriptRowsByID(m.transcript, planStepDetailRowID)
 	m.transcript = m.appendPlanStepCard(1, "", false)
 	pending := lastCardText(m)
@@ -58,9 +49,6 @@ func TestPlanStepDetailByStatus(t *testing.T) {
 	}
 }
 
-// TestPlanStepDetailAIExplanation: the loading card shows the "Writing
-// explanation…" line and the model's write-up delivered through Update replaces
-// the card in place and is cached, so re-rendering the step is instant.
 func TestPlanStepDetailAIExplanation(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return t0 }}
@@ -69,13 +57,11 @@ func TestPlanStepDetailAIExplanation(t *testing.T) {
 	m.planDetailStep = 0
 	key := planStepExplanationKey(m.plan.steps[0])
 
-	// Loading card via the production builder.
 	m.transcript = m.appendPlanStepCard(0, "", true)
 	if loading := lastCardText(m); !strings.Contains(loading, "Escrevendo explicação…") {
 		t.Errorf("loading card should show the writing line:\n%s", loading)
 	}
 
-	// The model's write-up arrives through the production Update path.
 	updated, _ := m.Update(planStepExplanationMsg{stepIndex: 0, key: key, gen: m.planDetailGen, text: "We added the new button and wired up its click."})
 	m = updated.(model)
 	if got := lastCardText(m); !strings.Contains(got, "We added the new button") {
@@ -85,7 +71,6 @@ func TestPlanStepDetailAIExplanation(t *testing.T) {
 		t.Error("write-up should be cached for instant re-render")
 	}
 
-	// Re-render from cache: no second request needed.
 	m.transcript = dropTranscriptRowsByID(m.transcript, planStepDetailRowID)
 	m.transcript = m.appendPlanStepCard(0, m.stepExplanation[key], false)
 	if got := lastCardText(m); !strings.Contains(got, "We added the new button") {
@@ -93,8 +78,6 @@ func TestPlanStepDetailAIExplanation(t *testing.T) {
 	}
 }
 
-// TestPlanStepDetailLateResponseStaysClosed: a write-up that lands after the
-// card was closed is cached but must not re-add the card.
 func TestPlanStepDetailLateResponseStaysClosed(t *testing.T) {
 	m := model{now: time.Now}
 	m.plan.steps = []planStep{{content: "do the thing", status: "completed"}}
@@ -110,14 +93,12 @@ func TestPlanStepDetailLateResponseStaysClosed(t *testing.T) {
 	}
 }
 
-// TestCaptureStepNarration: assistant prose is attributed to the in_progress
-// step, blank/duplicate segments are dropped, and no step swallows another's.
 func TestCaptureStepNarration(t *testing.T) {
 	m := model{now: time.Now}
 	m.plan.steps = []planStep{{content: "build it", status: "in_progress"}}
 	m = m.captureStepNarration("First I'll scaffold the file.")
-	m = m.captureStepNarration("First I'll scaffold the file.") // duplicate -> collapsed
-	m = m.captureStepNarration("   ")                           // blank -> ignored
+	m = m.captureStepNarration("First I'll scaffold the file.")
+	m = m.captureStepNarration("   ")
 	m = m.captureStepNarration("Now I'll wire it up.")
 	got := m.stepNarration["build it"]
 	if len(got) != 2 {
@@ -128,17 +109,13 @@ func TestCaptureStepNarration(t *testing.T) {
 	}
 }
 
-// TestSidebarPlanSelectablesOffsets locks the click-to-step mapping against the
-// renderContextSidebar layout: with no agents the AGENTS section is header +
-// placeholder (2 lines), then a blank + PLAN header (2 lines), so step 0 sits on
-// sidebar line 4.
 func TestCaptureStepWork(t *testing.T) {
 	m := model{now: time.Now}
 	m.plan.steps = []planStep{{content: "build it", status: "in_progress"}}
 	m = m.captureStepWork(transcriptRow{kind: rowToolResult, tool: "write_file", text: "wrote style.css", detail: "+ body {}"})
 	m = m.captureStepWork(transcriptRow{kind: rowToolResult, tool: "bash", text: "ran go build", detail: "exit 0"})
-	m = m.captureStepWork(transcriptRow{kind: rowToolResult, tool: "read_file", text: "read x"}) // ignored: not a work tool
-	m = m.captureStepWork(transcriptRow{kind: rowToolCall, tool: "write_file", text: "call"})    // ignored: not a result
+	m = m.captureStepWork(transcriptRow{kind: rowToolResult, tool: "read_file", text: "read x"})
+	m = m.captureStepWork(transcriptRow{kind: rowToolCall, tool: "write_file", text: "call"})
 	work := m.stepWork["build it"]
 	if len(work) != 2 {
 		t.Fatalf("want 2 captured items (write_file + bash), got %d", len(work))
@@ -154,8 +131,6 @@ func TestCaptureStepWork(t *testing.T) {
 	}
 }
 
-// TestPlanStepDetailToggle: re-clicking the open step hides the card (no
-// stacking); clicking a different step switches; at most one card at a time.
 func TestPlanStepExplanationLinesStayShort(t *testing.T) {
 	m := model{}
 	cases := []struct {

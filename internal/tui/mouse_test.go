@@ -66,8 +66,6 @@ func TestMouseClickSelectsThenAppliesPickerRow(t *testing.T) {
 	width := m.chatColumnWidth()
 	top := m.overlayMouseTop(len(viewLines(m.pickerOverlay(width))), width)
 	rows := strings.Split(plainRender(t, m.pickerOverlay(width)), "\n")
-	// Ladder rows start after the border, title and range lines: auto, then
-	// one row per level ("alto" here).
 	x := lipgloss.Width(rows[4][:strings.Index(rows[4], "alto")])
 	click := testMouseClick(tea.MouseLeft, x, top+4)
 	updated, cmd := m.Update(click)
@@ -123,7 +121,6 @@ func TestMouseClickSelectsThenContinuesSetupModelRow(t *testing.T) {
 	updated, cmd = next.Update(click)
 	next = updated.(model)
 	_ = cmd
-	// The model screen is the last stage: a repeat click completes setup.
 	if next.setup.visible {
 		t.Fatal("second setup model click should complete setup and close the wizard")
 	}
@@ -315,10 +312,6 @@ func TestTranscriptSelectionIgnoresButtonlessMotion(t *testing.T) {
 
 	updated, _ := m.Update(testMouseClick(tea.MouseLeft, 3, textY))
 	m = updated.(model)
-	// A pure hover (motion with no button pressed, as AllMotion/1003 reports
-	// it) must NOT extend the selection: it falls through to hover handling
-	// instead. Only a motion carrying a pressed button continues the drag
-	// (see TestTranscriptSelectionLeftDragDoesNotResetAnchor).
 	updated, _ = m.Update(testMouseMotion(tea.MouseNone, 8, textY))
 	m = updated.(model)
 
@@ -335,8 +328,6 @@ func TestTranscriptSelectionLeftDragDoesNotResetAnchor(t *testing.T) {
 
 	updated, _ := m.Update(testMouseClick(tea.MouseLeft, 3, textY))
 	m = updated.(model)
-	// A left-button drag is Action==Motion with Button==Left; this must update the
-	// cursor without resetting the selection anchor.
 	updated, _ = m.Update(testMouseMotion(tea.MouseLeft, 8, textY))
 	m = updated.(model)
 
@@ -363,11 +354,6 @@ func TestTranscriptSelectionReleaseExtendsRangeWithoutMotion(t *testing.T) {
 	}
 }
 
-// A completed selection stays "active" through the async copy-command grace
-// window (transcriptCopiedMsg hasn't landed yet), but the drag itself is over.
-// A genuine hover motion (no button held) arriving in that window must NOT be
-// treated as a drag continuation — it must fall through to hover handling
-// instead of silently moving the selection the user just released.
 func TestTranscriptHoverAfterReleaseDoesNotMoveSelection(t *testing.T) {
 	m := withSidebarContent(mouseTestModel())
 	m.mouseCapture = true
@@ -386,9 +372,6 @@ func TestTranscriptHoverAfterReleaseDoesNotMoveSelection(t *testing.T) {
 	}
 	before := m.selectedTranscriptText()
 
-	// A hover (no button) moves further along the same line, in the window
-	// before transcriptCopiedMsg has landed (m.transcriptSelection.active is
-	// still true here).
 	updated, _ = m.Update(testMouseMotion(tea.MouseNone, 10, textY))
 	m = updated.(model)
 
@@ -397,16 +380,9 @@ func TestTranscriptHoverAfterReleaseDoesNotMoveSelection(t *testing.T) {
 	}
 }
 
-// Dragging a selection past the top edge of the visible transcript must
-// auto-scroll toward older content and extend the selection to follow — the
-// classic "drag past the viewport edge keeps scrolling" affordance.
 func TestTranscriptSelectionDragPastTopEdgeAutoScrolls(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	// This test exercises the animated glide specifically; reducedMotion
-	// defaults from TTY detection (see defaultReducedMotion), which differs
-	// between a local dev shell and CI's non-TTY runners — set it explicitly
-	// so the test is deterministic regardless of environment.
 	m.reducedMotion = false
 	for i := 0; i < 80; i++ {
 		m.transcript = appendRow(m.transcript, rowUser, "line content")
@@ -422,10 +398,8 @@ func TestTranscriptSelectionDragPastTopEdgeAutoScrolls(t *testing.T) {
 	scrollBefore := m.chatScrollOffset
 
 	frame, _, _ := m.transcriptHitTestLayout()
-	aboveBody := frame.bodyRect.y - 1 // one row above the visible transcript body
+	aboveBody := frame.bodyRect.y - 1
 
-	// A left-button drag (not a hover) moved past the top edge: the smooth-glide
-	// chain must start immediately (first step + a scheduled tick).
 	updated, cmd := m.Update(testMouseMotion(tea.MouseLeft, 0, aboveBody))
 	m = updated.(model)
 	if cmd == nil {
@@ -438,9 +412,6 @@ func TestTranscriptSelectionDragPastTopEdgeAutoScrolls(t *testing.T) {
 		t.Fatal("dragging past the top edge should auto-scroll toward older content")
 	}
 
-	// A single small step may land on a blank spacer row between messages (no
-	// text there yet) — drive the tick chain forward like a sustained real hold
-	// would, and the cursor must eventually reach a genuinely earlier line.
 	for i := 0; i < 10 && m.transcriptSelection.cursor.bodyY >= cursorBefore; i++ {
 		updated, _ = m.Update(dragEdgeScrollTickMsg{seq: m.edgeScrollSeq})
 		m = updated.(model)
@@ -454,17 +425,14 @@ func TestTranscriptSelectionDragPastTopEdgeAutoScrolls(t *testing.T) {
 	}
 }
 
-// Symmetric to the top-edge case: dragging past the BOTTOM edge scrolls toward
-// newer content. Requires scrolling up first so there's somewhere to scroll back
-// down to (chatScrollOffset=0 already sits at the bottom).
 func TestTranscriptSelectionDragPastBottomEdgeAutoScrolls(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	m.reducedMotion = false // deterministic across local/CI TTY-detection differences
+	m.reducedMotion = false
 	for i := 0; i < 80; i++ {
 		m.transcript = appendRow(m.transcript, rowUser, "line content")
 	}
-	m.chatScrollOffset = chatWheelScrollLines * 3 // scrolled up, away from the bottom
+	m.chatScrollOffset = chatWheelScrollLines * 3
 
 	textY := topmostVisibleTranscriptMouseY(t, m)
 	updated, _ := m.Update(testMouseClick(tea.MouseLeft, 0, textY))
@@ -476,7 +444,7 @@ func TestTranscriptSelectionDragPastBottomEdgeAutoScrolls(t *testing.T) {
 	scrollBefore := m.chatScrollOffset
 
 	frame, _, _ := m.transcriptHitTestLayout()
-	belowBody := frame.bodyRect.y + frame.bodyRect.height // one row below the visible transcript body
+	belowBody := frame.bodyRect.y + frame.bodyRect.height
 
 	updated, cmd := m.Update(testMouseMotion(tea.MouseLeft, 0, belowBody))
 	m = updated.(model)
@@ -503,13 +471,10 @@ func TestTranscriptSelectionDragPastBottomEdgeAutoScrolls(t *testing.T) {
 	}
 }
 
-// The glide tick chain must self-terminate the instant the drag moves back into
-// the visible body — otherwise a stray scheduled tick could keep scrolling after
-// the user has already dragged back to the content they wanted selected.
 func TestTranscriptSelectionEdgeGlideStopsWhenDragReturnsToBody(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	m.reducedMotion = false // deterministic across local/CI TTY-detection differences
+	m.reducedMotion = false
 	for i := 0; i < 80; i++ {
 		m.transcript = appendRow(m.transcript, rowUser, "line content")
 	}
@@ -531,8 +496,6 @@ func TestTranscriptSelectionEdgeGlideStopsWhenDragReturnsToBody(t *testing.T) {
 		t.Fatalf("edgeScrollDelta = %d, want 0 (dragging back into the body must stop the glide)", m.edgeScrollDelta)
 	}
 
-	// A tick already in flight from before the drag returned must be a no-op —
-	// it carries the OLD seq, which no longer matches.
 	scrollBefore := m.chatScrollOffset
 	updated, _ = m.Update(dragEdgeScrollTickMsg{seq: seqWhileGliding})
 	m = updated.(model)
@@ -541,17 +504,10 @@ func TestTranscriptSelectionEdgeGlideStopsWhenDragReturnsToBody(t *testing.T) {
 	}
 }
 
-// A keypress mid-glide clears m.transcriptSelection.active directly (the
-// KeyPressMsg handler in model.go), NOT through stopEdgeScroll — so
-// edgeScrollDelta is left stale. If a fresh drag past the SAME edge afterward
-// doesn't reset it, startEdgeScroll's "already running" fast path is fooled into
-// thinking a chain is already active and silently does nothing: no immediate
-// step, no scheduled tick. The press handler must reset glide state so every new
-// drag starts clean regardless of how the previous one ended.
 func TestTranscriptSelectionEdgeGlideRecoversAfterKeypressInterrupt(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	m.reducedMotion = false // deterministic across local/CI TTY-detection differences
+	m.reducedMotion = false
 	for i := 0; i < 80; i++ {
 		m.transcript = appendRow(m.transcript, rowUser, "line content")
 	}
@@ -568,8 +524,6 @@ func TestTranscriptSelectionEdgeGlideRecoversAfterKeypressInterrupt(t *testing.T
 		t.Fatal("sanity check failed: the glide chain should be running")
 	}
 
-	// A keypress interrupts the drag WITHOUT releasing the mouse — clears
-	// transcriptSelection.active directly, bypassing stopEdgeScroll.
 	updated, _ = m.Update(testKey('a'))
 	m = updated.(model)
 	if m.transcriptSelection.active {
@@ -579,11 +533,6 @@ func TestTranscriptSelectionEdgeGlideRecoversAfterKeypressInterrupt(t *testing.T
 		t.Fatal("sanity check failed: edgeScrollDelta should still be stale here (that's the bug this test guards)")
 	}
 
-	// A brand-new press+drag past the SAME edge must glide normally, not be
-	// silently swallowed by the stale state from the interrupted drag. The
-	// viewport shifted from the first glide's step, so the topmost visible text
-	// line's on-screen Y must be recomputed — reusing the ORIGINAL textY would
-	// fail for an unrelated reason (it may now land on a blank spacer row).
 	textY = topmostVisibleTranscriptMouseY(t, m)
 	updated, _ = m.Update(testMouseClick(tea.MouseLeft, 0, textY))
 	m = updated.(model)
@@ -785,7 +734,7 @@ func TestMCPAddWizardMouseSelectsAndActivatesType(t *testing.T) {
 	overlay := m.mcpAddWizardOverlay(width)
 	lines := viewLines(overlay)
 	left, _, _ := normalizeOverlayBlock(lines, width)
-	y := m.overlayMouseTop(len(lines), width) + 5 // second type row: top border + step + rule + title + first row
+	y := m.overlayMouseTop(len(lines), width) + 5
 	msg := testMouseClick(tea.MouseLeft, left+2, y)
 
 	updated, cmd := m.Update(msg)
@@ -873,9 +822,6 @@ func TestMouseCaptureOnlyDuringInteractiveSetupStages(t *testing.T) {
 	}
 }
 
-// TestComposerMouseSelectionBlockedInDetailedMode: composer mouse hit-testing
-// is disabled while the detailed transcript view is active, so wheel and click
-// events in the composer area reach the transcript body instead.
 func TestComposerMouseSelectionBlockedInDetailedMode(t *testing.T) {
 	m := mouseTestModel()
 	m.input.SetValue("some text")
@@ -952,9 +898,6 @@ func mouseTestModel() model {
 	return m
 }
 
-// withSidebarContent gives the model an active plan so the two-column sidebar
-// stays put (an empty panel now auto-hides), for tests that depend on the
-// narrower chat-column geometry.
 func withSidebarContent(m model) model {
 	m.plan.steps = []planStep{{content: "wire it up", status: "in_progress"}}
 	return m
@@ -979,8 +922,6 @@ func TestParseTracerPidNonZero(t *testing.T) {
 }
 
 func TestParseTracerPidMalformed(t *testing.T) {
-	// Non-numeric values are treated as non-zero since any non-"0" string
-	// indicates a tracer is attached, matching the function's semantics.
 	if got := parseTracerPid([]byte("TracerPid: abc\n")); !got {
 		t.Fatal("malformed TracerPid should return true (non-zero string)")
 	}
@@ -1009,10 +950,6 @@ func setupMouseTestModel() model {
 	return m
 }
 
-// A press followed by a pure hover (no button held) must not extend the
-// selection: after the click lands on "hello", a Button-None motion to the end
-// of the line must leave selectedTranscriptText() empty rather than dragging
-// "hello" along with the cursor.
 func TestHoverWithoutButtonDoesNotSelectAfterPress(t *testing.T) {
 	m := withSidebarContent(mouseTestModel())
 	m.mouseCapture = true
@@ -1032,10 +969,6 @@ func TestHoverWithoutButtonDoesNotSelectAfterPress(t *testing.T) {
 	}
 }
 
-// A release must always end the drag, even when setup becomes visible mid-drag
-// and swallows the release through handleSetupMouse: after press, release with
-// setup.visible=true, then hover — dragging must be false so the hover does
-// not keep extending a stuck selection.
 func TestReleaseEndsDragEvenWhenSetupIntercepts(t *testing.T) {
 	m := withSidebarContent(mouseTestModel())
 	m.mouseCapture = true
@@ -1047,8 +980,6 @@ func TestReleaseEndsDragEvenWhenSetupIntercepts(t *testing.T) {
 	if !m.transcriptSelection.dragging {
 		t.Fatal("sanity check failed: press should set dragging")
 	}
-	// Setup appears mid-drag (e.g. a first-run gate) and would route the
-	// release to handleSetupMouse, which ignores it today.
 	m.setup.visible = true
 	updated, _ = m.Update(testMouseRelease(tea.MouseNone, 8, textY))
 	m = updated.(model)
@@ -1061,11 +992,6 @@ func TestReleaseEndsDragEvenWhenSetupIntercepts(t *testing.T) {
 	}
 }
 
-// A press in the composer followed by a pure hover (no button held) must not
-// extend the composer selection: after the click lands, a Button-None motion
-// further along the line must leave selectedComposerText() empty rather than
-// dragging a selection along with the cursor (the composer twin of
-// TestHoverWithoutButtonDoesNotSelectAfterPress).
 func TestComposerHoverWithoutButtonDoesNotSelectAfterPress(t *testing.T) {
 	m := mouseTestModel()
 	m.input.SetValue("hello world")
@@ -1085,10 +1011,6 @@ func TestComposerHoverWithoutButtonDoesNotSelectAfterPress(t *testing.T) {
 	}
 }
 
-// A release must always end the composer drag, even when setup becomes visible
-// mid-drag and swallows the release through handleSetupMouse: after press,
-// release with setup.visible=true, then hover — the composer selection must
-// not keep extending as if the button were still held.
 func TestComposerReleaseEndsDragEvenWhenSetupIntercepts(t *testing.T) {
 	m := mouseTestModel()
 	m.input.SetValue("hello world")
@@ -1101,8 +1023,6 @@ func TestComposerReleaseEndsDragEvenWhenSetupIntercepts(t *testing.T) {
 	if !m.composerSelection.active {
 		t.Fatal("sanity check failed: press should start composer selection")
 	}
-	// Setup appears mid-drag (e.g. a first-run gate) and would route the
-	// release to handleSetupMouse, which ignores it.
 	m.setup.visible = true
 	updated, _ = m.Update(testMouseRelease(tea.MouseNone, midX, y))
 	m = updated.(model)
@@ -1168,7 +1088,6 @@ func TestScrolledGenericPickerClickAndDoubleClickKeepScrollPosition(t *testing.T
 		t.Fatalf("double-click activated wrong item: input = %q, want style-06", got)
 	}
 
-	// Keyboard navigation keeps the 3-row anchor behavior unchanged.
 	m.picker.selected = 0
 	for range 6 {
 		u, _ := m.Update(testKey(tea.KeyDown))
@@ -1189,7 +1108,6 @@ func TestScrolledConfigPickerLowTerminalDoubleClickHitsClickedRow(t *testing.T) 
 	m.height = 18
 	m.mouseCapture = true
 	m.picker = m.newConfigPicker()
-	// Scroll down with keyboard first, then click the top visible row in the window.
 	for range 7 {
 		u, _ := m.Update(testKey(tea.KeyDown))
 		m = u.(model)
@@ -1229,7 +1147,7 @@ func TestScrolledConfigPickerLowTerminalDoubleClickHitsClickedRow(t *testing.T) 
 func TestScrolledModelPaletteLowTerminalDoubleClickHitsClickedRow(t *testing.T) {
 	m := mouseTestModel()
 	m.width = 96
-	m.height = 23 // count = min(8, 23-18) = 5 visible models
+	m.height = 23
 	m.mouseCapture = true
 	items := make([]pickerItem, 10)
 	for i := range items {
@@ -1367,7 +1285,7 @@ func TestScrolledMCPManagerClickKeepsScrollPosition(t *testing.T) {
 
 func TestScrolledSetupModelLowTerminalDoubleClickHitsClickedRow(t *testing.T) {
 	m := setupMouseTestModel()
-	m.height = 17 // setupModelMaxVisible(17, 10) = 5
+	m.height = 17
 	m.mouseCapture = true
 	m.setup.stage = setupStageModel
 	models := make([]providerWizardModel, 10)
@@ -1387,7 +1305,6 @@ func TestScrolledSetupModelLowTerminalDoubleClickHitsClickedRow(t *testing.T) {
 	height := normalizedStartupHeight(m.height)
 	rowWidth := setupModelBlockWidth(width, m.setup.models)
 	top := setupContentTop(height, len(m.setupModelLines(width, height)), m.setup.err != "")
-	// Row 4 in the 5-row window (index 4, which is past anchor 3).
 	click := testMouseClick(tea.MouseLeft, maxInt(0, (width-rowWidth)/2)+2, top+4+4)
 
 	updated, _ := m.Update(click)

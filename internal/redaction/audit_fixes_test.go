@@ -20,8 +20,6 @@ func TestIsSensitiveKey_CompoundAndTokenCounts(t *testing.T) {
 			t.Errorf("expected %q to be sensitive", k)
 		}
 	}
-	// CRITICAL: token-count and ordinary "*_key" fields must NOT be redacted —
-	// they are everywhere in an LLM agent and redacting them would break it.
 	notSensitive := []string{
 		"max_tokens", "prompt_tokens", "completion_tokens", "total_tokens",
 		"input_tokens", "output_tokens", "reasoning_tokens", "tokens",
@@ -53,7 +51,6 @@ func TestRedactString_CompoundKeyForms(t *testing.T) {
 			t.Errorf("RedactString(%q) should contain %q: got %q", c.in, RedactedSecret, out)
 		}
 	}
-	// Token-count lines must pass through untouched.
 	for _, c := range []string{"max_tokens: 4096", "prompt_tokens=128", "token_count: 50"} {
 		if out := RedactString(c, o); out != c {
 			t.Errorf("RedactString(%q) should be unchanged, got %q", c, out)
@@ -76,8 +73,6 @@ func TestRedactString_OverlappingExtraSecrets(t *testing.T) {
 
 func TestRedactString_AuthHeaderSchemes(t *testing.T) {
 	o := Options{}
-	// Opaque values (no token-format prefix) so only the header/colon logic can
-	// redact them — isolates the auth-scheme fix from the text-pattern fallback.
 	cases := []struct{ in, secret string }{
 		{"Authorization: Bearer opaquebearervalue1234567", "opaquebearervalue1234567"},
 		{"Authorization: token opaquetokenvalue1234567", "opaquetokenvalue1234567"},
@@ -92,14 +87,12 @@ func TestRedactString_AuthHeaderSchemes(t *testing.T) {
 	}
 }
 
-// Parameterized schemes spread the secret across comma-separated params, so the
-// WHOLE value after the scheme must be redacted — not just the first token.
 func TestRedactString_MultiPartAuthSchemes(t *testing.T) {
 	o := Options{}
 	cases := []struct {
 		in      string
-		leaked  []string // every one of these must be gone
-		keepsch string   // scheme name that should remain visible
+		leaked  []string
+		keepsch string
 	}{
 		{
 			in:      `Authorization: Digest username="alice", realm="api", nonce="abc123", uri="/x", response="deadbeefcafef00ddeadbeefcafef00d", qop=auth`,
@@ -128,11 +121,6 @@ func TestRedactString_MultiPartAuthSchemes(t *testing.T) {
 	}
 }
 
-// Guard against re-introducing an over-broad "key: value" pattern: a
-// "file.go:line: message" line (universal in test/compiler output, where the
-// filename may even contain a secret-looking segment) must keep its structure so
-// downstream parsers still work. Only an actual secret VALUE on the line is
-// redacted (by the token-format patterns), never the file:line prefix.
 func TestRedactString_PreservesFileLineColons(t *testing.T) {
 	o := Options{}
 	in := "    secret_test.go:12: token sk-proj-abcdefghijklmnopqrstuvwxyz"
@@ -150,7 +138,6 @@ func TestRedactString_PreservesFileLineColons(t *testing.T) {
 
 func TestRedactString_OpenAIKeyDigitFilterAndVendorPrefixes(t *testing.T) {
 	o := Options{}
-	// Vendor / fixture shapes that the enumerated-prefix approach missed.
 	for _, secret := range []string{
 		"sk-test-secret1234567890",
 		"sk-fw-1SENTINEL_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -161,7 +148,6 @@ func TestRedactString_OpenAIKeyDigitFilterAndVendorPrefixes(t *testing.T) {
 			t.Errorf("RedactString leaked %q: %q", secret, out)
 		}
 	}
-	// Known OpenAI prefixes redact even with an alphabet-only body.
 	for _, secret := range []string{
 		"sk-proj-abcdefghijklmnopqrstuvwxyz",
 		"sk-svcacct-abcdefghijklmnopqrstuvwx",
@@ -172,7 +158,6 @@ func TestRedactString_OpenAIKeyDigitFilterAndVendorPrefixes(t *testing.T) {
 			t.Errorf("alphabet-only known OpenAI form leaked %q: %q", secret, out)
 		}
 	}
-	// No-digit kebab phrase must survive (parity with secrets.Scan).
 	phrase := "sk-learn-machine-learning-model"
 	out := RedactString("testing "+phrase+" in text", o)
 	if !strings.Contains(out, phrase) {
@@ -193,10 +178,6 @@ func TestRedactString_LooseJWTForms(t *testing.T) {
 	}
 }
 
-// Patterns whose body class allows "-" must redact a secret that ends in "-"
-// right before a delimiter: a trailing \b anchor would force the engine to
-// drop that last character and leave the hyphen visible (parity with
-// secrets.Scan).
 func TestRedactString_TrailingHyphenWithoutTailLeak(t *testing.T) {
 	o := Options{}
 	cases := []string{
@@ -221,10 +202,6 @@ func TestRedactString_TrailingHyphenWithoutTailLeak(t *testing.T) {
 	}
 }
 
-// A credential with more word characters appended right after its body must
-// still have its real secret material redacted; the appended run itself is
-// outside the body class and stays. A trailing \b would fail the whole match
-// (parity with secrets.Scan).
 func TestRedactString_CredentialWithAppendedSuffix(t *testing.T) {
 	o := Options{}
 	cases := []struct {
@@ -240,14 +217,10 @@ func TestRedactString_CredentialWithAppendedSuffix(t *testing.T) {
 		if strings.Contains(out, tc.secret) {
 			t.Errorf("RedactString leaked credential %q: got %q", tc.secret, out)
 		}
-		// Bare "token" is a sensitive key, so the assignment/query path may
-		// redact the whole value including the suffix. Either outcome is fine
-		// as long as the credential itself is gone and a marker is present.
 		if !strings.Contains(out, RedactedSecret) {
 			t.Errorf("expected redaction marker for %q: got %q", in, out)
 		}
 	}
-	// Standalone (no sensitive-key assignment) so only textSecretPatterns run.
 	in := "aws key AKIAIOSFODNN7EXAMPLEEXTRA tail"
 	out := RedactString(in, o)
 	if strings.Contains(out, "AKIAIOSFODNN7EXAMPLE") {

@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// setTestTempDir points every platform's temp-dir lookup at a per-test
-// directory so spill files never land in the real temp dir: os.TempDir reads
-// TMPDIR on Unix but TMP/TEMP on Windows.
 func setTestTempDir(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -19,7 +16,6 @@ func setTestTempDir(t *testing.T) {
 	t.Setenv("TEMP", dir)
 }
 
-// Small output passes through untouched and records raw==emitted, no truncated flag.
 func TestBudgetBashOutputSmallPassesThrough(t *testing.T) {
 	meta := map[string]string{}
 	out, errStr, truncated := budgetBashOutput("hello\n", "warn\n", meta)
@@ -49,9 +45,6 @@ func TestPrepareBashOutputDefersRegistrySemanticBudget(t *testing.T) {
 	}
 }
 
-// Oversized stdout is truncated head+tail: both the first and last lines survive,
-// the middle is dropped behind a marker, meta is flagged, and the captured text
-// is spilled to a re-readable file.
 func TestBudgetBashOutputTruncatesHeadAndTail(t *testing.T) {
 	setTestTempDir(t)
 	head := "FIRST_LINE_MARKER\n"
@@ -73,7 +66,6 @@ func TestBudgetBashOutputTruncatesHeadAndTail(t *testing.T) {
 	if !strings.Contains(out, "output truncated") {
 		t.Fatalf("expected a truncation marker, got:\n%s", out[:200])
 	}
-	// The spill hint (path length varies) is the only allowed overage past the budget.
 	if len(out) > bashOutputBudgetBytes+512 {
 		t.Fatalf("emitted %d bytes exceeds budget %d", len(out), bashOutputBudgetBytes)
 	}
@@ -101,9 +93,6 @@ func TestBudgetBashOutputTruncatesHeadAndTail(t *testing.T) {
 	}
 }
 
-// boundedBuffer must keep memory bounded to head+tail while counting every byte,
-// so a runaway command can't OOM QG before truncation runs. It keeps the very
-// first bytes (head) and the very last bytes (tail), discarding the middle.
 func TestBoundedBufferKeepsHeadAndTailBounded(t *testing.T) {
 	b := newBoundedBuffer(8, 8)
 	total := 0
@@ -118,7 +107,6 @@ func TestBoundedBufferKeepsHeadAndTailBounded(t *testing.T) {
 	if b.total != total {
 		t.Fatalf("total = %d, want %d (every byte must be counted)", b.total, total)
 	}
-	// Retained memory is bounded regardless of how much streamed through.
 	if len(b.head) > 8 {
 		t.Fatalf("head grew past its cap: %d", len(b.head))
 	}
@@ -137,13 +125,8 @@ func TestBoundedBufferKeepsHeadAndTailBounded(t *testing.T) {
 	}
 }
 
-// budgetBashCapture reports the TRUE total (not the retained size) in the marker
-// and raw_bytes, even though only a bounded head+tail was ever held in memory.
 func TestBudgetBashCaptureReportsTrueTotal(t *testing.T) {
 	setTestTempDir(t)
-	// Retained head+tail as boundedBuffer would hand over after overflow: the
-	// frozen head is full at bashCaptureBudgetBytes, then the rolling tail; the
-	// real command produced far more than was kept.
 	retained := "HEAD_START" + strings.Repeat("y", bashCaptureBudgetBytes) + "TAIL_END"
 	total := 10 * bashCaptureBudgetBytes
 
@@ -156,21 +139,16 @@ func TestBudgetBashCaptureReportsTrueTotal(t *testing.T) {
 	if !strings.Contains(out, "HEAD_START") || !strings.Contains(out, "TAIL_END") {
 		t.Fatalf("head/tail lost after budgeting:\n%s", out[:min(120, len(out))])
 	}
-	// Spill hint is the only allowed overage past the budget.
 	if len(out) > bashOutputBudgetBytes+512 {
 		t.Fatalf("emitted %d bytes exceeds budget %d", len(out), bashOutputBudgetBytes)
 	}
 	if meta["raw_bytes"] != strconv.Itoa(total) {
 		t.Fatalf("raw_bytes = %s, want the true total %d", meta["raw_bytes"], total)
 	}
-	// The marker must cite the true omitted count (total-budget), not retained-budget.
 	if !strings.Contains(out, strconv.Itoa(total-bashOutputBudgetBytes)) {
 		t.Fatalf("marker should cite the true omitted byte count:\n%s", out[:min(200, len(out))])
 	}
 
-	// The spill must be recorded, sectioned, and carry a capture-gap marker at
-	// the head/tail junction — the capture dropped the middle, so the spilled
-	// log must never read as contiguous.
 	if meta["spill_path"] == "" {
 		t.Fatal("spill path missing from meta")
 	}
@@ -186,8 +164,6 @@ func TestBudgetBashCaptureReportsTrueTotal(t *testing.T) {
 	if gapIndex < 0 {
 		t.Fatalf("spill missing capture-gap marker %q", gapMarker)
 	}
-	// The junction sits right after the frozen head (plus the section header),
-	// not appended at the end of the stream.
 	headerOffset := len("### stdout\n")
 	if gapIndex < headerOffset+bashCaptureBudgetBytes-64 || gapIndex > headerOffset+bashCaptureBudgetBytes+64 {
 		t.Fatalf("capture-gap marker at offset %d, want ~%d (the head cap)", gapIndex, headerOffset+bashCaptureBudgetBytes)

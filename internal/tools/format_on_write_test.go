@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// gofmt ships with the Go toolchain, so it is the one formatter guaranteed to
-// exist wherever these tests run.
 func requireGofmt(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("gofmt"); err != nil {
@@ -62,8 +60,6 @@ func TestFormatOnWriteFormatsAndKeepsTrackerConsistent(t *testing.T) {
 		t.Fatalf("expected gofmt-formatted content, got %q", onDisk)
 	}
 
-	// The tracker is re-baselined to the post-format bytes, but those bytes were
-	// not returned exactly to the model, so an edit must require an exact read.
 	edit := NewScopedEditFileTool(dir, nil).(optionsAwareTool).RunWithOptions(context.Background(), map[string]any{
 		"path":       "a.go",
 		"old_string": "func A() {",

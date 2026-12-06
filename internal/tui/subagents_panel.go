@@ -18,9 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/specialist"
 )
 
-// composerCursorOnLastVisualLine reports whether the composer cursor sits on
-// the last visual line (or the composer is empty/single-line): ↓ from here
-// has nowhere to go in the composer, so the subagents panel may take it.
 func (m model) composerCursorOnLastVisualLine() bool {
 	width := chatWidth(m.width)
 	if width < 8 {
@@ -39,17 +36,10 @@ func (m model) composerCursorOnLastVisualLine() bool {
 	return composerCursorVisualLine(segments, displayState.cursor) >= len(segments)-1
 }
 
-// subagentsEnterOpens reports whether Enter opens the selected subagent
-// instead of submitting: expanded panel with visible rows, nothing modal,
-// and not inside a drill-in already.
 func (m model) subagentsEnterOpens() bool {
 	return m.subagents.expanded && m.subagentsPanelVisible() && m.noBlockingModal() && !m.subchat.active
 }
 
-// openSelectedSubagent enters the selected row's child transcript. The
-// drill-in order holds stable row keys (tool call ids while running); the
-// real child session is resolved transiently for the enter and never written
-// back, so entry, sibling stepping and the open-row lookup always agree.
 func (m model) openSelectedSubagent() (model, tea.Cmd) {
 	rows := m.subagents.visibleRows(m.now())
 	if m.subagents.selected < 0 || m.subagents.selected >= len(rows) {
@@ -58,9 +48,6 @@ func (m model) openSelectedSubagent() (model, tea.Cmd) {
 	row := rows[m.subagents.selected]
 	sessionID := row.sessionID
 	if sessionID == "" {
-		// A running row is keyed by tool call id until the child session
-		// exists; resolve the real child session from the parent log so Enter
-		// opens the live transcript instead of an empty conversation.
 		if resolved, _ := m.resolveSubagentSession(row); resolved != "" {
 			sessionID = resolved
 		}
@@ -90,10 +77,6 @@ func (m model) openSelectedSubagent() (model, tea.Cmd) {
 	return m, nil
 }
 
-// panelRowByOrderID returns the visible row behind a drill-in order entry.
-// Order entries are stable row keys; a row reconciled to its child session
-// id on completion still matches through the immutable call key or either
-// value.
 func (m model) panelRowByOrderID(id string) (subagentRow, bool) {
 	for _, row := range m.subagents.visibleRows(m.now()) {
 		if row.key == id || row.callKey == id || (row.sessionID != "" && row.sessionID == id) {
@@ -103,9 +86,6 @@ func (m model) panelRowByOrderID(id string) (subagentRow, bool) {
 	return subagentRow{}, false
 }
 
-// subchatPanelOrder returns the drill-in navigation order: the stable row
-// keys snapshotted on panel entry, or the current visible panel rows when the
-// subchat was opened directly from a card (so ←/→ works there too).
 func (m model) subchatPanelOrder() []string {
 	if len(m.subchat.panelOrder) > 0 {
 		return m.subchat.panelOrder
@@ -118,9 +98,6 @@ func (m model) subchatPanelOrder() []string {
 	return order
 }
 
-// stepSubchatPanel moves the drill-in to the sibling subagent at
-// panelIndex+delta, wrapping around the navigation order. The order holds
-// stable row keys; the sibling's child session is resolved transiently.
 func (m model) stepSubchatPanel(delta int) (model, tea.Cmd) {
 	order := m.subchatPanelOrder()
 	if len(order) == 0 {
@@ -128,7 +105,6 @@ func (m model) stepSubchatPanel(delta int) (model, tea.Cmd) {
 	}
 	current := m.subchat.panelIndex
 	if len(m.subchat.panelOrder) == 0 {
-		// Opened directly from a card: anchor on the open child session.
 		current = 0
 		for i, id := range order {
 			if row, ok := m.panelRowByOrderID(id); ok {
@@ -170,16 +146,10 @@ func (m model) stepSubchatPanel(delta int) (model, tea.Cmd) {
 	return m, nil
 }
 
-// subchatReadOnly reports whether the active drill-in is read-only: a panel
-// subagent conversation shows the child transcript but never accepts input
-// for it while the subagent runs.
 func (m model) subchatReadOnly() bool {
 	return m.subchat.active && len(m.subchatPanelOrder()) > 0
 }
 
-// subchatFollowsToolCall reports whether the open drill-in shows the child
-// behind toolCallID. Running rows are keyed by it, so progress and usage
-// for that call belong to the open conversation.
 func (m model) subchatFollowsToolCall(toolCallID string) bool {
 	if !m.subchat.active || toolCallID == "" {
 		return false
@@ -190,16 +160,12 @@ func (m model) subchatFollowsToolCall(toolCallID string) bool {
 	return false
 }
 
-// reloadOpenSubchat re-reads the open child conversation when the tool call
-// behind it reports progress, so the drill-in follows the child live.
 func (m *model) reloadOpenSubchat(toolCallID string) {
 	if m.subchatFollowsToolCall(toolCallID) {
 		m.subchat.reload(m.sessionStore)
 	}
 }
 
-// subagentsConfirmKey routes keys while a stop confirmation is pending. s
-// stops, n/Esc backs out, everything else is swallowed.
 func (m model) subagentsConfirmKey(msg tea.KeyMsg) (model, tea.Cmd, bool) {
 	if !m.subagents.confirmStop {
 		return m, nil, false
@@ -224,21 +190,13 @@ func (m model) subagentsConfirmKey(msg tea.KeyMsg) (model, tea.Cmd, bool) {
 	}
 }
 
-// subagentStopDoneMsg carries the outcome of an async panel-initiated stop.
 type subagentStopDoneMsg struct {
 	key string
 	err error
 }
 
-// liveChildPIDFunc reads the running foreground child's pid from the
-// same-process registry. A variable (not a direct call) so tests can point
-// it at a real process they own without exporting test seams.
 var liveChildPIDFunc = specialist.LiveChildPID
 
-// buildStopCmd stops a row's subagent without blocking the Update loop.
-// Everything shared is resolved here, in Update: the returned closure only
-// captures plain values (key, session id, background flag, pid, task lister),
-// so running it on a goroutine can never race the next Update.
 func (m model) buildStopCmd(key string) tea.Cmd {
 	row, ok := m.subagents.rowByKey(key)
 	if !ok || row.state != subagentRunning {
@@ -275,10 +233,6 @@ func (m model) buildStopCmd(key string) tea.Cmd {
 	}
 }
 
-// resolveSubagentSession recovers a running row's child session id (and the
-// published start wall-clock) from the parent session log: the start event
-// carries the toolCallId that keyed the row. Empty/zero when the start event
-// has not been written yet.
 func (m model) resolveSubagentSession(row subagentRow) (string, time.Time) {
 	if m.sessionStore == nil || m.activeSession.SessionID == "" {
 		return "", time.Time{}
@@ -316,17 +270,10 @@ func (m model) resolveSubagentSession(row subagentRow) (string, time.Time) {
 	return "", time.Time{}
 }
 
-// subagentTickCmd reschedules a spinner TickMsg one second out: the idle
-// cadence that keeps visible subagents live after the turn ends (clock,
-// retention, background reconciliation), without advancing any animation.
 func subagentTickCmd() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return spinner.TickMsg{} })
 }
 
-// subagentsCompactHit reports whether a mouse press lands on the compact
-// subagents line (between the composer box and the status line). The footer
-// layout is recomputed per click like the transcript hit test, so no
-// geometry is cached on the value-receiver model.
 func (m model) subagentsCompactHit(msg tea.MouseMsg) bool {
 	if m.height <= 0 || m.setup.visible || m.mcpAddWizard != nil || m.mcpManager != nil ||
 		m.picker != nil || m.renamePrompt != nil || m.terminalAttach != nil || m.suggestionsActive() {
@@ -337,13 +284,10 @@ func (m model) subagentsCompactHit(msg tea.MouseMsg) bool {
 	}
 	frame, _, _ := m.transcriptHitTestLayout()
 	composerLines := viewLines(m.composerBox(frame.width))
-	// Footer lines: idle row, composer box, compact line, status line.
 	rect := frame.footerLineRect(1 + len(composerLines))
 	return rect.contains(mouseX(msg), mouseY(msg))
 }
 
-// subchatPanelRow returns the panel row backing the current drill-in, when
-// the subchat was opened from the panel.
 func (m model) subchatPanelRow() (subagentRow, bool) {
 	if !m.subchat.active {
 		return subagentRow{}, false
@@ -354,7 +298,6 @@ func (m model) subchatPanelRow() (subagentRow, bool) {
 	}
 	index := m.subchat.panelIndex
 	if len(m.subchat.panelOrder) == 0 {
-		// Opened directly from a card: anchor on the open child session.
 		index = 0
 		for i, id := range order {
 			if row, ok := m.panelRowByOrderID(id); ok {
@@ -375,9 +318,6 @@ func (m model) subchatPanelRow() (subagentRow, bool) {
 	return m.panelRowByOrderID(order[index])
 }
 
-// subchatOpenRowKey returns the stable panel key of the open drill-in row,
-// for stop confirmation and follow checks. Falls back to the child session
-// id when the row is gone (retention) so callers still name something.
 func (m model) subchatOpenRowKey() string {
 	if row, ok := m.subchatPanelRow(); ok {
 		return row.key
@@ -385,8 +325,6 @@ func (m model) subchatOpenRowKey() string {
 	return m.subchat.childSessionID
 }
 
-// renderSubchatPanelNavBar renders the drill-in header for a panel subagent:
-// identity on the left, live state on the right.
 func (m model) renderSubchatPanelNavBar(width int) (string, bool) {
 	if !m.subchat.active || len(m.subchatPanelOrder()) == 0 {
 		return "", false
@@ -410,9 +348,6 @@ func (m model) renderSubchatPanelNavBar(width int) (string, bool) {
 	return joinHeaderLine(qgTheme.ink.Render(left), qgTheme.muted.Render(right), width), true
 }
 
-// renderSubchatPanelFooter renders the drill-in footer: back/stop hints on
-// the left, position and sibling navigation on the right. While a stop is
-// being confirmed it shows the confirmation instead.
 func (m model) renderSubchatPanelFooter(width int) (string, bool) {
 	if !m.subchat.active || len(m.subchatPanelOrder()) == 0 {
 		return "", false
@@ -446,8 +381,6 @@ func (m model) renderSubchatPanelFooter(width int) (string, bool) {
 	return joinHeaderLine(qgTheme.faint.Render(left), qgTheme.faint.Render(right), width), true
 }
 
-// subchatReadonlyBox renders the dashed read-only composer shown while a
-// panel subagent conversation is open: the transcript is view-only.
 func subchatReadonlyBox(width int) string {
 	text := "Conversa do subagente: só leitura enquanto ele trabalha"
 	inner := maxInt(len([]rune(text))+2, 20)
@@ -460,12 +393,10 @@ func subchatReadonlyBox(width int) string {
 	return qgTheme.faint.Render(bar + "\n" + line + "\n" + bar)
 }
 
-// subagentsPanelVisible reports whether the panel has rows to show right now.
 func (m model) subagentsPanelVisible() bool {
 	return len(m.subagents.visibleRows(m.now())) > 0
 }
 
-// subagentRunState is the lifecycle state of one visible subagent row.
 type subagentRunState int
 
 const (
@@ -475,21 +406,17 @@ const (
 	subagentStopped
 )
 
-// subagentRetention is how long a finished subagent stays visible after it
-// ends, mirroring Claude Code's 30s panel retention.
 const subagentRetention = 30 * time.Second
 
-// subagentRow is one visible subagent: a Task specialist (foreground or
-// background) or an individual swarm member.
 type subagentRow struct {
-	key              string // childSessionID when known, else the toolCallID/task id
-	callKey          string // first key (tool call / task id), never rewritten
+	key              string
+	callKey          string
 	name             string
 	description      string
 	swarm            bool
 	background       bool
 	state            subagentRunState
-	detail           string // live activity, summary or error
+	detail           string
 	startedAt        time.Time
 	finishedAt       time.Time
 	promptTokens     int64
@@ -498,24 +425,20 @@ type subagentRow struct {
 	modelID          string
 	costBRL          float64
 	hasCost          bool
-	sessionID        string // drill-in target, "" until known
+	sessionID        string
 	runID            int
 }
 
-// subagentsPanel holds the live subagent rows rendered as the compact line
-// and the expanded panel. Rows are fed by the specialist/swarm message flow
-// and pruned by recency, never by run boundaries, so a finished agent stays
-// visible for subagentRetention after its run ends.
 type subagentsPanel struct {
 	rows                []subagentRow
 	expanded            bool
 	selected            int
 	confirmStop         bool
 	confirmKey          string
-	pendingTask         string // unmatched swarm_spawn call detail, paired on result
+	pendingTask         string
 	pendingRunID        int
-	pendingStop         map[string]bool // keys with a user-initiated stop in flight
-	nextBackgroundCheck time.Time       // throttles manager polls to every 2s
+	pendingStop         map[string]bool
+	nextBackgroundCheck time.Time
 }
 
 func (panel *subagentsPanel) find(key string) int {
@@ -527,8 +450,6 @@ func (panel *subagentsPanel) find(key string) int {
 	return -1
 }
 
-// upsertStart records a newly spawned subagent. A repeated key supersedes
-// the previous row (tool-call and swarm task ids can repeat across runs).
 func (panel *subagentsPanel) upsertStart(key, name, description string, swarm, background bool, runID int, now time.Time) {
 	entry := subagentRow{
 		key:         key,
@@ -555,10 +476,6 @@ func (panel *subagentsPanel) setActivity(key, detail string) {
 	}
 }
 
-// setUsage records rolled-up tokens (and an optional estimated BRL cost) for
-// a row. It always replaces: live messages carry running totals and the
-// completion rollup replaces the live values. Cost is only ever set from real
-// usage events, never per frame.
 func (panel *subagentsPanel) setUsage(key string, prompt, completion int64, modelID string, costBRL float64, hasCost bool) {
 	if index := panel.find(key); index >= 0 {
 		panel.rows[index].promptTokens = prompt
@@ -570,10 +487,6 @@ func (panel *subagentsPanel) setUsage(key string, prompt, completion int64, mode
 	}
 }
 
-// completeToolCall finishes a row keyed by tool call id, reconciling it to
-// the real child session id first (the task id is only a temporary key until
-// the child session exists). Background rows stay running: their Task result
-// is the spawn ack, not the finish.
 func (panel *subagentsPanel) completeToolCall(toolCallID, sessionID string, ok bool, errMsg string, now time.Time) {
 	index := panel.find(toolCallID)
 	if index < 0 {
@@ -599,8 +512,6 @@ func (panel *subagentsPanel) completeToolCall(toolCallID, sessionID string, ok b
 	panel.rows[index].finishedAt = now
 }
 
-// visibleRows returns running rows plus rows finished within
-// subagentRetention, in spawn order.
 func (panel *subagentsPanel) visibleRows(now time.Time) []subagentRow {
 	var out []subagentRow
 	for _, row := range panel.rows {
@@ -615,8 +526,6 @@ func (panel *subagentsPanel) visibleRows(now time.Time) []subagentRow {
 	return out
 }
 
-// prune drops rows finished longer ago than the retention window and clamps
-// the selection.
 func (panel *subagentsPanel) prune(now time.Time) {
 	kept := panel.rows[:0]
 	for _, row := range panel.rows {
@@ -638,8 +547,6 @@ func (panel *subagentsPanel) prune(now time.Time) {
 	}
 }
 
-// selectNext moves the expanded-panel selection down, wrapping around.
-// Changing rows drops a pending stop confirmation (it names its own row).
 func (panel *subagentsPanel) selectNext() {
 	if len(panel.rows) == 0 {
 		return
@@ -648,7 +555,6 @@ func (panel *subagentsPanel) selectNext() {
 	panel.confirmStop = false
 }
 
-// selectPrev moves the expanded-panel selection up, wrapping around.
 func (panel *subagentsPanel) selectPrev() {
 	if len(panel.rows) == 0 {
 		return
@@ -657,8 +563,6 @@ func (panel *subagentsPanel) selectPrev() {
 	panel.confirmStop = false
 }
 
-// subagentElapsed renders a row's elapsed time: live while running, frozen at
-// finish otherwise.
 func subagentElapsed(row subagentRow, now time.Time) time.Duration {
 	end := row.finishedAt
 	if row.state == subagentRunning || end.IsZero() {
@@ -670,7 +574,6 @@ func subagentElapsed(row subagentRow, now time.Time) time.Duration {
 	return end.Sub(row.startedAt)
 }
 
-// formatPanelTokens renders token counts pt-BR style: 23300 -> "23,3k".
 func formatPanelTokens(n int64) string {
 	if n < 0 {
 		n = 0
@@ -684,8 +587,6 @@ func formatPanelTokens(n int64) string {
 	return strings.Replace(strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64), ".", ",", 1) + "M"
 }
 
-// formatPanelCostBRL renders an estimated BRL cost, always with ~: values
-// below one centavo keep three decimals ("~R$ 0,004").
 func formatPanelCostBRL(cost float64) string {
 	if cost < 0 {
 		cost = 0
@@ -696,8 +597,6 @@ func formatPanelCostBRL(cost float64) string {
 	return "~R$ " + strings.Replace(strconv.FormatFloat(cost, 'f', 2, 64), ".", ",", 1)
 }
 
-// panelTotals aggregates the visible rows: counts, elapsed since the oldest
-// visible start, summed tokens and estimated cost.
 func (panel *subagentsPanel) totals(now time.Time) (total, running int, elapsed time.Duration, tokens int64, hasTokens bool, cost float64, hasCost bool) {
 	rows := panel.visibleRows(now)
 	total = len(rows)
@@ -735,10 +634,6 @@ func subagentCountNoun(total int) string {
 	return fmt.Sprintf("%d subagentes", total)
 }
 
-// compactSummary builds the compact line text (without styling or hint).
-// The shape is fixed: `● N subagentes · M rodando · ⏱ …` plus tokens and the
-// estimated cost whenever present — retention keeps finished rows visible,
-// and the counter keeps counting them.
 func (panel *subagentsPanel) compactSummary(now time.Time) string {
 	total, running, elapsed, tokens, hasTokens, cost, hasCost := panel.totals(now)
 	if total == 0 {
@@ -798,8 +693,6 @@ func stateCountsLabel(counts map[subagentRunState]int) string {
 	return strings.Join(parts, " · ")
 }
 
-// renderSubagentsExpandedBox renders the expanded panel as a footer box when
-// open with visible rows. Empty otherwise (the compact line renders instead).
 func (m model) renderSubagentsExpandedBox(width int) string {
 	if !m.subagents.expanded {
 		return ""
@@ -815,9 +708,6 @@ func (m model) renderSubagentsExpandedBox(width int) string {
 	return styledBlockFill(width, strings.Split(body, "\n"), qgTheme.line, qgTheme.panel)
 }
 
-// renderSubagentsExpanded renders the expanded panel content: header with
-// state counts and totals, one row per visible subagent, and the footer with
-// the available keys (or the stop confirmation).
 func (m model) renderSubagentsExpanded(width int, now time.Time) string {
 	rows := m.subagents.visibleRows(now)
 	if len(rows) == 0 {
@@ -852,8 +742,6 @@ func (m model) renderSubagentsExpanded(width int, now time.Time) string {
 			styled = qgTheme.faint.Render(icon)
 		}
 		text := styled + " " + row.name
-		// Live activity (or the failure reason) wins over the static
-		// description: the row stays on one line next to tokens and cost.
 		if strings.TrimSpace(row.detail) != "" {
 			text += " " + strings.TrimSpace(row.detail)
 		}
@@ -885,10 +773,6 @@ func (m model) renderSubagentsExpanded(width int, now time.Time) string {
 	return strings.Join(lines, "\n")
 }
 
-// subagentsCompactLine renders the one-line subagents summary shown just
-// below the composer box when any subagent is visible: totals plus the hint
-// to expand. Empty when nothing is visible. Recomputed every frame; the
-// inputs are a few rows, so no cache is kept.
 func (m model) subagentsCompactLine(width int) string {
 	now := m.now()
 	rows := m.subagents.visibleRows(now)
@@ -916,8 +800,6 @@ func (m model) subagentsCompactLine(width int) string {
 	return line
 }
 
-// setSwarmSessions links swarm task ids to member session ids (from a
-// swarm_collect result).
 func (panel *subagentsPanel) setSwarmSessions(sessions map[string]string) {
 	for taskID, sessionID := range sessions {
 		if index := panel.find(taskID); index >= 0 {
@@ -929,8 +811,6 @@ func (panel *subagentsPanel) setSwarmSessions(sessions map[string]string) {
 	}
 }
 
-// observeSwarmRow feeds swarm tool rows into the panel: spawn pairs create
-// running rows, status/collect reports update their state.
 func (panel *subagentsPanel) observeSwarmRow(row transcriptRow, runID int, now time.Time) {
 	if row.runID != runID {
 		return
@@ -979,8 +859,6 @@ func (panel *subagentsPanel) observeSwarmRow(row transcriptRow, runID int, now t
 	}
 }
 
-// indexBySession finds a row by child session id, falling back to the
-// pre-reconcile tool-call/task key.
 func (panel *subagentsPanel) indexBySession(sessionID, toolCallID string) int {
 	if index := panel.find(sessionID); index >= 0 {
 		return index
@@ -988,7 +866,6 @@ func (panel *subagentsPanel) indexBySession(sessionID, toolCallID string) int {
 	return panel.find(toolCallID)
 }
 
-// rowByKey returns a copy of the row keyed by key.
 func (panel *subagentsPanel) rowByKey(key string) (subagentRow, bool) {
 	if index := panel.find(key); index >= 0 {
 		return panel.rows[index], true
@@ -996,10 +873,6 @@ func (panel *subagentsPanel) rowByKey(key string) (subagentRow, bool) {
 	return subagentRow{}, false
 }
 
-// swarm work cannot outlive the run that spawned it, so anything still marked
-// settleRun closes leftover running rows when their run ends: foreground and
-// swarm work cannot outlive the run that spawned it, so anything still marked
-// running is a failure. Background rows belong to the manager, not the run.
 func (panel *subagentsPanel) settleRun(now time.Time) {
 	for index := range panel.rows {
 		row := &panel.rows[index]
@@ -1012,17 +885,11 @@ func (panel *subagentsPanel) settleRun(now time.Time) {
 	}
 }
 
-// housekeepSubagents prunes expired rows every frame (cheap slice scan, no
-// I/O) and reconciles running background rows with the manager at most
-// every 2s.
 func (m *model) housekeepSubagents(now time.Time) {
 	m.subagents.prune(now)
 	m.refreshBackgroundSubagents(now)
 }
 
-// backgroundTaskLister is the subset of the TaskStop tool the panel needs:
-// stop a running task and read its latest known state. Resolved from the run
-// registry at use time so the panel never holds tool state itself.
 type backgroundTaskLister interface {
 	KillTask(taskID string) error
 	BackgroundTask(taskID string) (background.Task, bool)
@@ -1040,10 +907,6 @@ func (m model) subagentTaskTool() (backgroundTaskLister, bool) {
 	return lister, ok
 }
 
-// refreshBackgroundSubagents reconciles running background rows with the
-// in-process manager, at most every 2s: finished rows settle (tokens and cost
-// read once from the rollup), running rows keep their live clock. Pointer
-// receiver: the throttle timestamp must persist on the live panel.
 func (m *model) refreshBackgroundSubagents(now time.Time) {
 	running := false
 	for _, row := range m.subagents.rows {
@@ -1094,16 +957,10 @@ func (m *model) refreshBackgroundSubagents(now time.Time) {
 	}
 }
 
-// refreshSubagentUsage fills a row's tokens and estimated BRL cost from the
-// child's usage rollup in the parent session log, priced with the child
-// model's catalog rates. It runs when usage arrives (completion, background
-// finish), never per frame. No-op without a store, session, rollup or price.
 func (m model) refreshSubagentUsage(row *subagentRow) {
 	if m.sessionStore == nil || m.activeSession.SessionID == "" {
 		return
 	}
-	// Resolve the real child session (and the published start wall-clock)
-	// before reading usage, so pre-reconcile rows still find their rollup.
 	if sessionID, startedAt := m.resolveSubagentSession(*row); sessionID != "" {
 		row.sessionID = sessionID
 		if !startedAt.IsZero() {
@@ -1160,8 +1017,6 @@ func (m model) refreshSubagentUsage(row *subagentRow) {
 	row.hasCost = true
 }
 
-// killed the foreground children, and the panel must not show them running
-// forever. Background rows belong to the manager and keep running.
 func (panel *subagentsPanel) cancelAll(now time.Time) {
 	for index := range panel.rows {
 		row := &panel.rows[index]

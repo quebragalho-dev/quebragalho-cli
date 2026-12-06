@@ -13,7 +13,6 @@ func TestRegistryEstimatesCostFromNormalizedUsage(t *testing.T) {
 		t.Fatalf("DefaultRegistry returned error: %v", err)
 	}
 
-	// muse-spark rates: 0.09 input / 0.18 output / 0.0018 cached per 1M (live 2026-11-02).
 	cost, err := registry.EstimateCost("muse-spark-1.3-contributor", qgruntime.Usage{
 		InputTokens:       1_000_000,
 		CachedInputTokens: 100_000,
@@ -59,7 +58,6 @@ func TestRegistryCostUsesPromptAndCompletionAliases(t *testing.T) {
 		t.Fatalf("DefaultRegistry returned error: %v", err)
 	}
 
-	// deepseek-v4-pro rates: 0.32 input / 0.97 output per 1M.
 	cost, err := registry.EstimateCost("deepseek-v4-pro", qgruntime.Usage{
 		PromptTokens:     2_000,
 		CompletionTokens: 1_000,

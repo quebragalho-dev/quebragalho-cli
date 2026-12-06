@@ -115,7 +115,7 @@ func TestProviderModelUnknownOpenAICompatibleModelWarnsPassThrough(t *testing.T)
 			ProviderKind: config.ProviderKindOpenAICompatible,
 			BaseURL:      "https://openrouter.ai/api/v1",
 			Model:        "vendor/new-dynamic-model",
-			APIKey:       "sk-test", // isolate the model pass-through behavior from the credential check
+			APIKey:       "sk-test",
 		},
 	})
 
@@ -184,9 +184,7 @@ func TestProviderModelRegisteredProviderMismatchFails(t *testing.T) {
 			Name:         "openai",
 			ProviderKind: config.ProviderKindOpenAI,
 			BaseURL:      config.OpenAIBaseURL,
-			// A registered model served by the QG catalog must be rejected for a
-			// profile pinned to a different provider kind.
-			Model: "muse-spark-1.3-contributor",
+			Model:        "muse-spark-1.3-contributor",
 		},
 	})
 
@@ -224,8 +222,6 @@ func TestConfigValidationCheckPassesForValidConfig(t *testing.T) {
 }
 
 func TestConfigValidationCheckFailsMalformedJSONWithLineCol(t *testing.T) {
-	// Unterminated object: the trailing comma + EOF yields a *json.SyntaxError
-	// whose offset is the end of the 32-byte document (line 3, col 1).
 	path := writeDoctorConfig(t, "{\n  \"activeProvider\": \"openai\",\n")
 
 	report := Run(Options{Now: fixedDoctorClock("2026-06-08T10:05:00Z"), Runtime: "go", ProjectConfig: path})
@@ -241,12 +237,9 @@ func TestConfigValidationCheckFailsMalformedJSONWithLineCol(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected per-path map entry for %q, got %#v", path, check.Details)
 	}
-	// Redaction widens ints to int64 as it round-trips the details map.
 	if entry["line"] != int64(3) || entry["col"] != int64(1) {
 		t.Fatalf("line/col = (%v,%v), want (3,1): %#v", entry["line"], entry["col"], entry)
 	}
-	// The colliding flat top-level keys must be gone (they were ambiguous across
-	// multiple malformed files).
 	if _, exists := check.Details["line"]; exists {
 		t.Fatalf("flat details[\"line\"] should be removed, got %#v", check.Details)
 	}
@@ -256,10 +249,6 @@ func TestConfigValidationCheckFailsMalformedJSONWithLineCol(t *testing.T) {
 }
 
 func TestConfigValidationCheckFailsTypeMismatchWithLineCol(t *testing.T) {
-	// {"maxTurns":"twelve"} is structurally valid JSON but the wrong type for
-	// FileConfig.MaxTurns. The probe (var probe config.FileConfig) surfaces a
-	// *json.UnmarshalTypeError carrying the offset, exercising the branch that a
-	// `var probe any` probe could never reach.
 	path := writeDoctorConfig(t, `{"maxTurns":"twelve"}`)
 
 	report := Run(Options{Now: fixedDoctorClock("2026-06-08T10:07:00Z"), Runtime: "go", ProjectConfig: path})
@@ -278,8 +267,6 @@ func TestConfigValidationCheckFailsTypeMismatchWithLineCol(t *testing.T) {
 	if entry["line"] == nil || entry["col"] == nil {
 		t.Fatalf("expected non-nil line/col for type mismatch, got %#v", entry)
 	}
-	// offset=20 in a single-line document -> line 1, col 21. Redaction widens
-	// ints to int64 as it round-trips the details map.
 	if entry["line"] != int64(1) || entry["col"] != int64(21) {
 		t.Fatalf("line/col = (%v,%v), want (1,21): %#v", entry["line"], entry["col"], entry)
 	}
@@ -300,11 +287,6 @@ func TestConfigValidationCheckFailsSemanticIssue(t *testing.T) {
 }
 
 func TestConfigValidationCheckFailsUnreadableConfig(t *testing.T) {
-	// A present-but-unreadable path (here: a directory, which os.ReadFile rejects
-	// with a non-not-exist error) must surface as a failing detail rather than
-	// silently passing validation. A missing path stays a skip (covered by
-	// TestRunReportRedactsProviderSecretsAndWarnsWithoutConnectivity), so this
-	// guards only the non-not-exist branch.
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, "config.json")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
@@ -366,10 +348,6 @@ func TestOffsetToLineCol(t *testing.T) {
 		{name: "mid second line", data: data, offset: 7, wantLine: 2, wantCol: 6},
 		{name: "negative clamps to start", data: data, offset: -5, wantLine: 1, wantCol: 1},
 		{name: "past end clamps to last", data: data, offset: 9999, wantLine: 4, wantCol: 2},
-		// Multi-byte UTF-8: the rune '£' is 2 bytes (0xC2 0xA3).  The JSON parser
-		// reports byte offsets, so the column after '£' is byte-column 3, not
-		// rune-column 2.  This documents that offsetToLineCol counts BYTES, not
-		// runes.
 		{name: "utf8 multibyte byte columns", data: []byte("{\"£\": bad}"), offset: 6, wantLine: 1, wantCol: 7},
 	}
 	for _, tc := range cases {
@@ -419,8 +397,6 @@ func TestProviderConfigCheckCredentialPresence(t *testing.T) {
 }
 
 func TestFormatDetailValueRendersMapForHumans(t *testing.T) {
-	// AUDIT-H8: nested-map details (lsp.servers missing tools, config.validation) must
-	// not leak Go's map[...] syntax.
 	got := formatDetailValue(map[string]any{
 		"gopls":   "install with `go install ...`",
 		"pyright": "install with `npm i -g pyright`",
@@ -434,7 +410,6 @@ func TestFormatDetailValueRendersMapForHumans(t *testing.T) {
 }
 
 func TestDoctorFailsRemoteProviderWithoutCredential(t *testing.T) {
-	// AUDIT-H9: a remote provider with no key must NOT yield "Overall: pass".
 	report := Run(Options{
 		Now:     fixedDoctorClock("2026-06-04T15:45:00Z"),
 		Runtime: "go",
@@ -452,7 +427,6 @@ func TestDoctorFailsRemoteProviderWithoutCredential(t *testing.T) {
 		t.Fatalf("provider.config should fail without a credential, got %#v", c)
 	}
 
-	// A keyless LOCAL provider (loopback base_url) is legitimately fine.
 	local := Run(Options{
 		Now:     fixedDoctorClock("2026-06-04T15:45:00Z"),
 		Runtime: "go",

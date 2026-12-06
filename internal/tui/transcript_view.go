@@ -15,8 +15,6 @@ func (m model) toggleDetailedTranscript() model {
 	return m
 }
 
-// detailedTranscriptView renders the full (uncapped) transcript viewport.
-// Tool output that would be truncated in the live view appears in full here.
 func (m model) detailedTranscriptView() string {
 	width := chatWidth(m.width)
 	items := m.transcriptBodyItems(width, "", true)
@@ -27,13 +25,10 @@ func (m model) detailedTranscriptView() string {
 	if m.altScreen && m.height > 0 {
 		return m.scrollableTranscriptItemsView(header, items, footer, width, "")
 	}
-	// Popup/fallback: render the full body without viewport clipping.
 	layout := layoutTranscriptBodyItems(items)
 	return header + "\n" + layout.String() + "\n" + footer
 }
 
-// detailedTranscriptFooter builds the one-line footer for the detailed transcript
-// view: copy status when active, otherwise the key hint with jump-to-bottom cue.
 func (m model) detailedTranscriptFooter(width int) string {
 	if copyStatus := strings.TrimSpace(m.copyStatus); copyStatus != "" {
 		return rightAlignedLine(qgTheme.ink.Render(copyStatus), width)

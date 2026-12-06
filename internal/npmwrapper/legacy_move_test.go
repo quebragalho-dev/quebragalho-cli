@@ -14,13 +14,9 @@ const (
 	bridgeVersion      = "0.0.16"
 )
 
-// moveFixture is a global npm prefix holding qg under the legacy name, plus
-// templates of both installs and a fake npm that installs and removes them,
-// so the wrapper's move from the legacy name runs end to end.
 type moveFixture struct {
 	prefix string
-	// canonicalPrefix is the prefix as the wrapper sees it (node resolves the
-	// script path; /var is /private/var on macOS).
+	// Node resolves the script path (/var is /private/var on macOS).
 	canonicalPrefix string
 	legacyRoot      string
 	currentRoot     string
@@ -28,9 +24,6 @@ type moveFixture struct {
 	runLog          string
 }
 
-// fakeBinary logs each run (which install it came from, the reopen markers it
-// received, its arguments) and, run as `upgrade` outside a reopen, hands an
-// update to the wrapper the way the Go side does.
 func fakeBinary(label string, runLog string) string {
 	return "#!/bin/sh\n" +
 		"echo \"" + label + " just=$QG_UPDATE_JUST_INSTALLED tried=$QG_NPM_MOVE_TRIED $*\" >> " + shellQuote(runLog) + "\n" +
@@ -56,8 +49,6 @@ func writeInstallTemplate(t *testing.T, dir string, name string, binary string) 
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The downloaded-binary location: the fixture has no platform payload,
-	// so the wrapper falls back to the binary beside it.
 	if err := os.WriteFile(filepath.Join(dir, "qg"), []byte(binary), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -93,8 +84,6 @@ func newMoveFixture(t *testing.T) moveFixture {
 	}
 	writeInstallTemplate(t, legacyTemplate, legacyPackageName, fakeBinary("legacy", f.runLog))
 
-	// npm <verb> -g --prefix <prefix> <spec>: $1 is the verb, $5 the spec.
-	// QG_FAKE_NPM_FAIL_CURRENT makes the install of the current name fail.
 	npm := "#!/bin/sh\n" +
 		"echo \"$*\" >> " + shellQuote(f.npmLog) + "\n" +
 		"case \"$1:$5\" in\n" +
@@ -148,10 +137,6 @@ func assertLines(t *testing.T, what string, got []string, want []string) {
 	}
 }
 
-// TestWrapperLegacyUpgradeMovesToTheCurrentName is `qg upgrade` on an install
-// under the legacy name: the old package goes first (both own the qg bin),
-// the current one comes in at the handed-off version, and the command line
-// reopens from the new install.
 func TestWrapperLegacyUpgradeMovesToTheCurrentName(t *testing.T) {
 	f := newMoveFixture(t)
 	_, stderr, exitCode := runWrapperFixtureWithEnv(t, f.legacyWrapper(), nil, "upgrade")
@@ -174,10 +159,6 @@ func TestWrapperLegacyUpgradeMovesToTheCurrentName(t *testing.T) {
 	}
 }
 
-// TestWrapperLegacyMovesRightAfterAnUpdate is the path most installs take:
-// a release from before the rename updates itself to the bridge under the
-// old name and reopens it, and the bridge moves to the current name before
-// its own binary ever runs.
 func TestWrapperLegacyMovesRightAfterAnUpdate(t *testing.T) {
 	f := newMoveFixture(t)
 	_, stderr, exitCode := runWrapperFixtureWithEnv(t, f.legacyWrapper(), []string{"QG_UPDATE_JUST_INSTALLED=" + bridgeVersion}, "--version")
@@ -193,10 +174,6 @@ func TestWrapperLegacyMovesRightAfterAnUpdate(t *testing.T) {
 	})
 }
 
-// TestWrapperLegacyMoveFailurePutsTheOldNameBack: when the current name does
-// not install, the old one is reinstalled at its version so qg keeps working,
-// the two manual commands are printed one per line, and the reopened wrapper
-// does not try the move again (no loop between wrapper and binary).
 func TestWrapperLegacyMoveFailurePutsTheOldNameBack(t *testing.T) {
 	f := newMoveFixture(t)
 	_, stderr, exitCode := runWrapperFixtureWithEnv(t, f.legacyWrapper(), []string{"QG_FAKE_NPM_FAIL_CURRENT=1"}, "upgrade")
@@ -208,8 +185,6 @@ func TestWrapperLegacyMoveFailurePutsTheOldNameBack(t *testing.T) {
 		f.install(currentPackageName + "@" + bridgeVersion),
 		f.install(legacyPackageName + "@" + bridgeVersion),
 	})
-	// The reopen carries the version (so the Go side reports the move that
-	// did not happen) but QG_NPM_MOVE_TRIED stays inside the wrapper.
 	assertLines(t, "qg runs", readLines(t, f.runLog), []string{
 		"legacy just= tried= upgrade",
 		"legacy just=" + bridgeVersion + " tried= upgrade",
@@ -228,8 +203,6 @@ func TestWrapperLegacyMoveFailurePutsTheOldNameBack(t *testing.T) {
 	}
 }
 
-// TestWrapperCurrentNameNeverMoves: an install under the current name treats
-// the reopen marker as a plain reopen and calls no npm at all.
 func TestWrapperCurrentNameNeverMoves(t *testing.T) {
 	f := newMoveFixture(t)
 	if err := os.MkdirAll(filepath.Dir(f.currentRoot), 0o755); err != nil {

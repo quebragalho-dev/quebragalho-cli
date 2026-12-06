@@ -5,13 +5,8 @@ import (
 	"testing"
 )
 
-// Collected tool calls must follow model/start order, even when an
-// earlier-started call ends after a later-started one. Previously calls were
-// appended at End-event time, so a call that ended first jumped ahead of a
-// call that started first.
 func TestCollectStreamPreservesStartOrderRegardlessOfEndOrder(t *testing.T) {
 	events := make(chan StreamEvent, 16)
-	// call "a" starts first, "b" starts second, but "b" ends before "a".
 	events <- StreamEvent{Type: StreamEventToolCallStart, ToolCallID: "a", ToolName: "first"}
 	events <- StreamEvent{Type: StreamEventToolCallStart, ToolCallID: "b", ToolName: "second"}
 	events <- StreamEvent{Type: StreamEventToolCallDelta, ToolCallID: "b", ArgumentsFragment: `{"k":"b"}`}
@@ -33,9 +28,6 @@ func TestCollectStreamPreservesStartOrderRegardlessOfEndOrder(t *testing.T) {
 	}
 }
 
-// Two distinct simultaneous calls that both arrive with an empty ToolCallID
-// must NOT collapse into one. Each start begins a new call; its delta/end map
-// to the in-flight (most recently started, not-yet-ended) empty-id call.
 func TestCollectStreamDoesNotMergeDistinctEmptyIDCalls(t *testing.T) {
 	events := make(chan StreamEvent, 16)
 	events <- StreamEvent{Type: StreamEventToolCallStart, ToolName: "alpha"}
@@ -59,8 +51,6 @@ func TestCollectStreamDoesNotMergeDistinctEmptyIDCalls(t *testing.T) {
 	}
 }
 
-// A duplicate non-empty start for an already-open call must not overwrite its
-// name once set (some OpenAI-compatible backends re-emit the same index).
 func TestCollectStreamKeepsFirstNameOnDuplicateStart(t *testing.T) {
 	events := make(chan StreamEvent, 16)
 	events <- StreamEvent{Type: StreamEventToolCallStart, ToolCallID: "a", ToolName: "read_file"}

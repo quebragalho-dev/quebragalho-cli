@@ -14,60 +14,37 @@ const (
 	minStartupWidth      = 58
 )
 
-// emptyStateTagline is the landing footer's line ("democratizando a ia.",
-// followed by a heart).
 const emptyStateTagline = "democratizando a ia."
 
-// emptyStateHeart follows the tagline, painted with the theme's red.
 const emptyStateHeart = "♥"
 
-// brandTier is how much of the brand the empty state draws at a terminal size.
 type brandTier int
 
 const (
-	// brandTierText is a one-line "quebra galho" over the tagline.
 	brandTierText brandTier = iota
-	// brandTierCompact puts the mascot beside the one-line wordmark, for
-	// panes too small for the card.
 	brandTierCompact
-	// brandTierCard is the welcome card: a rounded border in the accent
-	// around the mascot, the name, the tagline and the session's details.
 	brandTierCard
 )
 
 const (
-	brandCompactGap = 3 // cells between the mascot and the text block
-	brandMargin     = 2 // cells kept free on each side of the art
-	brandCardPad    = 2 // cells between the card's border and its content
-	brandCardGap    = 4 // cells between the mascot and the card's text
-	// brandCardMinText is the narrowest the card's text gets: the tagline
-	// still fits, and longer details are cut.
-	brandCardMinText = 24
-	// brandDomain follows the name in the card, in faint text.
-	brandDomain = ".dev"
-	// emptyStateChromeRows is what the frame around the stream area (title
-	// bar, rules, composer, status line) takes from the terminal height; the
-	// idle shortcut hint above the composer takes one more row when shown.
+	brandCompactGap      = 3
+	brandMargin          = 2
+	brandCardPad         = 2
+	brandCardGap         = 4
+	brandCardMinText     = 24
+	brandDomain          = ".dev"
 	emptyStateChromeRows = 6
 )
 
-// brandCompactWidth reserves room for the widest text line, the tagline.
 var brandCompactWidth = brandMascotWidth + brandCompactGap + lipgloss.Width(emptyStateTagline+" "+emptyStateHeart)
 
-// emptyState renders the centered stream-area block shown while the
-// transcript has no real content: the brand art and tagline.
 func (m model) emptyState(width int) string {
 	lines := m.emptyStateLines(width)
 
-	// Vertically center within the stream area.
 	gap := clamp((m.emptyStateRows()-len(lines))/2, 0, 12)
 	return strings.Repeat("\n", gap) + strings.Join(lines, "\n") + strings.Repeat("\n", gap)
 }
 
-// emptyStateRows estimates the stream area's height from the real terminal
-// height (the default before the first resize). Unlike
-// normalizedStartupHeight it has no 18-row floor, so a short pane picks
-// smaller art and no centering gap pushes it out of view.
 func (m model) emptyStateRows() int {
 	height := m.height
 	if height <= 0 {
@@ -86,24 +63,17 @@ func (m model) emptyStateWithOverlay(width int, overlay string) string {
 		lines[index] = fitStyledLine(lines[index], width)
 	}
 
-	// Center the palette in the visible chat area. While the command palette is
-	// open it replaces the empty-state wordmark instead of sitting below it.
 	available := normalizedStartupHeight(m.height) - 5
 	if m.titleBarInTranscriptBody() {
 		available -= 2
 	}
 	gap := maxInt(0, (available-len(lines))/2)
-	// Never pad past the frame body: the viewport is bottom-anchored, so the
-	// excess would cut the overlay top instead of the padding.
 	if body := m.overlayBodyHeight(width); 2*gap+len(lines) > body {
 		gap = maxInt(0, (body-len(lines))/2)
 	}
 	return strings.Repeat("\n", gap) + strings.Join(lines, "\n") + strings.Repeat("\n", gap)
 }
 
-// emptyStateTier picks the largest brand art that fits: the welcome card,
-// then the mascot beside one line of text, then the line alone. Without
-// color the card comes without the mascot.
 func (m model) emptyStateTier(width int) brandTier {
 	rows := m.emptyStateRows()
 	fits := func(art int) bool { return width >= art+2*brandMargin }
@@ -116,8 +86,6 @@ func (m model) emptyStateTier(width int) brandTier {
 	return brandTierText
 }
 
-// canDrawMascot reports whether the mascot's fixed colors will show: they need
-// color output. Its dark outline keeps it readable on light terminals too.
 func (m model) canDrawMascot() bool {
 	return !m.noColor
 }
@@ -138,7 +106,6 @@ func (m model) emptyStateLines(width int) []string {
 		if orient := m.emptyStateOrientation(); orient != "" {
 			lines = append(lines, "", centerLine(orient, width))
 		}
-		// A very short pane keeps the first lines that fit.
 		if rows := m.emptyStateRows(); rows > 0 && len(lines) > rows {
 			lines = lines[:rows]
 		}
@@ -149,8 +116,6 @@ func (m model) emptyStateLines(width int) []string {
 	return lines
 }
 
-// brandCardMascot is the art on the card's left: the mascot, or nothing
-// without color.
 func (m model) brandCardMascot() []string {
 	if !m.canDrawMascot() {
 		return nil
@@ -158,7 +123,6 @@ func (m model) brandCardMascot() []string {
 	return brandMascotLines()
 }
 
-// brandCardSide is the cells the mascot and its gap take in the card's rows.
 func (m model) brandCardSide() int {
 	if !m.canDrawMascot() {
 		return 0
@@ -166,14 +130,10 @@ func (m model) brandCardSide() int {
 	return brandMascotWidth + brandCardGap
 }
 
-// brandCardRows is the card's height: its content between two borders, each
-// with a blank row inside.
 func (m model) brandCardRows() int {
 	return maxInt(len(m.brandCardMascot()), len(m.brandCardColumn())) + 4
 }
 
-// brandCardColumn is the card's text: the name with its domain, the tagline
-// and the session's details, as in kimi-code's welcome card.
 func (m model) brandCardColumn() []string {
 	label := qgTheme.faint.Bold(true)
 	value := qgTheme.ink.Bold(false)
@@ -196,10 +156,6 @@ func (m model) brandCardColumn() []string {
 	return column
 }
 
-// brandCard draws the welcome card centered in width: a rounded border in the
-// accent around the mascot and brandCardColumn, centered on each other. The
-// card shrinks to the width, down to brandCardMinText cells of text; longer
-// lines are cut.
 func (m model) brandCard(width int) []string {
 	mascot := m.brandCardMascot()
 	column := m.brandCardColumn()
@@ -236,9 +192,6 @@ func (m model) brandCard(width int) []string {
 	return append(lines, blank, indent+border.Render("╰"+strings.Repeat("─", inner)+"╯"))
 }
 
-// brandBesideMascot draws the mascot with column to its right, the two
-// centered on each other. The block is blockWidth cells wide and centered in
-// width.
 func brandBesideMascot(width, blockWidth, gapWidth int, column []string) []string {
 	mascot := brandMascotLines()
 	rows := maxInt(len(mascot), len(column))
@@ -261,8 +214,6 @@ func brandBesideMascot(width, blockWidth, gapWidth int, column []string) []strin
 	return lines
 }
 
-// brandWordmarkText is the one-line wordmark for panes too small for the
-// card.
 func brandWordmarkText() string {
 	return qgTheme.ink.Bold(true).Render("quebra") + " " + qgTheme.accent.Render("galho")
 }
@@ -285,9 +236,6 @@ func (m model) emptyStateOrientation() string {
 	return qgTheme.faint.Render(strings.Join(parts, "  ·  "))
 }
 
-// displayVersion formats the CLI build version for display: numeric releases
-// gain a "v" prefix (0.2.0 → v0.2.0), anything else (dev, git SHAs) passes
-// through unchanged. Empty stays empty so unset builds show nothing.
 func displayVersion(version string) string {
 	version = strings.TrimSpace(version)
 	if version == "" {
@@ -299,14 +247,6 @@ func displayVersion(version string) string {
 	return version
 }
 
-// Wordmark renders the brand art shown on the TUI's empty state, for reuse
-// outside the TUI (e.g. `qg --version`): the small pixel wordmark and the
-// tagline. The wordmark needs brandWordmarkSmall.width cells; narrower
-// terminals must use WordmarkForWidth.
-// It is deliberately uncolored: only newModel resolves --theme/QG_THEME, so
-// painting the global palette here would ignore a selected light theme and be
-// unreadable on light terminals. The terminal's default foreground works
-// everywhere.
 func Wordmark() string {
 	rows := brandWordmarkSmall.rows()
 	lines := make([]string, 0, len(rows)+2)
@@ -317,9 +257,6 @@ func Wordmark() string {
 	return strings.Join(lines, "\n")
 }
 
-// WordmarkForWidth returns the version banner that fits width: the pixel
-// wordmark, or the plain name with the tagline when the terminal is narrower.
-// Unknown widths (<=0) keep the wordmark, preserving the current behavior.
 func WordmarkForWidth(width int) string {
 	if width > 0 && width < brandWordmarkSmall.width {
 		return "quebragalho\n" + emptyStateTagline + " " + emptyStateHeart
@@ -327,16 +264,10 @@ func WordmarkForWidth(width int) string {
 	return Wordmark()
 }
 
-// styledBlock draws a rounded box around lines with the given border style,
-// padding every row to the full width.
 func styledBlock(width int, lines []string, borderStyle lipgloss.Style) string {
 	return styledBlockFill(width, lines, borderStyle, lipgloss.NewStyle())
 }
 
-// styledBlockFill is styledBlock with a fill style painting the row padding,
-// so tinted cards (permission, panel surfaces) read as solid bands. On tiny
-// terminals every card loses its side borders (top/bottom rules stay) so the
-// 4 border cells go back to content.
 func styledBlockFill(width int, lines []string, borderStyle lipgloss.Style, fill lipgloss.Style) string {
 	if width < 4 {
 		width = 4
@@ -368,8 +299,6 @@ func styledBlockFill(width int, lines []string, borderStyle lipgloss.Style, fill
 	return strings.Join(body, "\n")
 }
 
-// middleTruncate shortens a path-like value from the middle so both the
-// leading segment and the file name survive: internal/…/root.go.
 func middleTruncate(value string, limit int) string {
 	if limit <= 0 {
 		return ""
@@ -407,8 +336,6 @@ func startupHeaderLine(width int, candidates []headerCandidate) string {
 			return line
 		}
 	}
-	// Nothing fits whole: truncate the most minimal candidate rather than
-	// inventing different content.
 	if len(candidates) == 0 {
 		return ""
 	}
@@ -477,8 +404,6 @@ func truncateStyledLine(line string, width int) string {
 				sequence := line[index:end]
 				builder.WriteString(sequence)
 				sawANSI = true
-				// Track OSC 8 hyperlink state: truncating between an open and
-				// its terminator would leak the link onto everything after.
 				if strings.HasPrefix(sequence, "\x1b]8;") {
 					openLink = sequence != "\x1b]8;;\x1b\\" && sequence != "\x1b]8;;\a"
 				}
@@ -522,7 +447,6 @@ func ansiSequenceEnd(value string, start int) int {
 
 	switch value[index] {
 	case '[':
-		// CSI: terminated by a final byte in 0x40–0x7e.
 		for index++; index < len(value); index++ {
 			if value[index] >= 0x40 && value[index] <= 0x7e {
 				return index + 1
@@ -530,9 +454,6 @@ func ansiSequenceEnd(value string, start int) int {
 		}
 		return len(value)
 	case ']':
-		// OSC (e.g. the OSC 8 hyperlinks on tool-card paths): terminated by
-		// BEL or ST (ESC \). Without this branch the truncator treated the
-		// payload as printable text, wrecking the width math.
 		for index++; index < len(value); index++ {
 			if value[index] == '\a' {
 				return index + 1
@@ -547,11 +468,6 @@ func ansiSequenceEnd(value string, start int) int {
 	}
 }
 
-// chatWidth resolves the render width for the chat surface. Unlike the old
-// splash floor it respects genuinely tiny terminals (so the <58 tier can
-// engage). The 24-cell floor is deliberate: below it the cards' own minimum
-// width makes the layout meaningless, so we accept terminal-side wrapping
-// there rather than degrade every wider tier.
 func chatWidth(width int) int {
 	if width <= 0 {
 		return defaultStartupWidth

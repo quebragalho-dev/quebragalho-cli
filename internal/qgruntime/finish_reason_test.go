@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// A terminal finish reason carried on the done event must be recorded so a
-// truncated (length-capped) response is not mistaken for a normal completion.
 func TestCollectStreamRecordsFinishReason(t *testing.T) {
 	events := make(chan StreamEvent, 4)
 	events <- StreamEvent{Type: StreamEventText, Content: "partial answer that got cut"}
@@ -19,8 +17,6 @@ func TestCollectStreamRecordsFinishReason(t *testing.T) {
 	}
 }
 
-// A finish reason may also arrive on an earlier event (e.g. a usage event) and
-// must still be captured; a normal completion leaves it empty.
 func TestCollectStreamFinishReasonEmptyOnNormalCompletion(t *testing.T) {
 	events := make(chan StreamEvent, 4)
 	events <- StreamEvent{Type: StreamEventText, Content: "complete answer"}

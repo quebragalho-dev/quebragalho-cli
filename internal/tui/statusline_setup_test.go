@@ -16,7 +16,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// /statusline parses to its own command kind.
 func TestParseStatuslineCommand(t *testing.T) {
 	if got := parseCommand("/statusline"); got.kind != commandStatusline {
 		t.Fatalf("kind = %v, want commandStatusline", got.kind)
@@ -26,7 +25,6 @@ func TestParseStatuslineCommand(t *testing.T) {
 	}
 }
 
-// Bare /statusline shows the current config plus help, never launching a turn.
 func TestStatuslineBareShowsStatus(t *testing.T) {
 	m := limeTestModel()
 	updated, cmd := m.dispatchCommand(parseCommand("/statusline"))
@@ -42,8 +40,6 @@ func TestStatuslineBareShowsStatus(t *testing.T) {
 	}
 }
 
-// The status card abbreviates $HOME with ~ and truncates long commands in
-// the middle, so the script filename survives even narrow cards.
 func TestStatuslineCardAbbreviatesAndMiddleTruncates(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -74,8 +70,6 @@ func TestStatuslineCardAbbreviatesAndMiddleTruncates(t *testing.T) {
 	}
 }
 
-// Applying a proposal with an active command and a stopped chain starts a
-// run immediately and arms the tick chain.
 func TestStatuslineApplyArmsTickChainWhenStopped(t *testing.T) {
 	dir := t.TempDir()
 	userPath := filepath.Join(dir, "config.json")
@@ -99,9 +93,6 @@ func TestStatuslineApplyArmsTickChainWhenStopped(t *testing.T) {
 	}
 }
 
-// Applying over a running chain re-arms it with a fresh generation: the new
-// refresh takes effect at once instead of waiting out the old tick, and the
-// old tick is discarded on arrival (never a second chain).
 func TestStatuslineApplyRearmsRunningChainWithNewGeneration(t *testing.T) {
 	dir := t.TempDir()
 	userPath := filepath.Join(dir, "config.json")
@@ -127,14 +118,10 @@ func TestStatuslineApplyRearmsRunningChainWithNewGeneration(t *testing.T) {
 	if msg, ok := execCmd(cmd).(statuslineTickMsg); !ok || msg.gen != before+1 {
 		t.Fatalf("re-armed tick = %#v, want generation %d", msg, before+1)
 	}
-	// The tick armed under the old cadence arrives late and must die quiet:
-	// it starts no run under the old cadence. (The Update pass may still
-	// return unrelated cmds, like the apply notice timer.)
 	staled, _ := applied.Update(statuslineTickMsg{gen: before})
 	if staled.(model).statuslineCmdInFlight {
 		t.Fatal("stale tick started a run under the old cadence")
 	}
-	// The fresh tick starts the run and keeps the chain alive.
 	ticked, tickCmd := applied.Update(statuslineTickMsg{gen: before + 1})
 	if tickCmd == nil {
 		t.Fatal("fresh tick must keep the chain alive")
@@ -144,8 +131,6 @@ func TestStatuslineApplyRearmsRunningChainWithNewGeneration(t *testing.T) {
 	}
 }
 
-// A refresh queued during a flight dies with the apply: the new cadence
-// runs once right away instead of firing one stale extra run.
 func TestStatuslineApplyDropsQueuedRefresh(t *testing.T) {
 	dir := t.TempDir()
 	userPath := filepath.Join(dir, "config.json")
@@ -189,8 +174,6 @@ func TestStatuslineApplyDropsQueuedRefresh(t *testing.T) {
 	}
 }
 
-// Unknown field ids warn once at startup, like the config clamp warnings
-// above, so a typo does not fail silently (the card repeats them).
 func TestStatuslineUnknownIdsWarnAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -210,7 +193,6 @@ func TestStatuslineUnknownIdsWarnAtStartup(t *testing.T) {
 	}
 }
 
-// /statusline reset clears the user config and the runtime state.
 func TestStatuslineReset(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -244,8 +226,6 @@ func TestStatuslineReset(t *testing.T) {
 	}
 }
 
-// The setup prompt carries everything the model needs: catalog, current
-// config, a real stdin example, width, and OS.
 func TestStatuslineSetupPrompt(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	m.modelName = "model-x"
@@ -257,7 +237,6 @@ func TestStatuslineSetupPrompt(t *testing.T) {
 	}
 }
 
-// Unknown ids are dropped with a warning; known ones survive.
 func TestStatuslineProposalValidation(t *testing.T) {
 	proposal := statuslineProposal{
 		Lines: []config.StatusLineLine{{Left: []string{"mode", "nope"}, Right: []string{"nah"}}},
@@ -274,8 +253,6 @@ func TestStatuslineProposalValidation(t *testing.T) {
 	}
 }
 
-// Script names stay inside staging: traversal is rejected, and a symlink
-// never opens even where it points inside.
 func TestStatuslineStagedScriptContainment(t *testing.T) {
 	staging := t.TempDir()
 	if _, err := confinedStagingPath(staging, "ctx.sh"); err != nil {
@@ -303,7 +280,6 @@ func TestStatuslineStagedScriptContainment(t *testing.T) {
 	}
 }
 
-// A setup turn never starts while quitting, mid-run, or twice.
 func TestStatuslineSetupGuards(t *testing.T) {
 	exiting := limeTestModel()
 	exiting.exiting = true
@@ -324,9 +300,6 @@ func TestStatuslineSetupGuards(t *testing.T) {
 	}
 }
 
-// A validação da config roda ANTES da prévia: proposta com refreshMs 500 é
-// ajustada para 1000 com aviso, e o Enter aplica o ajustado — nunca exibe
-// "Enter aplica" para depois falhar no Enter.
 func TestStatuslinePreviewValidatesBeforeAsking(t *testing.T) {
 	dir := t.TempDir()
 	userPath := filepath.Join(dir, "config.json")
@@ -381,9 +354,6 @@ func TestStatuslinePreviewValidatesBeforeAsking(t *testing.T) {
 	}
 }
 
-// End to end: dispatching /statusline <texto> launches a real setup turn with
-// the dedicated instruction, and its final message finalizes (here: no
-// staging files, so a no-proposal notice and a cleared setup).
 func TestStatuslineSetupTurnEndToEnd(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("entendido")}
 	m := continuationHarness(t, testSessionStore(t), provider, nil)
@@ -426,8 +396,6 @@ func TestStatuslineSetupTurnEndToEnd(t *testing.T) {
 	}
 }
 
-// A fields-only proposal keeps the current command and cadences instead of
-// wiping them; the preview renders the real field lines.
 func TestStatuslineFieldsOnlyProposalKeepsCommand(t *testing.T) {
 	current := config.StatusLineConfig{
 		Lines:     []config.StatusLineLine{{Left: []string{"mode"}}},
@@ -451,8 +419,6 @@ func TestStatuslineFieldsOnlyProposalKeepsCommand(t *testing.T) {
 	}
 }
 
-// A proposal with a literal "command" object is ignored with a warning:
-// the current command is kept and nothing runs without a dry run.
 func TestStatuslineLiteralCommandProposalIgnored(t *testing.T) {
 	current := config.StatusLineConfig{
 		Lines:   []config.StatusLineLine{{Left: []string{"mode"}}},
@@ -474,8 +440,6 @@ func TestStatuslineLiteralCommandProposalIgnored(t *testing.T) {
 	t.Fatalf("literal command produced no warning: %#v", warnings)
 }
 
-// A proposal with an explicit "command": null drops the command; the preview
-// announces the removal and never shows the stale command output.
 func TestStatuslineRemoveCommandProposal(t *testing.T) {
 	dir := t.TempDir()
 	m := limeTestModel()
@@ -517,9 +481,6 @@ func TestStatuslineRemoveCommandProposal(t *testing.T) {
 	}
 }
 
-// A staged entry that is a symlink is refused at every touchpoint: the
-// proposal never validates, the outside target keeps mode and content, the
-// user config is untouched, and nothing is installed in the scripts dir.
 func TestStatuslineSymlinkedStagingRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
@@ -591,7 +552,6 @@ func TestStatuslineSymlinkedStagingRefused(t *testing.T) {
 	}
 }
 
-// Finalizing with no staging files tells the user and clears the setup.
 func TestStatuslineFinalizeWithoutStaging(t *testing.T) {
 	m := limeTestModel()
 	m.statuslineSetup = &statuslineSetupState{runID: 7, stagingDir: t.TempDir()}
@@ -609,8 +569,6 @@ func TestStatuslineFinalizeWithoutStaging(t *testing.T) {
 	}
 }
 
-// Fields-only proposals preview synchronously with real data and wait for
-// Enter; Enter applies to the user config, Esc discards the staging.
 func TestStatuslinePendingApplyAndCancel(t *testing.T) {
 	dir := t.TempDir()
 	userPath := filepath.Join(dir, "config.json")
@@ -657,9 +615,6 @@ func TestStatuslinePendingApplyAndCancel(t *testing.T) {
 	}
 }
 
-// A fields-only proposal that keeps a live command which has not printed
-// yet warns that the last field line gives way; with cached output the
-// preview already shows the script line, so no warning is needed.
 func TestStatuslinePreviewWarnsUntilLiveScriptPrints(t *testing.T) {
 	three := []config.StatusLineLine{{Left: []string{"mode"}}, {Left: []string{"branch"}}, {Left: []string{"cwd"}}}
 	quiet := limeTestModel()

@@ -21,10 +21,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeSendNowSignal stands in for the run's yieldnow.Signal: result=true
-// wakes the (backgroundable) wait so messages deliver inside the running
-// turn; result=false (or a nil signal on the model) interrupts the turn and
-// relaunches everything as one new turn.
 type fakeSendNowSignal struct {
 	result bool
 	calls  int
@@ -35,10 +31,6 @@ func (f *fakeSendNowSignal) Request() bool {
 	return f.result
 }
 
-// Text-streaming provider that gates mid-stream: the first request streams
-// one delta and then parks until released; the second request returns at
-// once. It never parks a backgroundable wait, so a send-now during the
-// stream wakes nothing — the interrupt path.
 type streamingGateProvider struct {
 	started  chan struct{}
 	release  chan struct{}
@@ -62,9 +54,6 @@ func (provider *streamingGateProvider) StreamCompletion(
 	return ch, nil
 }
 
-// Ctrl+Enter during a text stream — nothing backgroundable is parked, so
-// send-now interrupts and the batch launches in one new turn once the dead
-// run drains.
 func TestCtrlEnterDuringTextStreamingInterruptsAndLaunchesNewTurn(t *testing.T) {
 	provider := &streamingGateProvider{started: make(chan struct{}), release: make(chan struct{})}
 	m := newModel(context.Background(), Options{
@@ -80,7 +69,6 @@ func TestCtrlEnterDuringTextStreamingInterruptsAndLaunchesNewTurn(t *testing.T) 
 	doneA := make(chan tea.Msg, 1)
 	go func() { doneA <- execCmd(cmdA) }()
 
-	// The run is mid-stream; nothing is parked on the run's Signal.
 	select {
 	case <-provider.started:
 	case <-time.After(10 * time.Second):
@@ -94,7 +82,6 @@ func TestCtrlEnterDuringTextStreamingInterruptsAndLaunchesNewTurn(t *testing.T) 
 		t.Fatalf("the batch parks until the dead run drains, got %v", m.pendingSendNow)
 	}
 
-	// The stream completes; the dead run drains and the batch launches.
 	close(provider.release)
 	late := <-doneA
 	updated, flushCmd := m.Update(late)
@@ -125,9 +112,6 @@ func TestCtrlEnterDuringTextStreamingInterruptsAndLaunchesNewTurn(t *testing.T) 
 	}
 }
 
-// Ctrl+Enter DURING a real exec_command yield wait wakes it at once; the
-// operator message rides the SAME turn; the process keeps running as a
-// background session.
 func TestCtrlEnterDuringRealExecYieldDeliversInSameTurn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -162,8 +146,6 @@ func TestCtrlEnterDuringRealExecYieldDeliversInSameTurn(t *testing.T) {
 	doneA := make(chan tea.Msg, 1)
 	go func() { doneA <- execCmd(cmdA) }()
 
-	// The real process must exist with its yield wait parked on the run's
-	// Signal before the send-now fires.
 	for i := 0; ; i++ {
 		if manager.Len() == 1 {
 			break
@@ -200,8 +182,6 @@ func TestCtrlEnterDuringRealExecYieldDeliversInSameTurn(t *testing.T) {
 	if m.pending {
 		t.Fatal("the turn must have completed")
 	}
-	// The process kept running as a background session — the yield woke
-	// early, the sleep was not killed.
 	if got := manager.Len(); got != 1 {
 		t.Fatalf("manager holds %d processes, want 1 (the still-running sleep)", got)
 	}
@@ -295,7 +275,6 @@ func TestPendingInterleaveAndQueueRenderTogether(t *testing.T) {
 	if strings.Contains(view, "enviando após a ação atual…") {
 		t.Fatalf("the interleave notice must be gone, got:\n%s", view)
 	}
-	// One notice for the whole pending block: interleaves + pendingSendNow + FIFO.
 	if !strings.Contains(view, "na fila (2)") {
 		t.Fatalf("expected the queue notice with the full count (interleave + FIFO = 2), got:\n%s", view)
 	}
@@ -327,8 +306,6 @@ func TestQueuedPromptRendersInTranscript(t *testing.T) {
 	m.queuedMessages = []string{"summarize the failing test output"}
 
 	view := plainRender(t, viewString(m.View()))
-	// Sussurro: a dimmed `❯ <text>` row in the transcript, with a faint
-	// hint naming the send/edit shortcuts below it.
 	if !strings.Contains(view, "❯ summarize the failing test output") {
 		t.Fatalf("expected the queued message in the transcript with a plain glyph, got:\n%s", view)
 	}
@@ -420,7 +397,6 @@ func TestEscCancelsAndReturnsPendingInterleaveToComposerWithoutLaunching(t *test
 		t.Fatalf("expected the plain prompt interleaved while the run is active, got %+v", next.interleave)
 	}
 
-	// First Esc only arms the cancel confirmation; the pending message stays.
 	updated, _ = next.Update(testKey(tea.KeyEsc))
 	next = updated.(model)
 
@@ -434,7 +410,6 @@ func TestEscCancelsAndReturnsPendingInterleaveToComposerWithoutLaunching(t *test
 		t.Fatal("expected the active run to remain pending after the confirm arm")
 	}
 
-	// The user keeps typing; the second Esc cancels and returns the queue.
 	next.input.SetValue("in-progress draft")
 	updated, _ = next.Update(testKey(tea.KeyEsc))
 	next = updated.(model)
@@ -549,9 +524,6 @@ func TestUpArrowPutsInterleaveAboveDraft(t *testing.T) {
 	}
 }
 
-// With both an interleave and a FIFO pending, ↑ pops the bottom-most drawn
-// row first: the FIFO tail, then the interleave. The drawing draws interleave
-// rows above the FIFO rows, so the FIFO tail is what the user reads last.
 func TestUpArrowPrefersInterleaveOverQueueTail(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -605,8 +577,6 @@ func TestComposerHintShowsAndClearsWithPendingMessage(t *testing.T) {
 	}
 }
 
-// Plain prompts entered during a run interleave in order: the loop drains
-// them in the same turn they were typed.
 func TestSecondInterleaveStacksBehindFirstInBuffer(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -633,9 +603,6 @@ func TestSecondInterleaveStacksBehindFirstInBuffer(t *testing.T) {
 	}
 }
 
-// The FIFO keeps its own order: messages enqueued through the queue path
-// (here @specialist mentions, which never interleave unexpanded) stack in
-// order of arrival.
 func TestSecondQueuedMessageStacksUnderFirst(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -678,10 +645,6 @@ func testInterleaveEnter(t *testing.T, super bool) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModCtrl}
 }
 
-// A mid-turn Ctrl+Enter injects the composer message into the running
-// turn: it rides the very next provider request (after this step's tool
-// result), withoutcanceling anything and without leaving the composer's
-// history behind.
 func TestInterleaveEnterInjectsIntoRunningTurn(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -714,9 +677,6 @@ func TestInterleaveEnterInjectsIntoRunningTurn(t *testing.T) {
 	waitForSnapshotCall(t, snapPath, "call-slow")
 
 	m.input.SetValue("operator interleaves now")
-	// beginRun resets the run's signal slot, so install the fake after the
-	// turn is live — same as the wiring when it lands: beginRun creates
-	// the run's Signal and the agent side wakes it.
 	signal := &fakeSendNowSignal{result: true}
 	m.yieldNow = signal
 	updated, _ = m.Update(testInterleaveEnter(t, true))
@@ -754,9 +714,6 @@ func TestInterleaveEnterInjectsIntoRunningTurn(t *testing.T) {
 	}
 }
 
-// Send-now carries only common messages: with an empty composer and a queue
-// pending, Ctrl+Enter leaves the FIFO in place — it drains one per turn
-// after the running turn, as always.
 func TestInterleaveEnterWithEmptyComposerKeepsQueue(t *testing.T) {
 	m := continuationHarness(t, testSessionStore(t), &scriptedProvider{scripts: textScripts("answer")}, nil)
 	m.width = 96
@@ -820,10 +777,6 @@ func TestInterleaveEnterWithNoWorkIsIdle(t *testing.T) {
 	}
 }
 
-// A mid-turn plain prompt that never sees a tool batch (text-only answer)
-// would strand in the buffer; at the end of the turn the leftovers launch
-// TOGETHER as separate user messages, in order — never concatenated, never
-// requeued silently.
 func TestInterleaveStrandedAfterTextOnlyTurnLaunchesSobrasTogetherInOrder(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("answer one", "answer two")}
 	m := continuationHarness(t, testSessionStore(t), provider, nil)
@@ -842,9 +795,6 @@ func TestInterleaveStrandedAfterTextOnlyTurnLaunchesSobrasTogetherInOrder(t *tes
 		t.Fatalf("expected both plain prompts interleaved, got %d", got)
 	}
 
-	// The turn ends with a text-only answer; no tool batch ever drains the
-	// interleave. The stranded messages launch as ONE new turn, as separate
-	// user messages, in order.
 	updated, cmd := m.Update(agentResponseMsg{runID: 1})
 	m = updated.(model)
 	if cmd == nil {
@@ -938,10 +888,6 @@ func TestUpArrowEditsOnlyTheLastQueuedMessage(t *testing.T) {
 	}
 }
 
-// With the production sink wired (run.go), an interleaved operator message
-// reaches the transcript live during the turn AND again in the end-of-turn
-// rows: both rows carry one run-scoped dedup identity, so exactly one copy
-// stays. The same text submitted in two different turns keeps both copies.
 func TestInterleavedMessageAppearsOnceWithLiveSink(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -1001,8 +947,6 @@ func TestInterleavedMessageAppearsOnceWithLiveSink(t *testing.T) {
 	close(release)
 	late := <-doneA
 
-	// Bubble Tea delivers the sink's messages to Update BEFORE the Cmd's own
-	// return value (the agentResponseMsg). Replicate that order.
 	mu.Lock()
 	rows := append([]agentRowMsg(nil), liveRows...)
 	mu.Unlock()
@@ -1024,8 +968,6 @@ func TestInterleavedMessageAppearsOnceWithLiveSink(t *testing.T) {
 	}
 }
 
-// A turn in flight owns its interleaves: polling the launcher while the run
-// is active must not drain the buffer and demote the message to the FIFO.
 func TestLaunchWhileRunActiveKeepsInterleaveBuffer(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -1046,9 +988,6 @@ func TestLaunchWhileRunActiveKeepsInterleaveBuffer(t *testing.T) {
 	}
 }
 
-// A cancelled run's goroutine can outlive the next launch and finish a tool
-// step late: its drain touches only its own buffer, never the next run's.
-// Each beginRun mints a fresh buffer for exactly this reason.
 func TestCancelledRunDrainCannotStealNextRunInterleaves(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 
@@ -1059,8 +998,6 @@ func TestCancelledRunDrainCannotStealNextRunInterleaves(t *testing.T) {
 	}
 	bufA.push("pushed while run A is active")
 
-	// Esc: run A cancels; the next run starts while A's goroutine may
-	// still be alive finishing a tool.
 	second := first.beginRun(nil)
 	if second.interleave == nil {
 		t.Fatal("run B has no interleave buffer")
@@ -1070,8 +1007,6 @@ func TestCancelledRunDrainCannotStealNextRunInterleaves(t *testing.T) {
 	}
 	second.interleave.push("for run B")
 
-	// The cancelled run's late drain (its InterleaveMessages closure holds
-	// only bufA) fires after the next launch.
 	if got := bufA.drain(); len(got) != 1 {
 		t.Fatalf("run A's late drain must take only its own message, got %#v", got)
 	}
@@ -1081,10 +1016,6 @@ func TestCancelledRunDrainCannotStealNextRunInterleaves(t *testing.T) {
 	}
 }
 
-// A run cancelled outside the end-of-turn seam (Ctrl+C first press, /goal
-// pause/clear) must not silently drop the operator's unconsumed interleaves:
-// cancelRun returns them to the composer with the queue — nothing vanishes
-// in the per-run buffer swap and nothing launches on its own.
 func TestCancelRunRequeuesStrandedInterleaveForNextTurn(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("answer", "second")}
 	m := continuationHarness(t, testSessionStore(t), provider, nil)
@@ -1100,9 +1031,6 @@ func TestCancelRunRequeuesStrandedInterleaveForNextTurn(t *testing.T) {
 		t.Fatalf("expected the interleave staged for the running turn, got %+v", m.interleave)
 	}
 
-	// Ctrl+C first press: cancels the run without reaching
-	// launchQueuedMessageIfReady. Every cancel returns the pending queue
-	// to the composer — the stranded interleave included.
 	updated, _ = m.Update(testKeyCtrl('c'))
 	m = updated.(model)
 	if m.pending {
@@ -1354,9 +1282,6 @@ func TestInterleaveEnterWithPendingAttachmentsKeepsComposer(t *testing.T) {
 	}
 }
 
-// The attachments refusal names the send chord the user can ACTUALLY
-// press: Ctrl+X Ctrl+S before the terminal confirms kitty disambiguation,
-// Ctrl+Enter after.
 func TestAttachmentsNoticeNamesTheTerminalSafeSendChord(t *testing.T) {
 	newModelWithAttachments := func(disambiguation bool) model {
 		m := newQueuedMessageTestModel(t)
@@ -1435,12 +1360,6 @@ func TestInterleaveEnterWithAttachmentsAndEmptyComposerKeepsQueue(t *testing.T) 
 	}
 }
 
-// Send-now must never carry non-common FIFO items: slash commands and
-// @specialist mentions enqueued mid-turn wait for the end of the turn and
-// drain one per turn afterwards — sending them now would hit the model as
-// raw text — "/model x" as a user message instead of a command, a mention
-// without expansion. Plain prompts (which only reach the queue when a
-// cancel stranded them) ride the send, in order, ahead of the draft.
 func TestSendNowKeepsSpecialistQueueUntilTurnEnds(t *testing.T) {
 	setup := func(signal *fakeSendNowSignal) (model, *scriptedProvider) {
 		m := continuationHarness(t, testSessionStore(t), &scriptedProvider{scripts: textScripts("FRESH answer", "ANSWER ONE", "ANSWER TWO")}, nil)
@@ -1478,16 +1397,12 @@ func TestSendNowKeepsSpecialistQueueUntilTurnEnds(t *testing.T) {
 			}
 
 			if testCase.signal.result {
-				// Same-turn delivery: the draft rides the running turn; the
-				// FIFO waits.
 				if got := next.interleave.snapshot(); len(got) != 1 || got[0] != "QF-DRAFT" {
 					t.Fatalf("expected only the draft in the buffer, got %v", got)
 				}
 				return
 			}
 
-			// Interrupt path: the batch parks until the cancelled run
-			// drains, then launches as the new turn.
 			flushed, flushCmd := next.Update(agentResponseMsg{runID: 1})
 			next = flushed.(model)
 			if flushCmd == nil {
@@ -1507,7 +1422,6 @@ func TestSendNowKeepsSpecialistQueueUntilTurnEnds(t *testing.T) {
 					}
 				}
 			}
-			// The FIFO drains afterwards, one per turn, in order.
 			if len(next.queuedMessages) != 2 {
 				t.Fatalf("the FIFO must survive the interrupt, got %v", next.queuedMessages)
 			}
@@ -1515,8 +1429,6 @@ func TestSendNowKeepsSpecialistQueueUntilTurnEnds(t *testing.T) {
 	}
 }
 
-// FIFO items launch after the send-now turn, one per turn, in order — the
-// pre-existing one-per-turn drain, unchanged.
 func TestSendNowKeepsSlashCommandsInQueueUntilTheyRunInOrder(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("FRESH answer", "ANSWER ONE", "ANSWER TWO")}
 	m := newQueuedMessageTestModel(t)
@@ -1535,7 +1447,6 @@ func TestSendNowKeepsSlashCommandsInQueueUntilTheyRunInOrder(t *testing.T) {
 	if got := m.queuedMessages; len(got) != 2 {
 		t.Fatalf("the FIFO must survive the interrupt, got %v", got)
 	}
-	// The dying goroutine drains; the parked batch launches as a new turn.
 	updated, cmd := m.Update(agentResponseMsg{runID: 1})
 	m = updated.(model)
 	if cmd == nil {
@@ -1559,7 +1470,6 @@ func TestSendNowKeepsSlashCommandsInQueueUntilTheyRunInOrder(t *testing.T) {
 		}
 	}
 
-	// Turn ends: the first FIFO item launches alone.
 	updated, cmd = m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
 	m.titledSessions = map[string]bool{m.activeSession.SessionID: true}
@@ -1571,7 +1481,6 @@ func TestSendNowKeepsSlashCommandsInQueueUntilTheyRunInOrder(t *testing.T) {
 	}
 	_ = execCmd(cmd)
 
-	// The second item launches next.
 	updated, cmd = m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
 	m.titledSessions[m.activeSession.SessionID] = true
@@ -1584,13 +1493,8 @@ func TestSendNowKeepsSlashCommandsInQueueUntilTheyRunInOrder(t *testing.T) {
 	_ = execCmd(cmd)
 }
 
-// The loop drained a mid-turn message and the turn was cancelled right
-// after: the drained message reaches the new turn's wire exactly once (via
-// the cancelled run's continuation) and the transcript exactly once.
 func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 	store := testSessionStore(t)
-	// The session must exist for the cancelled run's continuation to gate
-	// in — a turn through the real submit path creates it.
 	m := runTextTurn(t, continuationHarness(t, store, &scriptedProvider{scripts: textScripts("first answer")}, nil), "run A")
 	sessID := m.activeSession.SessionID
 	m.width = 96
@@ -1601,17 +1505,12 @@ func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 	m.runCancel = func() { cancelled = true }
 	m.yieldNow = &fakeSendNowSignal{result: false}
 
-	// The user sends a mid-turn message; Ctrl+Enter interrupts with a draft.
 	m.input.SetValue("QF-DRAFT")
 	updated, cmd := m.Update(testInterleaveEnter(t, true))
 	next := updated.(model)
 	if !cancelled {
 		t.Fatal("expected the interrupt path to cancel the running turn")
 	}
-	// The key dispatch itself always yields a batch cmd (focus, blink,
-	// transcript settle); what must NOT happen is an inline launch. The
-	// batch is parked until the cancelled run drains — the window looks
-	// like a running turn so no second run can start around it.
 	_ = cmd
 	if !next.pending {
 		t.Fatal("the parked window must look like a running turn")
@@ -1623,8 +1522,6 @@ func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 		t.Fatalf("expected the send-now batch parked for the flush drain, got %v", next.pendingSendNow)
 	}
 
-	// The dying goroutine returns its accumulated message with the drained
-	// interleave already on its wire — as a real run would.
 	deadRunMessages := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "sys"},
 		{Role: qgruntime.MessageRoleUser, Content: "run A"},
@@ -1651,10 +1548,6 @@ func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 	}
 	_ = execCmd(flushCmd)
 
-	// The drained message appears EXACTLY ONCE in the new turn's wire,
-	// replayed from the cancelled run's continuation. provider.requests[0]
-	// belongs to the first turn this test ran to create the session; the new
-	// turn's request is the last one.
 	provider := done.provider.(*scriptedProvider)
 	if len(provider.requests) < 2 {
 		t.Fatalf("provider requests = %d, want at least 2 (first turn + relaunch)", len(provider.requests))
@@ -1669,7 +1562,6 @@ func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 		t.Fatalf("drained message appears %d times in the new turn's request, want exactly 1: %#v", count, provider.requests[0].Messages)
 	}
 
-	// And exactly once in the transcript.
 	transcriptCount := 0
 	for _, row := range done.transcript {
 		if strings.Contains(row.text, "DRAINED-mid-turn") {
@@ -1681,8 +1573,6 @@ func TestSendNowInterruptKeepsDrainedMessageExactlyOnce(t *testing.T) {
 	}
 }
 
-// /retry after a multi-message turn resends the SAME messages, separate and
-// in order — never one concatenated text.
 func TestRetryResendsMultiMessageTurnAsSeparateMessages(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	provider := &scriptedProvider{scripts: textScripts("first", "second", "retried")}
@@ -1732,10 +1622,6 @@ func TestRetryResendsMultiMessageTurnAsSeparateMessages(t *testing.T) {
 	}
 }
 
-// Send-now with a confirming signal: the undelivered interleaves (oldest)
-// and the draft go into the buffer for the running turn to absorb; the
-// FIFO waits untouched. Nothing cancels, nothing relaunches, the composer
-// is consumed.
 func TestSendNowWithConfirmingSignalPushesCommonMessagesIntoBufferInOrder(t *testing.T) {
 	m := continuationHarness(t, testSessionStore(t), &scriptedProvider{scripts: textScripts("answer")}, nil)
 	m.width = 96
@@ -1781,10 +1667,6 @@ func TestSendNowWithConfirmingSignalPushesCommonMessagesIntoBufferInOrder(t *tes
 	}
 }
 
-// Send-now with nothing to wake the wait (nil signal, the interim default):
-// the turn is interrupted and the draft relaunches as a message in one new
-// turn — nothing returns to the composer, and the FIFO stays queued for
-// the turns after it.
 func TestSendNowWithoutSignalInterruptsAndLaunchesDraftSeparately(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		ProviderName: "openai",
@@ -1828,7 +1710,6 @@ func TestSendNowWithoutSignalInterruptsAndLaunchesDraftSeparately(t *testing.T) 
 	if len(next.pendingSendNow) != 1 || next.pendingSendNow[0] != "QF-DRAFT" {
 		t.Fatalf("the batch parks until the cancelled run drains, got %v", next.pendingSendNow)
 	}
-	// The dying goroutine returns; the parked batch launches as a new turn.
 	updated, cmd := next.Update(agentResponseMsg{runID: 1})
 	next = updated.(model)
 	if cmd == nil {
@@ -1858,8 +1739,6 @@ func TestSendNowWithoutSignalInterruptsAndLaunchesDraftSeparately(t *testing.T) 
 	}
 }
 
-// /agora with an argument while pending IS the send-now path: the argument
-// goes out now as a common message. The FIFO waits for the turn to end.
 func TestAgoraWithArgumentRidesBehindTheCommonMessages(t *testing.T) {
 	m := continuationHarness(t, testSessionStore(t), &scriptedProvider{scripts: textScripts("answer")}, nil)
 	m.width = 96
@@ -1891,9 +1770,6 @@ func TestAgoraWithArgumentRidesBehindTheCommonMessages(t *testing.T) {
 	}
 }
 
-// An open suggestion overlay does not claim Ctrl+Enter: the key is an
-// explicit send-now gesture, so the literal composer text interleaves into
-// the running turn and the suggestion is left for Enter/Tab.
 func TestInterleaveEnterIntercalatesLiteralTextWithSuggestionOverlayOpen(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -2078,9 +1954,6 @@ func TestEnterWhilePendingAndCompactingInterleavesPrompt(t *testing.T) {
 	updated, _ := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 
-	// A plain prompt during a turn interleaves into the running turn even
-	// while a compaction is in flight: the same-turn path never starts a
-	// second run, so it does not race the compact rewrite.
 	if len(next.queuedMessages) != 0 {
 		t.Fatalf("a plain prompt must not enter the FIFO, got %v", next.queuedMessages)
 	}
@@ -2095,11 +1968,6 @@ func TestEnterWhilePendingAndCompactingInterleavesPrompt(t *testing.T) {
 	}
 }
 
-// Full Ctrl+C sequence with a real slow-tool run: an active turn plus one
-// queued message, first Ctrl+C cancels (queue returns to the composer), the
-// cancelled run's late agentResponseMsg lands, second Ctrl+C clears the
-// composer, and a further stale duplicate changes nothing. A late run must
-// never resurrect text the operator already dismissed.
 func TestSecondCtrlCClearsComposerDespiteLateCancelledRun(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -2137,13 +2005,10 @@ func TestSecondCtrlCClearsComposerDespiteLateCancelledRun(t *testing.T) {
 	m.input.SetValue("queued while running")
 	updated, _ = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
-	// A plain prompt now interleaves into the running turn; the Ctrl+C
-	// sequence below returns that pending interleave to the composer.
 	if m.interleave == nil || m.interleave.pendingCount() != 1 {
 		t.Fatalf("expected the prompt interleaved behind the running turn, got %+v", m.interleave)
 	}
 
-	// First Ctrl+C cancels; the queue returns to the composer.
 	updated, _ = m.Update(testKeyCtrl('c'))
 	m = updated.(model)
 	if m.pending {
@@ -2153,7 +2018,6 @@ func TestSecondCtrlCClearsComposerDespiteLateCancelledRun(t *testing.T) {
 		t.Fatalf("expected the queue back in the composer, got %q", got)
 	}
 
-	// The cancelled run finishes late; its message lands between the presses.
 	close(release)
 	late := <-doneA
 	updated, _ = m.Update(late)
@@ -2162,17 +2026,12 @@ func TestSecondCtrlCClearsComposerDespiteLateCancelledRun(t *testing.T) {
 		t.Fatalf("late cancelled-run message must not touch the composer, got %q", got)
 	}
 
-	// Second Ctrl+C clears the composer — first with the exit confirmation
-	// still armed (fast harness), then again after it expired (slow E2E:
-	// the 3s ctrlCExitConfirmDuration lapsed before the second press).
-	// Either way the composer ends empty and stays empty.
 	updated, _ = m.Update(testKeyCtrl('c'))
 	m = updated.(model)
 	if got := m.composerValue(); got != "" {
 		t.Fatalf("expected the second Ctrl+C to clear the composer, got %q", got)
 	}
 
-	// A further stale duplicate of the same late message changes nothing.
 	updated, _ = m.Update(late)
 	m = updated.(model)
 	if got := m.composerValue(); got != "" {
@@ -2183,9 +2042,6 @@ func TestSecondCtrlCClearsComposerDespiteLateCancelledRun(t *testing.T) {
 	}
 }
 
-// Same sequence, but the exit confirmation lapses before the second press
-// (the E2E harness was slower than the 3s confirm window): the composer
-// must still clear instead of re-arming a quit.
 func TestSecondCtrlCClearsComposerAfterConfirmExpired(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -2221,10 +2077,6 @@ func TestSecondCtrlCClearsComposerAfterConfirmExpired(t *testing.T) {
 	}
 }
 
-// End of turn with leftovers: everything the turn never delivered launches
-// TOGETHER as separate user messages in ONE new turn, in order — then the
-// FIFO drains one per turn afterwards, head first. Each provider request
-// carries only its own messages; the notice counts the FIFO down.
 func TestEndOfTurnSobrasLaunchTogetherSeparatelyAndInOrder(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("answer UM", "answer DOIS", "answer TRES", "answer CAUDA")}
 	m := newQueuedMessageTestModel(t)
@@ -2250,8 +2102,6 @@ func TestEndOfTurnSobrasLaunchTogetherSeparatelyAndInOrder(t *testing.T) {
 		t.Fatalf("the FIFO must stay untouched while sobras are pending, got %#v", got)
 	}
 
-	// Turn A ends: the three sobras launch as ONE new turn, as separate
-	// user messages, in order; the FIFO head waits for the turn after.
 	before := len(provider.requests)
 	updated, cmd := m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
@@ -2292,7 +2142,6 @@ func TestEndOfTurnSobrasLaunchTogetherSeparatelyAndInOrder(t *testing.T) {
 		}
 	}
 
-	// The sobras turn ends: now the FIFO head launches, one per turn.
 	updated, cmd = m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
 	m.titledSessions[m.activeSession.SessionID] = true
@@ -2305,8 +2154,6 @@ func TestEndOfTurnSobrasLaunchTogetherSeparatelyAndInOrder(t *testing.T) {
 	if !strings.Contains(last.Content, "QF-TAIL") {
 		t.Fatalf("expected the provider's last message to be QF-TAIL, got %#v", last)
 	}
-	// The sobras ride the history replay exactly once (they are real
-	// user turns), never re-seeded as fresh messages behind QF-TAIL.
 	counts := map[string]int{}
 	for _, message := range req.Messages {
 		for _, leftover := range []string{"QF-UM", "QF-DOIS", "QF-TRES"} {
@@ -2325,12 +2172,6 @@ func TestEndOfTurnSobrasLaunchTogetherSeparatelyAndInOrder(t *testing.T) {
 	}
 }
 
-// The FIFO drain chain: three prompts enqueued while a turn is active
-// drain one per turn, head first. Each turn's end launches only the head;
-// the provider request carries that head and none of the later messages;
-// the notice counts down until the queue is empty and silent. (The FIFO
-// cannot be filled by plain prompts anymore — those interleave into the
-// running turn — so the test seeds it through the queue path directly.)
 func TestQueuedMessagesDrainOnePerTurnHeadFirst(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("answer UM", "answer DOIS", "answer TRES")}
 	m := newQueuedMessageTestModel(t)
@@ -2345,16 +2186,11 @@ func TestQueuedMessagesDrainOnePerTurnHeadFirst(t *testing.T) {
 		t.Fatalf("expected the FIFO [QF-UM QF-DOIS QF-TRES], got %#v", got)
 	}
 
-	// End the active turn: only the head launches, and its provider request
-	// carries the head but none of the messages still queued behind it.
 	endTurnLaunching := func(head string, rest []string) {
 		t.Helper()
 		before := len(provider.requests)
 		updated, cmd := m.Update(agentResponseMsg{runID: m.activeRunID})
 		m = updated.(model)
-		// Auto-title would spend a provider request of its own on later
-		// turns; shut its one-shot gate with the real session id so every
-		// request in the window below belongs to the queue chain.
 		if m.titledSessions == nil {
 			m.titledSessions = map[string]bool{}
 		}
@@ -2374,7 +2210,7 @@ func TestQueuedMessagesDrainOnePerTurnHeadFirst(t *testing.T) {
 				}
 			}
 		}
-		_ = execCmd(cmd) // run the launched turn against the provider
+		_ = execCmd(cmd)
 		if got := len(provider.requests) - before; got != 1 {
 			t.Fatalf("expected the head %q to make exactly one provider request, got %d", head, got)
 		}
@@ -2392,24 +2228,18 @@ func TestQueuedMessagesDrainOnePerTurnHeadFirst(t *testing.T) {
 		}
 	}
 
-	// Turn A ends: only QF-UM launches; the notice counts the two remaining.
 	endTurnLaunching("QF-UM", []string{"QF-DOIS", "QF-TRES"})
 	if view := plainRender(t, viewString(m.View())); !strings.Contains(view, "na fila (2)") {
 		t.Fatalf("expected the notice to count the two remaining, got:\n%s", view)
 	}
 
-	// QF-UM's turn ends: only QF-DOIS launches; one remains.
 	endTurnLaunching("QF-DOIS", []string{"QF-TRES"})
 	if view := plainRender(t, viewString(m.View())); !strings.Contains(view, "na fila (1)") {
 		t.Fatalf("expected the notice to count the last remaining, got:\n%s", view)
 	}
 
-	// QF-DOIS's turn ends: only QF-TRES launches; the queue is empty.
 	endTurnLaunching("QF-TRES", nil)
 
-	// QF-TRES's turn ends: no new turn launches and the queue stays empty
-	// and silent. The returned batch may still carry background cmds (the
-	// header refresh); executing them must start no turn and hit no provider.
 	updated, cmd := m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
 	_ = execCmd(cmd)

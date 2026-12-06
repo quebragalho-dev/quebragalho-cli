@@ -126,8 +126,6 @@ func testModelEntry(id string, contextWindow int, capabilities []modelregistry.M
 	}
 }
 
-// The TUI /model list must read THIS model's catalog and show only QG rows:
-// legacy-provider entries (even synthetic ones) never surface in the list.
 func TestModelListTextShowsOnlyQGCatalogModels(t *testing.T) {
 	openaiEntry := testModelEntry("openai-synthetic", 128_000, []modelregistry.ModelCapability{
 		modelregistry.ModelCapabilityChat,

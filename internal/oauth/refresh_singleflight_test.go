@@ -8,8 +8,6 @@ import (
 )
 
 func TestRefreshSingleflightsConcurrentCallers(t *testing.T) {
-	// The fake token endpoint counts refreshes; with a single-use refresh token,
-	// only ONE concurrent refresh must happen — the rest reuse the rotated token (M7).
 	fp := newFakeProvider(t, `{"access_token":"fresh-at","expires_in":3600}`)
 	env := map[string]string{
 		"QG_OAUTH_DEMO_CLIENT_ID": "client",

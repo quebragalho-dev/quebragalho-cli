@@ -20,8 +20,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/daemon"
 )
 
-// ---- fake daemon worker (the daemon's test fakes are unexported) -------------
-
 type fakeLines struct{ ch <-chan string }
 
 func (l fakeLines) Next() (string, bool, error) {
@@ -39,7 +37,6 @@ func (w *fakeWorker) Wait() (int, error)   { return 0, nil }
 func (w *fakeWorker) Kill() error          { return nil }
 func (w *fakeWorker) Pid() int             { return w.pid }
 
-// staticLauncher emits the given lines then ends the stream.
 func staticLauncher(lines ...string) daemon.Launcher {
 	return func(_ context.Context, _ daemon.WorkerSpec) (daemon.WorkerHandle, error) {
 		ch := make(chan string, len(lines))
@@ -51,8 +48,6 @@ func staticLauncher(lines ...string) daemon.Launcher {
 	}
 }
 
-// blockingLauncher returns a worker whose stream stays open until release is
-// closed, so a session (and its bridge connection slot) is held open.
 func blockingLauncher(release <-chan struct{}) daemon.Launcher {
 	return func(_ context.Context, _ daemon.WorkerSpec) (daemon.WorkerHandle, error) {
 		ch := make(chan string)
@@ -87,7 +82,6 @@ func newBridgeServer(t *testing.T, launcher daemon.Launcher) *daemon.Server {
 	return srv
 }
 
-// genTestCert writes a self-signed cert/key (valid for 127.0.0.1) to temp files.
 func genTestCert(t *testing.T) (certFile, keyFile string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -122,7 +116,6 @@ func genTestCert(t *testing.T) (certFile, keyFile string) {
 	return certFile, keyFile
 }
 
-// startBridge starts a TLS bridge on 127.0.0.1:0 and returns its address + cert.
 func startBridge(t *testing.T, srv *daemon.Server, opts BridgeOptions) (addr, caCert string) {
 	t.Helper()
 	certFile, keyFile := genTestCert(t)
@@ -163,7 +156,6 @@ func TestBridgeRunStatusRoundTrip(t *testing.T) {
 		t.Fatalf("run output = %v", got)
 	}
 
-	// Status over a fresh remote connection (same protocol as local).
 	statusClient, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca})
 	if err != nil {
 		t.Fatalf("DialRemote(status): %v", err)
@@ -192,7 +184,6 @@ func TestBridgeRejectsBadToken(t *testing.T) {
 func TestBridgeRejectsLowVersion(t *testing.T) {
 	srv := newBridgeServer(t, staticLauncher())
 	auth, _ := NewTokenAuthenticator("tok")
-	// Require a version higher than the client speaks (daemon.ProtoVersion).
 	addr, ca := startBridge(t, srv, BridgeOptions{Authenticator: auth, MinVersion: daemon.ProtoVersion + 1, AuthFailDelay: -1})
 
 	_, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca})
@@ -205,8 +196,6 @@ func TestBridgeRequiresVerifiableCert(t *testing.T) {
 	srv := newBridgeServer(t, staticLauncher())
 	auth, _ := NewTokenAuthenticator("tok")
 	addr, _ := startBridge(t, srv, BridgeOptions{Authenticator: auth})
-	// No CA configured + a self-signed server cert => verification must fail
-	// (NEVER InsecureSkipVerify).
 	if _, err := DialRemote(RemoteConfig{Address: addr, Token: "tok"}); err == nil {
 		t.Fatal("DialRemote must reject an untrusted self-signed cert")
 	}
@@ -233,9 +222,6 @@ func TestListenAndServeTLSServesAndCloses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewBridge: %v", err)
 	}
-	// Bind an ephemeral port, discover it, then serve via ListenAndServeTLS by
-	// passing the same addr (it rebinds) — instead we bind here to learn the port
-	// and serve through the public entry on that exact address.
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("probe listen: %v", err)
@@ -246,7 +232,6 @@ func TestListenAndServeTLSServesAndCloses(t *testing.T) {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- bridge.ListenAndServeTLS(addr, tlsConfig) }()
 
-	// Wait until it accepts a connection, then drive one run.
 	var client *daemon.Client
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -267,7 +252,6 @@ func TestListenAndServeTLSServesAndCloses(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("got %d lines, want 1", len(got))
 	}
-	// Close stops the accept loop; a second Close is a no-op (not an error).
 	if err := bridge.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -275,7 +259,7 @@ func TestListenAndServeTLSServesAndCloses(t *testing.T) {
 		t.Fatalf("second Close should be a no-op, got: %v", err)
 	}
 	select {
-	case <-serveErr: // ListenAndServeTLS returned after Close
+	case <-serveErr:
 	case <-time.After(2 * time.Second):
 		t.Fatal("ListenAndServeTLS did not return after Close")
 	}
@@ -286,7 +270,6 @@ func TestBridgeResumeAfterReconnect(t *testing.T) {
 	auth, _ := NewTokenAuthenticator("tok")
 	addr, ca := startBridge(t, srv, BridgeOptions{Authenticator: auth})
 
-	// First connection runs the session to completion.
 	c1, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca})
 	if err != nil {
 		t.Fatalf("DialRemote 1: %v", err)
@@ -296,8 +279,6 @@ func TestBridgeResumeAfterReconnect(t *testing.T) {
 	}
 	_ = c1.Close()
 
-	// A new connection re-attaches and replays the buffered session output —
-	// the dropped first connection did not lose the session.
 	c2, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca})
 	if err != nil {
 		t.Fatalf("DialRemote 2: %v", err)
@@ -319,7 +300,6 @@ func TestBridgeConnectionCap(t *testing.T) {
 	auth, _ := NewTokenAuthenticator("tok")
 	addr, ca := startBridge(t, srv, BridgeOptions{Authenticator: auth, MaxConnections: 1})
 
-	// First connection holds the only slot with a blocking run.
 	c1, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca})
 	if err != nil {
 		t.Fatalf("DialRemote 1: %v", err)
@@ -328,12 +308,11 @@ func TestBridgeConnectionCap(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- c1.Run("sess-block", "", "hi", nil, func(string) {}) }()
 
-	// Wait until the slot is in use, then a second dial must be refused.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		c2, err := DialRemote(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca, Timeout: 500 * time.Millisecond})
 		if err != nil {
-			return // refused as expected
+			return
 		}
 		_ = c2.Close()
 		time.Sleep(20 * time.Millisecond)

@@ -131,10 +131,6 @@ func TestSanitizeComposerPastePreservesNewlines(t *testing.T) {
 	}
 }
 
-// Ctrl+V must never insert TEXT: bracketed paste is the only text path, so
-// letting Bubble's own Ctrl+V binding also read the clipboard would double-paste.
-// It may return a command, but that command is the image probe below, never a
-// text paste, so the composer contents are unchanged either way.
 func TestCtrlVDoesNotPasteTextIntoComposer(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.input.SetValue("hello")
@@ -148,23 +144,13 @@ func TestCtrlVDoesNotPasteTextIntoComposer(t *testing.T) {
 	}
 }
 
-// Ctrl+V probes the clipboard for an image (#534). A clipboard holding a
-// screenshot produces no bracketed paste at all, so without this the empty-paste
-// image probe in routePaste never runs and Ctrl+V does nothing, which is exactly
-// what users reported: right-click paste attached the image, Ctrl+V did not.
 func TestCtrlVProbesClipboardForImage(t *testing.T) {
-	// Stubbed BEFORE Update, so the command Update returns is the one that runs.
-	// Asserting only that some command came back, then running a freshly built
-	// probe, would pass even if the key never reached the image route at all.
 	original := readClipboardContent
 	t.Cleanup(func() { readClipboardContent = original })
 	readClipboardContent = func() (imageinput.ClipboardContent, error) {
 		return imageinput.ClipboardContent{Image: []byte("png-bytes"), MediaType: "image/png"}, nil
 	}
 
-	// Both modifiers: macOS reports Command as ModSuper, so a handler matching
-	// only ModCtrl leaves Cmd+V doing nothing on the platform where screenshots
-	// are most often on the clipboard.
 	for name, key := range map[string]tea.KeyPressMsg{
 		"ctrl+v": testKeyCtrl('v'),
 		"cmd+v":  testKeyPressMod('v', tea.ModSuper),
@@ -186,10 +172,6 @@ func TestCtrlVProbesClipboardForImage(t *testing.T) {
 	}
 }
 
-// With no image on the clipboard the probe stays silent: Ctrl+V while copying
-// text must not emit a notice or disturb the composer. Driven through Update
-// rather than by calling the probe directly, so this covers the real key route
-// and not just the command in isolation.
 func TestClipboardImageProbeSilentWithoutImage(t *testing.T) {
 	original := readClipboardContent
 	t.Cleanup(func() { readClipboardContent = original })
@@ -548,14 +530,10 @@ func TestClipboardImageUnreadableSurfacesToUser(t *testing.T) {
 	if image.err == nil {
 		t.Fatal("the unreadable-clipboard failure was swallowed; the user is told nothing")
 	}
-	// The message is already a full Portuguese sentence, so it is shown as-is
-	// and never tells the user to install a helper that no longer helps.
 	if got := image.err.Error(); !strings.HasPrefix(got, "A área de transferência tem uma imagem") {
 		t.Fatalf("error = %q, want the Portuguese sentence", got)
 	}
 
-	// And it must reach the transcript as an error row rather than stopping at
-	// the message, which is where the old silent no-op ended.
 	updated, _ := m.Update(image)
 	next, ok := updated.(model)
 	if !ok {

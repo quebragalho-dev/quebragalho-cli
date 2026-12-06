@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// denyReadFixture builds a workspace with an ordinary file and a secret subtree,
-// returning the resolved workspace root and a sandbox engine whose DenyRead
-// covers the secret dir.
 func denyReadFixture(t *testing.T) (string, *sandbox.Engine) {
 	t.Helper()
 	ws, err := filepath.EvalSymlinks(t.TempDir())
@@ -54,7 +51,6 @@ func TestGrepSkipsDenyReadSubtree(t *testing.T) {
 	}
 	args := map[string]any{"pattern": "package main", "output_mode": "files_with_matches"}
 
-	// Sandboxed: the DenyRead subtree must be excluded from results.
 	sandboxed := tool.RunWithSandbox(context.Background(), args, engine)
 	if sandboxed.Status != StatusOK {
 		t.Fatalf("grep failed: %s", sandboxed.Output)
@@ -66,7 +62,6 @@ func TestGrepSkipsDenyReadSubtree(t *testing.T) {
 		t.Fatalf("grep must NOT surface a DenyRead file, got:\n%s", sandboxed.Output)
 	}
 
-	// Without a sandbox, the same search includes the secret file (default behavior).
 	plain := NewScopedGrepTool(ws, nil).Run(context.Background(), args)
 	if !strings.Contains(plain.Output, "creds.go") {
 		t.Fatalf("non-sandboxed grep should include the secret file, got:\n%s", plain.Output)

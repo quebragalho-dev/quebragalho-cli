@@ -9,8 +9,6 @@ import (
 	"testing"
 )
 
-// realWrapperManifest loads the published wrapper manifest from the update
-// package testdata, so the upgrade-handoff fixtures exercise the real shape.
 func realWrapperManifest(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "internal", "update", "testdata", "wrapper-package.json"))
@@ -20,10 +18,6 @@ func realWrapperManifest(t *testing.T) []byte {
 	return raw
 }
 
-// TestWrapperUpgradeJSONFlowEmitsSingleJSON pins the --json handoff contract
-// for the whole flow: the first process prints nothing to stdout (pending to
-// stderr), npm output goes to stderr too, and the reopened process prints the
-// single final JSON to stdout.
 func TestWrapperUpgradeJSONFlowEmitsSingleJSON(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("handoff fixtures are POSIX shell scripts; Windows is covered by E2E VMs")
@@ -47,9 +41,6 @@ func TestWrapperUpgradeJSONFlowEmitsSingleJSON(t *testing.T) {
 	}
 	binLog := filepath.Join(prefix, "qg-runs.log")
 	binary := filepath.Join(packageRoot, "qg")
-	// First run (old binary, no JUST_INSTALLED): pending handoff, nothing to
-	// stdout, pending line to stderr. Second run (reopened, JUST_INSTALLED):
-	// the single final JSON to stdout.
 	script := "#!/bin/sh\n" +
 		"echo \"$@\" >> " + shellQuote(binLog) + "\n" +
 		"if [ -z \"$QG_UPDATE_JUST_INSTALLED\" ]; then\n" +
@@ -90,8 +81,6 @@ func TestWrapperUpgradeJSONFlowEmitsSingleJSON(t *testing.T) {
 		t.Fatalf("final JSON must be applied:true, got %v (stdout=%q)", payload, stdout)
 	}
 	if strings.Contains(trimmed, "\n") {
-		// More than one JSON document or extra lines would leave newlines
-		// beyond the single object; the wrapper must not emit two.
 		t.Fatalf("stdout must hold a single JSON document, got %q", stdout)
 	}
 	if !strings.Contains(stderr, "npm noise that must not pollute stdout") {
@@ -106,9 +95,6 @@ func TestWrapperUpgradeJSONFlowEmitsSingleJSON(t *testing.T) {
 	}
 }
 
-// TestWrapperUpgradeFailureNamesManualCommand pins the npm-failure guidance
-// for the upgrade handoff: the wrapper reopens the current version and
-// prints the copy/paste reinstall with the owning --prefix.
 func TestWrapperUpgradeFailureNamesManualCommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("handoff fixtures are POSIX shell scripts; Windows is covered by E2E VMs")
@@ -163,8 +149,6 @@ func TestWrapperUpgradeFailureNamesManualCommand(t *testing.T) {
 	if !strings.Contains(stderr, "Não foi possível instalar a versão 9.9.99 via npm") {
 		t.Fatalf("stderr = %q, want the npm-failure lead", stderr)
 	}
-	// The manual command must be copy/pasteable exactly: no trailing
-	// punctuation, or the copied install 404s.
 	const marker = "Para atualizar à mão, rode: "
 	index := strings.Index(stderr, marker)
 	if index == -1 {

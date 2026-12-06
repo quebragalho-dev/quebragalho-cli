@@ -254,7 +254,6 @@ func slugFromDescription(description string) string {
 	return slug
 }
 
-// SplitToolList parses comma- or whitespace-separated specialist tool selections.
 func SplitToolList(value string) []string {
 	items := []string{}
 	for _, item := range strings.FieldsFunc(value, func(char rune) bool {

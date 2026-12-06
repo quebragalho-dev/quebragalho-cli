@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestOptionsModelSwitcherFieldExists asserts the escalation hook is an
-// assignable field on Options with the agreed signature, and that nil is its
-// zero value (escalation disabled by default).
 func TestOptionsModelSwitcherFieldExists(t *testing.T) {
 	var options Options
 	if options.ModelSwitcher != nil {
@@ -30,8 +27,6 @@ func TestOptionsModelSwitcherFieldExists(t *testing.T) {
 	}
 }
 
-// TestToolResultRequestedModelFieldExists asserts the loop-level escalation
-// signal field is present on ToolResult and empty for a normal result.
 func TestToolResultRequestedModelFieldExists(t *testing.T) {
 	var result ToolResult
 	if result.RequestedModel != "" {
@@ -41,13 +36,9 @@ func TestToolResultRequestedModelFieldExists(t *testing.T) {
 	if result.RequestedModel != "claude-opus-4.1" {
 		t.Fatalf("expected RequestedModel to round-trip, got %q", result.RequestedModel)
 	}
-	// Keep the qgruntime import load-bearing so the file compiles standalone.
 	_ = qgruntime.MessageRoleAssistant
 }
 
-// escalatingTool is a registered fake tool that returns the escalation signal
-// in result Meta (mirroring the real escalate_model tool's contract), used to
-// drive the loop-level switch in tests without depending on the tools package.
 type escalatingTool struct {
 	target string
 }
@@ -68,8 +59,6 @@ func (t escalatingTool) Run(_ context.Context, _ map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK, Output: "escalating", Meta: meta}
 }
 
-// TestExecuteToolCallLiftsEscalationMeta verifies executeToolCall promotes the
-// tool's Meta["escalate_to_model"] into ToolResult.RequestedModel.
 func TestExecuteToolCallLiftsEscalationMeta(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -89,8 +78,6 @@ func TestExecuteToolCallLiftsEscalationMeta(t *testing.T) {
 	}
 }
 
-// TestExecuteToolCallNoEscalationMetaLeavesRequestedModelEmpty verifies a normal
-// tool result (no escalate_to_model meta) leaves RequestedModel empty.
 func TestExecuteToolCallNoEscalationMetaLeavesRequestedModelEmpty(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: ""})
@@ -110,8 +97,6 @@ func TestExecuteToolCallNoEscalationMetaLeavesRequestedModelEmpty(t *testing.T) 
 	}
 }
 
-// escalateThenAnswerTurns builds a two-turn provider script: turn 1 calls the
-// escalate tool, turn 2 returns a final answer. Reused by the switch tests.
 func escalateThenAnswerTurns(answer string) [][]qgruntime.StreamEvent {
 	return [][]qgruntime.StreamEvent{
 		{
@@ -126,9 +111,6 @@ func escalateThenAnswerTurns(answer string) [][]qgruntime.StreamEvent {
 	}
 }
 
-// TestRunSwitchesProviderOnEscalationRequest verifies that when a tool requests
-// a model and a ModelSwitcher is wired, the loop swaps the active provider (the
-// NEXT turn streams from the new provider) and updates options.Model.
 func TestRunSwitchesProviderOnEscalationRequest(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -162,8 +144,6 @@ func TestRunSwitchesProviderOnEscalationRequest(t *testing.T) {
 	if switchedTo != "claude-opus-4.1" {
 		t.Fatalf("expected switch to claude-opus-4.1, got %q", switchedTo)
 	}
-	// The first provider only handled the escalation turn (1 request); the second
-	// provider handled the answer turn (1 request) — proving the swap took effect.
 	if len(firstProvider.requests) != 1 {
 		t.Fatalf("expected first provider to handle exactly the escalation turn, got %d requests", len(firstProvider.requests))
 	}
@@ -175,8 +155,6 @@ func TestRunSwitchesProviderOnEscalationRequest(t *testing.T) {
 	}
 }
 
-// TestRunIgnoresEscalationWhenSwitcherNil verifies that without a ModelSwitcher
-// the escalation request is ignored: the original provider serves every turn.
 func TestRunIgnoresEscalationWhenSwitcherNil(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -187,12 +165,10 @@ func TestRunIgnoresEscalationWhenSwitcherNil(t *testing.T) {
 		Registry: registry,
 		Model:    "claude-sonnet-4.5",
 		MaxTurns: 4,
-		// ModelSwitcher intentionally nil.
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Both turns (escalate + answer) must run on the single original provider.
 	if len(provider.requests) != 2 {
 		t.Fatalf("expected the original provider to serve both turns, got %d requests", len(provider.requests))
 	}
@@ -201,9 +177,6 @@ func TestRunIgnoresEscalationWhenSwitcherNil(t *testing.T) {
 	}
 }
 
-// TestRunEscalationSwitcherErrorIsNonFatal verifies a ModelSwitcher error does
-// not abort the run: the loop continues on the current provider and a note is
-// recorded in the transcript.
 func TestRunEscalationSwitcherErrorIsNonFatal(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -221,14 +194,12 @@ func TestRunEscalationSwitcherErrorIsNonFatal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected escalation error to be non-fatal, got %v", err)
 	}
-	// The run continues on the same provider through the answer turn.
 	if len(provider.requests) != 2 {
 		t.Fatalf("expected the run to continue on the original provider, got %d requests", len(provider.requests))
 	}
 	if result.FinalAnswer != "recovered" {
 		t.Fatalf("expected final answer after non-fatal switch error, got %q", result.FinalAnswer)
 	}
-	// A brief note about the failed switch must reach the model on the next turn.
 	var sawNote bool
 	for _, m := range provider.requests[1].Messages {
 		if m.Role == qgruntime.MessageRoleUser && strings.Contains(strings.ToLower(m.Content), "could not switch") {
@@ -240,10 +211,6 @@ func TestRunEscalationSwitcherErrorIsNonFatal(t *testing.T) {
 	}
 }
 
-// TestRunEscalationSwitcherNilProviderKeepsOriginal verifies that when a
-// ModelSwitcher returns (nil, nil) — no error, but also no replacement provider —
-// the loop does NOT null out the active provider. The run must continue on the
-// ORIGINAL provider and return a result rather than panic on a nil provider.
 func TestRunEscalationSwitcherNilProviderKeepsOriginal(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -257,7 +224,6 @@ func TestRunEscalationSwitcherNilProviderKeepsOriginal(t *testing.T) {
 		MaxTurns: 4,
 		ModelSwitcher: func(_ context.Context, _ string) (Provider, error) {
 			switchCount++
-			// No error, but no provider either: the loop must NOT swap to nil.
 			return nil, nil
 		},
 	})
@@ -267,9 +233,6 @@ func TestRunEscalationSwitcherNilProviderKeepsOriginal(t *testing.T) {
 	if switchCount != 1 {
 		t.Fatalf("expected exactly one switch attempt, got %d", switchCount)
 	}
-	// Both turns (escalate + answer) must run on the single original provider; if
-	// the loop nil'd out the provider on a (nil,nil) return, the second turn would
-	// panic or never run.
 	if len(provider.requests) != 2 {
 		t.Fatalf("expected the original provider to serve both turns, got %d requests", len(provider.requests))
 	}
@@ -278,8 +241,6 @@ func TestRunEscalationSwitcherNilProviderKeepsOriginal(t *testing.T) {
 	}
 }
 
-// TestRunSwitchesAtMostOncePerTurn verifies that when a single turn carries two
-// escalation requests, only the first triggers a switch.
 func TestRunSwitchesAtMostOncePerTurn(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})

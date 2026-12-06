@@ -15,9 +15,6 @@ import (
 	"time"
 )
 
-// Limites padrão da extração: até 8 quadros por vídeo, lado maior de 1024 px,
-// vídeos de no máximo 512 MiB e 30 min. Arquivos acima disso são recusados
-// com mensagem em português antes de qualquer processamento pesado.
 const (
 	DefaultMaxFrames   = 8
 	DefaultMaxSide     = 1024
@@ -26,20 +23,17 @@ const (
 	DefaultMaxDuration = 30 * 60.0
 )
 
-// VideoInfo descreve o que o probe encontrou no arquivo.
 type VideoInfo struct {
 	DurationSec float64
 	Width       int
 	Height      int
 }
 
-// Frame é um quadro extraído, pronto para anexar como imagem (JPEG).
 type Frame struct {
 	Data         []byte
 	TimestampSec float64
 }
 
-// ExtractOptions configura a extração de quadros.
 type ExtractOptions struct {
 	MaxFrames   int
 	MaxSide     int
@@ -91,9 +85,6 @@ func formatBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGT"[exp])
 }
 
-// Probe lê duração e dimensões do vídeo: ffprobe (JSON) quando disponível,
-// senão a saída de "ffmpeg -i" (stderr). Sem shell: argv diretos, então
-// caminhos com espaço ou acento passam intactos no Windows.
 func Probe(ctx context.Context, ffmpegPath, ffprobePath, videoPath string) (VideoInfo, error) {
 	if strings.TrimSpace(ffprobePath) != "" {
 		info, err := probeFFprobe(ctx, ffprobePath, videoPath)
@@ -124,7 +115,6 @@ func probeFFprobe(ctx context.Context, ffprobePath, videoPath string) (VideoInfo
 		"-of", "json",
 		videoPath,
 	)
-	// Se o processo morrer e um neto segurar os pipes, não esperar além disto.
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
@@ -169,8 +159,6 @@ func probeFFmpegFallback(ctx context.Context, ffmpegPath, videoPath string) (Vid
 	if strings.TrimSpace(ffmpegPath) == "" {
 		return VideoInfo{}, fmt.Errorf("ffmpeg não encontrado para ler o vídeo %s", filepath.Base(videoPath))
 	}
-	// "ffmpeg -i arquivo" sem saída falha de propósito e despeja os
-	// metadados no stderr: é daí que saem duração e dimensões.
 	cmd := exec.CommandContext(ctx, ffmpegPath, "-i", videoPath)
 	cmd.WaitDelay = 10 * time.Second
 	var stderr bytes.Buffer
@@ -199,8 +187,6 @@ func probeFFmpegFallback(ctx context.Context, ffmpegPath, videoPath string) (Vid
 	return VideoInfo{DurationSec: duration, Width: width, Height: height}, nil
 }
 
-// compactExecError traduz falha de processo (incluindo timeout do contexto)
-// em erro curto em português.
 func compactExecError(what string, err error) error {
 	if err == nil {
 		return nil
@@ -216,12 +202,8 @@ func compactExecError(what string, err error) error {
 	return fmt.Errorf("%s: tempo esgotado ou cancelado (%v)", what, err)
 }
 
-// VideoAttachTimeout limita probe+extração no anexo interativo.
 const VideoAttachTimeout = 3 * time.Minute
 
-// ExtractAttachmentFrames extrai quadros JPEG espaçados de um anexo de vídeo
-// (via ffmpeg) ou GIF animado (stdlib, sem ffmpeg). Devolve os quadros e a
-// duração em segundos. GIF de 1 quadro não é vídeo: use o caminho de imagem.
 func ExtractAttachmentFrames(ctx context.Context, ffmpegPath, ffprobePath, path, workspaceRoot string, opts ExtractOptions) ([]Frame, float64, error) {
 	resolved := strings.TrimSpace(path)
 	if !filepath.IsAbs(resolved) {
@@ -257,8 +239,6 @@ func readCappedFile(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// SummarizeFrames monta a linha de contexto enviada junto aos quadros:
-// nome, duração, quantidade e instantes.
 func SummarizeFrames(label string, durationSec float64, frames []Frame) string {
 	instants := make([]string, 0, len(frames))
 	for _, frame := range frames {
@@ -271,9 +251,6 @@ func formatSeconds(value float64) string {
 	return strconv.FormatFloat(value, 'f', 1, 64) + "s"
 }
 
-// ExtractFrames extrai até MaxFrames quadros JPEG espaçados pela duração,
-// escalados para caber em MaxSide no lado maior. O contexto limita e cancela
-// tudo (o ffmpeg morre junto via CommandContext).
 func ExtractFrames(ctx context.Context, ffmpegPath, ffprobePath, videoPath string, opts ExtractOptions) ([]Frame, float64, error) {
 	opts = opts.withDefaults()
 	if err := checkVideoSize(videoPath, opts.MaxBytes); err != nil {

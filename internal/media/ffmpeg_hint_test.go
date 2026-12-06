@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// O aviso de ffmpeg ausente listava os três sistemas de uma vez e mandava
-// "qg ffmpeg baixar" até no macOS, onde não existe pacote fixado. A orientação
-// agora é só a do sistema atual, e o download só entra onde ele funciona.
-// A frase também diz a ação ("Instale com:", "Baixe com:"): o comando solto
-// deixava o aviso parecendo um erro sem conserto.
 func TestFFmpegMissingHintPerPlatform(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -22,8 +17,7 @@ func TestFFmpegMissingHintPerPlatform(t *testing.T) {
 		{
 			name: "macOS instala pelo Homebrew",
 			goos: "darwin", goarch: "arm64",
-			want: "Instale com: brew install ffmpeg",
-			// O download não é suportado no darwin: citá-lo seria mentira.
+			want:        "Instale com: brew install ffmpeg",
 			notExpected: []string{"qg ffmpeg baixar", "apt install", "winget"},
 		},
 		{
@@ -55,8 +49,6 @@ func TestFFmpegMissingHintPerPlatform(t *testing.T) {
 	}
 }
 
-// O download só é oferecido quando existe pacote fixado para o par atual: é
-// media.FFmpegAssetFor que decide, não um switch de GOOS paralelo.
 func TestFFmpegMissingHintOffersDownloadOnlyWithPinnedAsset(t *testing.T) {
 	for _, goos := range []string{"linux", "windows", "darwin"} {
 		for _, goarch := range []string{"amd64", "arm64"} {
@@ -70,7 +62,6 @@ func TestFFmpegMissingHintOffersDownloadOnlyWithPinnedAsset(t *testing.T) {
 	}
 }
 
-// A dica do host tem que ser a do host: a produção chama com runtime.GOOS.
 func TestFFmpegMissingHintForHostIsNonEmpty(t *testing.T) {
 	if hint := FFmpegMissingHint(runtime.GOOS, runtime.GOARCH); hint == "" {
 		t.Fatal("aviso vazio para a plataforma do host")

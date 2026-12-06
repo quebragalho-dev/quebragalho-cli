@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// errDialed ends the request at the dial, after the route decision has been
-// observed. Nothing here needs a live server.
 var errDialed = errors.New("dial recorded")
 
 type dialRecord struct {
@@ -19,9 +17,6 @@ type dialRecord struct {
 	proxied bool
 }
 
-// driveRequest sends one request through a wrapped transport whose dialer
-// records what it was asked for and whether the context says this dial belongs
-// to a proxied request.
 func driveRequest(t *testing.T, target string, proxyFor func(*http.Request) (*url.URL, error)) dialRecord {
 	t.Helper()
 	var record dialRecord
@@ -52,9 +47,6 @@ func fixedProxy(raw string) func(*http.Request) (*url.URL, error) {
 	return func(*http.Request) (*url.URL, error) { return parsed, nil }
 }
 
-// THE DIAL TO A CONFIGURED PROXY IS THE ONE THAT IS EXEMPT. A proxied request
-// dials the proxy, never the target, so the route on the context is what
-// identifies the dial.
 func TestProxiedRequestDialsTheProxyAndSaysSo(t *testing.T) {
 	record := driveRequest(t, "https://api.example.com/v1/models", fixedProxy("http://127.0.0.1:3067"))
 	if !record.proxied {
@@ -65,13 +57,6 @@ func TestProxiedRequestDialsTheProxyAndSaysSo(t *testing.T) {
 	}
 }
 
-// AND A DIRECT REQUEST IS NOT, EVEN WHEN ITS ORIGIN IS THE PROXY'S OWN ADDRESS.
-//
-// This is the NO_PROXY shape: the proxy function excludes one host, so a request
-// to that host goes direct. Asking that same function about a request of our own
-// invention would answer "proxied" (the invented host is not excluded) and the
-// direct dial, whose address equals the proxy endpoint, would skip the guard
-// while resolving to whatever the name resolves to at connect time.
 func TestDirectRequestToTheProxyEndpointIsNotAProxyDial(t *testing.T) {
 	proxyURL, err := url.Parse("http://rebind.example:80")
 	if err != nil {
@@ -92,16 +77,11 @@ func TestDirectRequestToTheProxyEndpointIsNotAProxyDial(t *testing.T) {
 		t.Error("a direct dial was reported as the proxy dial because its address matched the configured proxy")
 	}
 
-	// The same function still routes another host through that proxy, so the
-	// exclusion above is a route difference and not a disabled proxy.
 	if record := driveRequest(t, "http://elsewhere.example/data", noProxyForRebind); !record.proxied {
 		t.Error("the configured proxy was not used for a host outside the exclusion")
 	}
 }
 
-// The inverse mismatch: a callback that routes by host must not have its answer
-// taken from some other host. A proxy selected only for the real target is
-// honoured.
 func TestHostDependentProxySelectionIsHonoured(t *testing.T) {
 	proxyURL, err := url.Parse("http://127.0.0.1:3067")
 	if err != nil {
@@ -121,8 +101,6 @@ func TestHostDependentProxySelectionIsHonoured(t *testing.T) {
 	}
 }
 
-// Scheme separation: an https-only proxy leaves an http request direct, and the
-// decision recorded is the one made for that request's own scheme.
 func TestSchemeSeparation(t *testing.T) {
 	proxyURL, err := url.Parse("http://127.0.0.1:3067")
 	if err != nil {
@@ -142,10 +120,6 @@ func TestSchemeSeparation(t *testing.T) {
 	}
 }
 
-// A UNICODE PROXY HOSTNAME IS STILL THE PROXY. Go dials proxies by their
-// IDNA-encoded name, so a matcher comparing the URL's own spelling would call
-// this dial direct and refuse it as an ordinary private address. Nothing is
-// compared here, so both spellings of one host are one host.
 func TestUnicodeProxyHostnameIsRecognised(t *testing.T) {
 	unicodeRecord := driveRequest(t, "https://api.example.com/v1", fixedProxy("http://büro.example:3067"))
 	if !unicodeRecord.proxied {
@@ -155,14 +129,11 @@ func TestUnicodeProxyHostnameIsRecognised(t *testing.T) {
 	if !asciiRecord.proxied {
 		t.Error("a proxy configured with the ASCII spelling was not recognised as the proxy")
 	}
-	// The two spellings name one endpoint, and it is the ASCII one that is
-	// dialed. This is the mismatch a string comparison would have had to close.
 	if unicodeRecord.address != asciiRecord.address {
 		t.Errorf("dial addresses differ across spellings of one host: %q vs %q", unicodeRecord.address, asciiRecord.address)
 	}
 }
 
-// A transport with no proxy leaves every dial direct.
 func TestNoProxyMeansNoExemption(t *testing.T) {
 	if record := driveRequest(t, "http://127.0.0.1:3067/", nil); record.proxied {
 		t.Error("a dial was reported as proxied by a transport with no Proxy function")
@@ -172,8 +143,6 @@ func TestNoProxyMeansNoExemption(t *testing.T) {
 	}
 }
 
-// THE DECISION IS PER REQUEST. A shared record of the last selected proxy would
-// let a proxied request hand its exemption to a direct one running beside it.
 func TestConcurrentRequestsKeepTheirOwnRoute(t *testing.T) {
 	proxyURL, err := url.Parse("http://127.0.0.1:3067")
 	if err != nil {

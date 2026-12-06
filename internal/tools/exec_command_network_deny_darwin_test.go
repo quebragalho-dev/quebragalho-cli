@@ -12,19 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// TestExecCommandNetworkDenialPromptsRetry mirrors
-// TestBashNetworkDenialPromptsRetry for exec_command: an unclassified network
-// command (a python socket connect, not curl/npm) through the real seatbelt
-// sandbox with a deny-network policy must carry the structured
-// external-network denial the agent loop uses to offer a permission retry.
-// Policy.MonitorDenials is deliberately NOT set: the deny-network profile
-// must tag the run itself.
-//
-// The command connects to a literal IP on purpose: a hostname forces the
-// failure through DNS/getaddrinfo, which on some interpreters can die on an
-// ancillary denial before ever attempting the socket, so the tagged network
-// rule never fires and there is nothing to attribute. A raw connect always
-// reaches the socket denial first, deterministically.
 func TestExecCommandNetworkDenialPromptsRetry(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -62,10 +49,6 @@ func TestExecCommandNetworkDenialPromptsRetry(t *testing.T) {
 	}
 }
 
-// TestExecCommandNetworkDenialFallbackOutputSignature mirrors the bash output
-// fallback wiring for exec_command: with no tag hit, a failed deny-network
-// session whose output carries an unequivocal blocked-network signature must
-// still offer the network retry. Deterministic and offline.
 func TestExecCommandNetworkDenialFallbackOutputSignature(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)

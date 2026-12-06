@@ -11,9 +11,6 @@ import (
 	"testing"
 )
 
-// Models routinely decorate the structured markers ("*** Begin Patch ***") and
-// write unified-diff ranges after "@@"; both used to fail on the first line and
-// pushed the model into whole-file rewrites.
 func TestApplyPatchToleratesDecoratedMarkersAndRangeHeaders(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "hello.txt"), "hello\nold\nbye\n")
@@ -150,10 +147,6 @@ func TestApplyPatchStillRejectsAbsolutePathsOutsideWorkspace(t *testing.T) {
 	}
 }
 
-// Unified diffs are applied in-process through the same os.Root engine as
-// structured patches: git C-quoted paths with whitespace resolve to one file,
-// and the same header outside the workspace is refused before anything is
-// written.
 func TestUnifiedPatchQuotedWhitespacePaths(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "work tree")
@@ -202,9 +195,6 @@ func TestUnifiedPatchQuotedWhitespacePaths(t *testing.T) {
 	}
 }
 
-// A workspace path that is swapped for a symlink escaping the root — the
-// classic check-to-use attack — is refused by the os.Root engine for both
-// formats, and the outside file is never modified.
 func TestApplyPatchRefusesSymlinkEscapingWorkspace(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "secret.txt")
@@ -275,8 +265,6 @@ func TestUnifiedPatchCreatesDeletesAndHonoursNoNewlineMarker(t *testing.T) {
 
 func TestUnifiedPatchUsesRangeHintThenFallsBackToContext(t *testing.T) {
 	root := t.TempDir()
-	// Two identical blocks: the hunk's range picks the second one, which
-	// content search alone would call ambiguous.
 	writeTestFile(t, filepath.Join(root, "dup.txt"), "x\ny\nx\ny\n")
 	patch := strings.Join([]string{"--- a/dup.txt", "+++ b/dup.txt", "@@ -3,2 +3,2 @@", " x", "-y", "+z", ""}, "\n")
 	result := NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": patch})
@@ -286,7 +274,6 @@ func TestUnifiedPatchUsesRangeHintThenFallsBackToContext(t *testing.T) {
 	if content, _ := os.ReadFile(filepath.Join(root, "dup.txt")); string(content) != "x\ny\nx\nz\n" {
 		t.Fatalf("content = %q", string(content))
 	}
-	// A stale range (file grew above the hunk) still applies by unique context.
 	writeTestFile(t, filepath.Join(root, "moved.txt"), "header\nhello\nold\n")
 	patch = strings.Join([]string{"--- a/moved.txt", "+++ b/moved.txt", "@@ -1,2 +1,2 @@", " hello", "-old", "+new", ""}, "\n")
 	result = NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": patch})
@@ -345,8 +332,6 @@ func TestUnifiedPatchCopyOperation(t *testing.T) {
 		return strings.Join(append(lines, ""), "\n")
 	}
 
-	// Success: source kept, destination created with the hunk applied, and the
-	// destination inherits the source's tracker state (read whole -> whole).
 	tracker := NewFileTracker()
 	registry := NewRegistry()
 	registry.Register(NewScopedReadFileTool(root, nil))
@@ -380,7 +365,6 @@ func TestUnifiedPatchCopyOperation(t *testing.T) {
 		t.Fatal("source must stay tracked after a copy")
 	}
 
-	// Failure: destination already exists — nothing is written.
 	writeTestFile(t, filepath.Join(root, "taken.txt"), "keep\n")
 	result = NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": copyPatch("src.txt", "taken.txt", false)})
 	if result.Status == StatusOK || !strings.Contains(result.Output, "already exists") {
@@ -390,7 +374,6 @@ func TestUnifiedPatchCopyOperation(t *testing.T) {
 		t.Fatal("existing destination must be untouched")
 	}
 
-	// Failure: copy onto itself.
 	result = NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": copyPatch("src.txt", "src.txt", false)})
 	if result.Status == StatusOK || !strings.Contains(result.Output, "onto itself") {
 		t.Fatalf("copy onto itself must be refused, got %s: %s", result.Status, result.Output)
@@ -401,8 +384,6 @@ func TestUnifiedPatchRejectsOverDeclaredHunkCounts(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "a.txt"), "hello\nold\n")
 	writeTestFile(t, filepath.Join(root, "b.txt"), "x\n")
-	// "-1,3 +1,3" over-declares a two-line hunk, so without a guard the next
-	// file's ---/+++ headers would be swallowed as "-"/"+" content.
 	patch := strings.Join([]string{
 		"--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", " hello", "-old", "+new",
 		"--- a/b.txt", "+++ b/b.txt", "@@ -1 +1 @@", "-x", "+y", "",
@@ -416,7 +397,6 @@ func TestUnifiedPatchRejectsOverDeclaredHunkCounts(t *testing.T) {
 			t.Fatalf("%s must be untouched after a malformed patch, got %q", name, string(content))
 		}
 	}
-	// Truncated at end of input is reported the same way.
 	truncated := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n hello\n-old\n"
 	if result := NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": truncated}); result.Status == StatusOK || !strings.Contains(result.Output, "declared line counts") {
 		t.Fatalf("truncated hunk must be reported as malformed, got %s: %s", result.Status, result.Output)
@@ -426,8 +406,6 @@ func TestUnifiedPatchRejectsOverDeclaredHunkCounts(t *testing.T) {
 func TestUnifiedPatchNoNewlineMarkerOnlyAfterFinalHunk(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "two.txt"), "a\nb\nc\nd\ne\nf\n")
-	// A marker after the first of two hunks describes nothing real and must
-	// not leak into the second hunk's result: the patch is rejected untouched.
 	early := strings.Join([]string{
 		"--- a/two.txt", "+++ b/two.txt",
 		"@@ -1,2 +1,2 @@", " a", "-b", "+B", "\\ No newline at end of file",
@@ -440,7 +418,6 @@ func TestUnifiedPatchNoNewlineMarkerOnlyAfterFinalHunk(t *testing.T) {
 	if content, _ := os.ReadFile(filepath.Join(root, "two.txt")); string(content) != "a\nb\nc\nd\ne\nf\n" {
 		t.Fatal("rejected patch must not modify the file")
 	}
-	// The same marker after the final hunk applies and strips the newline.
 	final := strings.Join([]string{
 		"--- a/two.txt", "+++ b/two.txt",
 		"@@ -1,2 +1,2 @@", " a", "-b", "+B",
@@ -455,8 +432,6 @@ func TestUnifiedPatchNoNewlineMarkerOnlyAfterFinalHunk(t *testing.T) {
 	}
 }
 
-// A removed "-- …" line directly followed by an added "++ …" line looks like a
-// ---/+++ header pair; the boundary check must not mistake it for one.
 func TestUnifiedPatchKeepsAdjacentDashPlusContentLines(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "notes.sql"), "select 1;\n-- old comment\nselect 2;\n")
@@ -473,8 +448,6 @@ func TestUnifiedPatchKeepsAdjacentDashPlusContentLines(t *testing.T) {
 	}
 }
 
-// A unified deletion states the content it removes; it must be verified
-// against the current file before anything is deleted.
 func TestUnifiedPatchDeletionVerifiesExpectedContent(t *testing.T) {
 	deletion := func(path string, hunks ...string) string {
 		lines := []string{"diff --git a/" + path + " b/" + path, "deleted file mode 100644", "--- a/" + path, "+++ /dev/null"}
@@ -554,8 +527,6 @@ func TestUnifiedPatchDeletionVerifiesExpectedContent(t *testing.T) {
 	})
 }
 
-// The source is re-read through the root immediately before commit, so a
-// change made after planning is refused instead of overwritten or removed.
 func TestApplyStructuredPatchChangeRefusesSourceChangedAfterPlanning(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "file.txt")
@@ -629,7 +600,6 @@ func TestUnifiedPatchDeletionIsByteExact(t *testing.T) {
 	})
 }
 
-// git describes an empty file's creation or deletion with header lines only.
 func TestUnifiedPatchHeaderOnlyEmptyFileForms(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "empty.txt"), "")
@@ -638,7 +608,6 @@ func TestUnifiedPatchHeaderOnlyEmptyFileForms(t *testing.T) {
 	deleteHeader := func(path string) string {
 		return "diff --git a/" + path + " b/" + path + "\ndeleted file mode 100644\nindex e69de29..0000000\n"
 	}
-	// A non-empty file is not deleted by the header-only form.
 	result := NewScopedApplyPatchTool(root, nil).Run(context.Background(), map[string]any{"patch": deleteHeader("full.txt")})
 	if result.Status == StatusOK || !strings.Contains(result.Output, "expects an empty file") {
 		t.Fatalf("header-only deletion of a non-empty file must be refused, got %s: %s", result.Status, result.Output)
@@ -646,8 +615,6 @@ func TestUnifiedPatchHeaderOnlyEmptyFileForms(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "full.txt")); err != nil {
 		t.Fatal("non-empty file must still exist")
 	}
-	// In a multi-file patch the empty-file deletion and creation are applied
-	// alongside a normal hunk.
 	patch := deleteHeader("empty.txt") +
 		"diff --git a/blank.txt b/blank.txt\nnew file mode 100644\nindex 0000000..e69de29\n" +
 		"diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-a\n+b\n"
@@ -669,14 +636,11 @@ func TestUnifiedPatchHeaderOnlyEmptyFileForms(t *testing.T) {
 	}
 }
 
-// When a later change fails, the error names exactly which files were already
-// committed so the caller knows what changed and what did not.
 func TestApplyPatchOperationsReportsCommittedPrefixOnFailure(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "first.txt"), "one\n")
 	writeTestFile(t, filepath.Join(root, "second.txt"), "two\n")
 	writeTestFile(t, filepath.Join(root, "third.txt"), "three\n")
-	// Make second.txt change after planning so its commit is refused.
 	structuredPatchBeforeCommit = func(change structuredPatchChange) {
 		if change.to.relative == "second.txt" {
 			writeTestFile(t, filepath.Join(root, "second.txt"), "changed\n")

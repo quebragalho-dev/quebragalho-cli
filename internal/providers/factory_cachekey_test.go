@@ -10,7 +10,6 @@ import (
 )
 
 func TestFactorySendsPromptCacheKeyForQGOnly(t *testing.T) {
-	// QG endpoint gets the session id as prompt_cache_key.
 	transport := &captureTransport{responseBody: "data: [DONE]\n\n"}
 	provider, err := New(qgProfile(), Options{HTTPClient: &http.Client{Transport: transport}})
 	if err != nil {
@@ -33,7 +32,6 @@ func TestFactorySendsPromptCacheKeyForQGOnly(t *testing.T) {
 		t.Fatalf("QG prompt_cache_key = %#v, want %q", body["prompt_cache_key"], testConversationSession)
 	}
 
-	// Custom base URL must not get the key.
 	custom := qgProfile()
 	custom.BaseURL = "https://gateway.example.com/v1/"
 	custom.CatalogID = ""

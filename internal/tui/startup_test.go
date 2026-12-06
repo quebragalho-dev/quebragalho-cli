@@ -23,9 +23,6 @@ func TestEmptyStateShowsBrandAndTaglineOnly(t *testing.T) {
 	assertNotContains(t, view, "fix the failing test in internal/tools")
 }
 
-// wantBrandWordmark is the uncolored small pixel wordmark, "quebragalho" in
-// the dashboard's lowercase, as `qg --version` prints it (trailing blanks
-// trimmed).
 var wantBrandWordmark = []string{
 	"                  ▄▄                           ▄▄ ▄▄",
 	" ▄▄▄▄ ▄▄ ▄▄  ▄▄▄  ██▄▄  ▄▄ ▄ ▄▄▄▄   ▄▄▄▄ ▄▄▄▄  ██ ██▄▄   ▄▄▄",
@@ -34,8 +31,6 @@ var wantBrandWordmark = []string{
 	"   ██                              ▄▄▄█▀",
 }
 
-// The brand lockup replaces the QG block: the pixel "quebragalho" and the
-// landing's tagline — the --version banner must carry both, uncolored.
 func TestWordmarkLockupIsTheBrand(t *testing.T) {
 	wordmark := Wordmark()
 	if strings.Contains(wordmark, "\x1b") {
@@ -58,10 +53,6 @@ func TestWordmarkLockupIsTheBrand(t *testing.T) {
 	}
 }
 
-// Every glyph of a pixel font shares its grid: the same rows, each of one
-// width, so letters line up on the baseline and the x-height. The x-height's
-// bottom row is the font's baseline: ink there, none in the row below except
-// for descenders.
 func TestBrandFontGlyphsShareTheGrid(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -103,8 +94,6 @@ func TestBrandFontGlyphsShareTheGrid(t *testing.T) {
 	}
 }
 
-// The system theme takes the QG accent for the terminal's own contrast direction
-// instead of the ANSI cyan role color.
 func TestSystemThemeAccentFollowsTerminalPalette(t *testing.T) {
 	dark := buildSystemThemeForTerminal(true)
 	light := buildSystemThemeForTerminal(false)
@@ -116,8 +105,6 @@ func TestSystemThemeAccentFollowsTerminalPalette(t *testing.T) {
 	}
 }
 
-// The dark palette carries the brand lime and ink of the dashboard and the
-// landing (apps/web .qg-theme: --qg-lime, --qg-tx).
 func TestDarkPaletteAccentIsQGBrand(t *testing.T) {
 	if !strings.EqualFold(darkPalette.accent, "#b7fe60") {
 		t.Fatalf("darkPalette.accent = %q, want #b7fe60", darkPalette.accent)
@@ -174,7 +161,6 @@ func TestDigitsTypeNormallyOnEmptySurface(t *testing.T) {
 		t.Fatalf("digit should type normally on the empty surface, got %q", got)
 	}
 
-	// With text already in the composer the digit keeps typing normally.
 	m = newModel(context.Background(), Options{})
 	m.input.SetValue("count to ")
 	m.resetComposerFromInput()
@@ -183,7 +169,6 @@ func TestDigitsTypeNormallyOnEmptySurface(t *testing.T) {
 		t.Fatalf("digit should append to a non-empty composer, got %q", got)
 	}
 
-	// Once the transcript has content, a bare digit types normally too.
 	fresh := newModel(context.Background(), Options{})
 	fresh.transcript = reduceTranscript(fresh.transcript, transcriptAction{kind: actionAppendUser, text: "hi"})
 	fresh = typeRunes(t, fresh, "1")

@@ -23,7 +23,6 @@ func TestParseLoopCommandModes(t *testing.T) {
 		{"90s check the build", loopActionStart, loopModeFixed, "check the build", 90 * time.Second},
 		{"watch CI every 2m", loopActionStart, loopModeFixed, "watch CI", 2 * time.Minute},
 		{"keep improving the docs", loopActionStart, loopModeSelfPaced, "keep improving the docs", 0},
-		// "every PR" is not a cadence — the token after "every" isn't a duration.
 		{"review every PR", loopActionStart, loopModeSelfPaced, "review every PR", 0},
 	}
 	for _, c := range cases {
@@ -133,7 +132,6 @@ func TestFirePromptWrapsSelfPacedOnly(t *testing.T) {
 	if fixed.firePrompt() != "check the build" {
 		t.Errorf("fixed-interval firePrompt should be verbatim, got %q", fixed.firePrompt())
 	}
-	// A self-paced /command is a real command, not a goal — send it verbatim, no playbook.
 	cmd := &loopState{mode: loopModeSelfPaced, prompt: "/babysit"}
 	if cmd.firePrompt() != "/babysit" {
 		t.Errorf("self-paced /command firePrompt should be verbatim, got %q", cmd.firePrompt())

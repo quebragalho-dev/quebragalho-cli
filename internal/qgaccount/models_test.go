@@ -12,7 +12,6 @@ func TestModelsParsesNullableFieldsAndPricing(t *testing.T) {
 		if r.URL.Path != "/models" {
 			t.Fatalf("path = %q, want /models", r.URL.Path)
 		}
-		// Shape observed live, plus an unknown field and a relâmpago offer.
 		_, _ = w.Write([]byte(`{"object":"list","data":[
 			{"id":"deepseek-v4-pro","object":"model","owned_by":"DeepSeek","display_name":null,
 			 "context_length":null,"max_output_tokens":null,
@@ -148,9 +147,6 @@ func TestModelsReadsInputCachedWithoutLosingFreeRate(t *testing.T) {
 
 func TestModelsParsesMediaTypesAndPricing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Shapes observed on GET /v1/models: chat entries carry no type,
-		// media entries carry type, endpoints, modalities and per-unit
-		// pricing, with the token pricing left null.
 		_, _ = w.Write([]byte(`{"object":"list","data":[
 			{"id":"muse-spark-1.3-contributor","object":"model","owned_by":"QG",
 			 "capabilities":{"tools":true,"vision":true,"reasoning":true},

@@ -271,8 +271,6 @@ func TestDeferredLineUsesToolFieldsAndServer(t *testing.T) {
 	}
 }
 
-// serverNamedTool implements the optional mcpServerNamed interface so DeferredLine
-// can prefer the reported server name over the name-derived token.
 type serverNamedTool struct {
 	baseTool
 	server string
@@ -283,9 +281,6 @@ func (t serverNamedTool) Deferred() bool                             { return tr
 func (t serverNamedTool) MCPServerName() string                      { return t.server }
 
 func TestDeferredLinePrefersMCPServerName(t *testing.T) {
-	// The tool name sanitizes to a server token containing an underscore
-	// ("git_hub"): mcpServerFromToolName would truncate the label to "git", so the
-	// reported server name must win.
 	tool := serverNamedTool{
 		baseTool: baseTool{
 			name:        "mcp_git_hub_create_issue",
@@ -303,8 +298,6 @@ func TestDeferredLinePrefersMCPServerName(t *testing.T) {
 	}
 }
 
-// A blank/whitespace MCPServerName() must fall back to the name-derived token so a
-// tool that reports nothing useful is still labeled from its synthesized name.
 func TestDeferredLineFallsBackWhenMCPServerNameBlank(t *testing.T) {
 	tool := serverNamedTool{
 		baseTool: baseTool{
@@ -320,9 +313,6 @@ func TestDeferredLineFallsBackWhenMCPServerNameBlank(t *testing.T) {
 	}
 }
 
-// TestMCPServerFromToolNameRoundTrip pins the fallback parser against the name
-// format produced for a single-token MCP server ("mcp_<server>_<tool>"), the same
-// format mcp.registryToolName synthesizes.
 func TestMCPServerFromToolNameRoundTrip(t *testing.T) {
 	cases := map[string]string{
 		"mcp_docs_lookup":         "docs",

@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// plainTool implements Tool without CapabilityProvider — fail-closed default.
 type plainTool struct {
 	name string
 }
@@ -64,7 +63,6 @@ func TestNormalizeClearsThreadSafeOnMutators(t *testing.T) {
 	if tool.Capabilities().ThreadSafe {
 		t.Fatal("WorkspaceWrite must never surface ThreadSafe=true via Capabilities()")
 	}
-	// Wrap with Run so CapabilitiesOf's CapabilityProvider path is exercised.
 	wrapped := deferredCapableTool{baseTool: tool}
 	if CapabilitiesOf(wrapped).ThreadSafe {
 		t.Fatal("CapabilitiesOf must normalize mutator ThreadSafe away")
@@ -116,7 +114,6 @@ func TestRegistryCapabilitiesLookup(t *testing.T) {
 	if caps.Effect != EffectReadOnly {
 		t.Fatalf("read_file effect = %v, want ReadOnly", caps.Effect)
 	}
-	// Missing tool → fail-closed.
 	missing := reg.Capabilities("does_not_exist")
 	if missing.Effect != EffectUnknown || missing.ThreadSafe {
 		t.Fatalf("missing tool = %+v", missing)
@@ -132,7 +129,6 @@ func TestFileResourceKeysNormalized(t *testing.T) {
 	if keys[0] != want {
 		t.Fatalf("key = %q, want %q", keys[0], want)
 	}
-	// Missing args → nil, no panic.
 	if fileResourceKeys(nil) != nil {
 		t.Fatal("nil args should yield nil keys")
 	}
@@ -142,22 +138,18 @@ func TestFileResourceKeysNormalized(t *testing.T) {
 }
 
 func TestResourcePathNormalizePlatform(t *testing.T) {
-	// Unix-style clean
 	got := NormalizeResourcePath("a//b/../c")
 	if got != "a/c" && got != filepath.ToSlash(filepath.Clean("a//b/../c")) {
-		// After ToSlash clean should be a/c
 		if NormalizeResourcePath("a//b/../c") != "a/c" {
 			t.Fatalf("unix clean = %q", got)
 		}
 	}
 	if runtime.GOOS == "windows" {
-		// Case-insensitive
 		if NormalizeResourcePath(`C:\Foo\Bar`) != NormalizeResourcePath(`c:\foo\bar`) {
 			t.Fatalf("windows case fold failed: %q vs %q",
 				NormalizeResourcePath(`C:\Foo\Bar`), NormalizeResourcePath(`c:\foo\bar`))
 		}
 	}
-	// Empty / URL-shaped
 	if NormalizeResourcePath("") != "" {
 		t.Fatal("empty path")
 	}
@@ -182,7 +174,6 @@ func TestEndpointResourceKeysStripSecrets(t *testing.T) {
 }
 
 func TestEndpointResourceKeysAtInQueryDoesNotStealHost(t *testing.T) {
-	// Path/query must be stripped BEFORE userinfo so ?x=@bad cannot become the host.
 	keys := endpointResourceKeys(map[string]any{
 		"url": "https://api.example.com/v1?token=@secret",
 	})
@@ -192,7 +183,6 @@ func TestEndpointResourceKeysAtInQueryDoesNotStealHost(t *testing.T) {
 }
 
 func TestProcessResourceKeysNumericSessionID(t *testing.T) {
-	// write_stdin declares session_id as integer; JSON decodes as float64.
 	keys := processResourceKeys(map[string]any{"session_id": float64(42)})
 	if len(keys) != 1 || keys[0] != ResourceKeyProcess+"42" {
 		t.Fatalf("keys = %v, want process:42", keys)
@@ -200,7 +190,6 @@ func TestProcessResourceKeysNumericSessionID(t *testing.T) {
 }
 
 func TestProcessResourceKeysSessionArg(t *testing.T) {
-	// terminal_session requires "session", not session_id.
 	keys := processResourceKeys(map[string]any{"session": "term-7"})
 	if len(keys) != 1 || keys[0] != ResourceKeyProcess+"term-7" {
 		t.Fatalf("keys = %v, want process:term-7", keys)
@@ -213,8 +202,6 @@ func TestApplyPatchResourceKeysFromDiffAndCwd(t *testing.T) {
 		"patch": patch,
 		"cwd":   "pkg",
 	})
-	// Diff paths must be joined under cwd so the same basename under different
-	// cwds does not collide for the future conflict planner.
 	want := map[string]bool{
 		ResourceKeyDirectory + "pkg":   true,
 		ResourceKeyFile + "pkg/old.go": true,
@@ -251,8 +238,6 @@ func TestApplyPatchResourceKeysFromStructuredPatchAndCwd(t *testing.T) {
 }
 
 func TestDeclaredMutatorThreadSafeIsReportedByCatalogValidation(t *testing.T) {
-	// Runtime CapabilitiesOf clears ThreadSafe on mutators; catalog validation
-	// must still see the raw declaration so miswired constructors fail the gate.
 	tool := deferredCapableTool{baseTool: baseTool{
 		name: "bad_writer",
 		capabilities: ToolCapabilities{
@@ -268,7 +253,6 @@ func TestDeclaredMutatorThreadSafeIsReportedByCatalogValidation(t *testing.T) {
 	if len(problems) == 0 {
 		t.Fatal("expected ValidateCapabilities to reject raw WorkspaceWrite+ThreadSafe")
 	}
-	// Runtime view stays safe.
 	if CapabilitiesOf(tool).ThreadSafe {
 		t.Fatal("runtime CapabilitiesOf must still clear ThreadSafe")
 	}
@@ -319,9 +303,6 @@ func TestInteractiveClassifications(t *testing.T) {
 
 func TestReadOnlyClassifications(t *testing.T) {
 	root := t.TempDir()
-	// PR6 audited concurrent-safe pure reads (mutex-guarded FileTracker,
-	// independent scan I/O, independent HTTP). Others stay sequential until
-	// their shared state is proven safe under concurrent Run.
 	threadSafeReads := map[string]bool{
 		"read_file":          true,
 		"read_minified_file": true,
@@ -354,7 +335,6 @@ func TestReadOnlyClassifications(t *testing.T) {
 }
 
 func TestScopedScanResourceKeys(t *testing.T) {
-	// Workspace-wide scan → no keys (do not false-conflict every concurrent scan).
 	if keys := scopedScanResourceKeys(nil); keys != nil {
 		t.Fatalf("nil args = %v, want nil", keys)
 	}
@@ -367,7 +347,6 @@ func TestScopedScanResourceKeys(t *testing.T) {
 	if keys := scopedScanResourceKeys(map[string]any{"path": "."}); keys != nil {
 		t.Fatalf("path=. = %v, want nil", keys)
 	}
-	// Scoped path → directory: key (glob uses cwd; grep uses path).
 	keys := scopedScanResourceKeys(map[string]any{"cwd": "internal/tools"})
 	if len(keys) != 1 || keys[0] != ResourceKeyDirectory+NormalizeResourcePath("internal/tools") {
 		t.Fatalf("cwd scoped = %v", keys)
@@ -379,7 +358,6 @@ func TestScopedScanResourceKeys(t *testing.T) {
 }
 
 func TestValidateBuiltinCatalogRejectsUnknownRaw(t *testing.T) {
-	// Prove the gate is not a rubber stamp: raw Unknown+ThreadSafe is rejected.
 	problems := ValidateCapabilities("ghost", ToolCapabilities{Effect: EffectUnknown, ThreadSafe: true})
 	if len(problems) == 0 {
 		t.Fatal("expected ValidateCapabilities to reject Unknown+ThreadSafe")
@@ -431,9 +409,6 @@ func TestEffectStringAndValid(t *testing.T) {
 	}
 }
 
-// deferredCapableTool models a deferred-eligible built-in that still carries
-// explicit capabilities (MCP tools do not implement CapabilityProvider and
-// stay Unknown by design).
 type deferredCapableTool struct {
 	baseTool
 }
@@ -473,8 +448,6 @@ func TestDeferredToolPreservesCapabilities(t *testing.T) {
 }
 
 func TestPluginAndMCPStyleDefaultUnknown(t *testing.T) {
-	// Plugin and MCP adapters do not implement CapabilityProvider; they must
-	// remain fail-closed (serialized) until they opt into a trusted contract.
 	for _, name := range []string{"mcp_github_create_issue", "plugin_custom_tool"} {
 		caps := CapabilitiesOf(plainTool{name: name})
 		if caps.Effect != EffectUnknown || caps.ThreadSafe {
@@ -484,7 +457,6 @@ func TestPluginAndMCPStyleDefaultUnknown(t *testing.T) {
 }
 
 func TestSchemasUnchangedForCoreTools(t *testing.T) {
-	// Metadata must not alter tool names or parameter shapes.
 	root := t.TempDir()
 	read := NewScopedReadFileTool(root, nil)
 	if read.Name() != "read_file" {
@@ -497,7 +469,6 @@ func TestSchemasUnchangedForCoreTools(t *testing.T) {
 	if _, ok := params.Properties["path"]; !ok {
 		t.Fatal("path property missing")
 	}
-	// Safety path unchanged.
 	if read.Safety().SideEffect != SideEffectRead {
 		t.Fatalf("safety side effect changed: %v", read.Safety().SideEffect)
 	}

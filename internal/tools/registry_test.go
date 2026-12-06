@@ -56,8 +56,6 @@ func TestCoreReadOnlyToolsExposeSafeMetadata(t *testing.T) {
 	if !seen[RequestPermissionsToolName] {
 		t.Fatalf("expected %s in core read-only tools", RequestPermissionsToolName)
 	}
-	// By name as well as by count: the count alone still passes if one reader is
-	// swapped for another.
 	if !seen[ViewImageToolName] {
 		t.Fatalf("expected %s in core read-only tools", ViewImageToolName)
 	}
@@ -156,7 +154,6 @@ func toolNames(toolset []Tool) []string {
 }
 
 func TestCoreNetworkToolsExposeSafetyMetadata(t *testing.T) {
-	// web_search is only registered when a backend is configured.
 	t.Setenv("QG_WEBSEARCH_BASE_URL", "https://search.example/api")
 	byName := map[string]Tool{}
 	for _, tool := range CoreNetworkTools() {
@@ -167,7 +164,6 @@ func TestCoreNetworkToolsExposeSafetyMetadata(t *testing.T) {
 		}
 	}
 
-	// web_fetch retrieves a known URL; its key parameter is "url".
 	fetch, ok := byName["web_fetch"]
 	if !ok {
 		t.Fatal("expected web_fetch in core network tools")
@@ -179,7 +175,6 @@ func TestCoreNetworkToolsExposeSafetyMetadata(t *testing.T) {
 		t.Fatalf("web_fetch safety = %#v, want prompt and advertised in auto", safety)
 	}
 
-	// web_search discovers URLs; its key parameter is "query".
 	search, ok := byName["web_search"]
 	if !ok {
 		t.Fatal("expected web_search in core network tools")
@@ -193,8 +188,6 @@ func TestCoreNetworkToolsExposeSafetyMetadata(t *testing.T) {
 }
 
 func TestCoreNetworkToolsOmitWebSearchWhenUnconfigured(t *testing.T) {
-	// No backend configured → don't offer web_search (it could only error, which
-	// makes the model waste calls + prompts before falling back to an MCP search).
 	t.Setenv("QG_WEBSEARCH_BASE_URL", "")
 	names := map[string]bool{}
 	for _, tool := range CoreNetworkTools() {
@@ -324,9 +317,6 @@ func TestRegistryAppliesSandboxBeforeToolExecution(t *testing.T) {
 	}
 }
 
-// Regression: write_file/edit_file accept path aliases (file_path, filename); the
-// sandbox must inspect those keys too, otherwise a model routes a denied write
-// around the gate by choosing an alias the sandbox doesn't see.
 func TestRegistrySandboxGatesPathAliasKeys(t *testing.T) {
 	for _, key := range []string{"file_path", "filename", "filepath"} {
 		root := t.TempDir()
@@ -426,8 +416,6 @@ func (t secretTool) Run(context.Context, map[string]any) Result {
 	return Result{Status: StatusOK, Output: t.out, Display: Display{Summary: t.display}, Meta: t.meta}
 }
 
-// denyTool is permission-denied so RunWithOptions returns early via the denial
-// path (before any tool execution); its Reason can carry secret-shaped text.
 type denyTool struct{ reason string }
 
 func (t denyTool) Name() string        { return "deny_tool" }
@@ -438,8 +426,6 @@ func (t denyTool) Safety() Safety {
 }
 func (t denyTool) Run(context.Context, map[string]any) Result { return Result{Status: StatusOK} }
 
-// Regression (Vasanthdev2004): the EARLY denial/permission/unknown-tool returns
-// must be scrubbed too, not just the tool-execution paths.
 func TestScrubResultSecretsRedactsPreview(t *testing.T) {
 	secret := "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	res := scrubResultSecrets(Result{
@@ -575,8 +561,6 @@ func TestRunWithOptionsScrubsSecretsOnDenialPaths(t *testing.T) {
 	}
 }
 
-// Regression: secrets must be scrubbed at the registry boundary so EVERY caller
-// (agent loop AND MCP server) gets redacted output — not just the agent path.
 func TestRunWithOptionsScrubsSecretsForAllCallers(t *testing.T) {
 	secret := "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	reg := NewRegistry()
@@ -593,8 +577,6 @@ func TestRunWithOptionsScrubsSecretsForAllCallers(t *testing.T) {
 	if strings.Contains(res.Output, secret) {
 		t.Fatalf("registry must scrub secrets, leaked: %q", res.Output)
 	}
-	// Display.Summary and Meta values must be scrubbed too — both are forwarded
-	// into the transcript, so a caller preferring either must not bypass redaction.
 	if strings.Contains(res.Display.Summary, secret) {
 		t.Fatalf("registry must scrub Display.Summary, leaked: %q", res.Display.Summary)
 	}
@@ -615,8 +597,6 @@ func TestRunWithOptionsLeavesCleanOutputUnchanged(t *testing.T) {
 	}
 }
 
-// fakeDeferredTool implements the optional Deferred() interface and reports
-// itself as deferred-eligible; fakePlainTool does not implement it.
 type fakeDeferredTool struct {
 	baseTool
 	deferred bool
@@ -659,9 +639,6 @@ func TestIsDeferredReportsOptionalInterface(t *testing.T) {
 	}
 }
 
-// fakeUndeferredEligibleTool is exposed eagerly (Deferred()==false) yet still
-// counts toward the threshold (DeferralEligible()==true) — like a swarm
-// coordination tool while a swarm is active.
 type fakeUndeferredEligibleTool struct {
 	baseTool
 }
@@ -674,13 +651,11 @@ func (tool fakeUndeferredEligibleTool) Deferred() bool         { return false }
 func (tool fakeUndeferredEligibleTool) DeferralEligible() bool { return true }
 
 func TestIsDeferralEligibleDecouplesFromDeferred(t *testing.T) {
-	// A currently-deferred tool is eligible via the IsDeferred fallback.
 	deferred := fakeDeferredTool{baseTool: baseTool{name: "deferred"}, deferred: true}
 	if !IsDeferralEligible(deferred) {
 		t.Fatal("IsDeferralEligible(deferred) = false, want true (deferred tools always count)")
 	}
 
-	// Exposed eagerly but opted into DeferralEligible: still counts toward the gate.
 	undeferred := fakeUndeferredEligibleTool{baseTool: baseTool{name: "undeferred_eligible"}}
 	if IsDeferred(undeferred) {
 		t.Fatal("IsDeferred(undeferred) = true, want false")
@@ -689,13 +664,11 @@ func TestIsDeferralEligibleDecouplesFromDeferred(t *testing.T) {
 		t.Fatal("IsDeferralEligible(undeferred) = false, want true (opts in via DeferralEligible)")
 	}
 
-	// A plain eager tool counts toward neither.
 	plain := fakePlainTool{baseTool: baseTool{name: "plain"}}
 	if IsDeferralEligible(plain) {
 		t.Fatal("IsDeferralEligible(plain) = true, want false")
 	}
 
-	// Deferred()==false and no DeferralEligible interface: not eligible.
 	optedOut := fakeDeferredTool{baseTool: baseTool{name: "opted_out"}, deferred: false}
 	if IsDeferralEligible(optedOut) {
 		t.Fatal("IsDeferralEligible(optedOut) = true, want false")

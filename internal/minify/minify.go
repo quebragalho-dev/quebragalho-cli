@@ -1,14 +1,3 @@
-// Package minify produces a denser, token-cheaper VIEW of a source file for
-// read-only exploration. It strips comments and redundant whitespace so the
-// model can scan or understand code for far fewer tokens than read_file's raw,
-// line-numbered output — without ever changing the file on disk.
-//
-// Correctness over aggression: Go is minified through the real go/parser AST
-// (guaranteed valid, comment-free output), and any file it cannot parse — or any
-// non-Go file — falls back to a conservative whitespace normalization that can
-// never alter code meaning (it strips no comments, since doing that safely needs
-// a real parser per language). The transform is therefore incapable of corrupting
-// what the model sees: the worst case is "no reduction", never "wrong content".
 package minify
 
 import (
@@ -22,14 +11,12 @@ import (
 	"strings"
 )
 
-// Result is the outcome of minifying one file's bytes.
 type Result struct {
-	Content  string // minified (or whitespace-normalized) text; never line-numbered
-	Language string // strategy taken: "go" or "text"
-	Applied  bool   // true only when real comment-stripping minification ran
+	Content  string
+	Language string
+	Applied  bool
 }
 
-// File minifies content addressed by path; the extension selects the strategy.
 func File(path string, content []byte) Result {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext == ".go" {
@@ -39,22 +26,13 @@ func File(path string, content []byte) Result {
 		if out, ok := minifyGoFragment(content); ok {
 			return Result{Content: out, Language: "go-fragment", Applied: true}
 		}
-		// An incomplete fragment that cannot be wrapped safely falls through to
-		// whitespace-only normalization; no source text is guessed or discarded.
 	} else if style, ok := commentStyles[ext]; ok {
-		// Strip comments with a string-aware lexer, then collapse the whitespace the
-		// removed comments left behind. The stripper only handles languages whose
-		// string forms it models exactly, so it cannot corrupt content.
 		stripped := stripComments(string(content), style)
 		return Result{Content: minifyGeneric([]byte(stripped)), Language: style.name, Applied: true}
 	}
 	return Result{Content: minifyGeneric(content), Language: "text", Applied: false}
 }
 
-// Fragment minifies a bounded source range without assuming lexical state from
-// text outside the range. Go remains parser-validated; other languages use the
-// conservative whitespace-only transform because a range may begin inside a
-// multiline string or block comment.
 func Fragment(path string, content []byte) Result {
 	if strings.EqualFold(filepath.Ext(path), ".go") {
 		if out, ok := minifyGo(content); ok {
@@ -67,10 +45,6 @@ func Fragment(path string, content []byte) Result {
 	return Result{Content: minifyGeneric(content), Language: "text", Applied: false}
 }
 
-// ContextualFragment minifies a bounded fragment after checking its starting
-// position against the complete source. A Go range that begins inside a string
-// or comment must remain verbatim apart from whitespace normalization: parsing
-// that fragment by itself would mistake literal text for Go syntax.
 func ContextualFragment(path string, source, content []byte, startOffset int) Result {
 	if strings.EqualFold(filepath.Ext(path), ".go") && goFragmentStartsInsideToken(source, startOffset) {
 		return Result{Content: minifyGeneric(content), Language: "text", Applied: false}
@@ -101,11 +75,6 @@ func goFragmentStartsInsideToken(source []byte, startOffset int) bool {
 	}
 }
 
-// minifyGoFragment handles bounded reads that do not contain a package clause.
-// It finds the longest complete declaration or statement prefix that the real
-// Go parser accepts, prints that prefix without comments, and preserves any
-// incomplete tail conservatively. Ranges are intentionally capped: repeatedly
-// parsing a large broken file would otherwise turn a cheap read into O(n²) work.
 func minifyGoFragment(content []byte) (string, bool) {
 	lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
 	if len(lines) > 1 && lines[len(lines)-1] == "" {
@@ -178,11 +147,6 @@ func joinCompactPrefix(compact string, remainder []string) string {
 	return compact + "\n" + tail
 }
 
-// minifyGo parses Go WITHOUT comments (omitting parser.ParseComments leaves them
-// unattached) and reprints the AST, yielding valid, comment-free, gofmt-shaped
-// source with tab indentation (1 char per level). It returns ok=false on any
-// parse error so the caller falls back to the raw text — a non-package snippet or
-// syntactically invalid file is never mangled.
 func minifyGo(content []byte) (string, bool) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "", content, parser.SkipObjectResolution)
@@ -197,10 +161,6 @@ func minifyGo(content []byte) (string, bool) {
 	return strings.TrimRight(buf.String(), "\n"), true
 }
 
-// minifyGeneric is the safe fallback for non-Go (and unparsable Go) content: it
-// normalizes CRLF, trims trailing whitespace, and collapses runs of blank lines
-// to a single blank — removing easy bloat with qg risk to code semantics. It
-// deliberately strips NO comments.
 func minifyGeneric(content []byte) string {
 	normalized := strings.ReplaceAll(string(content), "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")

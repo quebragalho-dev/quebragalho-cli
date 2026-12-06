@@ -8,7 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// BrowserOptionsFromConfig builds BrowserOptions from resolved LocalControlConfig.
 func BrowserOptionsFromConfig(cfg config.LocalControlConfig) BrowserOptions {
 	options := BrowserOptions{
 		Enabled:    cfg.BrowserEnabled(),
@@ -23,9 +22,6 @@ func BrowserOptionsFromConfig(cfg config.LocalControlConfig) BrowserOptions {
 	return options
 }
 
-// DesktopOptionsFromConfig builds DesktopOptions from resolved LocalControlConfig
-// using the supplied effective enabled state (so callers like the TUI toggle
-// can override desktop availability without mutating global config fields).
 func DesktopOptionsFromConfig(cfg config.LocalControlConfig, enabled bool) DesktopOptions {
 	options := DesktopOptions{
 		Enabled:    enabled && !cfg.Disabled(),
@@ -40,7 +36,6 @@ func DesktopOptionsFromConfig(cfg config.LocalControlConfig, enabled bool) Deskt
 	return options
 }
 
-// TerminalOptionsFromConfig builds TerminalOptions from resolved LocalControlConfig.
 func TerminalOptionsFromConfig(cfg config.LocalControlConfig) TerminalOptions {
 	return TerminalOptions{
 		Enabled:    cfg.TerminalEnabled(),
@@ -49,7 +44,6 @@ func TerminalOptionsFromConfig(cfg config.LocalControlConfig) TerminalOptions {
 	}
 }
 
-// ArtifactsDirFromConfig resolves the local-control artifact directory against workspaceRoot.
 func ArtifactsDirFromConfig(workspaceRoot string, cfg config.LocalControlConfig) string {
 	dir := strings.TrimSpace(cfg.ArtifactsDir)
 	if dir == "" {

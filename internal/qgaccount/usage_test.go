@@ -94,8 +94,6 @@ func TestUsageRejectsInvalidScopeAndInvertedWindow(t *testing.T) {
 
 func TestUsageCountsInputTokensAsIncludingCached(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Mirrors the live gateway: input_tokens already contains the cached
-		// slice; the client must not add it a second time.
 		_, _ = w.Write([]byte(`{"from":"a","to":"b","scope":"user","requests":1,"input_tokens":100,"output_tokens":20,"cached_input_tokens":80}`))
 	}))
 	defer server.Close()

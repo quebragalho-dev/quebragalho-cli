@@ -12,11 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// emptyUnlessUserProvider imitates the real summarizer behavior behind the
-// reported bug: a summarization request whose last message is not a user
-// message (for example a raw history ending in an assistant tool call or a
-// tool result, with no tools declared) comes back with empty text, while a
-// request ending in a user message gets a summary.
 type emptyUnlessUserProvider struct {
 	requests []qgruntime.CompletionRequest
 	summary  string
@@ -69,10 +64,6 @@ func assertRenderedSummaryRequest(t *testing.T, request qgruntime.CompletionRequ
 	}
 }
 
-// The agent and the TUI must build the same summarizer request: [system,
-// user] with the conversation rendered to plain text and tool payloads
-// clamped. A raw projected history can end in an assistant tool call or a
-// tool result, which some providers answer with empty text.
 func TestCompactSummaryRequestEndsWithRenderedUserMessage(t *testing.T) {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	provider := &emptyUnlessUserProvider{summary: "Resumo renderizado."}
@@ -101,10 +92,6 @@ func TestCompactSummaryRequestEndsWithRenderedUserMessage(t *testing.T) {
 	}
 }
 
-// Histories made only of successful tool results project to nothing, so the
-// pre-fix TUI forwarded the raw tool messages and the provider answered with
-// empty text ("summarize compacted session: empty summary"). The rendered
-// request keeps the tool output in shortened form instead.
 func TestCompactSummaryRequestRendersToolOnlyHistory(t *testing.T) {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	provider := &emptyUnlessUserProvider{summary: "Resumo das ferramentas."}
@@ -136,8 +123,6 @@ func TestCompactSummaryRequestRendersToolOnlyHistory(t *testing.T) {
 	}
 }
 
-// The exported agent builder is the single source of the summarizer request:
-// [system, user] with tool-call arguments and tool results clamped.
 func TestAgentCompactionSummaryRequestClampsToolPayloads(t *testing.T) {
 	bigArgs := `{"file_path":"main.go","content":"` + strings.Repeat("x", 4000) + `"}`
 	bigOutput := strings.Repeat("tool output line\n", 500)
@@ -158,8 +143,6 @@ func TestAgentCompactionSummaryRequestClampsToolPayloads(t *testing.T) {
 	}
 }
 
-// Manual /compact over a tool-heavy history must survive a provider that
-// answers non-user-final requests with empty text.
 func TestCompactCommandSurvivesToolOnlyHistory(t *testing.T) {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})

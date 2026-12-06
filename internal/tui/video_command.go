@@ -15,16 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
-// video_command.go implements /video: the direct door to video generation,
-// mirroring /imagem. A bare /video lists the catalog's video models (name,
-// id, floor per-second price in reais) plus the jobs in flight — no network.
-// /video <modelo> <descrição> submits a human turn naming the model, so the
-// explicit-model gate accepts it and the per-generation approval with price
-// and balance still appears. /video cancelar stops the actives. Everything
-// renders in Portuguese; model matching reuses imagem_command.go's matcher
-// (hyphen/space equal, longest word-boundary prefix wins) without duplicating
-// it.
-
 func (m model) handleVideoCommand(arg string) (model, tea.Cmd) {
 	if m.pending || m.compactInFlight {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{
@@ -77,7 +67,6 @@ func (m model) handleVideoCommand(arg string) (model, tea.Cmd) {
 	return m.launchPrompt(videoTurnText(entry, strings.TrimSpace(description)))
 }
 
-// splitVideoHead returns the first whitespace-delimited token and the rest.
 func splitVideoHead(arg string) (string, string) {
 	fields := strings.Fields(arg)
 	if len(fields) == 0 {
@@ -86,8 +75,6 @@ func splitVideoHead(arg string) (string, string) {
 	return fields[0], strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(arg), fields[0]))
 }
 
-// videoCatalogModels returns the loaded video catalog (kind == video), or
-// nil while the background fetch has not published video models.
 func (m model) videoCatalogModels() []agent.MediaModel {
 	if m.mediaCatalog == nil {
 		return nil
@@ -101,9 +88,6 @@ func (m model) videoCatalogModels() []agent.MediaModel {
 	return out
 }
 
-// handleVideoCancel stops in-flight jobs: none → notice; one → cancel it;
-// several → require "cancelar tudo" (stateless: the warning names the count,
-// the repeat carries the confirmation).
 func (m model) handleVideoCancel(arg string) (model, tea.Cmd) {
 	active := m.activeVideoJobs()
 	if len(active) == 0 {
@@ -141,7 +125,6 @@ func (m model) handleVideoCancel(arg string) (model, tea.Cmd) {
 	return m, nil
 }
 
-// cancelOneVideo cancels a single job with a bounded wait.
 func (m model) cancelOneVideo(id string) (model, tea.Cmd) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -163,7 +146,6 @@ func (m model) cancelOneVideo(id string) (model, tea.Cmd) {
 	return m, nil
 }
 
-// matchVideoJobID matches an exact job id (case-insensitive).
 func matchVideoJobID(active []mediajobs.Snapshot, ref string) string {
 	for _, job := range active {
 		if strings.EqualFold(strings.TrimSpace(job.JobID), strings.TrimSpace(ref)) {
@@ -181,15 +163,10 @@ func videoJobIDs(active []mediajobs.Snapshot) string {
 	return strings.Join(ids, ", ")
 }
 
-// videoTurnText builds the human turn the command submits: it names the
-// model by display name AND id so the explicit-model gate token-matches
-// either spelling, then carries the description verbatim.
 func videoTurnText(entry agent.MediaModel, description string) string {
 	return "Use o " + imagemModelLabel(entry) + " e gere o seguinte vídeo: " + description
 }
 
-// videoModelList renders the bare-/video answer: every model with its floor
-// per-second reais price, the jobs in flight, then how to ask.
 func videoModelList(models []agent.MediaModel, active []mediajobs.Snapshot) string {
 	var list strings.Builder
 	list.WriteString("Modelos de vídeo (preço por segundo):")
@@ -222,8 +199,6 @@ func videoModelList(models []agent.MediaModel, active []mediajobs.Snapshot) stri
 	return list.String()
 }
 
-// videoModelOptions renders the unknown-model answer: the valid options plus
-// one example, so the user can retry naming a real model.
 func videoModelOptions(models []agent.MediaModel) string {
 	options := make([]string, 0, len(models))
 	for _, entry := range models {

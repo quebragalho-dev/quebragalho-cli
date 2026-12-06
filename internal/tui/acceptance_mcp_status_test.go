@@ -1,8 +1,5 @@
 package tui
 
-// The /mcp panel renders the session's live status from Options.MCPStatus,
-// read again each time the panel opens.
-
 import (
 	"context"
 	"strings"

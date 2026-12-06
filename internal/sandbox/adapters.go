@@ -11,20 +11,15 @@ type BackendOptions struct {
 }
 
 type Backend struct {
-	Name            BackendName `json:"name"`
-	Available       bool        `json:"available"`
-	Platform        string      `json:"platform,omitempty"`
-	Fallback        bool        `json:"fallback"`
-	CommandWrapping bool        `json:"commandWrapping"`
-	NativeIsolation bool        `json:"nativeIsolation"`
-	Executable      string      `json:"executable,omitempty"`
-	// ExecutableArgsPrefix is prepended to a wrapped command's args before the
-	// sandbox arguments. Non-empty only for the Windows self-dispatch helper,
-	// where Executable is the running qg binary and this carries the hidden
-	// subcommand token (e.g. "__windows-command-runner"). nil for every other
-	// backend, so their serialized form is unchanged.
-	ExecutableArgsPrefix []string `json:"executableArgsPrefix,omitempty"`
-	Message              string   `json:"message,omitempty"`
+	Name                 BackendName `json:"name"`
+	Available            bool        `json:"available"`
+	Platform             string      `json:"platform,omitempty"`
+	Fallback             bool        `json:"fallback"`
+	CommandWrapping      bool        `json:"commandWrapping"`
+	NativeIsolation      bool        `json:"nativeIsolation"`
+	Executable           string      `json:"executable,omitempty"`
+	ExecutableArgsPrefix []string    `json:"executableArgsPrefix,omitempty"`
+	Message              string      `json:"message,omitempty"`
 }
 
 type BackendPlan struct {
@@ -104,7 +99,6 @@ func nativeBackend(goos string, name BackendName, executable string, message str
 	}
 }
 
-// wslBackend records WSL native isolation unavailability for diagnostics.
 func wslBackend(goos string, info WSLInfo) Backend {
 	msg := "native Linux sandbox unavailable under WSL"
 	if info.IsWSL2 {
@@ -133,13 +127,6 @@ func unavailableBackend(goos string, message string) Backend {
 	}
 }
 
-// BuildPlan renders the plan for introspection (`qg sandbox policy`). It has
-// no command to describe, so the profile is built with no command context: the
-// credential baseline resolves relative token overrides against THIS process's
-// environment and working directory only. Execution goes through
-// BuildCommandPlan instead, which passes the command's own dir and env and can
-// therefore produce additional deny-if-exists entries. Callers exporting this
-// plan should say which of the two they are showing.
 func (backend Backend) BuildPlan(workspaceRoot string, policy Policy) BackendPlan {
 	effectivePolicy := policy
 	if effectivePolicy.Mode == "" {

@@ -12,16 +12,12 @@ import (
 	"time"
 )
 
-// Mirror internal/cli/exec.go exit codes so wrapper doctor fallback tests assert
-// the same CLI contract as the Go doctor command.
 const (
 	wrapperExitSuccess = 0
 	wrapperExitUsage   = 2
 	wrapperExitDoctor  = 1
 )
 
-// Canonical Bun recovery copy from bin/qg.js bunRecoveryParagraph() — shared
-// by the generic missing-binary path and the doctor text fallback.
 const (
 	bunRecoveryLead        = "Você instalou com Bun, que não roda scripts de ciclo de vida"
 	bunPmTrustProject      = "bun pm trust @quebragalho/cli"
@@ -89,11 +85,6 @@ func TestPackageBinPointsToNodeWrapper(t *testing.T) {
 	if pkg.Module != "bin/qg.js" {
 		t.Fatalf("module = %q, want bin/qg.js", pkg.Module)
 	}
-	// The published package must carry NO lifecycle scripts at all: the native
-	// binary arrives as a platform optionalDependency, with scripts/postinstall.mjs
-	// kept only as a first-run fallback the wrapper invokes itself. Any script
-	// here would resurrect the npm/Bun/pnpm install-script warnings the platform
-	//-package model exists to eliminate (see docs/NPM_PACKAGING.md).
 	for name := range pkg.Scripts {
 		t.Fatalf("package.json scripts contains %q; the published package must have no lifecycle scripts", name)
 	}
@@ -187,8 +178,6 @@ func TestPostinstallSkipsUnsupportedPlatform(t *testing.T) {
 }
 
 func TestPostinstallPlansWindowsArm64(t *testing.T) {
-	// windows-arm64 now ships a native release asset (see the release matrix),
-	// so the dry-run must print a windows-arm64 plan instead of skipping.
 	stdout, stderr, err := runPostinstall(t,
 		"QG_INSTALL_DRY_RUN=1",
 		"QG_INSTALL_PLATFORM=win32",
@@ -313,9 +302,6 @@ func TestNodeWrapperPrefersPlatformPackageBinary(t *testing.T) {
 	wrapperPath := copyWrapperFixture(t)
 	root := filepath.Dir(filepath.Dir(wrapperPath))
 
-	// A stale downloaded binary next to the wrapper must lose to the platform
-	// package: the platform version is pinned to the wrapper release, the
-	// downloaded copy is whatever a previous fallback fetched.
 	if err := os.WriteFile(filepath.Join(root, "qg"), []byte("#!/usr/bin/env sh\nprintf 'downloaded-qg\\n'\n"), 0o755); err != nil {
 		t.Fatalf("WriteFile downloaded fixture: %v", err)
 	}
@@ -377,10 +363,6 @@ func TestNodeWrapperRunsFirstRunDownloaderWhenBinaryMissing(t *testing.T) {
 	wrapperPath := copyWrapperFixture(t)
 	root := filepath.Dir(filepath.Dir(wrapperPath))
 
-	// Give the fixture the real downloader so the wrapper's first-run path
-	// executes it; QG_SKIP_DOWNLOAD keeps the test offline, so the download
-	// "succeeds" without producing a binary and the wrapper must exit 1 with
-	// guidance.
 	scriptsDir := filepath.Join(root, "scripts")
 	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll scripts: %v", err)
@@ -440,13 +422,7 @@ func nodeArchName() string {
 	}
 }
 
-// Issue #405: `qg doctor` is the diagnostic command, so when the native
-// binary is the thing that's broken it must NOT bail with the generic wrapper
-// error; that's exactly the blind alley the bug report calls out. Instead it
-// emits a doctor-shaped FAIL line for the runtime so the user's own diagnostic
-// surfaces the real cause. We assert on the doctor-report shape (so the doctor
-// UX matches what the Go-side doctor.Format produces) and on exit 1 (a missing
-// binary is still a hard failure, not a pass).
+// Issue #405: a broken native binary must emit a doctor-shaped FAIL line, not the generic wrapper error.
 func TestNodeWrapperDoctorReportsMissingNativeBinaryAsDoctorFail(t *testing.T) {
 	wrapperPath := copyWrapperFixture(t)
 	stdout, stderr, exitCode := runWrapperFixture(t, wrapperPath, "doctor")
@@ -456,9 +432,6 @@ func TestNodeWrapperDoctorReportsMissingNativeBinaryAsDoctorFail(t *testing.T) {
 	if strings.TrimSpace(stderr) != "" {
 		t.Fatalf("doctor text report must go to stdout only, got stderr=%q", stderr)
 	}
-	// Doctor-shaped report, not the generic wrapper bail. Matches the shape the
-	// Go-side doctor.Format emits: a header, "Overall: <pass/fail>", then
-	// "[<status>] <id> - <message>" lines.
 	if !strings.Contains(stdout, "Relatório QG doctor (") {
 		t.Fatalf("doctor output should start with a doctor report header, got stdout=%q", stdout)
 	}
@@ -471,14 +444,9 @@ func TestNodeWrapperDoctorReportsMissingNativeBinaryAsDoctorFail(t *testing.T) {
 	if !strings.Contains(stdout, "Binário nativo do qg não encontrado ao lado do wrapper npm") {
 		t.Fatalf("doctor must name the actual cause (missing native binary), got stdout=%q", stdout)
 	}
-	// The actionable remedy must point at the postinstall script that would fix
-	// the install, not just "build from source".
 	if !strings.Contains(stdout, "postinstall.mjs") {
 		t.Fatalf("doctor remedy should name the postinstall script, got stdout=%q", stdout)
 	}
-	// Regression guard for the original blind-alley bug: the doctor path must
-	// NOT emit the generic wrapper bail (that's what sent users debugging the
-	// wrong thing).
 	if strings.Contains(stdout, "[qg] Nenhum binário nativo disponível para esta instalação") {
 		t.Fatalf("doctor must not emit the generic wrapper bail, got stdout=%q", stdout)
 	}
@@ -559,9 +527,6 @@ func TestNodeWrapperDoctorRejectsUnknownFlag(t *testing.T) {
 	}
 }
 
-// `doctor --connectivity` (a valid doctor invocation with a trailing flag) must
-// take the same doctor-shaped path: parseDoctorArgs accepts --connectivity and
-// the missing-binary fallback still reports the runtime failure.
 func TestNodeWrapperDoctorWithFlagsStillReportsDoctorFail(t *testing.T) {
 	wrapperPath := copyWrapperFixture(t)
 	stdout, stderr, exitCode := runWrapperFixture(t, wrapperPath, "doctor", "--connectivity")
@@ -800,10 +765,7 @@ func copyWrapperFixture(t *testing.T) string {
 		t.Fatalf("ReadFile wrapper: %v", err)
 	}
 	dir := t.TempDir()
-	// Create a package.json with "type": "module" so the isolated .js fixture
-	// is treated as ESM (matching how it runs when installed from the real package.json).
-	// Without this, Node treats .js as CJS on all platforms, causing top-level import
-	// to fail with SyntaxError before reaching the missing-binary logic.
+	// Node treats .js as CJS on all platforms: without type:module, top-level import fails before the missing-binary logic.
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"type":"module"}`), 0o644); err != nil {
 		t.Fatalf("WriteFile package.json fixture: %v", err)
 	}
@@ -833,17 +795,12 @@ func requireNode(t *testing.T) string {
 func nodeWrapperCommand(ctx context.Context, node string, wrapperPath string, args ...string) *exec.Cmd {
 	commandArgs := append([]string{wrapperPath}, args...)
 	command := exec.CommandContext(ctx, node, commandArgs...)
-	// Keep wrapper behavior independent from developer or runner Node settings
-	// such as --inspect-brk, which would block this smoke test.
 	command.Env = append(os.Environ(), "NODE_OPTIONS=")
 	return command
 }
 
 func nodeWrapperTimeout() time.Duration {
 	if runtime.GOOS == "windows" {
-		// Windows CI runners cold-start node slowly under load; 30s intermittently
-		// timed out with empty output (a flake, not a wrapper bug — the same run
-		// passes in ~2.5s on a warm runner), so give the spawn ample headroom.
 		return 90 * time.Second
 	}
 	return 10 * time.Second
@@ -939,10 +896,6 @@ func TestWrapperRunsNpmOnHandoff(t *testing.T) {
 	}
 }
 
-// TestWrapperRefusesBareInstallWithoutPrefix pins the P3.1 fail-closed rule:
-// without an inferable prefix the wrapper must not run a bare
-// `npm install -g` into the default global prefix. It prints the manual
-// command and reopens the current version instead.
 func TestWrapperRefusesBareInstallWithoutPrefix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("handoff fixtures are POSIX shell scripts; Windows is covered by E2E VMs")
@@ -952,8 +905,6 @@ func TestWrapperRefusesBareInstallWithoutPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile wrapper: %v", err)
 	}
-	// A flat checkout copy: no node_modules/@quebragalho/cli shape, so no
-	// prefix is inferable.
 	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"type":"module"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1069,15 +1020,7 @@ func TestWrapperRelaunchesWhenNpmFails(t *testing.T) {
 	}
 }
 
-// TestWrapperWindowsPrefixShape drives the windowsLooking branch of the
-
-// TestWrapperWindowsPrefixShape evaluates the shipped
-// npmPrefixFromPackageRoot against Windows-shaped roots: a Windows package
-// root (backslashes, no lib segment) must yield its --prefix, while a Unix
-// local install must not. The function text is extracted from bin/qg.js and
-// run in node, so the mutant that drops the windowsLooking branch fails the
-// Windows vectors. A full wrapper run is impossible here: node refuses to
-// load a module whose path contains backslashes.
+// A full wrapper run is impossible here: node refuses to load a module whose path contains backslashes.
 func TestWrapperWindowsPrefixShape(t *testing.T) {
 	node := requireNode(t)
 	wrapper, err := os.ReadFile(filepath.Join(repoRoot(t), "bin", "qg.js"))
@@ -1131,8 +1074,6 @@ console.log("windows prefix shapes ok");
 	}
 }
 
-// bug: a wrapper installed with `npm install -g --prefix <prefix>` must
-// reinstall into that same prefix instead of the default global one.
 func TestWrapperPassesPrefixOnHandoff(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("handoff fixtures are POSIX shell scripts; Windows is covered by E2E VMs")

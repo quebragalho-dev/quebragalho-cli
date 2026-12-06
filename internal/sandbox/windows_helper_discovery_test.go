@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// TestResolveWindowsSandboxHelperTiers covers the three-tier resolution that
-// makes the Windows sandbox reachable in dev (self-dispatch) while preserving
-// the release layout (adjacent .exe) and PATH discovery.
 func TestResolveWindowsSandboxHelperTiers(t *testing.T) {
 	restore := osExecutable
 	defer func() { osExecutable = restore }()
@@ -20,7 +17,7 @@ func TestResolveWindowsSandboxHelperTiers(t *testing.T) {
 		writeFile(t, adjacent)
 		osExecutable = func() (string, error) { return filepath.Join(dir, "qg.exe"), nil }
 		got := ResolveWindowsSandboxCommandRunner(func(string) (string, error) {
-			return `C:\on-path\runner.exe`, nil // must NOT be chosen — adjacent wins
+			return `C:\on-path\runner.exe`, nil
 		})
 		if got.Name != adjacent || len(got.ArgsPrefix) != 0 {
 			t.Fatalf("tier1 = %#v, want adjacent exe with no prefix", got)

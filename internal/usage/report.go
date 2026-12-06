@@ -10,14 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// usageEventPayload mirrors the persisted EventUsage payload written by the exec
-// runtime. Prompt/completion/total are always stored; the cache and reasoning
-// breakdown is stored when present (omitempty) so cost reconstruction matches the
-// live tracker instead of over-pricing cache-heavy or reasoning-heavy turns.
-// Older events without those fields decode to qg and price exactly as before.
-// Model is persisted only on escalation runs (the model in force can change
-// mid-run only under --allow-escalation); when absent, cost is reconstructed from
-// the session's Metadata.ModelID and is a labeled estimate.
 type usageEventPayload struct {
 	PromptTokens      int    `json:"promptTokens"`
 	CompletionTokens  int    `json:"completionTokens"`
@@ -28,13 +20,6 @@ type usageEventPayload struct {
 	Model             string `json:"model,omitempty"`
 }
 
-// EventUsagePayload builds the persisted EventUsage payload for a usage record.
-// It is the single writer paired with usageEventPayload (the reader), so the JSON
-// keys can never drift. Cache and reasoning counts are written only when non-zero,
-// keeping payloads compact and older readers unaffected; BuildReport reads them
-// back to price a turn exactly (cache discount + cache-write premium + reasoning)
-// rather than estimating from prompt/completion alone. Callers add "model"
-// afterward on escalation runs.
 func EventUsagePayload(u qgruntime.Usage) map[string]any {
 	payload := map[string]any{
 		"promptTokens":     u.EffectiveInputTokens(),
@@ -53,7 +38,6 @@ func EventUsagePayload(u qgruntime.Usage) map[string]any {
 	return payload
 }
 
-// DayBucket aggregates usage events sharing the same UTC calendar date.
 type DayBucket struct {
 	Date         string  `json:"date"`
 	Requests     int     `json:"requests"`
@@ -63,7 +47,6 @@ type DayBucket struct {
 	TotalCost    float64 `json:"totalCost"`
 }
 
-// Totals carries report-wide sums across every bucket.
 type Totals struct {
 	Requests     int     `json:"requests"`
 	InputTokens  int     `json:"inputTokens"`
@@ -72,9 +55,6 @@ type Totals struct {
 	TotalCost    float64 `json:"totalCost"`
 }
 
-// Report is the aggregated usage view rendered by `qg usage report`. Cost is a
-// reconstructed estimate (see usageEventPayload) and NetLOC is a working-tree
-// estimate; both are surfaced as estimates in the rendered output.
 type Report struct {
 	Buckets         []DayBucket `json:"buckets"`
 	Total           Totals      `json:"total"`
@@ -86,11 +66,6 @@ type Report struct {
 	CostEstimated   bool        `json:"costEstimated"`
 }
 
-// BuildReport aggregates persisted EventUsage events into per-day buckets and a
-// report-wide total, reconstructing cost from the owning session's
-// Metadata.ModelID via modelregistry.CalculateCost. Sessions whose model id is
-// empty or unknown contribute token counts but no cost. The per-net-LOC ratios
-// are guarded against a non-positive netLOC.
 func BuildReport(events []sessions.Event, meta []sessions.Metadata, registry *modelregistry.Registry, netLOC int) (Report, error) {
 	modelBySession := map[string]string{}
 	for _, m := range meta {
@@ -132,9 +107,6 @@ func BuildReport(events []sessions.Event, meta []sessions.Metadata, registry *mo
 		report.Total.OutputTokens += payload.CompletionTokens
 		report.Total.TotalTokens += payload.TotalTokens
 
-		// Prefer the model the event itself recorded (set on escalation runs, where
-		// the model changed mid-run) so that usage is priced at the model actually
-		// used; fall back to the session's model otherwise.
 		modelID := payload.Model
 		if modelID == "" {
 			modelID = modelBySession[event.SessionID]
@@ -176,11 +148,6 @@ func BuildReport(events []sessions.Event, meta []sessions.Metadata, registry *mo
 	return report, nil
 }
 
-// utcDayBucket maps an RFC3339 timestamp to its UTC calendar date (YYYY-MM-DD).
-// Normalizing to UTC first keeps an offset timestamp (e.g. ...T23:30:00-07:00,
-// which is the next UTC day) bucketed by its true UTC day. On a parse failure it
-// falls back to the leading-10 slice so malformed timestamps still bucket
-// defensively rather than collapsing into one empty-string bucket.
 func utcDayBucket(createdAt string) string {
 	if parsed, err := time.Parse(time.RFC3339, createdAt); err == nil {
 		return parsed.UTC().Format("2006-01-02")

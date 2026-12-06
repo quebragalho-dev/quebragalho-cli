@@ -2,8 +2,6 @@ package daemon
 
 import "time"
 
-// StatusReport is the daemon/worker/session snapshot returned by `qg daemon
-// status` (CtrlStatusResult). Mirrors reference-daemon-code-agent-js/status.js.
 type StatusReport struct {
 	PID        int             `json:"pid"`
 	Version    int             `json:"version"`
@@ -15,7 +13,6 @@ type StatusReport struct {
 	QueueDepth int             `json:"queueDepth"`
 }
 
-// WorkerStatus is one worker's lifecycle snapshot.
 type WorkerStatus struct {
 	ID                 int    `json:"id"`
 	PID                int    `json:"pid"`
@@ -25,16 +22,12 @@ type WorkerStatus struct {
 	Session            string `json:"session,omitempty"`
 }
 
-// SessionStatus is one session's routing/metrics snapshot.
 type SessionStatus struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
 	Lines int    `json:"lines"`
 }
 
-// StatusFile is the on-disk daemon status document (pid, socket, version,
-// started-at), written next to the lock so `status`/`stop` work without a live
-// connection. Mirrors supervisor.js's status file.
 type StatusFile struct {
 	PID       int       `json:"pid"`
 	Socket    string    `json:"socket"`

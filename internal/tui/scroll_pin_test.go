@@ -12,14 +12,13 @@ func TestSyncChatScrollPinsWhileScrolledUp(t *testing.T) {
 		t.Fatalf("test transcript should be scrollable, maxOffset=%d", maxOffset)
 	}
 
-	m = m.syncChatScroll() // establishes the baseline, no adjustment yet
+	m = m.syncChatScroll()
 	if m.chatBodyLines == 0 {
 		t.Fatal("scrolled-up baseline must be recorded")
 	}
 	baseOffset := m.chatScrollOffset
 	baseLines := m.chatBodyLines
 
-	// Stream more content in.
 	m.transcript = append(m.transcript, transcriptRow{kind: rowAssistant, text: numberedLines(12)})
 	m = m.syncChatScroll()
 
@@ -37,7 +36,7 @@ func TestSyncChatScrollFollowsAtBottom(t *testing.T) {
 	m.altScreen = true
 	m.transcript = []transcriptRow{{kind: rowAssistant, text: numberedLines(40)}}
 	m.chatScrollOffset = 0
-	m.chatBodyLines = 99 // stale baseline from a prior scrolled-up state
+	m.chatBodyLines = 99
 
 	m = m.syncChatScroll()
 	if m.chatScrollOffset != 0 {

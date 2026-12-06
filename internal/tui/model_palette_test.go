@@ -18,8 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// paletteLiveModel returns the batch fixture with a fully described live
-// model: window, capabilities, bonus and BRL prices.
 func paletteLiveModel(t *testing.T) model {
 	t.Helper()
 	m := batchThreeLiveModel(t)
@@ -166,8 +164,6 @@ func TestLadderShowsAcceptedLevelsAndCurrent(t *testing.T) {
 
 var styledSGR = regexp.MustCompile("\x1b\\[([0-9;]*)m")
 
-// styledCellBGs records the background of every printable cell: "none" or
-// "r,g,b". Resets (including bare \x1b[m) clear it, mirroring the terminal.
 func styledCellBGs(line string) []string {
 	bgs := []string{}
 	cur := "none"
@@ -215,9 +211,6 @@ func styledCellBGs(line string) []string {
 	return bgs
 }
 
-// assertSelectionBand checks that every inner cell of the given overlay rows
-// carries the selection background: no holes between segments, no unpainted
-// detail line. offset is the centering pad before the frame.
 func assertSelectionBand(t *testing.T, overlay string, rows []int, offset, inner int, want string) {
 	t.Helper()
 	lines := strings.Split(overlay, "\n")
@@ -300,7 +293,6 @@ func TestLadderCurrentIsEffectiveForMarkedModel(t *testing.T) {
 	})
 	m.reasoningEffort = "high"
 	m.picker = m.newModelPicker()
-	// The palette title shows the session level for the active model.
 	assertContains(t, plainRender(t, m.pickerOverlay(120)), "nível alto")
 	for i, item := range m.picker.items {
 		if item.Value == "marked-low" {
@@ -309,8 +301,6 @@ func TestLadderCurrentIsEffectiveForMarkedModel(t *testing.T) {
 	}
 	m = paletteKey(m, testKey(tea.KeyTab))
 	got := plainRender(t, m.pickerOverlay(120))
-	// High is not accepted by the marked model, so "atual" falls back to the
-	// level that effectively applies to it instead of pointing nowhere.
 	auto := false
 	for _, line := range strings.Split(got, "\n") {
 		if strings.Contains(line, "atual") {
@@ -363,8 +353,6 @@ func TestPaletteAndLadderFitRequiredWidths(t *testing.T) {
 					t.Fatalf("%s line is %d cells, want <=%d: %q", name, got, width, line)
 				}
 			}
-			// Chrome must survive intact: overflow truncates the row end, so a
-			// right-aligned hint is the first victim of a too-wide frame.
 			for _, want := range map[string][]string{
 				"palette": {"modelo", "nível automático · Tab", "busque por nome", "Enter usar", "Alt+f favoritar", "Esc fechar"},
 				"ladder":  {"Nível", "aceita de", "usar sempre", "Esc fechar"},
@@ -374,11 +362,9 @@ func TestPaletteAndLadderFitRequiredWidths(t *testing.T) {
 		}
 	}
 	got50 := plainRender(t, m.pickerOverlay(50))
-	// The 50-column palette keeps window and entry price and cuts the name.
 	assertContains(t, got50, "200k · R$ 1,65")
 	assertContains(t, got50, "muse-spark-1.3-contri…")
 	assertNotContains(t, got50, "muse-spark-1.3-contributor")
-	// The detail wraps over indented lines instead of clipping mid-separator.
 	assertContains(t, got50, "    ferramentas · imagens · raciocínio")
 	assertContains(t, got50, "    bônus")
 	assertContains(t, got50, "saída R$ 5,00")
@@ -386,7 +372,6 @@ func TestPaletteAndLadderFitRequiredWidths(t *testing.T) {
 	got120 := plainRender(t, m.pickerOverlay(120))
 	assertContains(t, got120, "200k · R$ 1,65")
 	assertContains(t, got120, "muse-spark-1.3-contributor")
-	// The 50-column ladder drops the hint column; dots and "atual" stay.
 	ladder50 := plainRender(t, m.effortLadderForTest(50))
 	assertNotContains(t, ladder50, "respostas")
 	assertNotContains(t, ladder50, "pensa com")
@@ -396,8 +381,6 @@ func TestPaletteAndLadderFitRequiredWidths(t *testing.T) {
 	assertContains(t, ladder80, "respostas rápidas")
 }
 
-// effortLadderForTest renders the ladder for the active model the way Tab
-// would, without leaving the palette open.
 func (m model) effortLadderForTest(width int) string {
 	kept := m.picker
 	m.picker = m.newEffortPickerFor(strings.TrimSpace(m.modelName), m.effortDisplay(), nil)
@@ -438,8 +421,6 @@ func TestFormatPalettePriceBRL(t *testing.T) {
 }
 
 func TestTabLadderSessionAndDefaultApply(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	for _, session := range []bool{true, false} {
 		t.Run(map[bool]string{true: "session", false: "default"}[session], func(t *testing.T) {

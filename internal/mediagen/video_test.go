@@ -13,8 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
-// videoGatewayFixture serves POST /v1/videos, checks the request, and answers
-// 201 with a fixed job id. Extra routes come from mux overrides.
 func videoGatewayFixture(t *testing.T, check func(t *testing.T, body map[string]any)) (*httptest.Server, *int) {
 	t.Helper()
 	hits := 0
@@ -50,7 +48,6 @@ func videoTestClient(server *httptest.Server) *Client {
 }
 
 func mp4Bytes() []byte {
-	// Minimal ftyp box: size (4 bytes) + "ftyp".
 	out := []byte{0, 0, 0, 24}
 	out = append(out, []byte("ftypmp42")...)
 	return append(out, bytes.Repeat([]byte{1}, 64)...)
@@ -75,7 +72,6 @@ func TestCreateVideoSendsExactJSON(t *testing.T) {
 				if body["prompt"] != "ondas na areia" {
 					t.Errorf("prompt = %#v", body["prompt"])
 				}
-				// Seconds must travel as a JSON number, not a string.
 				if seconds, ok := body["seconds"].(float64); !ok || seconds != 6 {
 					t.Errorf("seconds = %#v, want number 6", body["seconds"])
 				}
@@ -287,7 +283,6 @@ func TestDownloadVideoStreamsMP4(t *testing.T) {
 		if got := r.Header.Get("Content-Type"); got != "" {
 			t.Errorf("Content-Type = %q, want none on a bodiless GET", got)
 		}
-		// Deliberately wrong header: only the sniffed bytes decide.
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(payload)
 	}))
@@ -378,7 +373,6 @@ func TestDownloadVideoRejectsOversize(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Discard the stream: buffering 1 GB+ in the test would OOM under -race.
 	var out countingWriter
 	_, err := videoTestClient(server).DownloadVideo(context.Background(), "op_test123", &out)
 	if err == nil || !strings.Contains(err.Error(), "1 GB") {
@@ -389,7 +383,6 @@ func TestDownloadVideoRejectsOversize(t *testing.T) {
 	}
 }
 
-// countingWriter discards everything while counting bytes.
 type countingWriter struct{ n int64 }
 
 func (w *countingWriter) Write(p []byte) (int, error) {
@@ -430,9 +423,6 @@ func TestDownloadVideoNoRetryAfterFirstByte(t *testing.T) {
 		hits++
 		w.Header().Set("Content-Type", "video/mp4")
 		_, _ = w.Write(mp4Bytes())
-		// Flush so the client really receives the ftyp probe before the
-		// connection drops mid-body: without it the buffered bytes die with
-		// the hijack and the client sees an empty body instead.
 		w.(http.Flusher).Flush()
 		hijacker, ok := w.(http.Hijacker)
 		if !ok {
@@ -563,7 +553,6 @@ func TestEstimateVideoQuotesPerSecond(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EstimateVideo: %v", err)
 	}
-	// 0.062*6 = 0.372 USD; 0.3193*6 = 1.9158 BRL; 86.0-1.9158 = 84.0842.
 	if estimate.PriceUSD != "0.372" || estimate.PriceBRL != "1.9158" {
 		t.Fatalf("prices = %+v", estimate)
 	}
@@ -593,7 +582,6 @@ func TestEstimateVideoSeedanceExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EstimateVideo: %v", err)
 	}
-	// 0.927*5 = 4.635 exact.
 	if estimate.PriceBRL != "4.635" {
 		t.Fatalf("PriceBRL = %q, want 4.635", estimate.PriceBRL)
 	}

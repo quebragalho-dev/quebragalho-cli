@@ -11,15 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 )
 
-// MCPServerSnapshot is the typed view of a single configured MCP
-// server as it is exposed to the TUI render path, the headless
-// `qg mcp` command, and PR/CI automation. The snapshot strips
-// every field that can carry a secret. Command arguments are
-// preserved because the tool surface (path, flags) is the part a
-// maintainer needs to see when triaging an MCP failure. Environment
-// variables and HTTP headers are summarised as redacted key counts
-// instead of being copied verbatim, so a token in MCP_AUTH_TOKEN
-// never reaches the headless JSON output.
 type MCPServerSnapshot struct {
 	Name         string `json:"name"`
 	Type         string `json:"type"`
@@ -34,13 +25,6 @@ type MCPServerSnapshot struct {
 	DenyGranted  int    `json:"denyGranted"`
 }
 
-// HookSnapshot is the typed view of a single configured hook as it
-// is exposed to the TUI render path, the headless `qg hooks`
-// command, and PR/CI automation. The command and arguments are
-// preserved because they are the operator's primary tool for
-// understanding which shell command will run. The matcher is
-// preserved because it is the operator's primary tool for
-// understanding when the hook will fire.
 type HookSnapshot struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name,omitempty"`
@@ -52,13 +36,6 @@ type HookSnapshot struct {
 	Source  string   `json:"source,omitempty"`
 }
 
-// PluginSnapshot is the typed view of a single loaded plugin as it
-// is exposed to the TUI render path, the headless `qg plugins`
-// command, and PR/CI automation. The path fields are preserved
-// because the operator needs to know where the manifest came from
-// when triaging a load failure. Counts replace the full slice of
-// tools, hooks, prompts, and skills so the headless JSON output
-// stays small even for plugins with many extensions.
 type PluginSnapshot struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -75,27 +52,12 @@ type PluginSnapshot struct {
 	HookCount    int    `json:"hookCount"`
 }
 
-// BackendLifecycleSnapshot bundles the typed snapshots for the
-// three backend surfaces that the WorkSplit PRD places in Gnanam's
-// lane: MCP servers, hooks, and plugins. `qg doctor` and the
-// headless `qg config` command can return one of these to give
-// the operator a single payload describing the full extensibility
-// surface. The three inner slices are always non-nil so JSON
-// output is `[]` and never `null`.
 type BackendLifecycleSnapshot struct {
 	MCPServers []MCPServerSnapshot `json:"mcpServers"`
 	Hooks      []HookSnapshot      `json:"hooks"`
 	Plugins    []PluginSnapshot    `json:"plugins"`
 }
 
-// MCPServerSnapshotFromServer converts a single mcp.Server into its
-// typed snapshot. Secret material in `Env` and `Headers` is never
-// copied; only the key counts are recorded. The URL field is run
-// through stripURLCredentialsFromURL so userinfo and sensitive
-// query values are removed before the snapshot leaves the runtime.
-// A URL that fails to parse is returned trimmed, not empty, so the
-// operator still sees the configured endpoint when triaging a
-// malformed MCP configuration.
 func MCPServerSnapshotFromServer(server mcp.Server) MCPServerSnapshot {
 	return MCPServerSnapshot{
 		Name:        strings.TrimSpace(server.Name),
@@ -108,11 +70,6 @@ func MCPServerSnapshotFromServer(server mcp.Server) MCPServerSnapshot {
 	}
 }
 
-// MCPServerSnapshots converts a slice of mcp.Server into a stable,
-// sorted slice of typed snapshots. Output is sorted alphabetically
-// by Name so consumers (TUI, headless, JSON output) see a
-// deterministic ordering. An empty input returns a non-nil empty
-// slice so JSON output is always `[]` and never `null`.
 func MCPServerSnapshots(servers []mcp.Server) []MCPServerSnapshot {
 	snapshots := make([]MCPServerSnapshot, 0, len(servers))
 	for _, server := range servers {
@@ -124,22 +81,12 @@ func MCPServerSnapshots(servers []mcp.Server) []MCPServerSnapshot {
 	return snapshots
 }
 
-// MCPServerCounts is the optional runtime count bundle that the
-// snapshot can carry. The struct is split out so callers that
-// have a live tool registry and a live permission store can
-// supply the values without the snapshot helper needing to know
-// about either backend.
 type MCPServerCounts struct {
 	ToolCount    int
 	AllowGranted int
 	DenyGranted  int
 }
 
-// HookSnapshotFromDefinition converts a hooks.Definition into its
-// typed snapshot. The source is the only field that is not on the
-// definition itself; callers that have it from hooks.LoadResult
-// should pass it through. An empty source stays empty in the
-// snapshot.
 func HookSnapshotFromDefinition(def hooks.Definition, source hooks.ConfigSource) HookSnapshot {
 	return HookSnapshot{
 		ID:      redactSnapshotString(def.ID),
@@ -153,11 +100,6 @@ func HookSnapshotFromDefinition(def hooks.Definition, source hooks.ConfigSource)
 	}
 }
 
-// HookSnapshots converts a slice of hooks.Definition into a
-// stable, sorted slice of typed snapshots. Output is sorted
-// alphabetically by ID, then by event, so consumers see a
-// deterministic ordering. An empty input returns a non-nil empty
-// slice so JSON output is always `[]` and never `null`.
 func HookSnapshots(definitions []hooks.Definition) []HookSnapshot {
 	return hookSnapshotsWithSource(definitions, "")
 }
@@ -176,12 +118,6 @@ func hookSnapshotsWithSource(definitions []hooks.Definition, source hooks.Config
 	return snapshots
 }
 
-// PluginSnapshotFromPlugin converts a plugins.LoadedPlugin into its
-// typed snapshot. The full slice of tools, hooks, prompts, and
-// skills is collapsed to counts so the headless JSON output stays
-// small. Operator-facing path and metadata fields are preserved
-// after trimming and redaction because they help triage a load
-// failure but may include copied token-like strings.
 func PluginSnapshotFromPlugin(plugin plugins.LoadedPlugin) PluginSnapshot {
 	return PluginSnapshot{
 		ID:           redactSnapshotString(plugin.ID),
@@ -200,11 +136,6 @@ func PluginSnapshotFromPlugin(plugin plugins.LoadedPlugin) PluginSnapshot {
 	}
 }
 
-// PluginSnapshots converts a slice of plugins.LoadedPlugin into a
-// stable, sorted slice of typed snapshots. Output is sorted
-// alphabetically by ID so consumers (TUI, headless, JSON output)
-// see a deterministic ordering. An empty input returns a non-nil
-// empty slice so JSON output is always `[]` and never `null`.
 func PluginSnapshots(loaded []plugins.LoadedPlugin) []PluginSnapshot {
 	snapshots := make([]PluginSnapshot, 0, len(loaded))
 	for _, plugin := range loaded {
@@ -216,12 +147,6 @@ func PluginSnapshots(loaded []plugins.LoadedPlugin) []PluginSnapshot {
 	return snapshots
 }
 
-// NewBackendLifecycleSnapshot builds the bundled snapshot. Each
-// argument may be nil; the snapshot slice stays non-nil for each
-// surface so JSON output is always `[]` and never `null`. The
-// caller is expected to have already loaded the data using the
-// existing mcp.NormalizeConfig, hooks.Load, and plugins.Load
-// helpers.
 func NewBackendLifecycleSnapshot(servers []mcp.Server, hookDefs []hooks.Definition, loaded []plugins.LoadedPlugin) BackendLifecycleSnapshot {
 	return BackendLifecycleSnapshot{
 		MCPServers: MCPServerSnapshots(servers),
@@ -230,14 +155,6 @@ func NewBackendLifecycleSnapshot(servers []mcp.Server, hookDefs []hooks.Definiti
 	}
 }
 
-// redactStringSlice runs every element of the input slice through
-// the standard redaction pipeline and trims surrounding whitespace.
-// Position is preserved: a fully-redacted element becomes an empty
-// string in the output, and a whitespace-only input becomes an
-// empty string. The output length always matches the input length
-// so consumers can rely on arg position when correlating with the
-// source definition. A nil or empty input returns nil so the JSON
-// output omits the field entirely.
 func redactStringSlice(values []string) []string {
 	if len(values) == 0 {
 		return nil
@@ -258,13 +175,6 @@ func redactSnapshotString(value string) string {
 	return redaction.RedactString(strings.TrimSpace(value), redaction.Options{})
 }
 
-// stripURLCredentialsFromURL returns value with any embedded
-// userinfo (https://user:token@host) and sensitive query or
-// fragment values removed. The helper is
-// tolerant of malformed input: a URL that fails to parse is
-// returned trimmed, not empty, so the operator still sees the
-// configured endpoint when triaging an MCP configuration that
-// contains an unparseable URL. A blank input returns blank.
 func stripURLCredentialsFromURL(value string) string {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {

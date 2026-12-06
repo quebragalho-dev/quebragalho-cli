@@ -93,8 +93,6 @@ func TestBuildFinalResultErrorIncludesDiagnostics(t *testing.T) {
 	}
 }
 
-// A child terminated by a signal (exit code -1) must surface the signal + an
-// actionable hint, not an opaque "Subagent failed (exit -1)".
 func TestBuildFinalResultSurfacesKillSignal(t *testing.T) {
 	events, err := ParseStream(strings.NewReader(strings.Join([]string{
 		`{"schemaVersion":2,"type":"run_start","runId":"run_1","sessionId":"child"}`,
@@ -108,8 +106,6 @@ func TestBuildFinalResultSurfacesKillSignal(t *testing.T) {
 	if result.Status != tools.StatusError {
 		t.Fatalf("Status = %s, want error", result.Status)
 	}
-	// Surfaces the signal + lists causes (OOM/timeout/cancellation) without asserting
-	// OOM as the sole cause.
 	for _, want := range []string{"terminated by a signal", "signal: killed", "out-of-memory", "timeout", "cancellation"} {
 		if !strings.Contains(result.Output, want) {
 			t.Fatalf("kill output missing %q:\n%s", want, result.Output)
@@ -133,8 +129,6 @@ func TestParseStreamRejectsInvalidLines(t *testing.T) {
 }
 
 func TestParseStreamHandlesLineLargerThan1MiB(t *testing.T) {
-	// A single stream-json line bigger than the old bufio.Scanner 1 MiB cap (e.g.
-	// a large final answer or tool result) must parse instead of aborting the run.
 	huge := strings.Repeat("a", 2*1024*1024)
 	line := `{"schemaVersion":2,"type":"final","runId":"run_1","text":"` + huge + `"}`
 

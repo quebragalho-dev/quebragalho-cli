@@ -6,23 +6,14 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// AnalysisResult is a static, AST-based assessment of a shell script. It is a
-// more precise second opinion than the regex detector in safe_command.go:
-// because it walks the parsed command tree, a program name is only counted when
-// it is an actual command, never when it appears inside a quoted argument (so
-// `echo "git rebase -i"` and `node -e "require('repl').start()"` are clean).
 type AnalysisResult struct {
 	Interactive bool
 	Destructive bool
 	Network     bool
-	// TooComplex is set when the script cannot be parsed (obfuscated or invalid),
-	// so a caller can treat it as higher-risk instead of trusting a clean result.
-	TooComplex bool
-	// Programs lists the distinct top-level command names found, for diagnostics.
-	Programs []string
+	TooComplex  bool
+	Programs    []string
 }
 
-// destructivePrograms are commands that can irrecoverably destroy data.
 var destructivePrograms = map[string]bool{
 	"mkfs": true, "fdisk": true, "shred": true, "dd": true, "parted": true,
 }
@@ -37,7 +28,6 @@ var powerShellRemoveItemPrograms = map[string]bool{
 	"rm":          true,
 }
 
-// networkPrograms are commands that perform network egress/ingress.
 var networkPrograms = map[string]bool{
 	"curl": true, "wget": true, "ssh": true, "scp": true, "sftp": true,
 	"rsync": true, "nc": true, "ncat": true, "netcat": true, "telnet": true,
@@ -54,15 +44,8 @@ var localServerPrograms = map[string]bool{
 	"astro":       true,
 }
 
-// AnalyzeCommand parses script and reports interactive/destructive/network usage
-// from the shell AST. A script that cannot be parsed yields TooComplex (with no
-// other flags set) so the caller can decide how to treat an unanalyzable command.
-// maxAnalyzerDepth bounds recursion into `sh -c <payload>` launchers so a
-// pathologically nested script cannot cause unbounded work.
 const maxAnalyzerDepth = 4
 
-// shellPrograms run their `-c` argument as a fresh command, so the analyzer
-// recurses into that payload instead of classifying on the shell name.
 var shellPrograms = map[string]bool{
 	"sh": true, "bash": true, "zsh": true, "ksh": true, "dash": true,
 }
@@ -76,13 +59,7 @@ func AnalyzeCommand(script string) AnalysisResult {
 	return result
 }
 
-// astCommandFields parses command with the shell parser and returns each simple
-// command as its literal field slice (program + args as text), resolving the
-// real command positions across quoting, command substitution, subshells, and
-// newline separators — the constructs the hand-written splitter in
-// safe_command.go mis-handles (issue #473). It returns nil when the command
-// cannot be parsed (e.g. a Windows cmd.exe string), so callers fall through to
-// the regex path rather than hard-blocking.
+// See #473.
 func astCommandFields(command string) [][]string {
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
@@ -94,18 +71,6 @@ func astCommandFields(command string) [][]string {
 		if !ok || len(call.Args) == 0 {
 			return true
 		}
-		// EVERY word must be a static literal, not just the program name.
-		// wordText keeps only the literal/quoted parts of a word and silently
-		// drops expansions, so a dynamic word anywhere in the call reconstructs
-		// to something the shell will never run: `$(printf foo)vim` (runs as
-		// `foovim`) collapses to "vim", and `git $(printf foo)rebase -i` (runs
-		// as `git foorebase -i`, non-interactive) collapses to `git rebase -i`
-		// and fabricates an interactive match. Since the runtime value of an
-		// expansion is unknowable here, skip the whole call rather than classify
-		// a lossy reconstruction. Skipping is the safe direction: the
-		// hand-written passes above already ran, and a missed detection falls
-		// through to the normal permission prompt instead of hard-blocking a
-		// command the user never wrote.
 		for _, word := range call.Args {
 			if !isLiteralWord(word) {
 				return true
@@ -121,11 +86,6 @@ func astCommandFields(command string) [][]string {
 	return commands
 }
 
-// isLiteralWord reports whether every part of word is a static literal (bare or
-// quoted). A word containing a command substitution, parameter/arithmetic
-// expansion, process substitution, etc. is dynamic — its runtime value is
-// unknown, so its wordText (a partial literal) must not be trusted as a program
-// name.
 func isLiteralWord(word *syntax.Word) bool {
 	if word == nil {
 		return false
@@ -146,8 +106,6 @@ func isLiteralWord(word *syntax.Word) bool {
 	return true
 }
 
-// analyzeInto parses script and folds its interactive/destructive/network usage
-// into result, sharing seen so program names are de-duplicated across recursion.
 func analyzeInto(script string, result *AnalysisResult, seen map[string]bool, depth int) {
 	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")
 	if err != nil {
@@ -159,9 +117,6 @@ func analyzeInto(script string, result *AnalysisResult, seen map[string]bool, de
 		if !ok || len(call.Args) == 0 {
 			return true
 		}
-		// Resolve the real program behind wrapper prefixes (sudo, env, nice, ...)
-		// so `sudo rm -rf`, `env curl …`, and `bash -c 'vim x'` are classified on
-		// the payload, not the launcher — matching DetectInteractiveCommand.
 		prog, rest := effectiveProgram(call.Args)
 		if prog == "" {
 			return true
@@ -170,8 +125,6 @@ func analyzeInto(script string, result *AnalysisResult, seen map[string]bool, de
 			seen[prog] = true
 			result.Programs = append(result.Programs, prog)
 		}
-		// `sh -c <payload>` runs the payload as a fresh command; recurse into it so
-		// a program hidden behind a shell launcher is still classified.
 		if depth < maxAnalyzerDepth && shellPrograms[prog] {
 			if payload := dashCPayload(rest); payload != "" {
 				analyzeInto(payload, result, seen, depth+1)
@@ -259,9 +212,6 @@ func packageManagerUsesNetwork(words []string, aliases map[string]string) bool {
 		second := secondSubcommand(words)
 		return second == "start" || second == "serve" || second == "dev" || second == "preview"
 	case "exec":
-		// Package-manager exec commands may resolve and download a missing
-		// package before launching it. An explicit offline flag keeps this path
-		// inside the isolated namespace; otherwise request egress up front.
 		return true
 	}
 	return false
@@ -354,9 +304,6 @@ func firstSubcommand(words []string, aliases map[string]string) string {
 	return ""
 }
 
-// wordText returns the literal text of a shell word, concatenating its plain and
-// quoted literal parts (so "vim", 'vim', and vim all yield "vim"). Parts that are
-// expansions ($x, $(...)) contribute nothing — the program name is taken as-is.
 func wordText(word *syntax.Word) string {
 	if word == nil {
 		return ""
@@ -379,32 +326,20 @@ func wordText(word *syntax.Word) string {
 	return builder.String()
 }
 
-// effectiveProgram resolves the real command behind wrapper prefixes (sudo, env,
-// nice, timeout, ...) and their consumed option values in an AST arg list,
-// returning the program token and the args that follow it. It mirrors
-// firstProgram in safe_command.go. An expansion-only program word ($x) yields ""
-// because it cannot be classified statically.
 func effectiveProgram(args []*syntax.Word) (string, []*syntax.Word) {
 	wrapper := ""
 	for index := 0; index < len(args); index++ {
 		text := wordText(args[index])
 		if text == "" {
-			// A dynamic ($x) token in the PROGRAM position can't be classified, so
-			// fail closed. But once we're past a wrapper, a dynamic arg is most
-			// likely a wrapper flag/value — keep scanning so the literal payload that
-			// follows is still classified (e.g. `env "$opts" curl …`).
 			if wrapper == "" {
 				return "", nil
 			}
 			continue
 		}
 		if strings.Contains(text, "=") && !strings.HasPrefix(text, "=") {
-			continue // env-assignment prefix (e.g. `env FOO=bar cmd`)
+			continue
 		}
 		if strings.HasPrefix(text, "-") {
-			// Only consume the next token as a value when the ACTIVE wrapper says
-			// this flag takes one; otherwise a valueless flag (e.g. `sudo -n`) would
-			// swallow the real payload command (`rm`/`curl`).
 			if wrapperConsumesValue(wrapper, text) && index+1 < len(args) {
 				index++
 			}
@@ -423,8 +358,6 @@ func effectiveProgram(args []*syntax.Word) (string, []*syntax.Word) {
 	return "", nil
 }
 
-// dashCPayload returns the literal text of the word following `-c` in an AST arg
-// list (the command a shell launcher will run), or "" when there is none.
 func dashCPayload(args []*syntax.Word) string {
 	for index := 0; index < len(args); index++ {
 		if wordText(args[index]) == "-c" && index+1 < len(args) {
@@ -434,10 +367,6 @@ func dashCPayload(args []*syntax.Word) string {
 	return ""
 }
 
-// replSuppressed reports whether a REPL program (python/node/...) was invoked
-// non-interactively — with an inline-eval flag or a script argument — mirroring
-// nonInteractiveREPLFlags used by the regex detector. Non-REPL interactive
-// programs are never suppressed.
 func replSuppressed(prog string, args []*syntax.Word) bool {
 	flags, isREPL := nonInteractiveREPLFlags[prog]
 	if !isREPL {
@@ -453,7 +382,6 @@ func replSuppressed(prog string, args []*syntax.Word) bool {
 				return true
 			}
 		}
-		// A bare (non-flag) argument is a script path, e.g. `python app.py`.
 		if !strings.HasPrefix(text, "-") {
 			return true
 		}
@@ -461,24 +389,18 @@ func replSuppressed(prog string, args []*syntax.Word) bool {
 	return false
 }
 
-// hasRecursiveForce reports whether an rm argument list contains both recursive
-// and force flags (-rf, -r -f, --recursive --force, ...), the destructive form.
 func hasRecursiveForce(args []*syntax.Word) bool {
 	recursive, force := false, false
 	for _, arg := range args {
 		text := wordText(arg)
 		switch {
 		case text == "--":
-			// End-of-options: every later token is an operand (a filename), so a
-			// trailing `-rf`/`--force` is literal. `rm -- -rf` deletes a file named
-			// "-rf" and must not be treated as the destructive recursive-force form.
 			return recursive && force
 		case text == "--recursive":
 			recursive = true
 		case text == "--force":
 			force = true
 		case strings.HasPrefix(text, "--"):
-			// other long flag — ignore
 		case strings.HasPrefix(text, "-"):
 			for _, char := range text[1:] {
 				switch char {

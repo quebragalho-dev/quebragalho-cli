@@ -275,10 +275,6 @@ func TestInspectBaseRefRealGitDiffsBranchAgainstBase(t *testing.T) {
 	}
 }
 
-// TestInspectBaseRefKeepsNonASCIIAndSpacedPathsVerbatim reproduces the base-ref
-// path defect: git C-quotes non-ASCII names in line-based --name-status output
-// (e.g. "caf\303\251 novo.txt"), and TrimSpace corrupts padded names, while
-// the -z form reports them verbatim.
 func TestInspectBaseRefKeepsNonASCIIAndSpacedPathsVerbatim(t *testing.T) {
 	root := initGitRepo(t, true)
 	baseRef := runGitCommand(t, root, "rev-parse", "HEAD")
@@ -311,10 +307,6 @@ func TestInspectBaseRefKeepsNonASCIIAndSpacedPathsVerbatim(t *testing.T) {
 	}
 }
 
-// TestInspectPinsParseableLocaleOnDiffStat reproduces the localized --stat
-// defect: ParseDiffStat reads the English summary line, so both --stat calls
-// must run with LC_ALL=C/LANG=C. Wrappers delegate to the package runners and
-// record which runner served each --stat call and with what env.
 func TestInspectPinsParseableLocaleOnDiffStat(t *testing.T) {
 	root := initGitRepo(t, true)
 	baseRef := strings.TrimSpace(runGitCommand(t, root, "rev-parse", "HEAD"))
@@ -396,12 +388,12 @@ func TestInspectPinsParseableLocaleOnDiffStat(t *testing.T) {
 func TestInspectBaseRefUsesThreeDotDiff(t *testing.T) {
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
-		{Stdout: root + "\n"},                    // rev-parse --show-toplevel
-		{Stdout: "feature/m5\n"},                 // rev-parse --abbrev-ref HEAD
-		{Stdout: "abc1234\n"},                    // rev-parse --short HEAD
-		{Stdout: "M\x00a.txt\x00A\x00b.txt\x00"}, // diff --name-status -z main...HEAD
-		{Stdout: " a.txt | 1 +\n b.txt | 1 +\n 2 files changed, 2 insertions(+)\n"},                                                      // diff --stat main...HEAD
-		{Stdout: "diff --git a/internal/changes/changes.go b/internal/changes/changes.go\n+token sk-proj-abcdefghijklmnopqrstuvwxyz0\n"}, // diff main...HEAD
+		{Stdout: root + "\n"},
+		{Stdout: "feature/m5\n"},
+		{Stdout: "abc1234\n"},
+		{Stdout: "M\x00a.txt\x00A\x00b.txt\x00"},
+		{Stdout: " a.txt | 1 +\n b.txt | 1 +\n 2 files changed, 2 insertions(+)\n"},
+		{Stdout: "diff --git a/internal/changes/changes.go b/internal/changes/changes.go\n+token sk-proj-abcdefghijklmnopqrstuvwxyz0\n"},
 	}}
 
 	summary, err := Inspect(context.Background(), InspectOptions{
@@ -455,9 +447,9 @@ func TestInspectBaseRefEmptyDiffIsClean(t *testing.T) {
 		{Stdout: root + "\n"},
 		{Stdout: "main\n"},
 		{Stdout: "abc1234\n"},
-		{Stdout: ""}, // diff --name-status (no changes vs base)
-		{Stdout: ""}, // diff --stat
-		{Stdout: ""}, // diff
+		{Stdout: ""},
+		{Stdout: ""},
+		{Stdout: ""},
 	}}
 
 	summary, err := Inspect(context.Background(), InspectOptions{Cwd: root, BaseRef: "main", RunGit: runner.Run})
@@ -589,9 +581,6 @@ func runGitCommand(t *testing.T, dir string, args ...string) string {
 	return string(output)
 }
 
-// requireGitAtLeast skips the test when the installed Git predates the given
-// version, for tests that rely on newer git features (for example
-// branch.autoSetupMerge=inherit, added in 2.35).
 func requireGitAtLeast(t *testing.T, wantMajor, wantMinor int) {
 	t.Helper()
 	out, err := exec.Command("git", "--version").Output()
@@ -620,28 +609,23 @@ func writeTestFile(t *testing.T, path string, content string) {
 }
 
 func TestValidateMessageCountsRunesNotBytes(t *testing.T) {
-	// 72 multi-byte runes (é = 2 bytes = 144 bytes) is a valid subject; the old
-	// byte-length check wrongly rejected it.
 	subject := strings.Repeat("é", 72)
 	if err := ValidateMessage(subject); err != nil {
 		t.Fatalf("72-rune non-ASCII subject should be valid, got %v", err)
 	}
-	// 73 runes must still be rejected.
 	if err := ValidateMessage(strings.Repeat("é", 73)); err == nil {
 		t.Fatal("73-rune subject should be rejected")
 	}
 }
 
 func TestParseStatusZHandlesRenamesAndSpecialPaths(t *testing.T) {
-	// NUL-delimited `git status --porcelain -z` output: paths are verbatim (never
-	// C-quoted) and a rename is `XY <dest>\0<src>`.
 	status := strings.Join([]string{
-		" M internal/a.go",  // modified in worktree only
-		"R  new name.go",    // staged rename; next field is the source
-		"old name.go",       // rename SOURCE — must be consumed, not its own entry
-		"A  café.go",        // staged add, non-ASCII path (no octal escaping)
-		"?? un tracked.txt", // untracked, embedded space
-		"",                  // trailing empty field after the final NUL
+		" M internal/a.go",
+		"R  new name.go",
+		"old name.go",
+		"A  café.go",
+		"?? un tracked.txt",
+		"",
 	}, "\x00")
 
 	files := parseStatus(status)
@@ -652,11 +636,9 @@ func TestParseStatusZHandlesRenamesAndSpecialPaths(t *testing.T) {
 	if files[0].Path != "internal/a.go" || files[0].Staged || !files[0].Unstaged {
 		t.Fatalf("unexpected modified entry: %#v", files[0])
 	}
-	// Destination of the rename, not the unsplit "new name.go -> old name.go".
 	if files[1].Path != "new name.go" || !files[1].Staged {
 		t.Fatalf("rename should report the destination path staged: %#v", files[1])
 	}
-	// Non-ASCII path arrives verbatim — no `"caf\303\251.go"` quoting/escaping.
 	if files[2].Path != "café.go" || !files[2].Staged {
 		t.Fatalf("non-ASCII path should be verbatim: %#v", files[2])
 	}
@@ -676,10 +658,10 @@ func TestPushBranchesToRemote(t *testing.T) {
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "feat/some-feature\n"},
-			{Stdout: "origin\n"},                                   // config branch.feat/some-feature.remote
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{Stdout: "origin\n"},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "Everything up-to-date\n"},
-			{Stdout: "origin/feat/some-feature\n"}, // UpstreamRef after push -u
+			{Stdout: "origin/feat/some-feature\n"},
 		}}
 
 		result, err := Push(context.Background(), PushOptions{
@@ -704,10 +686,10 @@ func TestPushBranchesToRemote(t *testing.T) {
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "feat/some-feature\n"},
-			{Stdout: "origin\n"},                                   // config branch.feat/some-feature.remote
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{Stdout: "origin\n"},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "Everything up-to-date\n"},
-			{Stdout: "origin/feat/some-feature\n"}, // UpstreamRef after push -u
+			{Stdout: "origin/feat/some-feature\n"},
 		}}
 
 		_, err := Push(context.Background(), PushOptions{
@@ -745,18 +727,14 @@ func TestPushBranchesToRemote(t *testing.T) {
 	})
 
 	t.Run("RejectsDefaultBranch", func(t *testing.T) {
-		// The conventional main/master name is only a fallback for when the
-		// remote's actual default cannot be determined live or from the local
-		// cache, so the remote is consulted (and found unreachable, with no
-		// cached record either) before the name heuristic applies.
 		for _, branch := range []string{"main", "master"} {
 			root := t.TempDir()
 			runner := &fakeRunner{results: []CommandResult{
 				{Stdout: root + "\n"},
 				{Stdout: branch + "\n"},
-				{ExitCode: 1},                     // config branch.<branch>.remote unset → origin
-				{ExitCode: 128, Stderr: "fatal:"}, // ls-remote fails
-				{ExitCode: 1},                     // no local refs/remotes/origin/HEAD record
+				{ExitCode: 1},
+				{ExitCode: 128, Stderr: "fatal:"},
+				{ExitCode: 1},
 			}}
 
 			_, err := Push(context.Background(), PushOptions{
@@ -779,7 +757,7 @@ func TestPushBranchesToRemote(t *testing.T) {
 			{Stdout: "main\n"},
 			{Stdout: "origin\n"},
 			{Stdout: "Everything up-to-date\n"},
-			{Stdout: "origin/main\n"}, // UpstreamRef after push -u
+			{Stdout: "origin/main\n"},
 		}}
 
 		result, err := Push(context.Background(), PushOptions{
@@ -800,10 +778,10 @@ func TestPushBranchesToRemote(t *testing.T) {
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "feat/some-feature\n"},
-			{ExitCode: 1, Stderr: "error: no such section"},        // config lookup fails
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{ExitCode: 1, Stderr: "error: no such section"},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "Everything up-to-date\n"},
-			{Stdout: "origin/feat/some-feature\n"}, // UpstreamRef after push -u
+			{Stdout: "origin/feat/some-feature\n"},
 		}}
 
 		result, err := Push(context.Background(), PushOptions{
@@ -824,16 +802,13 @@ func TestPushBranchesToRemote(t *testing.T) {
 	})
 
 	t.Run("FailsWhenDefaultBranchCannotBeVerified", func(t *testing.T) {
-		// Push's own fail-closed path: the remote lookup fails and no local
-		// refs/remotes/<remote>/HEAD record exists, so Push must refuse with
-		// guidance instead of pushing an unverifiable branch.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "feat/some-feature\n"},
-			{Stdout: "origin\n"},              // config branch.feat/some-feature.remote
-			{ExitCode: 128, Stderr: "fatal:"}, // ls-remote fails
-			{ExitCode: 1},                     // no local refs/remotes/origin/HEAD record
+			{Stdout: "origin\n"},
+			{ExitCode: 128, Stderr: "fatal:"},
+			{ExitCode: 1},
 		}}
 
 		_, err := Push(context.Background(), PushOptions{
@@ -846,19 +821,14 @@ func TestPushBranchesToRemote(t *testing.T) {
 	})
 
 	t.Run("RequireNewRemoteBranchGuardsAgainstConcurrentCreation", func(t *testing.T) {
-		// CreateBranch's own remote-collision probe runs before this push, so
-		// a concurrent creator of the same name in that window would
-		// otherwise be silently fast-forwarded. RequireNewRemoteBranch closes
-		// it with a zero-value --force-with-lease asserting the destination
-		// still doesn't exist at push time.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "alice/fix-typo\n"},
-			{Stdout: "origin\n"},                                   // config branch.alice/fix-typo.remote
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{Stdout: "origin\n"},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "Everything up-to-date\n"},
-			{Stdout: "origin/alice/fix-typo\n"}, // UpstreamRef after push -u
+			{Stdout: "origin/alice/fix-typo\n"},
 		}}
 
 		_, err := Push(context.Background(), PushOptions{
@@ -875,10 +845,6 @@ func TestPushBranchesToRemote(t *testing.T) {
 	})
 
 	t.Run("RecoversWhenPushUCannotWriteLocalUpstream", func(t *testing.T) {
-		// git push -u can exit 0 after publishing the remote branch while
-		// failing to write .git/config (config.lock). Push must recover via
-		// branch --set-upstream-to rather than reporting a full success with
-		// no local upstream.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
@@ -886,9 +852,9 @@ func TestPushBranchesToRemote(t *testing.T) {
 			{Stdout: "origin\n"},
 			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "To origin\n * [new branch] user/slug -> user/slug\n"},
-			{ExitCode: 128, Stderr: "fatal: no upstream configured for branch 'user/slug'"}, // UpstreamRef missing
-			{Stdout: ""},                   // branch --set-upstream-to=origin/user/slug user/slug
-			{Stdout: "origin/user/slug\n"}, // UpstreamRef after recovery
+			{ExitCode: 128, Stderr: "fatal: no upstream configured for branch 'user/slug'"},
+			{Stdout: ""},
+			{Stdout: "origin/user/slug\n"},
 		}}
 
 		result, err := Push(context.Background(), PushOptions{
@@ -928,7 +894,6 @@ func TestPushBranchesToRemote(t *testing.T) {
 		if !strings.Contains(err.Error(), "push published origin/user/slug") || !strings.Contains(err.Error(), "failed to configure local upstream") {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		// Remote side did publish: result still carries remote/branch for callers.
 		if result.Remote != "origin" || result.Branch != "user/slug" {
 			t.Fatalf("expected partial result for published branch, got %#v", result)
 		}
@@ -943,8 +908,8 @@ func TestPushBranchesToRemote(t *testing.T) {
 			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "To origin\n * [new branch] user/slug -> user/slug\n"},
 			{ExitCode: 128, Stderr: "fatal: no upstream configured"},
-			{Stdout: ""},              // branch --set-upstream-to succeeds
-			{Stdout: "origin/main\n"}, // but the upstream is still wrong
+			{Stdout: ""},
+			{Stdout: "origin/main\n"},
 		}}
 
 		_, err := Push(context.Background(), PushOptions{Cwd: root, RunGit: runner.Run})
@@ -954,9 +919,6 @@ func TestPushBranchesToRemote(t *testing.T) {
 	})
 
 	t.Run("DryRunSkipsUpstreamVerification", func(t *testing.T) {
-		// git push --dry-run -u does not publish and does not write
-		// branch.<name>.remote/merge. Upstream repair must not run: it would
-		// mutate config and fail for never-published branches.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
@@ -996,7 +958,7 @@ func TestPushBranchesToRemote(t *testing.T) {
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "feat/some-feature\n"},
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 			{Stdout: "Everything up-to-date\n"},
 		}}
 
@@ -1112,7 +1074,7 @@ func TestCreateBranch(t *testing.T) {
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{ExitCode: 1}, // rev-parse --verify: no local branch by that name yet
+			{ExitCode: 1},
 			{Stdout: "Switched to a new branch 'alice/fix-typo'\n"},
 		}}
 
@@ -1136,16 +1098,11 @@ func TestCreateBranch(t *testing.T) {
 	})
 
 	t.Run("SuffixesNameInsteadOfCheckingOutExistingBranch", func(t *testing.T) {
-		// An existing branch under the generated name may hold entirely
-		// unrelated history (an earlier push under the same low-entropy
-		// name). Checking it out would publish that stale branch and leave
-		// the new commit behind on the default branch, so CreateBranch must
-		// pick a fresh suffixed name at the current HEAD instead.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{Stdout: "abc1234\n"}, // rev-parse --verify: alice/fix-typo already exists
-			{ExitCode: 1},         // rev-parse --verify: alice/fix-typo-2 is free
+			{Stdout: "abc1234\n"},
+			{ExitCode: 1},
 			{Stdout: "Switched to a new branch 'alice/fix-typo-2'\n"},
 		}}
 
@@ -1169,7 +1126,7 @@ func TestCreateBranch(t *testing.T) {
 		root := t.TempDir()
 		results := []CommandResult{{Stdout: root + "\n"}}
 		for i := 0; i < 9; i++ {
-			results = append(results, CommandResult{Stdout: "abc1234\n"}) // every candidate exists
+			results = append(results, CommandResult{Stdout: "abc1234\n"})
 		}
 		runner := &fakeRunner{results: results}
 
@@ -1187,7 +1144,7 @@ func TestCreateBranch(t *testing.T) {
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{ExitCode: 1}, // rev-parse --verify: no local branch by that name yet
+			{ExitCode: 1},
 			{ExitCode: 128, Stderr: "fatal: unable to write new index file"},
 		}}
 
@@ -1269,15 +1226,12 @@ func TestCreateBranch(t *testing.T) {
 
 func TestIsDefaultBranch(t *testing.T) {
 	t.Run("ResolvesCurrentBranchByConventionalName", func(t *testing.T) {
-		// The live symref confirms main is genuinely the remote's default here;
-		// the conventional-name fallback below only applies when the remote
-		// can't answer at all (see FallbackToConventionalNameWhenRemoteUnknown).
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "main\n"},
-			{ExitCode: 1}, // config branch.main.remote unset → origin
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is main
+			{ExitCode: 1},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 		}}
 
 		isDefault, branch, remote, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1293,16 +1247,13 @@ func TestIsDefaultBranch(t *testing.T) {
 	})
 
 	t.Run("FallbackToConventionalNameWhenRemoteUnknown", func(t *testing.T) {
-		// The conventional main/master name only decides the result when the
-		// remote's actual default genuinely cannot be determined, live or
-		// cached.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "main\n"},
-			{ExitCode: 1},                     // config branch.main.remote unset → origin
-			{ExitCode: 128, Stderr: "fatal:"}, // ls-remote fails
-			{ExitCode: 1},                     // no local refs/remotes/origin/HEAD record
+			{ExitCode: 1},
+			{ExitCode: 128, Stderr: "fatal:"},
+			{ExitCode: 1},
 		}}
 
 		isDefault, branch, remote, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1317,18 +1268,13 @@ func TestIsDefaultBranch(t *testing.T) {
 		}
 	})
 
-	// This is the regression test for jatmn's P2 finding: resolve main/master
-	// against the selected remote before treating it as protected. A
-	// repository whose remote default is genuinely "trunk" can have a
-	// legitimate non-default local "main" (e.g. tracking origin/trunk); the
-	// live symref result must win over the conventional-name fallback.
 	t.Run("NonDefaultLocalMainTrackingADifferentRemoteDefault", func(t *testing.T) {
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
 			{Stdout: "main\n"},
-			{Stdout: "origin\n"}, // config branch.main.remote
-			{Stdout: "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref: default is trunk
+			{Stdout: "origin\n"},
+			{Stdout: "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n"},
 		}}
 
 		isDefault, branch, remote, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1347,15 +1293,11 @@ func TestIsDefaultBranch(t *testing.T) {
 	})
 
 	t.Run("ResolvesRemoteFromBranchUpstream", func(t *testing.T) {
-		// A fork setup where the current branch tracks "upstream" must
-		// resolve and report that remote, not "origin": callers thread it
-		// into Push so a freshly created feature branch (which has no
-		// tracking configuration yet) still targets the right remote.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{Stdout: "upstream\n"}, // config branch.feat/some-feature.remote
-			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"}, // ls-remote --symref against upstream
+			{Stdout: "upstream\n"},
+			{Stdout: "ref: refs/heads/main\tHEAD\nabc123\tHEAD\n"},
 		}}
 
 		isDefault, branch, remote, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1375,14 +1317,12 @@ func TestIsDefaultBranch(t *testing.T) {
 	})
 
 	t.Run("FallsBackToLocalRemoteHeadRecord", func(t *testing.T) {
-		// When the remote lookup fails (offline, slow), the local
-		// refs/remotes/<remote>/HEAD record answers without a network.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{ExitCode: 1},                           // config lookup fails → origin
-			{ExitCode: 128, Stderr: "fatal:"},       // ls-remote fails
-			{Stdout: "refs/remotes/origin/trunk\n"}, // local record: default is trunk
+			{ExitCode: 1},
+			{ExitCode: 128, Stderr: "fatal:"},
+			{Stdout: "refs/remotes/origin/trunk\n"},
 		}}
 
 		isDefault, branch, remote, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1399,16 +1339,12 @@ func TestIsDefaultBranch(t *testing.T) {
 	})
 
 	t.Run("FailsClosedWhenDefaultBranchUnknown", func(t *testing.T) {
-		// Before this, a lookup timeout silently downgraded the check to the
-		// main/master name heuristic, so a repository whose default is trunk
-		// lost the confirmation guard exactly when the remote was slow. An
-		// unknown default must now surface as an error, not as "not default".
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{ExitCode: 1},                     // config lookup fails → origin
-			{ExitCode: 128, Stderr: "fatal:"}, // ls-remote fails
-			{ExitCode: 1},                     // no local refs/remotes/origin/HEAD record
+			{ExitCode: 1},
+			{ExitCode: 128, Stderr: "fatal:"},
+			{ExitCode: 1},
 		}}
 
 		_, _, _, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1422,17 +1358,12 @@ func TestIsDefaultBranch(t *testing.T) {
 	})
 
 	t.Run("StaleCachedRemoteHeadDoesNotClearGuard", func(t *testing.T) {
-		// The server renamed its default from main to trunk, but the local
-		// refs/remotes/origin/HEAD cache still names main. With the live lookup
-		// failing, a cache that does not match the branch is not evidence the
-		// branch is unprotected: the check must fail closed, not report "trunk
-		// is not the default" and let the push through without --yes.
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
 			{Stdout: root + "\n"},
-			{ExitCode: 1},                          // config lookup fails → origin
-			{ExitCode: 128, Stderr: "fatal:"},      // ls-remote fails
-			{Stdout: "refs/remotes/origin/main\n"}, // stale cache: still says main
+			{ExitCode: 1},
+			{ExitCode: 128, Stderr: "fatal:"},
+			{Stdout: "refs/remotes/origin/main\n"},
 		}}
 
 		_, _, _, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1467,7 +1398,7 @@ func TestCommitsAhead(t *testing.T) {
 	t.Run("CountsCommitsAheadOfDirectRemoteViaLsRemote", func(t *testing.T) {
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
-			{Stdout: "abc1234\trefs/heads/main\n"}, // ls-remote succeeds
+			{Stdout: "abc1234\trefs/heads/main\n"},
 			{Stdout: "2\n"},
 		}}
 		count, err := CommitsAhead(context.Background(), root, "https://github.com/example/repo.git", "main", runner.Run)
@@ -1488,7 +1419,7 @@ func TestCommitsAhead(t *testing.T) {
 	t.Run("CountsCommitsAheadOfUnbornDirectRemote", func(t *testing.T) {
 		root := t.TempDir()
 		runner := &fakeRunner{results: []CommandResult{
-			{Stdout: ""}, // ls-remote returns empty (no heads)
+			{Stdout: ""},
 			{Stdout: "5\n"},
 		}}
 		count, err := CommitsAhead(context.Background(), root, "/path/to/bare.git", "main", runner.Run)
@@ -1614,11 +1545,6 @@ func TestCurrentGitUser(t *testing.T) {
 	}
 }
 
-// TestCurrentGitUserFallsBackToOSUsername covers the second of CurrentGitUser's
-// three fallback tiers: when `git config user.name` fails or returns nothing,
-// it falls back to the OS account username. The third tier (the literal
-// "user") is covered by TestCurrentGitUserFallsBackToLiteralUser via the
-// currentUser seam.
 func TestCurrentGitUserFallsBackToOSUsername(t *testing.T) {
 	root := t.TempDir()
 	want, err := user.Current()
@@ -1643,10 +1569,6 @@ func TestCurrentGitUserFallsBackToOSUsername(t *testing.T) {
 	}
 }
 
-// TestCurrentGitUserFallsBackToLiteralUser covers the final fallback tier: when
-// both `git config user.name` and the OS account lookup fail, CurrentGitUser
-// must return the literal "user" so BuildBranchName always gets a non-empty
-// identity to prefix generated branches with.
 func TestCurrentGitUserFallsBackToLiteralUser(t *testing.T) {
 	original := currentUser
 	currentUser = func() (*user.User, error) { return nil, errors.New("no OS user") }
@@ -1694,9 +1616,6 @@ func TestBuildBranchName(t *testing.T) {
 }
 
 func TestIsDefaultBranchTerminatesOptionsBeforeRemote(t *testing.T) {
-	// A remote value that looks like a Git option (from --remote or branch
-	// config) must reach ls-remote as a positional argument after "--",
-	// never be parsed as an option such as --upload-pack.
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
@@ -1718,18 +1637,11 @@ func TestIsDefaultBranchTerminatesOptionsBeforeRemote(t *testing.T) {
 }
 
 func TestIsDefaultBranchAllowsFirstPushToUnbornRemote(t *testing.T) {
-	// A freshly created empty remote has no refs, so ls-remote succeeds with
-	// empty output and `git remote set-head --auto` cannot record a default.
-	// The guard must not turn the very first feature-branch push into a
-	// --yes dead end; main/master stay protected by the name heuristic. The
-	// empty symref output must still be confirmed against `ls-remote --heads`
-	// before granting the exception (see the dangling-HEAD test below), so a
-	// genuinely unborn remote answers empty there too.
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
-		{Stdout: "\n"}, // ls-remote --symref: remote answered, qg refs
-		{Stdout: "\n"}, // ls-remote --heads: confirms no branches at all
+		{Stdout: "\n"},
+		{Stdout: "\n"},
 	}}
 
 	isDefault, _, _, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1750,8 +1662,8 @@ func TestIsDefaultBranchClassifiesConventionalDefaultOnUnbornRemote(t *testing.T
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
-		{Stdout: "\n"}, // ls-remote --symref: remote answered, qg refs
-		{Stdout: "\n"}, // ls-remote --heads: confirms no branches at all
+		{Stdout: "\n"},
+		{Stdout: "\n"},
 	}}
 
 	isDefault, _, _, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1769,18 +1681,12 @@ func TestIsDefaultBranchClassifiesConventionalDefaultOnUnbornRemote(t *testing.T
 }
 
 func TestIsDefaultBranchFailsClosedOnDanglingRemoteHead(t *testing.T) {
-	// A non-empty remote whose HEAD symref is dangling or missing produces
-	// the exact same empty `ls-remote --symref` output as a genuinely unborn
-	// remote, but it may still have a protected default branch under a name
-	// this can't identify. `ls-remote --heads` reporting existing branches
-	// must block the unborn-repository exception and fail closed rather than
-	// silently treat the branch as safe to push.
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
-		{Stdout: "\n"},                         // ls-remote --symref: HEAD didn't resolve
-		{Stdout: "abc123\trefs/heads/trunk\n"}, // ls-remote --heads: remote is NOT empty
-		{ExitCode: 1},                          // no local refs/remotes/origin/HEAD record
+		{Stdout: "\n"},
+		{Stdout: "abc123\trefs/heads/trunk\n"},
+		{ExitCode: 1},
 	}}
 
 	_, _, _, err := IsDefaultBranch(context.Background(), DefaultBranchOptions{
@@ -1795,15 +1701,12 @@ func TestIsDefaultBranchFailsClosedOnDanglingRemoteHead(t *testing.T) {
 }
 
 func TestCreateBranchAvoidsRemoteOnlyCollision(t *testing.T) {
-	// A branch that exists only on the target remote (an old merged-PR
-	// branch pruned locally) must count as taken: `push -u` would otherwise
-	// silently fast-forward it with unrelated new work.
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
-		{Stdout: "abc123\trefs/heads/alice/fix-typo\nqrs789\trefs/heads/other\n"}, // ls-remote --heads
-		{ExitCode: 1}, // rev-parse: alice/fix-typo not local, but remote-taken
-		{ExitCode: 1}, // rev-parse: alice/fix-typo-2 free locally
+		{Stdout: "abc123\trefs/heads/alice/fix-typo\nqrs789\trefs/heads/other\n"},
+		{ExitCode: 1},
+		{ExitCode: 1},
 		{Stdout: "Switched to a new branch 'alice/fix-typo-2'\n"},
 	}}
 
@@ -1825,13 +1728,10 @@ func TestCreateBranchAvoidsRemoteOnlyCollision(t *testing.T) {
 }
 
 func TestCreateBranchFailsWhenRemoteProbeFails(t *testing.T) {
-	// When the target remote cannot be consulted, fail visibly instead of
-	// risking a push onto an unseen remote-only branch; the push itself
-	// would need the same connectivity anyway.
 	root := t.TempDir()
 	runner := &fakeRunner{results: []CommandResult{
 		{Stdout: root + "\n"},
-		{ExitCode: 128, Stderr: "fatal: unable to access"}, // ls-remote --heads fails
+		{ExitCode: 128, Stderr: "fatal: unable to access"},
 	}}
 
 	_, err := CreateBranch(context.Background(), BranchOptions{
@@ -1845,17 +1745,11 @@ func TestCreateBranchFailsWhenRemoteProbeFails(t *testing.T) {
 	}
 }
 
-// TestResetBranchRefMovesDefaultWithoutTouchingFeature covers the post
-// auto-branch restore: after checkout -b user/slug at the same HEAD as main,
-// main must be moved back to origin/main so the feature branch exclusively
-// owns the publishable commits.
 func TestResetBranchRefMovesDefaultWithoutTouchingFeature(t *testing.T) {
 	root := initGitRepo(t, true)
-	// Normalize the default branch name (git may pick master on older installs).
 	runGitCommand(t, root, "branch", "-M", "main")
 	base := strings.TrimSpace(runGitCommand(t, root, "rev-parse", "HEAD"))
 
-	// Simulate origin/main at the base tip, then a local commit on main.
 	runGitCommand(t, root, "update-ref", "refs/remotes/origin/main", base)
 	writeTestFile(t, filepath.Join(root, "feature.txt"), "work\n")
 	runGitCommand(t, root, "add", "feature.txt")
@@ -1865,7 +1759,6 @@ func TestResetBranchRefMovesDefaultWithoutTouchingFeature(t *testing.T) {
 		t.Fatal("expected a new commit on main before branching")
 	}
 
-	// Create the feature branch at HEAD (same as ensureFeatureBranch / CreateBranch).
 	runGitCommand(t, root, "checkout", "-b", "someone/feature-txt")
 	if err := ResetBranchRef(context.Background(), root, "main", "origin/main", nil); err != nil {
 		t.Fatalf("ResetBranchRef: %v", err)
@@ -1909,12 +1802,6 @@ func TestCurrentBranchReturnsCheckedOutName(t *testing.T) {
 	}
 }
 
-// TestRemoteHasBranchReportsTrueForDivergedTip is the ordinary retry case: a
-// branch already published once, then a second local commit, then push
-// again. RemoteHasBranch must report existence only, not tip equality, or
-// ensureFeatureBranch reasserts the nonexistence lease (--force-with-lease=
-// <branch>:) against a branch that plainly exists, and the follow-up push
-// fails with a stale-info error instead of a normal fast-forward.
 func TestRemoteHasBranchReportsTrueForDivergedTip(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git unavailable: %v", err)
@@ -1941,8 +1828,6 @@ func TestRemoteHasBranchReportsTrueForDivergedTip(t *testing.T) {
 	runGitCommand(t, repo, "commit", "-m", "feature")
 	runGitCommand(t, repo, "push", "-u", "origin", "user/slug")
 
-	// A second local commit puts HEAD ahead of what was just published; the
-	// remote tip and local HEAD now differ.
 	writeTestFile(t, filepath.Join(repo, "README.md"), "feature work v2\n")
 	runGitCommand(t, repo, "add", "README.md")
 	runGitCommand(t, repo, "commit", "-m", "feature v2")
@@ -1956,10 +1841,6 @@ func TestRemoteHasBranchReportsTrueForDivergedTip(t *testing.T) {
 	}
 }
 
-// TestRemoteHasBranchSeesPushWithoutLocalUpstream is the publication side of
-// the push -u config-write race: a plain `git push` (no -u) leaves local
-// upstream empty while the remote branch exists. ensureFeatureBranch must
-// probe this rather than reasserting the nonexistence lease.
 func TestRemoteHasBranchSeesPushWithoutLocalUpstream(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git unavailable: %v", err)
@@ -1984,8 +1865,6 @@ func TestRemoteHasBranchSeesPushWithoutLocalUpstream(t *testing.T) {
 	writeTestFile(t, filepath.Join(repo, "README.md"), "feature work\n")
 	runGitCommand(t, repo, "add", "README.md")
 	runGitCommand(t, repo, "commit", "-m", "feature")
-	// Publish without -u so local upstream stays unset (same observable state
-	// as push -u succeeding on the remote then failing to write .git/config).
 	runGitCommand(t, repo, "push", "origin", "user/slug")
 
 	if ref := UpstreamRef(context.Background(), repo, "user/slug", nil); ref != "" {
@@ -2007,16 +1886,10 @@ func TestRemoteHasBranchSeesPushWithoutLocalUpstream(t *testing.T) {
 	}
 }
 
-// TestHasUpstreamRejectsInheritedMainUpstream covers branch.autoSetupMerge=inherit:
-// checkout -b copies origin/main onto the new branch before any push -u. That
-// must not count as a published upstream for the generated branch name.
 func TestHasUpstreamRejectsInheritedMainUpstream(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git unavailable: %v", err)
 	}
-	// branch.autoSetupMerge=inherit (which makes checkout -b copy the source
-	// branch's upstream) was added in git 2.35; older git would silently run
-	// the test against plain default behavior and fail the assertions.
 	requireGitAtLeast(t, 2, 35)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
@@ -2093,9 +1966,6 @@ func TestResetBranchRefRefusesConcurrentDefaultAdvance(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected concurrent default-branch update to reject restoration")
 	}
-	// The refusal must be identifiable as a compare-and-swap conflict, not a
-	// generic write failure: ensureFeatureBranch keys off this to preserve the
-	// generated branch instead of deleting it during rollback.
 	if !errors.Is(err, ErrCompareAndSwapConflict) {
 		t.Fatalf("expected ErrCompareAndSwapConflict, got %v", err)
 	}
@@ -2117,7 +1987,6 @@ func TestResetBranchRefRefusesCheckedOutInLinkedWorktree(t *testing.T) {
 	base := strings.TrimSpace(runGitCommand(t, root, "rev-parse", "HEAD"))
 	runGitCommand(t, root, "checkout", "-b", "feature/new-branch")
 
-	// Create a second linked worktree checking out main.
 	wtDir := filepath.Join(t.TempDir(), "wt-main")
 	runGitCommand(t, root, "worktree", "add", wtDir, "main")
 

@@ -8,13 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// Caracterização do handoff como ele é hoje (dev intocada): o par
-// (Status, handoff) comporta-se como um estado único embora a máquina seja
-// implícita (6 ifs repetidos). Estes testes passam antes e depois da
-// refatoração explícita sem nenhuma edição: nada visível muda — em
-// particular "handing-off" nunca aparece fora do pacote (Get/List/
-// Summarize/WaitSettled/status mostram pending/running).
-
 func TestHandoffChar_BeginCommitFromRunning(t *testing.T) {
 	c := NewCoordinator()
 	if _, err := c.Register("src", "a1", "team", "work"); err != nil {
@@ -26,7 +19,6 @@ func TestHandoffChar_BeginCommitFromRunning(t *testing.T) {
 	if _, err := c.BeginHandoff("src"); err != nil {
 		t.Fatalf("BeginHandoff: %v", err)
 	}
-	// Por fora a tarefa continua parecendo running.
 	if task, _ := c.Get("src"); task.Status != StatusRunning {
 		t.Fatalf("durante handoff status = %v, want running", task.Status)
 	}
@@ -131,7 +123,6 @@ func TestHandoffChar_FailDuringHandoffRefused(t *testing.T) {
 		if task, _ := c.Get("t"); task.Status != origin {
 			t.Fatalf("origem %v: status após Fail recusado = %v, want %v", origin, task.Status, origin)
 		}
-		// Após abort, falhar funciona.
 		c.AbortHandoff("t")
 		if err := c.Fail("t", "boom"); err != nil {
 			t.Fatalf("origem %v: Fail após abort: %v", origin, err)
@@ -204,18 +195,15 @@ func TestHandoffChar_CommitRequiresReserveAndClaim(t *testing.T) {
 	if _, err := c.Register("src", "a1", "team", "work"); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	// Sem Begin: Commit recusado.
 	if _, err := c.CommitHandoff("src", "dst", "a2", "team", "x"); err == nil {
 		t.Fatal("Commit sem Begin deve ser recusado")
 	}
 	if _, err := c.BeginHandoff("src"); err != nil {
 		t.Fatalf("BeginHandoff: %v", err)
 	}
-	// Com Begin mas sem Reserve: Commit recusado.
 	if _, err := c.CommitHandoff("src", "dst", "a2", "team", "x"); err == nil {
 		t.Fatal("Commit sem Reserve deve ser recusado")
 	}
-	// Reserve de outro id não autoriza.
 	if err := c.ReserveHandoffSuccessor("src", "other"); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
@@ -264,7 +252,6 @@ func TestHandoffChar_AdoptOrphansSkipsHandoff(t *testing.T) {
 	if task, _ := coord.Get("orphan"); task.Status != StatusPending {
 		t.Fatalf("tarefa em handoff mudou: %+v", task)
 	}
-	// Sem o claim, a adoção acontece.
 	coord.AbortHandoff("orphan")
 	adopted, err = sw.AdoptOrphans(Policy{Model: "m"}, "team", "subagent")
 	if err != nil {
@@ -287,15 +274,12 @@ func TestHandoffChar_WaitSettledTreatsHandoffAsNonTerminal(t *testing.T) {
 	if _, err := c.BeginHandoff("t"); err != nil {
 		t.Fatalf("BeginHandoff: %v", err)
 	}
-	// Contexto já cancelado: retorna de imediato com o estado parcial,
-	// que ainda contém a tarefa não terminal (handoff não assenta).
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	got := c.WaitSettled(ctx, "team")
 	if len(got) != 1 || got[0].Status != StatusPending {
 		t.Fatalf("WaitSettled parcial = %+v, want 1x pending", got)
 	}
-	// Após abort+complete, assenta.
 	c.AbortHandoff("t")
 	if err := c.Complete("t", "ok"); err != nil {
 		t.Fatalf("Complete: %v", err)
@@ -324,7 +308,6 @@ func TestHandoffChar_SummarizeHidesHandoffBucket(t *testing.T) {
 		t.Fatalf("Begin r: %v", err)
 	}
 	s := c.Summarize()
-	// Sem bucket handing-off: p conta como pending, r como running.
 	if s.Pending != 1 || s.Running != 1 || s.Total != 2 {
 		t.Fatalf("Summarize durante handoff = %+v, want pending=1 running=1", s)
 	}

@@ -45,7 +45,7 @@ func TestBuildArgsCreatesFreshSpecialistExecInvocation(t *testing.T) {
 		result.Args[3],
 		"--model", "claude-sonnet-4.5",
 		"--reasoning-effort", "high",
-		"--auto", "low", // no PermissionMode set -> fail-safe low (not unsafe high)
+		"--auto", "low",
 		"--output-format", "stream-json",
 		"--enabled-tools", "grep,read_file",
 		"--depth", "2",
@@ -67,7 +67,7 @@ func TestBuildArgsCreatesFreshSpecialistExecInvocation(t *testing.T) {
 
 func TestSpecialistAutonomyByPermissionMode(t *testing.T) {
 	cases := map[string]string{
-		"":           "low", // fail-safe: an unset mode does NOT inherit unsafe autonomy
+		"":           "low",
 		"unsafe":     "high",
 		"auto":       "low",
 		"ask":        "low",
@@ -82,8 +82,6 @@ func TestSpecialistAutonomyByPermissionMode(t *testing.T) {
 }
 
 func TestMemberAwareAutonomy(t *testing.T) {
-	// A non-unsafe member runs at "member" (write/edit + sandboxed shell), a plain
-	// specialist at "low" (read-only), and an unsafe parent at "high" either way.
 	cases := []struct {
 		mode   string
 		member bool
@@ -93,8 +91,8 @@ func TestMemberAwareAutonomy(t *testing.T) {
 		{"ask", false, "low"},
 		{"auto", true, "member"},
 		{"ask", true, "member"},
-		{"", true, "member"},     // member, fail-safe non-unsafe, still write-capable
-		{"unsafe", true, "high"}, // unsafe parent keeps full autonomy
+		{"", true, "member"},
+		{"unsafe", true, "high"},
 		{"unsafe", false, "high"},
 	}
 	for _, c := range cases {
@@ -108,7 +106,6 @@ func TestBuildArgsMemberAutonomyEmitsMember(t *testing.T) {
 	executor := Executor{NewSessionID: func() (string, error) { return "child", nil }}
 	manifest := Manifest{Metadata: Metadata{Name: "subagent"}, SystemPrompt: "x", ResolvedTools: []string{"read_file", "write_file"}}
 
-	// A non-unsafe member → --auto member (write-capable), not the read-only low.
 	res, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: "auto", MemberAutonomy: true})
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
@@ -116,13 +113,10 @@ func TestBuildArgsMemberAutonomyEmitsMember(t *testing.T) {
 	if !containsSequence(res.Args, []string{"--auto", "member"}) {
 		t.Fatalf("non-unsafe member must yield --auto member, got %v", res.Args)
 	}
-	// --permission-mode auto would short-circuit resolveExecPermissionMode and
-	// strip the member rung; member children must rely on --auto alone.
 	if containsSequence(res.Args, []string{"--permission-mode"}) {
 		t.Fatalf("non-plan member must not emit --permission-mode (would override --auto member), got %v", res.Args)
 	}
 
-	// Without the member flag, the same parent stays --auto low (unchanged).
 	plain, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: "auto"})
 	if err != nil {
 		t.Fatalf("BuildArgs(plain): %v", err)
@@ -134,7 +128,6 @@ func TestBuildArgsMemberAutonomyEmitsMember(t *testing.T) {
 		t.Fatalf("auto parent must not emit --permission-mode, got %v", plain.Args)
 	}
 
-	// An unsafe member still runs --auto high, never downgraded to member.
 	unsafe, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: "unsafe", MemberAutonomy: true})
 	if err != nil {
 		t.Fatalf("BuildArgs(unsafe member): %v", err)
@@ -147,10 +140,6 @@ func TestBuildArgsMemberAutonomyEmitsMember(t *testing.T) {
 	}
 }
 
-// TestBuildArgsPropagatesPermissionModeOnlyForPlanAndSpecDraft pins that
-// --permission-mode is emitted only when --auto cannot express the mode
-// (plan/spec-draft). Emitting it for auto/ask/member would either strip swarm
-// member write tools or widen headless ask children past --auto low.
 func TestBuildArgsPropagatesPermissionModeOnlyForPlanAndSpecDraft(t *testing.T) {
 	executor := Executor{NewSessionID: func() (string, error) { return "child", nil }}
 	manifest := Manifest{Metadata: Metadata{Name: "worker"}, SystemPrompt: "x", ResolvedTools: []string{"read_file", "write_file", "bash"}}
@@ -178,7 +167,6 @@ func TestBuildArgsPropagatesPermissionModeOnlyForPlanAndSpecDraft(t *testing.T) 
 		}
 	}
 
-	// Resume path uses the same rule.
 	resume, err := executor.BuildResumeArgs(BuildResumeArgsInput{
 		SessionID: "child_session", Prompt: "p", Manifest: manifest, PermissionMode: "ask",
 	})
@@ -221,8 +209,6 @@ func TestBuildArgsAutonomyHonorsPermissionMode(t *testing.T) {
 	executor := Executor{NewSessionID: func() (string, error) { return "child", nil }}
 	manifest := Manifest{Metadata: Metadata{Name: "reviewer"}, SystemPrompt: "x", ResolvedTools: []string{"read_file"}}
 
-	// A non-unsafe parent mode yields a non-unsafe child (--auto low), so a
-	// swarm member never gains more authority than a non-unsafe orchestrator.
 	res, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: "auto"})
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
@@ -234,7 +220,6 @@ func TestBuildArgsAutonomyHonorsPermissionMode(t *testing.T) {
 		t.Fatalf("non-unsafe parent must NOT yield --auto high: %v", res.Args)
 	}
 
-	// Only an explicit unsafe parent keeps --auto high.
 	out, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: "unsafe"})
 	if err != nil {
 		t.Fatalf("BuildArgs(unsafe): %v", err)
@@ -243,8 +228,6 @@ func TestBuildArgsAutonomyHonorsPermissionMode(t *testing.T) {
 		t.Fatalf("unsafe parent must yield --auto high, got %v", out.Args)
 	}
 
-	// An unset mode is fail-safe low (the foot-gun fix): a caller that forgets to
-	// wire PermissionMode does NOT silently get an unsafe child.
 	empty, err := executor.BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "p", PermissionMode: ""})
 	if err != nil {
 		t.Fatalf("BuildArgs(empty): %v", err)
@@ -276,9 +259,6 @@ func TestBuildArgsSessionTitleFallsBackToNameWithoutDescription(t *testing.T) {
 		ResolvedTools: []string{"read_file"},
 	}
 
-	// Description is optional. When omitted, the session title must still carry
-	// the specialist name so AgentName (derived from the title) is non-empty and
-	// the session remains resumable.
 	result, err := executor.BuildArgs(BuildArgsInput{
 		Manifest: manifest,
 		Prompt:   "Do the thing",
@@ -388,7 +368,7 @@ func TestBuildResumeArgsUsesExistingSession(t *testing.T) {
 	if !reflect.DeepEqual(result.Args[:3], wantPrefix) {
 		t.Fatalf("resume args prefix = %#v", result.Args[:3])
 	}
-	if !containsSequence(result.Args, []string{"--auto", "low"}) || // no PermissionMode -> fail-safe low
+	if !containsSequence(result.Args, []string{"--auto", "low"}) ||
 		!containsSequence(result.Args, []string{"--output-format", "stream-json"}) ||
 		!containsSequence(result.Args, []string{"--depth", "3"}) ||
 		!containsSequence(result.Args, []string{"--tag", "specialist"}) {
@@ -427,12 +407,6 @@ func TestRunRejectsDepthExceedingMax(t *testing.T) {
 	}
 }
 
-// TestRunRejectsDepthAtMax covers the boundary: a parent already AT the cap
-// must be rejected too, since this Run call would launch a child one level
-// past it (--depth CurrentDepth+1). Only checking ">" here would let that
-// child start before the guard ever caught it. The guard sits before the
-// fresh/resume branch in Run, so both call shapes must be proven to reject
-// here rather than falling through to runFresh/runResume.
 func TestRunRejectsDepthAtMax(t *testing.T) {
 	tests := []struct {
 		name   string

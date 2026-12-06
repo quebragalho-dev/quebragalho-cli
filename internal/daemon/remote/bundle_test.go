@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// initTestRepo creates a temp git work tree with one committed file and returns
-// its path. It sets a deterministic identity so it does not depend on global git
-// config.
 func initTestRepo(t *testing.T, file, content string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -114,9 +111,9 @@ func TestSessionLinkSaveLoad(t *testing.T) {
 
 func TestSessionLinkValidate(t *testing.T) {
 	for _, bad := range []SessionLink{
-		{LinkID: "p", RemotePath: "/r"},    // no address
-		{Address: "h:1", RemotePath: "/r"}, // no link id
-		{Address: "h:1", LinkID: "p"},      // no remote path
+		{LinkID: "p", RemotePath: "/r"},
+		{Address: "h:1", RemotePath: "/r"},
+		{Address: "h:1", LinkID: "p"},
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Fatalf("Validate(%+v) should error", bad)
@@ -128,7 +125,6 @@ func TestSessionLinkValidate(t *testing.T) {
 }
 
 func TestUploadRepoBundleRejectsNonRepo(t *testing.T) {
-	// A non-git dir is rejected before any dial, so the bogus address is never used.
 	_, err := UploadRepoBundle(RemoteConfig{Address: "127.0.0.1:1", Token: "t"}, t.TempDir(), "p")
 	if err == nil {
 		t.Fatal("a non-git dir should be rejected")
@@ -153,7 +149,6 @@ func TestBridgeBundleUploadRoundTrip(t *testing.T) {
 	if link.BundleSHA256 == "" {
 		t.Fatal("link should carry a bundle sha256")
 	}
-	// The extracted work tree should contain the committed file.
 	data, err := os.ReadFile(filepath.Join(link.RemotePath, "hello.txt"))
 	if err != nil {
 		t.Fatalf("extracted tree missing file: %v", err)
@@ -162,7 +157,6 @@ func TestBridgeBundleUploadRoundTrip(t *testing.T) {
 		t.Fatalf("extracted file content = %q", data)
 	}
 
-	// A second upload to the same link id replaces the prior extraction.
 	if _, err := UploadRepoBundle(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca}, repo, "proj-1"); err != nil {
 		t.Fatalf("re-upload: %v", err)
 	}
@@ -171,7 +165,7 @@ func TestBridgeBundleUploadRoundTrip(t *testing.T) {
 func TestBridgeBundleDisabledByDefault(t *testing.T) {
 	srv := newBridgeServer(t, staticLauncher())
 	auth, _ := NewTokenAuthenticator("tok")
-	addr, ca := startBridge(t, srv, BridgeOptions{Authenticator: auth, AuthFailDelay: -1}) // no BundleDir
+	addr, ca := startBridge(t, srv, BridgeOptions{Authenticator: auth, AuthFailDelay: -1})
 
 	repo := initTestRepo(t, "f", "x")
 	_, err := UploadRepoBundle(RemoteConfig{Address: addr, Token: "tok", CACertFile: ca}, repo, "p")

@@ -12,10 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// translate.go maps QG's agent events onto ACP session/update payloads. The
-// mapping functions are pure (no I/O) so they can be unit-tested directly; the
-// notifier wires them to a live JSON-RPC connection.
-
 func agentMessageChunk(delta string) ContentChunk {
 	return ContentChunk{SessionUpdate: UpdateAgentMessageChunk, Content: TextBlock(delta)}
 }
@@ -32,8 +28,6 @@ func agentThoughtChunk(delta string) ContentChunk {
 	return ContentChunk{SessionUpdate: UpdateAgentThoughtChunk, Content: TextBlock(delta)}
 }
 
-// toolKindFor maps a QG tool name to the closest ACP ToolKind so editors can
-// pick an icon/affordance. Unknown tools fall back to "other".
 func toolKindFor(name string) string {
 	switch name {
 	case "read_file", "read_minified_file", "list_directory":
@@ -53,7 +47,6 @@ func toolKindFor(name string) string {
 	}
 }
 
-// toolTitle builds a concise human title, e.g. "read_file src/main.go".
 func toolTitle(name, rawArgs string) string {
 	if browser, ok := browserToolDetails(name); ok {
 		return browserToolTitle(browser.Command, rawArgs)
@@ -64,11 +57,6 @@ func toolTitle(name, rawArgs string) string {
 	return name
 }
 
-// browserToolDetails identifies QG's local browser helpers without treating
-// similarly named MCP tools as browser automation. The descriptor intentionally
-// contains no request data: ACP tool input is already protocol-visible, but a
-// durable UI must not need to retain text, local CDP targets, or full URLs just
-// to recognise the browser operation.
 func browserToolDetails(name string) (*BrowserToolDetails, bool) {
 	const prefix = "browser_"
 	command, ok := strings.CutPrefix(name, prefix)
@@ -85,9 +73,6 @@ func browserToolDetails(name string) (*BrowserToolDetails, bool) {
 
 const zeroBrowserMetaKey = "github.com/quebragalho-dev/quebragalho-cli/browser"
 
-// attachBrowserToolDetails stores QG's browser descriptor in ACP's reserved
-// extension channel. Keeping this in one helper prevents start, result, and
-// permission payloads from drifting onto different wire shapes.
 func attachBrowserToolDetails(update *ToolCallUpdate, name string) {
 	browser, ok := browserToolDetails(name)
 	if !ok {
@@ -100,10 +85,6 @@ func attachBrowserToolDetails(update *ToolCallUpdate, name string) {
 	update.Meta = map[string]json.RawMessage{zeroBrowserMetaKey: raw}
 }
 
-// browserToolTitle avoids putting browser_type text, an attached DevTools
-// endpoint, or a URL query/fragment in a tool-card title. Those values can
-// carry credentials or session data; the UI only needs the operation and, for
-// navigation, a human-recognisable origin.
 func browserToolTitle(command, rawArgs string) string {
 	switch command {
 	case "action":
@@ -138,10 +119,6 @@ func browserToolTitle(command, rawArgs string) string {
 	}
 }
 
-// browserTitleTextSafe validates text after URL parsing has decoded escaped
-// UTF-8 in the host. Valid UTF-8 alone is not presentation-safe: control,
-// format/bidi, and line/paragraph separator runes can reorder or split the
-// permission label shown to a user. The execution URL remains unchanged.
 func browserTitleTextSafe(text string) bool {
 	if !utf8.ValidString(text) {
 		return false
@@ -154,10 +131,6 @@ func browserTitleTextSafe(text string) bool {
 	return true
 }
 
-// exactJSONStringArg mirrors QG's map-based tool argument decoding: only the
-// exact JSON key is considered, and a non-string value is invalid. In
-// particular, an incidental "URL" key must not change a permission title when
-// browser_open will only read "url".
 func exactJSONStringArg(rawArgs, key string) (string, bool) {
 	var args map[string]json.RawMessage
 	if json.Unmarshal([]byte(rawArgs), &args) != nil {
@@ -174,8 +147,6 @@ func exactJSONStringArg(rawArgs, key string) (string, bool) {
 	return value, true
 }
 
-// primaryArgHint extracts the most relevant argument (path/pattern/command) from
-// raw JSON arguments. Best-effort; returns "" when it can't parse.
 func primaryArgHint(rawArgs string) string {
 	if strings.TrimSpace(rawArgs) == "" {
 		return ""
@@ -201,8 +172,6 @@ func truncateHint(s string) string {
 	return s
 }
 
-// rawInput returns the tool arguments as a raw JSON object when they parse, else
-// nil (so a malformed/empty arg string never produces invalid JSON on the wire).
 func rawInput(args string) json.RawMessage {
 	if strings.TrimSpace(args) == "" || !json.Valid([]byte(args)) {
 		return nil
@@ -210,8 +179,6 @@ func rawInput(args string) json.RawMessage {
 	return json.RawMessage(args)
 }
 
-// toolCallStart maps an advertised QG tool call to the initial ACP "tool_call"
-// update (status in_progress — QG executes immediately after advertising).
 func toolCallStart(call agent.ToolCall) ToolCallUpdate {
 	upd := ToolCallUpdate{
 		SessionUpdate: UpdateToolCall,
@@ -225,7 +192,6 @@ func toolCallStart(call agent.ToolCall) ToolCallUpdate {
 	return upd
 }
 
-// toolCallResult maps a finished QG tool result to a "tool_call_update".
 func toolCallResult(result agent.ToolResult) ToolCallUpdate {
 	status := ToolStatusCompleted
 	if result.Status == tools.StatusError {
@@ -290,11 +256,6 @@ func toolResultLocations(result agent.ToolResult) []ToolCallLocation {
 		seen[path] = true
 		locs = append(locs, ToolCallLocation{Path: path})
 	}
-	// FileDiff.Path is canonical absolute path data while ChangedFiles is
-	// normally workspace-relative. Without the trusted workspace root these
-	// coordinate systems cannot be correlated safely: a suffix match would let
-	// /workspace/sub/a.go consume the fallback for a distinct root a.go. The
-	// shared seen set deduplicates only identities already exactly comparable.
 	for _, f := range result.ChangedFiles {
 		if f == "" || seen[f] {
 			continue
@@ -305,7 +266,6 @@ func toolResultLocations(result agent.ToolResult) []ToolCallLocation {
 	return locs
 }
 
-// planUpdate maps QG's plan items to an ACP "plan" update.
 func planUpdate(items []tools.PlanItem) PlanUpdate {
 	entries := make([]PlanEntry, 0, len(items))
 	for _, it := range items {
@@ -318,9 +278,6 @@ func planUpdate(items []tools.PlanItem) PlanUpdate {
 	return PlanUpdate{SessionUpdate: UpdatePlan, Entries: entries}
 }
 
-// planStatusToACP maps QG's plan status (pending/in_progress/completed/failed)
-// to ACP's PlanEntryStatus (which has no "failed"; a failed step is terminal, so
-// it maps to completed).
 func planStatusToACP(s string) string {
 	switch s {
 	case "in_progress":
@@ -332,7 +289,6 @@ func planStatusToACP(s string) string {
 	}
 }
 
-// promptText concatenates the text content blocks of an inbound prompt.
 func promptText(blocks []ContentBlock) string {
 	var b strings.Builder
 	for _, blk := range blocks {
@@ -343,7 +299,6 @@ func promptText(blocks []ContentBlock) string {
 	return b.String()
 }
 
-// notifier sends translated updates over a connection for one session.
 type notifier struct {
 	conn      *Conn
 	sessionID string

@@ -11,11 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The repo is public, so pull_request workflows must never reach a self-hosted
-// runner: every job runs on a GitHub-hosted runner. Cross-platform binaries
-// come from Go cross-compilation, not from per-OS runners; the only exceptions
-// are the native macOS and Windows unit-test jobs, which need GitHub-hosted
-// macOS and Windows runners (free for public repos).
 var hostedRunnersByWorkflow = map[string][]string{
 	"ci.yml":                {"ubuntu-latest", "macos-latest", "windows-latest"},
 	"release-artifacts.yml": {"ubuntu-latest"},
@@ -49,8 +44,6 @@ func TestWorkflowsNeverRunOnSelfHostedRunners(t *testing.T) {
 	}
 }
 
-// Package.json must carry a valid semver and CHANGELOG.md must already have
-// its section, or the tag guard in release-artifacts.yml rejects the release.
 var releaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 func TestReleaseVersionIsFirstCut(t *testing.T) {

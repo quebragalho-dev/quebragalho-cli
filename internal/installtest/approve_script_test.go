@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// fakeGH stands in for the gh CLI. FAKE_WAITING / FAKE_PENDING control what the
-// two read calls return; every invocation is appended to $FAKE_LOG.
 const fakeGH = `#!/usr/bin/env bash
 echo "$*" >> "$FAKE_LOG"
 case "$1" in

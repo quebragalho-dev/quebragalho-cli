@@ -19,9 +19,6 @@ func writeSkill(t *testing.T, dir string, name string, content string) {
 	}
 }
 
-// Regression: skill is a permission-allow read-only tool, so a SKILL.md that is a
-// symlink pointing OUTSIDE the skills root must be skipped — never read — so the
-// tool can't be turned into an arbitrary-file reader.
 func TestLoadSkipsSymlinkedSkillFileEscapingRoot(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "good", "---\nname: good\ndescription: ok\n---\nbody")
@@ -105,7 +102,6 @@ func TestLoadDerivesNameFromDirectoryWithoutFrontmatter(t *testing.T) {
 
 func TestLoadSkipsMalformedAndContinues(t *testing.T) {
 	dir := t.TempDir()
-	// A directory whose SKILL.md is a directory itself (unreadable as a file) is skipped.
 	badDir := filepath.Join(dir, "broken")
 	if err := os.MkdirAll(filepath.Join(badDir, "SKILL.md"), 0o755); err != nil {
 		t.Fatalf("mkdir broken: %v", err)
@@ -149,8 +145,6 @@ func TestLoadMissingDirYieldsEmpty(t *testing.T) {
 }
 
 func TestLoadNotDirectoryErrors(t *testing.T) {
-	// Portable across Unix and Windows: a regular file is not a skills root.
-	// Windows reports ReadDir(file) as ErrNotExist; load must reclassify it.
 	notDir := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -186,13 +180,9 @@ func TestLoadSortsByName(t *testing.T) {
 
 func TestLoadDuplicateFrontmatterNamePicksStableWinner(t *testing.T) {
 	dir := t.TempDir()
-	// Two skill directories whose frontmatter declares the SAME name. The documented
-	// rule: the skill in the lexicographically-first directory name wins, so resolution
-	// is deterministic regardless of os.ReadDir / sort ordering.
 	writeSkill(t, dir, "aaa-first", "---\nname: shared\ndescription: from aaa\n---\nbody from aaa\n")
 	writeSkill(t, dir, "zzz-second", "---\nname: shared\ndescription: from zzz\n---\nbody from zzz\n")
 
-	// Loading repeatedly must always yield the same single winner.
 	for i := 0; i < 20; i++ {
 		loaded, err := Load(dir)
 		if err != nil {
@@ -214,7 +204,6 @@ func TestLoadDuplicateFrontmatterNamePicksStableWinner(t *testing.T) {
 		}
 	}
 
-	// Get must resolve to the same documented winner.
 	got, ok := Get(dir, "shared")
 	if !ok {
 		t.Fatal("Get(shared) not found")
@@ -240,7 +229,6 @@ func TestDuplicatesReportsCollidingNames(t *testing.T) {
 	if dups[0].Name != "shared" {
 		t.Fatalf("expected the duplicated name to be shared, got %q", dups[0].Name)
 	}
-	// The winner is the lexicographically-first directory; the loser is reported too.
 	if dups[0].Winner == "" || dups[0].Loser == "" {
 		t.Fatalf("expected both winner and loser paths recorded, got %#v", dups[0])
 	}
@@ -281,8 +269,6 @@ func TestListReturnsNamesAndDescriptions(t *testing.T) {
 	if listed[0].Name != "a" || listed[0].Description != "ay" {
 		t.Fatalf("unexpected first skill: %+v", listed[0])
 	}
-	// List must strip Content so a listing never leaks full skill bodies (the
-	// skills above all have a non-empty "body"); only Get/Load return Content.
 	for _, skill := range listed {
 		if skill.Content != "" {
 			t.Fatalf("List must strip Content, got %q for %q", skill.Content, skill.Name)
@@ -339,7 +325,6 @@ func TestAgentsDirFileNotDirIsEmpty(t *testing.T) {
 	if err := os.MkdirAll(agentsParent, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// skills is a file, not a directory
 	if err := os.WriteFile(filepath.Join(agentsParent, "skills"), []byte("not a dir"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +352,6 @@ func TestAgentsDirIgnoresZeroSkillsDir(t *testing.T) {
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// QG_SKILLS_DIR must not redirect or suppress AgentsDir.
 	got := AgentsDir(map[string]string{
 		"HOME":          home,
 		"QG_SKILLS_DIR": filepath.Join(home, "qg-only"),
@@ -378,10 +362,6 @@ func TestAgentsDirIgnoresZeroSkillsDir(t *testing.T) {
 }
 
 func TestAgentsDirUnresolvableHomeIsEmpty(t *testing.T) {
-	// Empty env map values + no real UserHomeDir fallback is hard to force, but
-	// empty HOME/USERPROFILE with an empty home should still not panic.
-	// When UserHomeDir works this may return a host path; only assert no panic
-	// and that a deliberately empty-looking override path is not invented from QG.
 	_ = AgentsDir(map[string]string{"HOME": "", "USERPROFILE": ""})
 }
 
@@ -463,9 +443,6 @@ func TestLoadFromRootsSkipsEmptyAndMissing(t *testing.T) {
 }
 
 func TestLoadFromRootsBubblesPrimaryError(t *testing.T) {
-	// A regular file is not a directory. On Unix ReadDir fails with ENOTDIR; on
-	// Windows that case is aliased to ErrNotExist, so load must reclassify an
-	// existing non-directory and bubble it from the first non-empty root.
 	notDir := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -477,8 +454,6 @@ func TestLoadFromRootsBubblesPrimaryError(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected primary root error, got loaded=%#v dups=%#v", loaded, dups)
 	}
-	// Unix returns ENOTDIR; Windows reclassifies via errNotDirectory because
-	// ENOTDIR aliases ErrNotExist there. Either way it must not look missing.
 	if errors.Is(err, os.ErrNotExist) && !errors.Is(err, errNotDirectory) {
 		t.Fatalf("primary non-directory must not look missing: %v", err)
 	}
@@ -540,7 +515,6 @@ func TestGlobalRootsIncludesAgents(t *testing.T) {
 	if err := os.MkdirAll(agents, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Point HOME so AgentsDir finds the temp agents root.
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	primary := filepath.Join(home, "primary")
@@ -569,7 +543,6 @@ func TestInfoFromRootsAgentsOnlyHasNoLock(t *testing.T) {
 func TestInfoFromRootsPrimaryLockMetadata(t *testing.T) {
 	primary := t.TempDir()
 	writeSkill(t, primary, "demo", "---\nname: demo\n---\nbody\n")
-	// Write a lockfile entry the way install would.
 	lockPath := filepath.Join(primary, LockFileName)
 	if err := os.WriteFile(lockPath, []byte(`{"demo":{"source":"file:///src","hash":"sha256:abc"}}`), 0o644); err != nil {
 		t.Fatal(err)

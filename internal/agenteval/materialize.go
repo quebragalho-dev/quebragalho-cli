@@ -146,9 +146,6 @@ func copyFixtureDir(src string, dst string) error {
 			return err
 		}
 		if !info.Mode().IsRegular() {
-			// Reject symlinks, devices, sockets, and other non-regular entries
-			// rather than silently dropping them, which would materialize an
-			// incomplete workspace and skew scoring.
 			return fmt.Errorf("unsupported fixture entry %q: only regular files and directories are supported", rel)
 		}
 		return copyFixtureFile(path, target, info.Mode().Perm())
@@ -169,8 +166,6 @@ func copyFixtureFile(src string, dst string, mode os.FileMode) error {
 		return err
 	}
 	_, copyErr := io.Copy(target, source)
-	// Close may flush buffered data and surface write errors (e.g. disk full),
-	// so its error must not be discarded.
 	closeErr := target.Close()
 	if copyErr != nil {
 		return copyErr

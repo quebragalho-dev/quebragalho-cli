@@ -58,8 +58,6 @@ func TestClientMatchesConcurrentResponsesByID(t *testing.T) {
 	defer serverWriter.Close()
 	defer clientWriter.Close()
 
-	// Stub server: read BOTH requests, then reply in REVERSE order so a broken
-	// id router would deliver a response to the wrong caller.
 	go func() {
 		reader := bufio.NewReader(serverReader)
 		type req struct {
@@ -128,7 +126,6 @@ func TestClientCallContextCancel(t *testing.T) {
 	defer client.Close()
 	defer serverWriter.Close()
 	defer clientWriter.Close()
-	// Drain requests but never reply, so the call must unblock via context.
 	go func() {
 		reader := bufio.NewReader(serverReader)
 		for {
@@ -396,10 +393,6 @@ func TestClientNotificationBurstDoesNotBlockResponse(t *testing.T) {
 	if err := <-serverDone; err != nil {
 		t.Fatalf("server failed: %v", err)
 	}
-	// Not blocking the reader is only half the requirement: every notification the
-	// server sent during the burst must still reach the handler, in order. A
-	// bounded queue that drops the oldest would silently lose the head of this
-	// sequence — and with it a publishDiagnostics the checker is waiting for.
 	select {
 	case <-allQueued:
 	case <-time.After(5 * time.Second):
@@ -417,15 +410,8 @@ func TestClientNotificationBurstDoesNotBlockResponse(t *testing.T) {
 	}
 }
 
-// notificationBurstSize is far past any buffer the dispatch used to have, so a
-// bounded queue would be visible as either a blocked read loop or a lost message.
 const notificationBurstSize = 512
 
-// TestClientNotificationQueueIsLossless is the regression test for the overflow
-// policy: a queued notification must never be discarded. A dropped
-// textDocument/publishDiagnostics is the server's only report for that URI, so
-// losing it makes session.waitForDiagnostics time out and Manager.Check return
-// nothing even though the server published findings.
 func TestClientNotificationQueueIsLossless(t *testing.T) {
 	client := &Client{notifyReady: make(chan struct{}, 1)}
 	for i := 0; i < notificationBurstSize; i++ {
@@ -477,8 +463,6 @@ func TestClientDrainsAcceptedNotificationsAfterTransportEOF(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Wait until the reader has accepted the publish, then fail it while the
-	// sole worker is still in the preceding handler and cannot dequeue it.
 	deadline := time.Now().Add(time.Second)
 	for client.ReceiptSeq() != 2 {
 		if time.Now().After(deadline) {
@@ -489,8 +473,6 @@ func TestClientDrainsAcceptedNotificationsAfterTransportEOF(t *testing.T) {
 	if err := serverWriter.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// Fresh budget: the wait above may have consumed most of the previous one,
-	// which would make this loop fail on nothing worse than slow scheduling.
 	deadline = time.Now().Add(time.Second)
 	for !client.IsClosed() {
 		if time.Now().After(deadline) {
@@ -517,26 +499,11 @@ func TestClientDrainsAcceptedNotificationsAfterTransportEOF(t *testing.T) {
 	}
 }
 
-// TestReceiptStampedAtReadNotEnqueue is the regression test for the review gap
-// on #759 (pullrequestreview-4834747507): TestPublishBaselineRejectsFrameReadBeforeBaseline
-// calls stampReceipt itself and never drives readLoop, so it pins the seq
-// comparison but not WHERE the stamp is taken — a refactor that moved stamping
-// back to the enqueue call site (reverting the read-time fix) left that test
-// green.
-//
-// This test distinguishes the two call sites directly: a response frame is
-// read off the wire but never reaches enqueueNotification (see the `hasID`
-// branch in readLoop). Under read-time stamping every frame consumes a receipt
-// number — "gaps in it are fine", per stampReceipt's doc comment — so
-// ReceiptSeq must advance even though nothing was queued. Under enqueue-time
-// stamping it would not, since stampReceipt would never run for this frame.
 func TestReceiptStampedAtReadNotEnqueue(t *testing.T) {
 	clientReader, serverWriter := io.Pipe()
 	client := NewClient(clientReader, io.Discard)
 	defer serverWriter.Close()
 
-	// A plain response frame: has an id, no method, so it is delivered via
-	// c.deliver and never passed to enqueueNotification.
 	if err := writeMessage(serverWriter, map[string]any{
 		"jsonrpc": "2.0", "id": 1, "result": nil,
 	}); err != nil {
@@ -552,12 +519,6 @@ func TestReceiptStampedAtReadNotEnqueue(t *testing.T) {
 	}
 }
 
-// TestReadMessageRejectsOversizedFrame covers jatmn's P3 finding on #759: the
-// notification byte budget was enforced only at enqueue, but readMessage
-// allocates the whole body before anything can tell a notification from a
-// response. A single frame declaring a huge Content-Length was therefore
-// materialized in full and only then measured against a budget it had already
-// blown past. The header is now rejected before the allocation.
 func TestReadMessageRejectsOversizedFrame(t *testing.T) {
 	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", maxFrameBytes+1)
 	_, err := readMessage(bufio.NewReader(strings.NewReader(header)))
@@ -567,8 +528,6 @@ func TestReadMessageRejectsOversizedFrame(t *testing.T) {
 	if !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("error = %v, want the frame-size limit to reject it before reading the body", err)
 	}
-	// A frame at the limit is still legal: the cap rejects what is over it, not
-	// what merely approaches it.
 	body := strings.Repeat("x", 16)
 	atLimit := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
 	if _, err := readMessage(bufio.NewReader(strings.NewReader(atLimit))); err != nil {
@@ -576,13 +535,6 @@ func TestReadMessageRejectsOversizedFrame(t *testing.T) {
 	}
 }
 
-// TestClientFailsOnNotificationBacklogOverload is the regression test for
-// jatmn's #759 P2 finding: the lossless queue above had no failure policy — a
-// language server sustaining a higher notification rate than the single
-// handler can drain (no permanently-stuck handler required, just a sustained
-// producer faster than the consumer) would retain every full json.RawMessage
-// payload on QG's heap without bound. Hitting notifyQueueLimit must fail
-// (and close) the client observably instead of continuing to grow.
 func TestClientFailsOnNotificationBacklogOverload(t *testing.T) {
 	client := &Client{
 		notifyReady: make(chan struct{}, 1),
@@ -602,8 +554,6 @@ func TestClientFailsOnNotificationBacklogOverload(t *testing.T) {
 		t.Fatalf("queued = %d, want %d before the limit is exceeded", queued, notifyQueueLimit)
 	}
 
-	// One push past the limit must fail the client rather than growing the
-	// queue further.
 	client.enqueueNotification(notification{method: "spam"})
 	if !client.IsClosed() {
 		t.Fatal("client must be closed once the notification backlog exceeds notifyQueueLimit")
@@ -678,11 +628,6 @@ func TestClientRejectsCallsAfterClose(t *testing.T) {
 	}
 }
 
-// TestClientDropsNotificationsAfterClose covers the shutdown path: Close stops
-// the worker loop, but the read loop keeps reading until the transport ends —
-// Server.Shutdown closes the client BEFORE closing stdin, so a server emitting
-// notifications while it handles shutdown/exit would otherwise pile them into a
-// queue nobody drains. Nothing may be handled or retained after Close.
 func TestClientDropsNotificationsAfterClose(t *testing.T) {
 	clientReader, serverWriter := io.Pipe()
 	serverReader, clientWriter := io.Pipe()
@@ -690,7 +635,6 @@ func TestClientDropsNotificationsAfterClose(t *testing.T) {
 	defer serverWriter.Close()
 	defer clientWriter.Close()
 	go func() {
-		// Drain anything the client writes so no write can block the test.
 		_, _ = io.Copy(io.Discard, serverReader)
 	}()
 
@@ -699,7 +643,6 @@ func TestClientDropsNotificationsAfterClose(t *testing.T) {
 		handled <- method
 	})
 
-	// A notification before Close still reaches the handler.
 	if err := writeMessage(serverWriter, map[string]any{"jsonrpc": "2.0", "method": "before-close"}); err != nil {
 		t.Fatal(err)
 	}
@@ -715,8 +658,6 @@ func TestClientDropsNotificationsAfterClose(t *testing.T) {
 	if err := client.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// The transport stays writable, exactly as it does between Client.Close and
-	// stdin.Close in Server.Shutdown.
 	for i := 0; i < 64; i++ {
 		if err := writeMessage(serverWriter, map[string]any{
 			"jsonrpc": "2.0",
@@ -732,9 +673,6 @@ func TestClientDropsNotificationsAfterClose(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	// Give the read loop time to consume every frame it was handed, then require
-	// the queue to hold nothing: dropping on enqueue is what keeps a closed client
-	// from growing for as long as its reader stays open.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		client.notifyMu.Lock()

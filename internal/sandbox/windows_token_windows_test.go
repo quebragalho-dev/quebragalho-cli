@@ -10,11 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Everyone must be in the restricted-SID list in BOTH token modes. Real
-// programs need it (managed PowerShell/.NET fail to initialize without it, and
-// the fully restricted token cannot open cmd.exe without it); the #865 hole it
-// reopens for arbitrary Everyone-writable paths is compensated DACL-side by
-// capability-SID deny ACEs on every plan-managed sensitive path.
 func TestWindowsRestrictedTokenCarriesEveryoneInBothModes(t *testing.T) {
 	capability := randomWindowsCapabilitySID()
 	for _, writeRestricted := range []bool{true, false} {

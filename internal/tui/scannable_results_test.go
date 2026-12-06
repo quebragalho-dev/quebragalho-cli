@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// The status glyph must LEAD the tool-card head row (dot/spinner first), not be
-// right-aligned to the far edge — so state reads at a glance.
 func TestToolCardGlyphLeadsHeadRow(t *testing.T) {
 	head := qgTheme.toolName.Render("bash")
 	glyph := qgTheme.green.Render("•")

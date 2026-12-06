@@ -42,8 +42,6 @@ func TestLinuxHelperRealSandboxSmoke(t *testing.T) {
 			t.Fatalf("Mkdir credential path: %v", err)
 		}
 	}
-	// Secrets inside those stores, so the deny-read table below probes a real read
-	// rather than only the directory's presence.
 	awsCredentials := filepath.Join(credentialHome, ".aws", "credentials")
 	if err := os.WriteFile(awsCredentials, []byte("[default]\naws_secret_access_key = leaked\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile aws credentials: %v", err)
@@ -127,11 +125,6 @@ func TestLinuxHelperRealSandboxSmoke(t *testing.T) {
 		}
 	})
 
-	// The mid-session race the EnsureDenyReadDirs contract exists for: nothing
-	// under $XDG_CONFIG_HOME exists when the plan is built, so bubblewrap would
-	// have had no mount destination to mask. The sandbox creates QG's own
-	// directory first, and the token written by this test WHILE the sandboxed
-	// command is already running must stay invisible to it.
 	t.Run("credential store created during the session stays hidden", func(t *testing.T) {
 		raceHome := t.TempDir()
 		raceConfig := filepath.Join(raceHome, "config")
@@ -150,8 +143,6 @@ func TestLinuxHelperRealSandboxSmoke(t *testing.T) {
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			// The namespace is assembled by now, so this write is the concurrent
-			// login the sandbox must not be able to read.
 			if err := os.MkdirAll(raceStore, 0o700); err == nil {
 				_ = os.WriteFile(tokenPath, []byte("racyleak\n"), 0o600)
 			}
@@ -178,8 +169,6 @@ func TestLinuxHelperRealSandboxSmoke(t *testing.T) {
 		}
 	})
 
-	// The user plugin root shares the denied credential directory, and its
-	// commands are executed through this sandbox, so it must stay readable.
 	t.Run("user plugin root inside the denied config dir stays readable", func(t *testing.T) {
 		pluginHome := t.TempDir()
 		pluginConfig := filepath.Join(pluginHome, "config")

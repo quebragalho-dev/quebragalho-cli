@@ -11,7 +11,7 @@ import (
 
 func TestCloudKeyPromptOpensWhenNoKey(t *testing.T) {
 	m := model{}
-	m.dictation.keyAvailable = func(string) bool { return false } // not authenticated
+	m.dictation.keyAvailable = func(string) bool { return false }
 	m.dictation.saveKey = func(string, string) error { return nil }
 
 	next, text := m.handleSTTModelSelection("groq:whisper-large-v3-turbo")
@@ -27,12 +27,9 @@ func TestCloudKeyPromptOpensWhenNoKey(t *testing.T) {
 }
 
 func TestCloudKeyPromptCancelKeepsPreviousProvider(t *testing.T) {
-	// Regression: selecting a keyless cloud provider must NOT switch the active
-	// provider until the key is actually saved — otherwise cancelling the prompt
-	// strands the session on a half-chosen provider carrying the old model.
 	m := model{}
 	m.dictation.cfg = config.STTConfig{Provider: config.STTProviderGroq, Model: "whisper-large-v3-turbo"}
-	m.dictation.keyAvailable = func(string) bool { return false } // OpenAI has no key
+	m.dictation.keyAvailable = func(string) bool { return false }
 	m.dictation.saveKey = func(string, string) error { return nil }
 
 	next, _ := m.handleSTTModelSelection("openai:whisper-1")
@@ -56,9 +53,6 @@ func TestCloudKeyPromptCancelKeepsPreviousProvider(t *testing.T) {
 }
 
 func TestCloudKeyPromptOptionalWhenAuthenticated(t *testing.T) {
-	// Selecting a provider that already has a key still opens the prompt — but as an
-	// OPTIONAL pass, so an invalid/old key can be replaced proactively (without first
-	// suffering a failed recording). Esc keeps the saved key and applies the model.
 	dir := t.TempDir()
 	m := model{userConfigPath: dir + "/config.json"}
 	m.dictation.keyAvailable = func(string) bool { return true }
@@ -83,7 +77,6 @@ func TestCloudKeyPromptOptionalWhenAuthenticated(t *testing.T) {
 }
 
 func TestCloudKeyPromptOptionalReplaceSavesNewKey(t *testing.T) {
-	// Typing a new key in the optional prompt replaces the saved one and applies the model.
 	dir := t.TempDir()
 	var savedKey string
 	m := model{userConfigPath: dir + "/config.json"}

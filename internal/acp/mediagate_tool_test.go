@@ -21,8 +21,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// acpMediaGateway serves the QG endpoints behind a media generation in ACP
-// tests: catalog, balance, generations plus the pre-signed download.
 type acpMediaGateway struct {
 	generations *int32
 	balance     string
@@ -62,9 +60,6 @@ func (fake *acpMediaGateway) handler() http.Handler {
 	return mux
 }
 
-// acpToolCallProvider scripts one tool call on the first turn, then answers
-// text so the run can end. Without the one-shot guard every turn would
-// re-issue the same call and the test would count N generations.
 type acpToolCallProvider struct {
 	toolName string
 	args     string
@@ -89,9 +84,6 @@ func (p acpToolCallProvider) StreamCompletion(_ context.Context, _ qgruntime.Com
 
 const acpMediaBalance = `{"currency":"BRL","available":"10.00","default":"5.00","bonus":"0"}`
 
-// acpMediaHarness wires a registry with the real generate_image tool (fake
-// gateway) and a pre-published catalog, like production does after the
-// background fetch lands.
 func acpMediaHarness(t *testing.T, root string, gateway *acpMediaGateway) (tools.Tool, *agent.MediaCatalog, *int32) {
 	t.Helper()
 	var generations int32
@@ -113,8 +105,6 @@ func acpApproveAll(h *clientHarness, approved *bool) {
 	})
 }
 
-// TestACPMediaGateUsesTypedText: modelo nomeado no texto do usuário + aprovação
-// gera e salva dentro do workspace.
 func TestACPMediaGateUsesTypedText(t *testing.T) {
 	root := t.TempDir()
 	tool, catalog, generations := acpMediaHarness(t, root, &acpMediaGateway{balance: acpMediaBalance})
@@ -163,8 +153,6 @@ func TestACPMediaGateUsesTypedText(t *testing.T) {
 	}
 }
 
-// TestACPMediaGateIgnoresResourceContent: nome do modelo só dentro de um
-// recurso anexado não destrava — o HumanPrompt carrega só o texto digitado.
 func TestACPMediaGateIgnoresResourceContent(t *testing.T) {
 	root := t.TempDir()
 	tool, catalog, generations := acpMediaHarness(t, root, &acpMediaGateway{balance: acpMediaBalance})

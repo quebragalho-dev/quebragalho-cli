@@ -403,9 +403,6 @@ func blockMessage(reason string) string {
 	return "run blocked: " + reason
 }
 
-// firstNonEmptyExact returns the first value that is not exactly "", without
-// trimming: whitespace-only values count as non-empty. Unlike envstr.FirstNonEmpty,
-// it never trims and never skips blank values.
 func firstNonEmptyExact(values ...string) string {
 	for _, value := range values {
 		if value != "" {

@@ -18,8 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// meterFixture builds a model with a live API window and, optionally, a
-// recorded call receipt for receiptModel.
 func meterFixture(t *testing.T, window int64, used int, receiptModel string) model {
 	t.Helper()
 	m := batchThreeLiveModel(t)
@@ -86,8 +84,6 @@ func TestContextMeterFillBounds(t *testing.T) {
 	}
 }
 
-// The level mapping is theme-independent; rendering resolves the tokens per
-// theme (covered with dark and light themes below).
 func TestContextLevelBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		pct  int
@@ -138,7 +134,6 @@ func lightThemeAccent() lipgloss.Style { _, th := themeForMode(themeSystem, fals
 func lightThemeAmber() lipgloss.Style  { _, th := themeForMode(themeSystem, false); return th.amber }
 func lightThemeRed() lipgloss.Style    { _, th := themeForMode(themeSystem, false); return th.red }
 
-// The border fill counts round(pct/100 * inner): 30% and 94% of 78 cells.
 func TestContextMeterBorderFillCounts(t *testing.T) {
 	m := meterFixture(t, 1000000, 300000, batchMeterModelName(t))
 	got := plainRender(t, m.composerDividerLine(80))
@@ -150,13 +145,10 @@ func TestContextMeterBorderFillCounts(t *testing.T) {
 	if n := strings.Count(got94, "━"); n != 73 {
 		t.Fatalf("94%% border has %d fill cells, want 73:\n%s", n, got94)
 	}
-	// A trace of use paints at least one cell.
 	mTrace := meterFixture(t, 1000000, 1, batchMeterModelName(t))
 	if n := strings.Count(plainRender(t, mTrace.composerDividerLine(20)), "━"); n != 1 {
 		t.Fatalf("trace border has %d fill cells, want 1", n)
 	}
-	// Non-full borders keep a plain closing corner; the opening corner takes
-	// the level color as soon as there is fill.
 	raw30 := m.composerDividerLine(80)
 	if !strings.Contains(raw30, qgTheme.accent.Render("╰")) {
 		t.Fatalf("partial border should paint ╰ accent:\n%q", raw30)
@@ -164,7 +156,6 @@ func TestContextMeterBorderFillCounts(t *testing.T) {
 	if strings.Contains(raw30, qgTheme.accent.Render("╯")) {
 		t.Fatalf("partial border must not paint ╯ accent:\n%q", raw30)
 	}
-	// Full window paints the closing corner in the level color.
 	mFull := meterFixture(t, 1000000, 1000000, batchMeterModelName(t))
 	raw := mFull.composerDividerLine(80)
 	if !strings.Contains(raw, qgTheme.red.Render("╯")) {
@@ -183,11 +174,7 @@ func batchMeterModelName(t *testing.T) string {
 	return batchThreeLiveModel(t).modelName
 }
 
-// Switching models keeps the session usage and renders it against the new
-// window; the next completed call corrects the figure.
 func TestContextMeterFollowsUsageAcrossModelSwitch(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	baseProfile := config.ProviderProfile{
 		Name:         "qg",
@@ -230,11 +217,7 @@ func TestContextMeterFollowsUsageAcrossModelSwitch(t *testing.T) {
 	}
 }
 
-// A compaction before the switch still zeroes the meter: the switch must
-// not resurrect the old fill, and the next call sets the new value.
 func TestContextMeterSwitchAfterCompactionStaysZeroed(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	baseProfile := config.ProviderProfile{
 		Name:         "qg",
@@ -277,8 +260,6 @@ func TestContextMeterSwitchAfterCompactionStaysZeroed(t *testing.T) {
 	if got := plainRender(t, next.statusLine(120)); !strings.Contains(got, "janela 500k") || strings.Contains(got, "300k/") {
 		t.Fatalf("switched status should show only the new window, got %q", got)
 	}
-	// Fixed cwd and branch keep the layout independent of the checkout
-	// path: at 240 the session cache readout fits next to the new window.
 	if got := plainRender(t, next.statusLine(240)); !strings.Contains(got, "janela 500k") || !strings.Contains(got, "cache ") {
 		t.Fatalf("switched status keeps the session cache readout next to the new window, got %q", got)
 	}
@@ -288,7 +269,6 @@ func TestContextMeterSwitchAfterCompactionStaysZeroed(t *testing.T) {
 	}
 }
 
-// /new zeroes the meter.
 func TestContextMeterResetsOnNewSession(t *testing.T) {
 	m := meterFixture(t, 1000000, 300000, batchMeterModelName(t))
 	next := m.startNewSession()
@@ -300,8 +280,6 @@ func TestContextMeterResetsOnNewSession(t *testing.T) {
 	}
 }
 
-// /clear starts a fresh session like /new: usage, panel and meter reset,
-// and the previous session stays available under /resume.
 func TestContextMeterClearsWithNewSession(t *testing.T) {
 	m := meterFixture(t, 1000000, 300000, batchMeterModelName(t))
 	store := testSessionStore(t)
@@ -333,8 +311,6 @@ func TestContextMeterClearsWithNewSession(t *testing.T) {
 	}
 }
 
-// Usage belongs to the session, not to the model: a receipt tagged with
-// another model still feeds this session's meter.
 func TestContextMeterCountsForeignModelReceipt(t *testing.T) {
 	m := meterFixture(t, 1000000, 0, "")
 	m, _ = m.recordUsageEvent("other-model", qgruntime.Usage{InputTokens: 300000, OutputTokens: 10}, transcriptRow{})
@@ -347,9 +323,6 @@ func TestContextMeterCountsForeignModelReceipt(t *testing.T) {
 	}
 }
 
-// Resuming adopts the session's own receipt whatever its model tag: usage
-// belongs to the session. A session without usage leaves the meter empty,
-// and the previous live value never leaks through the reload.
 func TestContextMeterFollowsResumedReceipt(t *testing.T) {
 	resumeWithUsage := func(t *testing.T, payload string) model {
 		t.Helper()
@@ -369,7 +342,6 @@ func TestContextMeterFollowsResumedReceipt(t *testing.T) {
 			}
 		}
 		m.sessionStore = store
-		// A live meter before the switch must not leak into the resumed session.
 		m, _ = m.recordUsageEvent(m.modelName, qgruntime.Usage{InputTokens: 100, OutputTokens: 5}, transcriptRow{})
 		if !m.meterLive {
 			t.Fatal("precondition: meter must be live before resume")
@@ -443,7 +415,6 @@ func TestContextMeterFollowsResumedReceipt(t *testing.T) {
 	})
 }
 
-// Compaction zeroes the meter; the next call's receipt sets the new value.
 func TestContextMeterResetsOnCompaction(t *testing.T) {
 	m := meterFixture(t, 1000000, 300000, batchMeterModelName(t))
 	m.compactInFlight = true
@@ -461,7 +432,6 @@ func TestContextMeterResetsOnCompaction(t *testing.T) {
 	}
 }
 
-// Used tokens without a known window render bare; the border stays plain.
 func TestContextMeterUnknownWindow(t *testing.T) {
 	m := meterFixture(t, 0, 483900, batchMeterModelName(t))
 	got := plainRender(t, m.statusLine(120))
@@ -487,23 +457,18 @@ func TestContextMeterUnknownWindow(t *testing.T) {
 	}
 }
 
-// The right side of the status line follows the meter state.
 func TestContextStatusTextShapes(t *testing.T) {
-	// Use plus window.
 	m := meterFixture(t, 1000000, 300000, batchMeterModelName(t))
 	if got := plainRender(t, m.statusLine(120)); !strings.Contains(got, "30% · 300k/1m") {
 		t.Fatalf("status should show pct and used/window, got %q", got)
 	}
-	// Narrow: only the percent.
 	if got := plainRender(t, m.statusLine(50)); !strings.Contains(got, "30%") || strings.Contains(got, "300k") {
 		t.Fatalf("narrow status should show only the percent, got %q", got)
 	}
-	// A live rate leaves the status line and moves to the composer border.
 	m.streamUsage = qgruntime.Usage{OutputTokens: 100, Elapsed: 2 * time.Second}
 	if got := plainRender(t, m.statusLine(120)); strings.Contains(got, "tok/s") {
 		t.Fatalf("status must not carry the rate, got %q", got)
 	}
-	// Usage arrival settles the faint rate; emitting wakes the live one.
 	fixed := time.Unix(2_000_000, 0)
 	m.now = func() time.Time { return fixed }
 	next, _ := m.Update(agentUsageProgressMsg{runID: m.activeRunID, usage: qgruntime.Usage{OutputTokens: 100, Elapsed: 2 * time.Second}})
@@ -518,19 +483,16 @@ func TestContextStatusTextShapes(t *testing.T) {
 	if got := plainRender(t, m.composerTopBorder(120)); !strings.Contains(got, "● 50 tok/s") {
 		t.Fatalf("border should show the live rate, got %q", got)
 	}
-	// No use yet, window known.
 	bare := meterFixture(t, 1000000, 0, "")
 	if got := plainRender(t, bare.statusLine(120)); !strings.Contains(got, "janela 1m") {
 		t.Fatalf("status should name the window before the first response, got %q", got)
 	}
-	// Nothing known: the old ctx readout is gone.
 	empty := meterFixture(t, 0, 0, "")
 	if got := plainRender(t, empty.statusLine(120)); strings.Contains(got, "ctx") || strings.Contains(got, "janela") {
 		t.Fatalf("status should show no context readout, got %q", got)
 	}
 }
 
-// Status line and composer box never exceed the terminal width.
 func TestContextMeterWidths(t *testing.T) {
 	for _, width := range []int{50, 80, 120} {
 		for name, m := range map[string]model{
@@ -554,7 +516,6 @@ func TestContextMeterWidths(t *testing.T) {
 			}
 		}
 	}
-	// Tiny widths keep the frame intact, model label included.
 	long := batchThreeLiveModel(t)
 	long.modelName = "cogito-2.1:671b-extra-long-model-name-beyond-forty-columns"
 	for _, width := range []int{0, 1, 4, 7, 8} {
@@ -569,8 +530,6 @@ func TestContextMeterWidths(t *testing.T) {
 	}
 }
 
-// The gateway catalog fills the per-model window the meter reads: a fake
-// /v1/models shaped like the qg gateway resolves apiContextWindow end to end.
 func TestContextMeterWindowFromGatewayCatalog(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

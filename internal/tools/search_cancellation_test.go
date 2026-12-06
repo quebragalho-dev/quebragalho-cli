@@ -10,12 +10,6 @@ import (
 	"testing"
 )
 
-// countingCancelContext returns context.Canceled from Err() once it has been
-// called more than "remaining" times, letting a test deterministically
-// cancel a loop after a fixed number of iterations instead of relying on
-// timing. A context.WithTimeout test would be flaky under a loaded or
-// shared CI runner, exactly the kind of test PR #464 was criticized for
-// elsewhere (TestCollectRespectsDeadlineUnderContinuousOutput).
 type countingCancelContext struct {
 	context.Context
 	remaining int
@@ -29,9 +23,6 @@ func (c *countingCancelContext) Err() error {
 	return nil
 }
 
-// buildLargeSearchTree creates n files, each containing a grep-matchable
-// line, so a walk that does NOT respect cancellation would have plenty of
-// work left to do (and matches to find) after the very first entry.
 func buildLargeSearchTree(t *testing.T, n int) string {
 	t.Helper()
 	root := t.TempDir()
@@ -44,13 +35,6 @@ func buildLargeSearchTree(t *testing.T, n int) string {
 	return root
 }
 
-// A cancelled run must stop the filesystem walk promptly instead of visiting
-// every remaining entry to completion. Before this fix, grep's Run/
-// RunWithSandbox discarded their context entirely, so cancelling the run
-// (Ctrl+C / /exit) had no effect on an in-flight, unscoped search: the walk
-// ran to completion regardless, and — because the TUI's exit path waits for
-// the cancelled run's own response before it can quit — the whole
-// application was stuck until the walk finished on its own.
 func TestGrepStopsWalkOnCancelledContext(t *testing.T) {
 	root := buildLargeSearchTree(t, 500)
 	tool := NewScopedGrepTool(root, nil)
@@ -84,8 +68,6 @@ func TestGrepRunWithSandboxStopsWalkOnCancelledContext(t *testing.T) {
 	}
 }
 
-// grep with a live (non-cancelled) context must still work normally: this
-// fix only short-circuits on cancellation, it does not change matching.
 func TestGrepStillMatchesWithLiveContext(t *testing.T) {
 	root := buildLargeSearchTree(t, 3)
 	tool := NewScopedGrepTool(root, nil)
@@ -96,11 +78,6 @@ func TestGrepStillMatchesWithLiveContext(t *testing.T) {
 	}
 }
 
-// Before this fix, only grep's walk checked ctx: once the walk had discovered
-// candidate files, match scanning could run to completion regardless of
-// cancellation. These tests cover both phases directly.
-// The walker must stop mid-walk once ctx is cancelled, not only when the
-// context was already cancelled before WalkDir starts.
 func TestGrepWalkStopsMidWalkOnCancelledContext(t *testing.T) {
 	root := buildLargeSearchTree(t, 50)
 	resolvedRoot, err := filepath.EvalSymlinks(root)

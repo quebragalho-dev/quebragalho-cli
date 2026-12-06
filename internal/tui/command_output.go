@@ -68,13 +68,8 @@ func commandCardTranscriptPayload(text string) (string, bool) {
 	return strings.TrimPrefix(text, commandCardTranscriptPrefix), true
 }
 
-// planCardTranscriptPrefix tags the plan-step detail card so it renders through
-// renderPlanCardRow — a minimal variant (dim grey border, calm status-tinted
-// title, no loud lime headers) — instead of the standard command-card styling.
 const planCardTranscriptPrefix = "\x00plan-card\x00"
 
-// renderPlanCard formats a plan-step detail card with the same structured text
-// as a command card, but tagged so it renders minimally.
 func renderPlanCard(output commandOutput) string {
 	return planCardTranscriptPrefix + formatCommandOutput(output)
 }
@@ -230,11 +225,6 @@ func compactCommandOutputText(text string) string {
 }
 
 func renderCommandOutput(output commandOutput) string {
-	// Route every command-info screen (/tools, /permissions, /context, /config,
-	// /sessions, doctor, …) through the styled command-card renderer so it gets
-	// real visual hierarchy (accent group headers, two-tone command rows) instead
-	// of the flat dim-grey system note. The structured text is unchanged — the
-	// prefix just selects the card renderer in renderRowModeUncached.
 	return commandCardTranscriptPrefix + formatCommandOutput(output)
 }
 

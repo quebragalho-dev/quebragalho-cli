@@ -59,8 +59,7 @@ func newCaptureArtifactTool(options LocalControlArtifactOptions) Tool {
 				Required:             []string{"action"},
 				AdditionalProperties: false,
 			},
-			safety: localControlSafety(enabled, SideEffectLocalControl, "Captures local browser, desktop, or terminal state into the configured artifact directory."),
-			// Captures write artifacts under the configured directory.
+			safety:       localControlSafety(enabled, SideEffectLocalControl, "Captures local browser, desktop, or terminal state into the configured artifact directory."),
 			capabilities: ToolCapabilities{Effect: EffectWorkspaceWrite, ThreadSafe: false},
 		},
 		browser:      localcontrol.NewBrowser(options.Browser),
@@ -354,10 +353,6 @@ func captureOKResult(driver string, request captureArtifactRequest, path string,
 	if helperOutput != "" {
 		output += "\n\n" + helperOutput
 	}
-	// Attach the artifact itself. Without this the model is told a screenshot
-	// exists and cannot look at it, which is the whole point of asking for one.
-	// A PDF or an unreadable file simply yields no image and the text stands on
-	// its own, so a capture is never failed over the attachment.
 	var images []qgruntime.ImageBlock
 	if image, err := imageinput.LoadFile(path, ""); err == nil {
 		images = []qgruntime.ImageBlock{image}

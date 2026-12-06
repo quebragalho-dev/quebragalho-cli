@@ -38,11 +38,6 @@ func TestRegistryBudgetRunsAfterRedactionAndSpillsRedactedOutput(t *testing.T) {
 	}
 }
 
-// The budget-layer spill takes text the registry boundary already scrubbed,
-// so it skips the configured-key redaction pass — but the boundary scrub must
-// still have run first. An assignment-shaped secret (caught only by the
-// boundary's RedactString, not by the spill's pattern scanner) must be absent
-// from the spill while the surrounding output is preserved byte-for-byte.
 func TestRegistryBudgetSpillKeepsBoundaryRedaction(t *testing.T) {
 	setTestTempDir(t)
 	secret := "db_password = hunter2-obscure-value"

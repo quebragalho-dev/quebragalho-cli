@@ -8,11 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// imagem_command_test.go cobre o /imagem (PR F): parse, lista do catálogo,
-// modelo desconhecido, falta de descrição, turno humano com o modelo nomeado
-// e catálogo vazio. A ferramenta generate_image já existe (outro PR); aqui o
-// catálogo é falso e nada toca a rede.
-
 func imagemTestCatalog() *agent.MediaCatalog {
 	catalog := agent.NewMediaCatalog()
 	catalog.Publish([]agent.MediaModel{
@@ -52,8 +47,6 @@ func TestParseImagemCommand(t *testing.T) {
 }
 
 func TestMatchImagemModelPrefixFamily(t *testing.T) {
-	// A armadilha da Coruja: "gpt-image-2" é prefixo de "gpt-image-2.5" e
-	// "gpt-image-2.6". Só o limite de palavra impede o modelo errado.
 	catalog := agent.NewMediaCatalog()
 	catalog.Publish([]agent.MediaModel{
 		{ID: "gpt-image-2", DisplayNames: []string{"GPT Image 2"}, Price1KBRL: "0.30"},
@@ -78,8 +71,6 @@ func TestMatchImagemModelPrefixFamily(t *testing.T) {
 			t.Fatalf("%q: got id=%q desc=%q ok=%v, want id=%q desc=%q", tc.input, entry.ID, desc, ok, tc.want, tc.desc)
 		}
 	}
-	// Sem modelo publicado com esse sufixo: o limite de palavra recusa em
-	// vez de entregar o 2.5 (sem ele, "gpt-image-2.5" casaria por prefixo).
 	for _, input := range []string{"gpt-image-2.55 um farol", "gpt-image-2x um farol", "gpt-image-20 um farol"} {
 		if entry, desc, ok := matchImagemModel(models, input); ok {
 			t.Fatalf("%q: unexpectedly matched id=%q desc=%q, want no match", input, entry.ID, desc)
@@ -93,16 +84,13 @@ func TestMatchImagemModel(t *testing.T) {
 	if !ok || entry.ID != "gpt-image-2.6" || desc != "um farol ao entardecer" {
 		t.Fatalf("id match = %#v %q %v", entry, desc, ok)
 	}
-	// Display name com espaços casa antes da primeira palavra sozinha.
 	entry, desc, ok = matchImagemModel(models, "GPT Image 2.6 um farol")
 	if !ok || entry.ID != "gpt-image-2.6" || desc != "um farol" {
 		t.Fatalf("display match = %#v %q %v", entry, desc, ok)
 	}
-	// Caixa não importa.
 	if _, _, ok = matchImagemModel(models, "GPT-IMAGE-2.6 um farol"); !ok {
 		t.Fatal("case-insensitive id should match")
 	}
-	// Só o modelo, sem descrição: casa, com descrição vazia.
 	entry, desc, ok = matchImagemModel(models, "nano-banana-2")
 	if !ok || entry.ID != "nano-banana-2" || desc != "" {
 		t.Fatalf("bare model = %#v %q %v", entry, desc, ok)
@@ -193,8 +181,6 @@ func TestImagemKnownModelSubmitsHumanTurnNamingTheModel(t *testing.T) {
 	if userRow == nil {
 		t.Fatalf("expected a user turn in %#v", next.transcript)
 	}
-	// O turno nomeia o modelo por display name E id: a trava aceita qualquer
-	// dos dois, e a descrição viaja verbatim.
 	for _, want := range []string{"GPT Image 2.6", "gpt-image-2.6", "um farol ao entardecer"} {
 		if !strings.Contains(userRow.text, want) {
 			t.Fatalf("turn = %q, missing %q", userRow.text, want)

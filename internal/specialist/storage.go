@@ -116,12 +116,6 @@ func writeSpecialistReplacementWith(path string, content string, rename func(str
 		return fmt.Errorf("create temporary specialist file: %w", err)
 	}
 	tempPath := temp.Name()
-	// The temporary file never survives this function, on any path: a successful
-	// replace has already consumed it, and every failure — including the Windows
-	// partial-replace recoveries in fsutil — discards it here. Recovery from a
-	// failed overwrite is therefore always about the ORIGINAL (which fsutil either
-	// rolls back or names in its error), never about this file, and no error text
-	// should tell an operator to go looking for it.
 	defer func() {
 		_ = temp.Close()
 		_ = os.Remove(tempPath)
@@ -139,8 +133,6 @@ func writeSpecialistReplacementWith(path string, content string, rename func(str
 			return fmt.Errorf("refusing to overwrite symlink specialist file: %s", path)
 		}
 		if runtime.GOOS != "windows" {
-			// The old in-place overwrite retained manually configured Unix modes.
-			// Preserve that behavior when publishing a replacement inode.
 			if err := temp.Chmod(info.Mode().Perm()); err != nil {
 				return fmt.Errorf("preserve specialist file permissions: %w", err)
 			}
@@ -156,18 +148,9 @@ func writeSpecialistReplacementWith(path string, content string, rename func(str
 		return fmt.Errorf("close temporary specialist file: %w", err)
 	}
 
-	// On Unix, the same-directory rename publishes the complete file atomically.
-	// On Windows, ReplaceFileW is used to preserve the destination DACL rather
-	// than publishing the temporary file's inherited DACL. ReplaceFileW can
-	// briefly leave the destination name absent; specialistFilesMu prevents
-	// QG-managed loads in this process from observing that window, but external
-	// processes and editors are not synchronized.
 	if err := fsutil.ReplaceWithRetry(tempPath, path, rename); err != nil {
 		return fmt.Errorf("replace specialist file: %w", err)
 	}
-	// The replacement is committed at this point. As in the sessions store,
-	// opening/fsyncing the parent directory only improves crash durability and
-	// must not turn a successful overwrite into an API failure.
 	_ = syncDir(filepath.Dir(path))
 	return nil
 }

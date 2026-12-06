@@ -37,9 +37,6 @@ func TestBuildReportBucketsByDayAndSumsTokens(t *testing.T) {
 		usageEvent(t, "s1", 1, "2026-06-01T09:00:00Z", 1000, 200),
 		usageEvent(t, "s1", 2, "2026-06-01T11:00:00Z", 500, 100),
 		usageEvent(t, "s2", 1, "2026-06-02T09:00:00Z", 2000, 400),
-		// Non-UTC offset event: local day is 2026-06-01, but its UTC instant is
-		// 2026-06-02T06:30:00Z, so it must bucket under 2026-06-02 (the UTC day),
-		// not 2026-06-01.
 		usageEvent(t, "s3", 1, "2026-06-01T23:30:00-07:00", 300, 50),
 	}
 	meta := []sessions.Metadata{
@@ -61,8 +58,6 @@ func TestBuildReportBucketsByDayAndSumsTokens(t *testing.T) {
 	if report.Buckets[0].Requests != 2 || report.Buckets[0].TotalTokens != 1800 {
 		t.Fatalf("day-1 aggregation wrong: %+v", report.Buckets[0])
 	}
-	// Day-2 holds the UTC 2026-06-02 event (2400 tokens) plus the offset event
-	// whose UTC day is also 2026-06-02 (350 tokens) = 2 requests, 2750 tokens.
 	if report.Buckets[1].Requests != 2 || report.Buckets[1].TotalTokens != 2750 {
 		t.Fatalf("day-2 aggregation wrong (offset event must bucket under UTC 2026-06-02): %+v", report.Buckets[1])
 	}
@@ -110,9 +105,6 @@ func TestBuildReportPricesFromEventModelWhenPresent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultRegistry: %v", err)
 	}
-	// An escalation-run event carries its own model. The session metadata has no
-	// model id, so cost can only be reconstructed from the event's model — proving
-	// the report prefers payload.Model rather than ignoring it.
 	payload, err := json.Marshal(map[string]any{
 		"promptTokens":     1000,
 		"completionTokens": 200,
@@ -129,7 +121,7 @@ func TestBuildReportPricesFromEventModelWhenPresent(t *testing.T) {
 		CreatedAt: "2026-06-01T09:00:00Z",
 		Payload:   payload,
 	}}
-	meta := []sessions.Metadata{{SessionID: "s1", ModelID: ""}} // no session-level model
+	meta := []sessions.Metadata{{SessionID: "s1", ModelID: ""}}
 
 	report, err := BuildReport(events, meta, &registry, 10)
 	if err != nil {

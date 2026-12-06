@@ -99,7 +99,6 @@ func TestCredentialDenyReadPathsCoversIssue815Stores(t *testing.T) {
 		}
 	}
 
-	// Verify both Seatbelt and Linux bwrap plans enforce the newly added stores.
 	sbpl := seatbeltProfileFromPermissionProfile(profile, DefaultPolicy(), "")
 	for _, mustDeny := range []string{sshDir, gnupgDir, kubeDir, filepath.Join(home, ".pypirc"), ghDir} {
 		norm := normalizeProfilePath(mustDeny)
@@ -141,7 +140,7 @@ func TestScrubSensitiveEnvCoversIssue815TokensAndRedactionKeys(t *testing.T) {
 		"QG_OAUTH_STORAGE=file",
 	}
 
-	scrubbed := scrubSensitiveEnv(inputEnv)
+	scrubbed := scrubSensitiveEnvWithHeuristic(inputEnv, true)
 	got := make(map[string]string, len(scrubbed))
 	for _, entry := range scrubbed {
 		k, v, ok := strings.Cut(entry, "=")

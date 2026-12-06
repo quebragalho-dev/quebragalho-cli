@@ -18,13 +18,8 @@ const (
 	StatusPaused = "paused"
 )
 
-// ErrJobNotFound is returned (wrapped) by Get when a job's metadata file is
-// absent — a genuinely removed job. Callers use errors.Is to distinguish this
-// from a transient read failure (IO error, permission), which must NOT be
-// treated as "job removed".
 var ErrJobNotFound = errors.New("cron job not found")
 
-// Job is a stored scheduled job.
 type Job struct {
 	ID        string    `json:"id"`
 	Expr      string    `json:"expr"`
@@ -37,7 +32,6 @@ type Job struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// RunRecord is one fire's outcome, appended to the job's runs.jsonl.
 type RunRecord struct {
 	JobID        string    `json:"jobId"`
 	At           time.Time `json:"at"`
@@ -46,8 +40,6 @@ type RunRecord struct {
 	Error        string    `json:"error,omitempty"`
 }
 
-// StoreOptions configures a Store. RootDir defaults to DefaultRoot(os env); Now
-// defaults to time.Now. Both injectable for tests.
 type StoreOptions struct {
 	RootDir string
 	Now     func() time.Time
@@ -70,14 +62,10 @@ func NewStore(opts StoreOptions) *Store {
 	return &Store{root: root, now: now}
 }
 
-// DefaultRoot mirrors sessions.DefaultRoot: <XDG_DATA_HOME|~/.local/share>/qg/cron.
 func DefaultRoot(env map[string]string) string {
 	dataHome := strings.TrimSpace(env["XDG_DATA_HOME"])
 	home := strings.TrimSpace(env["HOME"])
 	if home == "" {
-		// Mirror sessions.DefaultRoot: fall back to the OS user home so an unset
-		// HOME (Windows, restricted shells) doesn't yield a RELATIVE ".local/share"
-		// under the caller's cwd, which would scatter cron data per working dir.
 		if userHome, err := os.UserHomeDir(); err == nil {
 			home = userHome
 		}
@@ -93,7 +81,6 @@ func envMap() map[string]string {
 	return map[string]string{"XDG_DATA_HOME": os.Getenv("XDG_DATA_HOME"), "HOME": os.Getenv("HOME")}
 }
 
-// Add assigns an ID + CreatedAt and writes the job's metadata.json.
 func (s *Store) Add(job Job) (Job, error) {
 	if job.Status == "" {
 		job.Status = StatusActive
@@ -103,12 +90,6 @@ func (s *Store) Add(job Job) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	// Held from reservation through initial persistence: without this, Remove
-	// (which takes the same per-ID lock before deleting) could delete the
-	// bare reservation directory the instant after Mkdir and report success,
-	// then writeJob's MkdirAll would silently resurrect it and persist the
-	// job anyway — or a second Add could re-reserve the freed id while this
-	// writer is still running, putting two writers on the same metadata path.
 	defer unlock()
 	job.ID = id
 	if err := s.writeReservedJob(job); err != nil {
@@ -117,11 +98,6 @@ func (s *Store) Add(job Job) (Job, error) {
 	return job, nil
 }
 
-// reserveID atomically reserves an unused job id (by os.Mkdir-ing its
-// directory) and returns the per-ID lock held for that id, still acquired.
-// The caller must release it (via the returned unlock) only once the
-// reservation has been committed (metadata.json written) or torn down —
-// see Add.
 func (s *Store) reserveID() (string, func(), error) {
 	if err := os.MkdirAll(s.root, 0o700); err != nil {
 		return "", nil, fmt.Errorf("create cron store root: %w", err)
@@ -151,9 +127,6 @@ func (s *Store) reserveID() (string, func(), error) {
 
 func (s *Store) jobDir(id string) string { return filepath.Join(s.root, id) }
 
-// validID rejects ids that could escape the store root (path separators or
-// traversal). reserveID-generated timestamp ids always pass; this guards
-// externally-supplied ids (get/update/remove/append).
 func validID(id string) bool {
 	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`) && filepath.Base(id) == id
 }
@@ -197,8 +170,6 @@ func (s *Store) Get(id string) (Job, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return Job{}, fmt.Errorf("cron job %q: %w", id, ErrJobNotFound)
 		}
-		// A transient read failure (IO error, permission) is NOT a missing job;
-		// surface it as a distinct error so callers don't mistake it for removal.
 		return Job{}, fmt.Errorf("read cron job %q: %w", id, err)
 	}
 	var job Job
@@ -223,13 +194,6 @@ func (s *Store) Update(job Job) error {
 	return s.writeJob(job)
 }
 
-// Mutate atomically updates job id under the per-job cross-process lock, closing
-// the read-modify-write race between concurrent schedulers (and against Update/
-// Remove). It re-reads the CURRENT on-disk job and passes it to mutate along with
-// any read error; mutate returns the job to persist. A removed job aborts with
-// ErrJobNotFound (no recreate). A transient read error (not removal) is surfaced
-// via readErr so the caller can still persist a best-effort state — the fire path
-// advances the schedule regardless, to avoid a re-fire.
 func (s *Store) Mutate(id string, mutate func(current Job, readErr error) (Job, error)) (Job, error) {
 	if !validID(id) {
 		return Job{}, fmt.Errorf("invalid cron job id %q", id)
@@ -283,7 +247,7 @@ func (s *Store) List() ([]Job, error) {
 			continue
 		}
 		if _, statErr := os.Stat(filepath.Join(s.jobDir(e.Name()), "metadata.json")); statErr != nil {
-			continue // a directory without metadata.json is not a job
+			continue
 		}
 		job, gerr := s.Get(e.Name())
 		if gerr != nil {
@@ -292,8 +256,6 @@ func (s *Store) List() ([]Job, error) {
 		}
 		jobs = append(jobs, job)
 	}
-	// Surface corrupt jobs (jobs slice is still authoritative; callers treat this
-	// as a warning, not a fatal error, so one bad job never hides the rest).
 	if len(corrupt) > 0 {
 		return jobs, fmt.Errorf("skipped %d unreadable cron job(s): %s", len(corrupt), strings.Join(corrupt, ", "))
 	}
@@ -309,10 +271,6 @@ func (s *Store) AppendRun(id string, rec RunRecord) error {
 		return err
 	}
 	defer unlock()
-	// Bail if the job was removed (e.g. mid-run) — otherwise the MkdirAll below
-	// would resurrect a deleted job's directory with an orphaned runs.jsonl and no
-	// metadata.json (which Runs would then still return). Under the per-job lock
-	// this stat-then-write is race-free against a concurrent Remove.
 	if _, err := os.Stat(filepath.Join(s.jobDir(id), "metadata.json")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -336,7 +294,6 @@ func (s *Store) AppendRun(id string, rec RunRecord) error {
 		_ = f.Close()
 		return err
 	}
-	// Surface a buffered-write failure that only materializes on Close.
 	return f.Close()
 }
 

@@ -9,18 +9,14 @@ import (
 	"time"
 )
 
-// UsageMaxWindow is the widest from/to span the usage endpoint accepts.
 const UsageMaxWindow = 31 * 24 * time.Hour
 
-// UsageParams selects the reporting window and scope. Zero times omit the
-// query parameter, letting the gateway default to the last 24 hours.
 type UsageParams struct {
 	From  time.Time
 	To    time.Time
-	Scope string // "", "user" or "key"
+	Scope string
 }
 
-// UsageReport is the gateway's token accounting for the requested window.
 type UsageReport struct {
 	From              string `json:"from"`
 	To                string `json:"to"`
@@ -31,13 +27,10 @@ type UsageReport struct {
 	CachedInputTokens int64  `json:"cached_input_tokens"`
 }
 
-// Total is billed tokens for the window. InputTokens already contains
-// CachedInputTokens (gateway contract), so total is simply input + output.
 func (r UsageReport) Total() int64 {
 	return r.InputTokens + r.OutputTokens
 }
 
-// Usage fetches the token accounting window from GET /v1/usage.
 func (c *Client) Usage(ctx context.Context, params UsageParams) (UsageReport, error) {
 	if params.Scope != "" && params.Scope != "user" && params.Scope != "key" {
 		return UsageReport{}, fmt.Errorf("qg account: scope must be user or key, got %q", params.Scope)

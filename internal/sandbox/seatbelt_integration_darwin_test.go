@@ -12,13 +12,6 @@ import (
 	"time"
 )
 
-// TestSeatbeltEnforcesExtraWriteRoots runs real /bin/sh commands under
-// sandbox-exec to prove the OS kernel enforces the scope's write roots: writes
-// inside the workspace and inside a user-granted extra root succeed, while a
-// write outside every root is denied by seatbelt itself (not merely by the
-// policy preflight). It gates on the host backend the same way
-// TestBashToolRunsWithHostSandboxBackendWhenAvailable does in
-// internal/tools/bash_tool_test.go.
 func TestSeatbeltEnforcesExtraWriteRoots(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -30,12 +23,6 @@ func TestSeatbeltEnforcesExtraWriteRoots(t *testing.T) {
 
 	workspace := t.TempDir()
 	extra := t.TempDir()
-	// The "outside" target must live OUTSIDE the sandbox's baseline-writable temp
-	// trees: the profile now allows /tmp and /var/folders for parity with the
-	// Linux backend's shared host temp roots. t.TempDir() lives under
-	// $TMPDIR (/var/folders on macOS), which is writable, so a write there would no
-	// longer be denied. Use a directory under $HOME to prove the kernel denies a
-	// write to an ungranted, non-temp location.
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skipf("no home dir for an out-of-allowlist write target: %v", err)
@@ -56,9 +43,6 @@ func TestSeatbeltEnforcesExtraWriteRoots(t *testing.T) {
 		Backend:       backend,
 	})
 
-	// Scope roots are symlink-resolved (macOS /var -> /private/var), and the
-	// seatbelt profile allows the resolved subpaths. Use resolved paths for the
-	// write targets so success/denial assertions compare like with like.
 	resolvedWorkspace := scope.Roots()[0]
 	resolvedExtra := scope.Roots()[1]
 	resolvedOutside := resolvedTestPath(t, outside)
@@ -73,9 +57,6 @@ func TestSeatbeltEnforcesExtraWriteRoots(t *testing.T) {
 	})
 
 	t.Run("WriteOutsideAllRootsIsDenied", func(t *testing.T) {
-		// Denial only holds if the target isn't under a baseline-writable subpath.
-		// Some environments set $HOME under $TMPDIR; skip there since the sandbox
-		// legitimately allows temp writes and denial can't be demonstrated.
 		for _, sub := range sandboxWritableSubpaths {
 			if resolvedOutside == sub || strings.HasPrefix(resolvedOutside, sub+string(os.PathSeparator)) {
 				t.Skipf("outside path %s is under writable subpath %s; cannot demonstrate denial", resolvedOutside, sub)
@@ -101,11 +82,6 @@ func TestSeatbeltEnforcesExtraWriteRoots(t *testing.T) {
 	})
 }
 
-// TestSeatbeltAllowsGitMetadataWritesExceptHooksAndConfig proves under a real
-// sandbox-exec run that git subprocesses can write their own metadata (the
-// fix for git fetch/commit/add failing under the sandbox), while .git/hooks
-// and .git/config - the two subpaths that can turn a write into code
-// execution or a credential/remote hijack - stay kernel-denied.
 func TestSeatbeltAllowsGitMetadataWritesExceptHooksAndConfig(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -165,9 +141,6 @@ func TestSeatbeltAllowsGitMetadataWritesExceptHooksAndConfig(t *testing.T) {
 	})
 }
 
-// runSeatbeltShellWrite launches /bin/sh through the engine's sandbox-exec
-// wrapping and asks it to write content to target. It returns the combined
-// output and the run error so callers can assert success or kernel denial.
 func runSeatbeltShellWrite(t *testing.T, engine *Engine, target string, content string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

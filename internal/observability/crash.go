@@ -1,9 +1,3 @@
-// Package observability provides dependency-free crash capture for the CLI: a
-// recovered panic is written to a local crash report (timestamp, label, stack)
-// and surfaced to the user as a brief notice instead of a raw stack trace. It is
-// the fail-open foundation for remote crash/metrics reporting — a Sentry/OTEL
-// adapter can hook the same Recover/report path when configured — without
-// pulling those dependencies into the base build.
 package observability
 
 import (
@@ -21,14 +15,10 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/privatedir"
 )
 
-// crashExitCode is returned when a top-level panic is recovered.
 const crashExitCode = 1
 
 const crashTempPrefix = ".crash-report-"
 
-// ErrCrashReportCommitted marks an error that happened after a complete crash
-// report was published. Callers may still use the returned path and should
-// surface the error as a cleanup warning rather than as a failed publication.
 var ErrCrashReportCommitted = errors.New("crash report publication committed")
 
 type crashReportCommittedError struct {
@@ -51,13 +41,11 @@ type crashReportHooks struct {
 	remove          func(*os.Root, string) error
 }
 
-// FormatCrashReport renders a human-readable crash report.
 func FormatCrashReport(label string, recovered any, stack []byte, ts time.Time) string {
 	return fmt.Sprintf("qg crash report\ntime:  %s\nlabel: %s\npanic: %v\n\nstack:\n%s\n",
 		ts.UTC().Format(time.RFC3339), label, recovered, stack)
 }
 
-// WriteCrashReport writes a crash report file into dir and returns its path.
 func WriteCrashReport(dir, label string, recovered any, stack []byte, ts time.Time) (string, error) {
 	return writeCrashReport(dir, label, recovered, stack, ts, crashReportHooks{})
 }
@@ -157,9 +145,6 @@ func writeCrashReport(dir, label string, recovered any, stack []byte, ts time.Ti
 	return path, nil
 }
 
-// publishCrashFallback atomically renames the complete staging file to an
-// unpredictable unused name. The no-replace operation is the collision check;
-// there is no check-then-rename window in which another report can be replaced.
 func publishCrashFallback(root *os.Root, timestampName, tempName string, rename func(*os.Root, string, string) error) (string, error) {
 	if rename == nil {
 		rename = renameNoReplace
@@ -227,9 +212,6 @@ func openCrashDirectory(dir string) (*os.Root, error) {
 	clean := filepath.Clean(dir)
 	defaultDir := filepath.Clean(DefaultCrashDir())
 	parent := filepath.Dir(clean)
-	// The default layout shares ~/.qg with the daemon runtime fallback. Keep
-	// both the shared parent and the crash-report child private. Custom crash
-	// destinations are hardened at the caller-supplied boundary only.
 	if clean == defaultDir && filepath.Base(clean) == "crashes" && filepath.Base(parent) == ".qg" {
 		if err := privatedir.Ensure(parent); err != nil {
 			return nil, fmt.Errorf("secure crash report parent: %w", err)
@@ -242,7 +224,6 @@ func openCrashDirectory(dir string) (*os.Root, error) {
 	return root, nil
 }
 
-// DefaultCrashDir is where crash reports are written by default.
 func DefaultCrashDir() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".qg", "crashes")
@@ -250,10 +231,6 @@ func DefaultCrashDir() string {
 	return filepath.Join(os.TempDir(), "qg-crashes")
 }
 
-// Recover is deferred at a top-level entrypoint. On a panic it captures the
-// stack, writes a crash report under dir, prints a brief notice to stderr, and
-// sets *code to a crash exit code. It is fail-open: if the report can't be
-// written it still reports the crash with the stack inline. No panic escapes.
 func Recover(dir, label string, stderr io.Writer, code *int) {
 	recovered := recover()
 	if recovered == nil {

@@ -4,20 +4,10 @@ import (
 	"testing"
 )
 
-// TestScanDetectsNonHblJWTAndJWE pins JWT shapes whose header is not the
-// common {"alg"} ("eyJhbGciOi...") form, plus a full five-segment compact
-// JWE. The scanner probes the "eyJ" marker before running the pattern; every
-// token below carries "eyJ" but none carries a rarer marker, so narrowing the
-// probe (or dropping a segment form) leaves one of these undetected and
-// fails the table.
 func TestScanDetectsNonHblJWTAndJWE(t *testing.T) {
 	cases := []string{
-		// Three-segment JWT with a {"typ"} header: the strict form matches
-		// (both segments start with eyJ).
 		"eyJ0eXAiOiJKV1QifQ.eyJzdWIiOiIxIn0.c2lnbmF0dXJlMTIz",
-		// Loose form: payload is opaque, only the header starts with eyJ.
 		"eyJ0eXAiOiJKV1QifQ.cGF5bG9hZDEy.c2lnbmF0dXJlMTIz",
-		// Full compact JWE: header, encrypted key, IV, ciphertext, tag.
 		"eyJ0eXAiOiJKV1QifQ.ZW5jcnlwdGVka2V5.aXZ2ZWN0b3IxMg.Y2lwaGVydGV4dDEy.dGFnMTIzNDU2Nzg",
 	}
 	for _, token := range cases {

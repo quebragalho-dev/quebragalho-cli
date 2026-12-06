@@ -4,23 +4,17 @@ import (
 	"testing"
 )
 
-// Repro for sm3 M1: cancel in Starting must fully reset the session twins.
-// On untouched dev reset() leaves voiceStopPending/spaceHeld/regionStart/
-// regionEnd/regionAnchor behind, so a release deferred in Starting leaks and
-// the NEXT recording stops alone as soon as it opens.
 func TestDictationCancelInStartingMustNotLeakVoiceStop(t *testing.T) {
 	m := model{dictation: batchOnlyController()}
 	m.dictation.sessionID = 7
 	m.dictation.phase = dictStarting
 	m.dictation.spaceHeld = true
 
-	// Release during Starting defers the stop.
 	next, _ := m.handleVoiceCaptureRelease()
 	if !next.dictation.voiceStopPending {
 		t.Fatal("precondition: release in Starting must defer the stop")
 	}
 
-	// Cancel while still Starting.
 	next, _ = next.cancelDictation()
 	if next.dictation.phase != dictIdle {
 		t.Fatalf("cancel must return to idle, got %v", next.dictation.phase)
@@ -36,7 +30,6 @@ func TestDictationCancelInStartingMustNotLeakVoiceStop(t *testing.T) {
 			next.dictation.regionStart, next.dictation.regionEnd, next.dictation.regionAnchor)
 	}
 
-	// Start again: the new recording must keep recording.
 	restarted, _ := next.startDictation()
 	sid := restarted.dictation.sessionID
 	after, _ := restarted.handleDictationStarted(dictationStartedMsg{sessionID: sid})
@@ -45,8 +38,6 @@ func TestDictationCancelInStartingMustNotLeakVoiceStop(t *testing.T) {
 	}
 }
 
-// Same reset hole for the live region twins: a cancel must drop the region
-// coordinates, not just deactivate the region.
 func TestDictationCancelMustDropRegionTwins(t *testing.T) {
 	m := model{dictation: batchOnlyController()}
 	m.setComposerState(composerState{text: "hello world", cursor: 5})

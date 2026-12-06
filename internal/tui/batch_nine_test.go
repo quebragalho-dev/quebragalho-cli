@@ -21,8 +21,6 @@ func TestBatchNineContextStatusSimple(t *testing.T) {
 			for _, width := range []int{40, 57, 58, 79, 80, 99, 100, 120} {
 				got := plainRender(t, m.statusLine(width))
 				assertNotContains(t, got, "fallback/docs")
-				// No live API window: the meter shows nothing rather than
-				// the old fixed guess.
 				assertNotContains(t, got, "ctx")
 				assertNotContains(t, got, "janela")
 				if lipgloss.Width(got) > width {

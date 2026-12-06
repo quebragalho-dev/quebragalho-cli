@@ -15,8 +15,6 @@ const (
 	outputBudgetSpillCreatedMeta            = "output_budget_spill_created"
 )
 
-// applyRegistryOutputBudget is the common post-redaction semantic budgeting
-// boundary for tools that do not already own a deliberate output budget.
 func applyRegistryOutputBudget(tool Tool, toolName string, args map[string]any, result Result) Result {
 	budget := registryOutputBudget(toolName)
 	if budget.maxEstimatedTokens <= 0 && budget.hardMaxBytes <= 0 {
@@ -46,9 +44,6 @@ func applyRegistryOutputBudget(tool Tool, toolName string, args map[string]any, 
 	return result
 }
 
-// applySelfManagedOutputBudget applies semantic retention to tools that retain
-// output with their own capture-aware limits. Their explicit budgets remain
-// authoritative, rather than being replaced by the registry default ceiling.
 func applySelfManagedOutputBudget(tool Tool, toolName string, args map[string]any, result Result) Result {
 	budget := selfManagedOutputBudget(toolName, args)
 	if budget.maxEstimatedTokens <= 0 && budget.hardMaxBytes <= 0 {
@@ -79,8 +74,6 @@ func applySelfManagedOutputBudget(tool Tool, toolName string, args map[string]an
 func selfManagedOutputBudget(toolName string, args map[string]any) outputBudget {
 	switch toolName {
 	case "bash":
-		// bash previously exposed at most 32 KiB from each stream. Keep that
-		// combined 64 KiB ceiling while selecting its contents semantically.
 		return outputBudget{maxEstimatedTokens: (bashOutputBudgetBytes * 2) / 4, hardMaxBytes: bashOutputBudgetBytes * 2}
 	case ExecCommandToolName:
 		maxOutputTokens := defaultMaxOutputTokens
@@ -93,18 +86,11 @@ func selfManagedOutputBudget(toolName string, args map[string]any) outputBudget 
 	}
 }
 
-// RebudgetAfterHook reapplies the registry's redaction and output limits after
-// an afterTool hook appends model-visible feedback to a completed result. The
-// initial registry pass has already run; this second pass is limited to the
-// newly combined result so hooks cannot bypass the established safety ceiling.
 func (registry *Registry) RebudgetAfterHook(toolName string, args map[string]any, result Result) Result {
 	result = scrubResultSecrets(result)
 	boundaryOutput := result.Output
 	tool, _ := registry.Get(toolName)
 	if _, ok := tool.(selfBudgeting); ok {
-		// Match the primary registry boundary: self-managed tools keep their
-		// call-specific capture/output budget instead of being tightened or
-		// loosened to the generic registry ceiling after hook feedback.
 		result = applySelfManagedOutputBudget(tool, toolName, args, result)
 		return finalizeToolOutcome(result, boundaryOutput)
 	}
@@ -114,8 +100,6 @@ func (registry *Registry) RebudgetAfterHook(toolName string, args map[string]any
 }
 
 func registryOutputBudget(toolName string) outputBudget {
-	// MCP tools share the wider MCP lane (25k default, MAX_MCP_OUTPUT_TOKENS)
-	// so the semantic budget agrees with the hard ceiling below.
 	if strings.HasPrefix(toolName, mcpToolNamePrefix) {
 		ceilingTokens := resolveMCPOutputCeilingTokens()
 		if ceilingTokens <= 0 {
@@ -155,10 +139,6 @@ func resolveOutputCategory(tool Tool, toolName string, args map[string]any) outp
 	}
 }
 
-// annotateSelfBudgetedOutput records the same compact metadata for tools whose
-// existing capture/budget implementation remains authoritative in PR11. It
-// does not re-budget their text or claim that raw_bytes represents every byte a
-// subprocess produced beyond its established capture limits.
 func annotateSelfBudgetedOutput(tool Tool, toolName string, args map[string]any, result Result) Result {
 	retainedBytes := len(result.Output)
 	originalBytes := retainedBytes
@@ -202,13 +182,6 @@ func shellOutputCategory(command string) outputCategory {
 	return outputCategoryProcess
 }
 
-// attachExistingSpill reuses QG's hardened per-user spill directory. output
-// is the already-redacted text received by this layer (every caller runs
-// after the registry boundary scrub, scrubResultSecrets); it may itself be a
-// capture-bounded view produced by a subprocess tool. The spill therefore
-// uses the redacted-input variant: the boundary's configured-key redaction
-// already ran on these exact bytes, and only the pattern-based secret
-// scanner (which the boundary does not run) still applies.
 func attachExistingSpill(toolName, output string, budget outputBudget, current budgetedOutput) budgetedOutput {
 	path := spillRedactedOutput(toolName, output)
 	if path == "" {
@@ -222,9 +195,6 @@ func attachExistingSpill(toolName, output string, budget outputBudget, current b
 	base := budgetSemanticOutput(output, current.category, reduced)
 	text := strings.TrimRight(base.text, "\n") + "\n" + notice
 	if !fitsOutputBudget(text, budget) {
-		// An unusually long temp path or tiny configured ceiling can leave no
-		// room for the full notice. Keep the safe bounded result; the spill still
-		// exists but is intentionally not advertised with a chopped reference.
 		current.spillPath = path
 		return current
 	}
@@ -250,16 +220,12 @@ func addOutputBudgetMetadata(meta map[string]string, output budgetedOutput) map[
 	meta[outputBudgetEstimatedOriginalTokensMeta] = strconv.Itoa(output.estimatedOriginalTokens)
 	meta[outputBudgetEstimatedRetainedTokensMeta] = strconv.Itoa(output.estimatedRetainedTokens)
 	meta[outputBudgetSpillCreatedMeta] = strconv.FormatBool(output.spillPath != "")
-	// These established fields describe the final model-visible output. Refresh
-	// them on every pass because redaction and after-tool hooks may change the
-	// text even when this pass does not newly truncate it.
 	meta["emitted_bytes"] = strconv.Itoa(output.retainedBytes)
 	meta["estimated_tokens"] = strconv.Itoa(output.estimatedRetainedTokens)
 	if output.reason != "" {
 		meta[outputBudgetReasonMeta] = output.reason
 	}
 	if output.truncated {
-		// Preserve the existing metadata vocabulary used by callers and tests.
 		if _, exists := meta["raw_bytes"]; !exists {
 			meta["raw_bytes"] = strconv.Itoa(output.originalBytes)
 		}

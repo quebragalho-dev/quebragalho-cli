@@ -11,8 +11,6 @@ func mcpOutputOfTokens(tokens int) Result {
 	return Result{Status: StatusOK, Output: strings.Repeat("x", tokens*4)}
 }
 
-// Between 10k and 25k tokens the model keeps the full output but sees a
-// warning: the turn continues with eyes open instead of silently bloating.
 func TestMCPOutputWarnsAbove10kTokens(t *testing.T) {
 	t.Setenv("MAX_MCP_OUTPUT_TOKENS", "")
 	result := enforceOutputCeiling("mcp_docs_lookup", mcpOutputOfTokens(12_000))
@@ -27,8 +25,6 @@ func TestMCPOutputWarnsAbove10kTokens(t *testing.T) {
 	}
 }
 
-// Past 25k tokens the output is capped head+tail, the full text spills to
-// disk, and the model gets the path — nothing is lost.
 func TestMCPOutputCapsAt25kWithSpillPath(t *testing.T) {
 	t.Setenv("MAX_MCP_OUTPUT_TOKENS", "")
 	t.Setenv("TMPDIR", t.TempDir())
@@ -36,8 +32,6 @@ func TestMCPOutputCapsAt25kWithSpillPath(t *testing.T) {
 	if !result.Truncated {
 		t.Fatal("30k-token MCP output must be truncated")
 	}
-	// The MCP lane is 25k, wider than the 16k universal ceiling: the retained
-	// output must exceed what the universal ceiling would keep.
 	if len(result.Output) <= 16_000*4 {
 		t.Fatalf("retained %d bytes, want the wider MCP lane past 16k tokens", len(result.Output))
 	}
@@ -73,7 +67,6 @@ func spillPathFromNotice(t *testing.T, output string) string {
 	return path
 }
 
-// MAX_MCP_OUTPUT_TOKENS overrides the 25k default per environment.
 func TestMCPOutputCeilingEnvOverridesDefault(t *testing.T) {
 	t.Setenv("MAX_MCP_OUTPUT_TOKENS", "100")
 	result := enforceOutputCeiling("mcp_docs_lookup", mcpOutputOfTokens(200))
@@ -82,7 +75,6 @@ func TestMCPOutputCeilingEnvOverridesDefault(t *testing.T) {
 	}
 }
 
-// Small MCP outputs pass through untouched: no warning, no truncation.
 func TestMCPOutputSmallPassesThrough(t *testing.T) {
 	t.Setenv("MAX_MCP_OUTPUT_TOKENS", "")
 	result := enforceOutputCeiling("mcp_docs_lookup", mcpOutputOfTokens(100))

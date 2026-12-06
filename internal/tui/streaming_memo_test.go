@@ -27,7 +27,6 @@ func TestCachedDisplayWidthMatchesLipgloss(t *testing.T) {
 			t.Errorf("cachedDisplayWidth(%q) = %d, want %d", s, got, want)
 		}
 	}
-	// A repeated word measures once per distinct string, not per frame.
 	for i := 0; i < 100; i++ {
 		cachedDisplayWidth("lorem")
 	}
@@ -61,11 +60,6 @@ func TestStreamingStyledLinesSurviveThemeChange(t *testing.T) {
 	}
 }
 
-// TestStreamingMemosStayBounded pins the memory bound behaviorally: filling
-// both tables with megabytes of wide lines must keep retained bytes flat
-// (tables drop and recompute instead of growing with the stream) and every
-// value must still render correctly afterwards. Retained bytes are measured by
-// scanning the maps, so a mutant that stops counting still fails.
 func TestStreamingMemosStayBounded(t *testing.T) {
 	for i := 0; i < 5000; i++ {
 		cachedDisplayWidth(fmt.Sprintf("word-%d", i))
@@ -103,9 +97,6 @@ func TestStreamingMemosStayBounded(t *testing.T) {
 	}
 }
 
-// TestStreamingThemeResetWithNilSharedCache pins the theme-reset guarantee
-// when the shared LRU is disabled (tests only): the streaming memo still
-// holds painted lines, so applyTheme must zero it through its own path.
 func TestStreamingThemeResetWithNilSharedCache(t *testing.T) {
 	previous := qgTheme
 	previousCache := defaultRenderCache

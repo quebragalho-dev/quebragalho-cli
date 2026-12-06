@@ -98,7 +98,7 @@ func (m model) sessionRenamePromptView(width int) string {
 		innerWidth,
 		m.composerCursorVisible,
 		composerSelectionState{},
-		nil, // rename prompt: no skill tokens to highlight
+		nil,
 		composerDimRange{},
 	)
 	lines := append(strings.Split(line, "\n"),

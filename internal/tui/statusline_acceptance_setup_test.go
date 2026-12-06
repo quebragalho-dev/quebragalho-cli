@@ -15,8 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// slStageOnce returns a provider that, on the setup turn, lets stage write
-// into the staging dir announced by the prompt. It records the staging path.
 func slStageOnce(env slEnv, stage func(staging string) bool) (*slProvider, func() string) {
 	var mu sync.Mutex
 	staged := ""
@@ -69,8 +67,6 @@ func slDirNames(t *testing.T, dir string) []string {
 	return names
 }
 
-// 38. Enter installs exactly the bytes the preview ran. A staged script
-// rewritten after the preview must never be installed or run.
 func TestStatusLineAcceptance_InstallUsesPreviewedBytes(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -112,8 +108,6 @@ func TestStatusLineAcceptance_InstallUsesPreviewedBytes(t *testing.T) {
 	}
 }
 
-// 39. After the preview, the staging dir is swapped for a link to an outside
-// dir. Neither Esc nor Enter may delete or change anything outside.
 func TestStatusLineAcceptance_SwapAfterPreviewKeepsOutsideFiles(t *testing.T) {
 	requireSh(t)
 	for _, key := range []string{"esc", "enter"} {
@@ -162,8 +156,6 @@ func TestStatusLineAcceptance_SwapAfterPreviewKeepsOutsideFiles(t *testing.T) {
 	}
 }
 
-// 40. Mid-turn, the staging dir is replaced by a different real directory.
-// Nothing from it may run or be deleted, and the config stays untouched.
 func TestStatusLineAcceptance_StagingReplacedByAnotherDirRefused(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -207,9 +199,6 @@ func TestStatusLineAcceptance_StagingReplacedByAnotherDirRefused(t *testing.T) {
 	}
 }
 
-// 41. QG never writes into the model's staging area nor changes the staged
-// script, and the dry-run copy it keeps elsewhere is gone once the turn ends:
-// Esc, Enter, or a failing dry run.
 func TestStatusLineAcceptance_DryRunCopyNeverLeftBehind(t *testing.T) {
 	requireSh(t)
 	cases := []struct {
@@ -255,8 +244,6 @@ func TestStatusLineAcceptance_DryRunCopyNeverLeftBehind(t *testing.T) {
 	}
 }
 
-// 42. stdin cache.hit_pct is the same integer the footer shows, also when the
-// rate is not an exact float: 29 of 100 input tokens cached reads 29.
 func TestStatusLineAcceptance_StdinHitPctIsTheFooterInteger(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)

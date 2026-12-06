@@ -14,9 +14,6 @@ type commandOutputReducer struct {
 	reduce func(string) (string, int)
 }
 
-// reduceCommandOutput removes repetitive success-only lines from recognized
-// simple commands. Unsupported or compound shell input passes through exactly,
-// and every changed result retains the pre-reduction output as an artifact.
 func reduceCommandOutput(toolName string, args map[string]any, result Result) Result {
 	if toolName != ExecCommandToolName && toolName != "bash" {
 		return result

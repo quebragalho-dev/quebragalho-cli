@@ -1,13 +1,5 @@
 package sandbox
 
-// windowsRuntimeDirGrant is one QG-owned runtime directory plus the capability
-// SID that must hold an allow-write ACE on it. The runtime tree (the sandbox's
-// TEMP/TMP point inside it) is recreated by prepareSandboxRuntime on every
-// command, but a 30-day cleanup between commands deletes the grant with the
-// directory — and the elevated tier never granted it in the first place, since
-// the setup-time profile does not know the per-command runtime root. The
-// runner re-grants exactly these dirs before token creation; nothing else on
-// the host is in scope.
 type windowsRuntimeDirGrant struct {
 	Path       string
 	Capability string

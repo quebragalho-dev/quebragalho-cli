@@ -4,11 +4,6 @@ import (
 	"testing"
 )
 
-// Table test fixing the whole phase x event space of the compaction machine (commit B).
-// of the compaction machine. Every one of the 6 x 10 = 60 cells is either
-// legal (with pinned next phase, field effects and notify) or refused
-// (state byte-identical, no notify, no panic).
-
 func compactSeedPhase(t *testing.T, phase compactPhase) *compactionState {
 	t.Helper()
 	return &compactionState{
@@ -22,8 +17,6 @@ func compactSeedPhase(t *testing.T, phase compactPhase) *compactionState {
 	}
 }
 
-// compactSnap captures the comparable state fields (the struct also holds func
-// fields, so whole-struct comparison does not compile).
 type compactSnap struct {
 	enabled           bool
 	threshold         int
@@ -100,7 +93,6 @@ func TestCompactTransitionTable(t *testing.T) {
 					if want := compactExpectNext(phase, kind); state.phase != want {
 						t.Fatalf("next phase = %s, want %s", state.phase, want)
 					}
-					// Twin-field effects per event kind.
 					switch kind {
 					case evBelowThreshold, evReactiveNoop:
 						if state.lowWaterMark != before.lowWaterMark || state.reactiveAttempted != before.reactiveAttempted || state.enabled != before.enabled {
@@ -164,7 +156,6 @@ func TestCompactTransitionTable(t *testing.T) {
 	}
 }
 
-// Phase and event names are distinct and human-readable.
 func TestCompactPhaseNames(t *testing.T) {
 	seenPhase := map[string]bool{}
 	for _, p := range []compactPhase{phaseDisabled, phaseBelow, phasePruned, phasePaid, phaseRecovered, phaseSpent} {
@@ -185,7 +176,6 @@ func TestCompactPhaseNames(t *testing.T) {
 	}
 }
 
-// Refusal on a zero-value state (disabled) never panics and changes nothing.
 func TestCompactIllegalNeverPanics(t *testing.T) {
 	state := &compactionState{}
 	for _, kind := range []compactEventKind{

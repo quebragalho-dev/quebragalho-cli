@@ -26,19 +26,13 @@ const (
 	webSearchRedirectLimit = 5
 )
 
-// searchResult is one hit returned by a search backend.
 type searchResult struct {
 	Title   string
 	URL     string
 	Snippet string
-	// Score is an optional provider-supplied relevance signal in the [0, 1]
-	// range. QG (the zero value) is treated as "absent" by the renderer.
-	Score float64
+	Score   float64
 }
 
-// searchBackend discovers URLs for a query. It is an interface so any hosted
-// search API (or a fake, in tests) can be dropped in without touching the tool.
-// nil means no backend is configured.
 type searchBackend interface {
 	Search(ctx context.Context, query string, limit int) ([]searchResult, error)
 }
@@ -48,7 +42,6 @@ type webSearchTool struct {
 	backend searchBackend
 }
 
-// NewWebSearchTool builds the web_search tool with the env-configured backend.
 func NewWebSearchTool() Tool {
 	return newWebSearchToolWithBackend(defaultSearchBackend())
 }
@@ -82,25 +75,18 @@ func newWebSearchToolWithBackend(backend searchBackend) Tool {
 				Required:             []string{"query"},
 				AdditionalProperties: false,
 			},
-			// Hosted search sends model-provided query text to a configured network
-			// backend. Keep it visible in auto mode, but guard execution through the
-			// normal permission flow like web_fetch.
 			safety: Safety{
 				SideEffect:      SideEffectNetwork,
 				Permission:      PermissionPrompt,
 				Reason:          "Sends model-provided search query text to the configured web search backend.",
 				AdvertiseInAuto: true,
 			},
-			// Search backends may share non-thread-safe clients.
 			capabilities: ToolCapabilities{Effect: EffectReadOnly, ThreadSafe: false},
 		},
 		backend: backend,
 	}
 }
 
-// RunWithSandbox follows the normal web_search path. The sandbox network policy
-// gates sandboxed shell egress; this in-process hosted search tool is guarded by
-// the permission flow plus backend and result-domain safeguards.
 func (tool webSearchTool) RunWithSandbox(ctx context.Context, args map[string]any, engine *qgSandbox.Engine) Result {
 	return tool.Run(ctx, args)
 }
@@ -110,8 +96,6 @@ func (tool webSearchTool) Run(ctx context.Context, args map[string]any) Result {
 	if err != nil {
 		return errorResult("Error: Invalid arguments for web_search: " + err.Error())
 	}
-	// max=0 disables intArg's upper bound so an over-cap limit clamps here rather
-	// than erroring; min=1 still rejects non-positive limits.
 	limit, err := intArg(args, "limit", defaultWebSearchLimit, 1, 0)
 	if err != nil {
 		return errorResult("Error: Invalid arguments for web_search: " + err.Error())
@@ -123,10 +107,6 @@ func (tool webSearchTool) Run(ctx context.Context, args map[string]any) Result {
 	if err != nil {
 		return errorResult("Error: Invalid arguments for web_search: " + err.Error())
 	}
-	// Fail closed: the caller asked for an allowlist, but every entry was
-	// invalid (or the list was empty). Silently dropping the filter would
-	// turn a constrained search into an unconstrained one, defeating the
-	// prompt-injection defense the parameter exists to provide.
 	if domainsProvided && len(domains) == 0 {
 		return errorResult("Error: web_search 'domains' argument was provided but contained no valid hostnames; remove the argument or pass valid hostnames")
 	}
@@ -142,9 +122,6 @@ func (tool webSearchTool) Run(ctx context.Context, args map[string]any) Result {
 	if err != nil {
 		return errorResult("Error performing web search: " + redactWebSearchText(err.Error()))
 	}
-	// Filter by domains BEFORE the empty-result short-circuit so a non-empty
-	// allowlist that ate every hit surfaces as a clear "no results matched
-	// domains" error rather than a misleading "no results" message.
 	if len(results) > 0 && len(domains) > 0 {
 		filtered, err := filterWebSearchByDomains(results, domains)
 		if err != nil {
@@ -161,11 +138,6 @@ func (tool webSearchTool) Run(ctx context.Context, args map[string]any) Result {
 	return okResult(redactWebSearchText(formatSearchResults(results)))
 }
 
-// formatSearchResults renders results as a compact numbered list:
-// "1. Title — URL" with the snippet indented on the next line.
-// If a result carries a score that rounds to at least 0.01, it is shown as
-// " — score 0.91" after the title. Absent (zero), negative, and sub-0.005 scores
-// are omitted so the common case stays tidy and never prints a noisy "score 0.00".
 func formatSearchResults(results []searchResult) string {
 	lines := make([]string, 0, len(results)*2)
 	for index, result := range results {
@@ -174,9 +146,6 @@ func formatSearchResults(results []searchResult) string {
 			title = "(untitled)"
 		}
 		header := fmt.Sprintf("%d. %s — %s", index+1, title, strings.TrimSpace(result.URL))
-		// Gate on the *rounded* value: a raw "> 0" check would still render
-		// "score 0.00" for tiny positives like 0.0001, the exact noise the
-		// score suffix is meant to avoid.
 		if rounded := math.Round(result.Score*100) / 100; rounded >= 0.01 {
 			header += fmt.Sprintf(" — score %.2f", rounded)
 		}
@@ -188,8 +157,6 @@ func formatSearchResults(results []searchResult) string {
 	return strings.Join(lines, "\n")
 }
 
-// defaultSearchBackend returns the env-configured generic backend, or nil when
-// QG_WEBSEARCH_BASE_URL is unset (the tool then reports it as unconfigured).
 func defaultSearchBackend() searchBackend {
 	baseURL := strings.TrimSpace(os.Getenv("QG_WEBSEARCH_BASE_URL"))
 	if baseURL == "" {
@@ -206,9 +173,6 @@ func defaultSearchBackend() searchBackend {
 	}
 }
 
-// sameHostRedirectPolicy confines the search backend to redirects that stay on
-// the originally-requested host, so a configured hosted backend cannot silently
-// redirect the request to a different network origin.
 func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if len(via) >= webSearchRedirectLimit {
 		return fmt.Errorf("stopped after %d redirects", webSearchRedirectLimit)
@@ -217,18 +181,12 @@ func sameHostRedirectPolicy(req *http.Request, via []*http.Request) error {
 	if !strings.EqualFold(req.URL.Hostname(), origin.Hostname()) {
 		return fmt.Errorf("refusing cross-host redirect to %q", req.URL.Hostname())
 	}
-	// Refuse a scheme change too — a same-host https→http downgrade would send the
-	// query (and the bearer token Go keeps on same-host redirects) over plaintext.
 	if !strings.EqualFold(req.URL.Scheme, origin.Scheme) {
 		return fmt.Errorf("refusing redirect that changes scheme %q→%q", origin.Scheme, req.URL.Scheme)
 	}
 	return nil
 }
 
-// httpSearchBackend is the generic JSON backend: POST {query,limit} to a
-// configured endpoint and parse an array of {title,url,snippet}. Its shape
-// matches common hosted search APIs without copying any of their code; swap in a
-// backend-specific implementation by implementing searchBackend.
 type httpSearchBackend struct {
 	client   *http.Client
 	baseURL  string
@@ -237,14 +195,10 @@ type httpSearchBackend struct {
 }
 
 func (backend *httpSearchBackend) Search(ctx context.Context, query string, limit int) ([]searchResult, error) {
-	// SearXNG speaks a different shape (GET /search?q=&format=json, keyless), so a
-	// self-hosted instance works as a real engine with no API key.
 	if strings.EqualFold(backend.provider, "searxng") {
 		return backend.searchSearxng(ctx, query, limit)
 	}
 	requestBody := map[string]any{"query": query, "limit": limit}
-	// Forward the configured provider so an aggregating endpoint can route the
-	// query; without this the QG_WEBSEARCH_PROVIDER knob would be inert.
 	if backend.provider != "" {
 		requestBody["provider"] = backend.provider
 	}
@@ -274,15 +228,11 @@ func (backend *httpSearchBackend) Search(ctx context.Context, query string, limi
 		return nil, fmt.Errorf("read search response: %w", err)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		// Status only; the body may echo the request (incl. auth) so it is not surfaced.
 		return nil, fmt.Errorf("search backend returned HTTP %d", response.StatusCode)
 	}
 	return parseSearchResults(body)
 }
 
-// searchSearxng queries a SearXNG instance: GET {baseURL}/search?q=&format=json,
-// no API key. SearXNG returns {results:[{title,url,content,score}]}, which differs
-// from the generic POST backend, so it has its own request + parser.
 func (backend *httpSearchBackend) searchSearxng(ctx context.Context, query string, limit int) ([]searchResult, error) {
 	endpoint, err := url.Parse(strings.TrimRight(backend.baseURL, "/") + "/search")
 	if err != nil {
@@ -344,12 +294,6 @@ func parseSearxngResults(body []byte, limit int) ([]searchResult, error) {
 	return out, nil
 }
 
-// lenientScore decodes a provider "score" that may arrive as a JSON number, a
-// numeric string ("0.91"), null, or some other shape, never failing the decode.
-// A plain float64 field would make json.Unmarshal reject the *entire* response
-// when a single provider sends a stringified or malformed score, dropping every
-// result; here an unparseable score degrades to the zero value (treated as
-// absent) instead.
 type lenientScore float64
 
 func (s *lenientScore) UnmarshalJSON(data []byte) error {
@@ -357,9 +301,6 @@ func (s *lenientScore) UnmarshalJSON(data []byte) error {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
-	// Accept both 0.91 and "0.91"; ignore anything else (object, bool, NaN/Inf,
-	// out-of-range) by leaving the score at qg. ParseFloat accepts "NaN"/"Inf",
-	// so reject non-finite results explicitly to honor the documented filter.
 	unquoted := strings.TrimSpace(strings.Trim(string(trimmed), `"`))
 	if f, parseErr := strconv.ParseFloat(unquoted, 64); parseErr == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		*s = lenientScore(f)
@@ -447,8 +388,6 @@ func stringListArgWebSearch(args map[string]any, key string) (domains []string, 
 	return normalizeWebSearchDomainList(out), true, nil
 }
 
-// normalizeWebSearchDomainList lowercases, strips scheme/www/path fragments,
-// drops empty entries, and de-duplicates while preserving input order.
 func normalizeWebSearchDomainList(domains []string) []string {
 	seen := make(map[string]struct{}, len(domains))
 	out := make([]string, 0, len(domains))
@@ -466,10 +405,6 @@ func normalizeWebSearchDomainList(domains []string) []string {
 	return out
 }
 
-// canonicalizeWebSearchHost extracts a bare lowercase hostname from a domain
-// string, accepting "react.dev", "https://react.dev/x", and "www.React.dev"
-// forms. Returns "" on empty/whitespace input. The "www." prefix is stripped
-// before lowercasing so case-insensitive matches like "WWW.react.dev" work.
 func canonicalizeWebSearchHost(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -502,10 +437,6 @@ func canonicalizeWebSearchHost(raw string) string {
 	return trimmed
 }
 
-// filterWebSearchByDomains drops results whose host is not in the allowlist.
-// A result whose URL fails to parse is dropped (fail-closed). When the filter
-// eats every result, the error names the failing allowlist so the caller knows
-// the constraint, not the provider, is the cause.
 func filterWebSearchByDomains(results []searchResult, allowed []string) ([]searchResult, error) {
 	allowSet := make(map[string]struct{}, len(allowed))
 	for _, d := range allowed {
@@ -515,7 +446,6 @@ func filterWebSearchByDomains(results []searchResult, allowed []string) ([]searc
 	for _, row := range results {
 		host := hostFromWebSearchURL(row.URL)
 		if host == "" {
-			// Unparseable URL: never let it through when an allowlist is set.
 			continue
 		}
 		if _, ok := allowSet[host]; !ok {

@@ -16,13 +16,11 @@ type AgentRunInput struct {
 }
 
 type AgentRunResult struct {
-	ExitCode int    `json:"exitCode"`
-	Stdout   string `json:"stdout,omitempty"`
-	Stderr   string `json:"stderr,omitempty"`
-	Error    string `json:"error,omitempty"`
-	// Truncated is set when captured stdout/stderr exceeded the runner's
-	// OutputLimit and some output was dropped.
-	Truncated bool `json:"truncated,omitempty"`
+	ExitCode  int    `json:"exitCode"`
+	Stdout    string `json:"stdout,omitempty"`
+	Stderr    string `json:"stderr,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 type AgentRunner interface {
@@ -31,14 +29,10 @@ type AgentRunner interface {
 
 type AgentRunnerFunc func(context.Context, AgentRunInput) AgentRunResult
 
-// defaultAgentOutputLimit caps captured stdout/stderr per stream so a chatty or
-// runaway agent cannot exhaust memory or bloat the benchmark report.
-const defaultAgentOutputLimit = 1 << 20 // 1 MiB per stream
+const defaultAgentOutputLimit = 1 << 20
 
 type CommandAgentRunner struct {
-	Command []string
-	// OutputLimit caps captured stdout/stderr per stream in bytes. QG applies
-	// defaultAgentOutputLimit; a negative value disables the cap.
+	Command     []string
 	OutputLimit int
 }
 
@@ -75,8 +69,6 @@ func (runner CommandAgentRunner) Run(ctx context.Context, input AgentRunInput) A
 		result.ExitCode = 0
 		return result
 	}
-	// A canceled or timed-out context kills the process, surfacing as a signal
-	// exit; report the context error explicitly instead of "exited with code -1".
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		result.Error = ctxErr.Error()
 		return result
@@ -91,9 +83,6 @@ func (runner CommandAgentRunner) Run(ctx context.Context, input AgentRunInput) A
 }
 
 func expandAgentCommand(command []string, input AgentRunInput) []string {
-	// strings.NewReplacer performs a single left-to-right pass and never
-	// re-scans replaced text, so a placeholder value that itself contains
-	// "{workspace}"/"{task_id}"/"{model}" is not re-expanded.
 	replacer := strings.NewReplacer(
 		"{prompt}", input.Prompt,
 		"{workspace}", input.WorkspacePath,
@@ -107,8 +96,6 @@ func expandAgentCommand(command []string, input AgentRunInput) []string {
 	return expanded
 }
 
-// capWriter buffers writes up to limit bytes and records whether any data was
-// dropped. A non-positive limit means unbounded.
 type capWriter struct {
 	buf       bytes.Buffer
 	limit     int

@@ -9,18 +9,7 @@ import (
 	"testing"
 )
 
-// Regression test for the CI failure in PR #106 (Windows run 44315337387):
-// two MCP servers starting together failed with "initialize MCP server ok:
-// EOF: qg-windows-command-runner.exe: read windows unelevated setup marker:
-// ... is being used by another process" because one process replaced
-// windows-unelevated-setup.json via rename while the other read it, and the
-// open failed with ERROR_SHARING_VIOLATION. Hammer record+load from several
-// goroutines; without the read retry the loads fail, with it every call
-// succeeds.
-//
-// Lost plans are NOT asserted here: concurrent records still race on the
-// read-modify-write sequence (no inter-process lock), so a save can drop a
-// sibling's plan. That only costs a redundant ACL re-apply, never a failure.
+// Regression test for PR #106: concurrent marker replace hit ERROR_SHARING_VIOLATION without the read retry.
 func TestWindowsUnelevatedMarkerConcurrentReadDuringReplace(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "sandbox")
 	seed := WindowsUnelevatedAppliedPlan{ACLPlanHash: "seed", ACLPlanEntries: 1}
@@ -41,8 +30,6 @@ func TestWindowsUnelevatedMarkerConcurrentReadDuringReplace(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for i := 0; i < iterations; i++ {
-				// Unique fingerprints force a real read-write-rename every
-				// call instead of the dedupe short-circuit.
 				plan := WindowsUnelevatedAppliedPlan{
 					ACLPlanHash:    fmt.Sprintf("writer-%d-plan-%d", w, i),
 					ACLPlanEntries: i + 1,
@@ -75,9 +62,6 @@ func TestWindowsUnelevatedMarkerConcurrentReadDuringReplace(t *testing.T) {
 	}
 }
 
-// Same race shape for the elevated setup marker: the setup helper replaces
-// windows-setup.json via rename while concurrent runners validate it, and a
-// mid-replace open fails with ERROR_SHARING_VIOLATION without the retry.
 func TestWindowsSetupMarkerConcurrentValidateDuringReplace(t *testing.T) {
 	config := WindowsSandboxSetupConfig{
 		SandboxHome:    t.TempDir(),

@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// searchEagerTool is a minimal EAGER tool: it does NOT implement Deferred(), so
-// IsDeferred returns false — it's always in the model's list (like Task/update_plan).
 type searchEagerTool struct{ name string }
 
 func (t searchEagerTool) Name() string        { return t.name }
@@ -18,8 +16,6 @@ func (t searchEagerTool) Safety() Safety {
 }
 func (t searchEagerTool) Run(context.Context, map[string]any) Result { return Result{Status: StatusOK} }
 
-// The bug from the Windows screenshot: select:Task (an eager tool) returned a
-// misleading "No tools matched". It must instead redirect to "call it directly".
 func TestToolSearchRedirectsEagerSelectToCallDirectly(t *testing.T) {
 	reg := newDeferredFixtureRegistry() // weather_lookup + stock_quote (deferred)
 	reg.Register(searchEagerTool{name: "Task"})
@@ -40,7 +36,6 @@ func TestToolSearchRedirectsEagerSelectToCallDirectly(t *testing.T) {
 	}
 }
 
-// Mixed: load the deferred one, note the eager one.
 func TestToolSearchLoadsDeferredAndNotesEager(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	reg.Register(searchEagerTool{name: "Task"})
@@ -55,7 +50,6 @@ func TestToolSearchLoadsDeferredAndNotesEager(t *testing.T) {
 	}
 }
 
-// A genuinely-unknown tool must still get the honest "No tools matched".
 func TestToolSearchUnknownStillReportsNoMatch(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	tool := NewToolSearchTool(reg).(optionsAwareTool)
@@ -65,7 +59,6 @@ func TestToolSearchUnknownStillReportsNoMatch(t *testing.T) {
 	}
 }
 
-// Keyword search for an eager tool name also redirects.
 func TestToolSearchKeywordEagerRedirects(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	reg.Register(searchEagerTool{name: "update_plan"})

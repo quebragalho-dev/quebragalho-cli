@@ -13,7 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// /permissions rende o modo e as autorizações em português, sem vazar o texto antigo.
 func TestPTBRPermissionsCommand(t *testing.T) {
 	store, err := sandbox.NewGrantStore(sandbox.StoreOptions{FilePath: filepath.Join(t.TempDir(), "ptbr-permissions.json")})
 	if err != nil {
@@ -57,7 +56,6 @@ func TestPTBRPermissionsCommand(t *testing.T) {
 		}
 	}
 
-	// Singular e erro de leitura também falam português.
 	single, err := sandbox.NewGrantStore(sandbox.StoreOptions{FilePath: filepath.Join(t.TempDir(), "ptbr-permissions-one.json")})
 	if err != nil {
 		t.Fatal(err)

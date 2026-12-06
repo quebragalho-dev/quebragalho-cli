@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// providerCallingAskUserThenAnswer returns a mock provider whose first turn calls
-// the ask_user tool and whose second turn returns a plain-text final answer.
 func providerCallingAskUserThenAnswer(arguments string, answer string) *mockProvider {
 	return &mockProvider{
 		turns: [][]qgruntime.StreamEvent{
@@ -69,7 +67,6 @@ func TestRunAskUserReturnsHandlerAnswers(t *testing.T) {
 		t.Fatalf("unexpected second question: %#v", request.Questions[1])
 	}
 
-	// The answers must be threaded back to the model as the tool result.
 	toolMessage := provider.requests[1].Messages[len(provider.requests[1].Messages)-1]
 	if toolMessage.Role != qgruntime.MessageRoleTool || toolMessage.ToolCallID != "call-1" {
 		t.Fatalf("expected tool result message for call-1, got %#v", toolMessage)
@@ -86,8 +83,6 @@ func TestRunAskUserWithoutHandlerDegradesGracefully(t *testing.T) {
 	args := `{"questions":[{"question":"Which framework?"}]}`
 	provider := providerCallingAskUserThenAnswer(args, "proceeding with React")
 
-	// No OnAskUser handler: the loop must NOT hang, and must hand the model a
-	// result telling it to proceed with its best assumption.
 	result, err := Run(context.Background(), "clarify", provider, Options{
 		Registry: registry,
 	})
@@ -151,19 +146,15 @@ func TestRunAskUserCancellationAbortsRun(t *testing.T) {
 		},
 	})
 
-	// A canceled prompt must abort with that error — NOT fabricate a headless
-	// answer and run on to a final answer.
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected run to abort with context.Canceled, got err=%v answer=%q", err, result.FinalAnswer)
 	}
-	// The model must not be asked for a follow-up turn after cancellation.
 	if len(provider.requests) != 1 {
 		t.Fatalf("expected the run to stop after the canceled ask_user (1 turn), got %d", len(provider.requests))
 	}
 	if len(toolResults) != 1 || toolResults[0].ToolCallID == "" {
 		t.Fatalf("cancellation must emit exactly one result for the call, got %#v", toolResults)
 	}
-	// The recorded tool result must reflect cancellation, not a synthetic answer.
 	var toolMsg string
 	for _, m := range result.Messages {
 		if m.Role == qgruntime.MessageRoleTool {
@@ -201,7 +192,6 @@ func TestRunAskUserRedactsSecretsInAnswers(t *testing.T) {
 	if !captured.Redacted {
 		t.Error("expected Redacted=true when a secret was scrubbed from an ask_user answer")
 	}
-	// The redacted answer must also not reach the model.
 	for _, m := range provider.requests[1].Messages {
 		if strings.Contains(m.Content, secret) {
 			t.Fatalf("secret leaked into model message: %q", m.Content)

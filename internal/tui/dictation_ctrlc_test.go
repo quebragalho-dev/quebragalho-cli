@@ -9,13 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Ctrl+C during a dictation cancels the dictation, exactly like Esc: the
-// microphone is released, the transcript is discarded, and the composer, the
-// model run and the exit confirmation are left alone.
-
-// ctrlcFakeRecorder observes Stop so tests can prove the microphone is
-// released. Stop is invoked from a goroutine, so the signal is buffered and
-// the test waits for it with a channel instead of sleeping.
 type ctrlcFakeRecorder struct {
 	stopCh chan struct{}
 }
@@ -43,10 +36,6 @@ func waitCtrlcRecorderStop(t *testing.T, rec *ctrlcFakeRecorder) {
 	}
 }
 
-// ctrlcBatchRecordingModel builds a model with a batch dictation in the
-// recording phase through the real start path (startDictation +
-// dictationStartedMsg), then swaps in a fake recorder so Stop is observable.
-// The returned start command is never executed: no real capture tool spawns.
 func ctrlcBatchRecordingModel(t *testing.T, composerText string) (model, *ctrlcFakeRecorder) {
 	t.Helper()
 	m := newModel(t.Context(), Options{})
@@ -70,8 +59,6 @@ func ctrlcBatchRecordingModel(t *testing.T, composerText string) (model, *ctrlcF
 	return m, rec
 }
 
-// A recording with text in the composer cancels without touching the text:
-// before the fix Ctrl+C cleared the composer (and left the mic open).
 func TestDictationCtrlCCancelsRecordingKeepsComposer(t *testing.T) {
 	m, rec := ctrlcBatchRecordingModel(t, "abc")
 
@@ -96,8 +83,6 @@ func TestDictationCtrlCCancelsRecordingKeepsComposer(t *testing.T) {
 	waitCtrlcRecorderStop(t, rec)
 }
 
-// A recording with an empty composer cancels without arming the exit: before
-// the fix the first Ctrl+C armed "Pressione Ctrl+C de novo para sair".
 func TestDictationCtrlCRecordingEmptyComposerDoesNotArmExit(t *testing.T) {
 	m, rec := ctrlcBatchRecordingModel(t, "")
 
@@ -119,8 +104,6 @@ func TestDictationCtrlCRecordingEmptyComposerDoesNotArmExit(t *testing.T) {
 	waitCtrlcRecorderStop(t, rec)
 }
 
-// A streaming partial rendered into the composer is discarded: the composer
-// returns to the text from before the dictation and the stream is stopped.
 func TestDictationCtrlCStreamingDiscardsPartialTranscript(t *testing.T) {
 	m := newModel(t.Context(), Options{})
 	m.dictation = batchOnlyController()
@@ -151,8 +134,6 @@ func TestDictationCtrlCStreamingDiscardsPartialTranscript(t *testing.T) {
 	}
 }
 
-// Cancelling while transcribing leaves the composer alone, and the late
-// transcription result of the cancelled session inserts nothing.
 func TestDictationCtrlCTranscribingDropsLateTranscript(t *testing.T) {
 	m := newModel(t.Context(), Options{})
 	m.dictation = batchOnlyController()
@@ -180,8 +161,6 @@ func TestDictationCtrlCTranscribingDropsLateTranscript(t *testing.T) {
 	}
 }
 
-// Cancelling while starting leaves the composer alone, and the late "started"
-// message of the cancelled session does not begin a recording.
 func TestDictationCtrlCStartingDropsLateStart(t *testing.T) {
 	m := newModel(t.Context(), Options{})
 	m.dictation = batchOnlyController()
@@ -213,9 +192,6 @@ func TestDictationCtrlCStartingDropsLateStart(t *testing.T) {
 	}
 }
 
-// A model run in flight survives the dictation cancel: its cancel func is not
-// called and the exit is not armed. The next Ctrl+C behaves as before: it
-// cancels the run and arms the exit.
 func TestDictationCtrlCRunInProgressSurvives(t *testing.T) {
 	m, rec := ctrlcBatchRecordingModel(t, "abc")
 	runCancelled := false
@@ -255,8 +231,6 @@ func TestDictationCtrlCRunInProgressSurvives(t *testing.T) {
 	}
 }
 
-// Inside /btw the dictation cancels but the conversation stays open: before
-// the fix Ctrl+C left /btw (empty composer) or cleared the side draft.
 func TestDictationCtrlCInsideBTWKeepsConversation(t *testing.T) {
 	m, rec := ctrlcBatchRecordingModel(t, "")
 	parent := model{}
@@ -277,7 +251,6 @@ func TestDictationCtrlCInsideBTWKeepsConversation(t *testing.T) {
 	waitCtrlcRecorderStop(t, rec)
 }
 
-// An armed exit confirmation does not turn the dictation cancel into a quit.
 func TestDictationCtrlCWithExitArmedDoesNotQuit(t *testing.T) {
 	m, rec := ctrlcBatchRecordingModel(t, "abc")
 	m.exitConfirmActive = true
@@ -325,11 +298,6 @@ func (r *ctrlcStreamingRecorder) StartStreaming() (<-chan []byte, func() error, 
 	return r.chunks, stop, nil
 }
 
-// Ctrl+C during a bare-Space hold recording cancels dictation (even when
-// pressing Ctrl first delivers a Ctrl+Space auto-repeat and Space stays down
-// briefly afterward), discards dimmed live text without transcribing, restores
-// the composer as it was before recording, and leaves outside-recording Ctrl+C
-// unchanged.
 func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 	for _, releaseEvents := range []bool{false, true} {
 		name := "without_release_events"
@@ -358,8 +326,6 @@ func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 				t.Fatalf("precondition: live partial should render dimmed, got %q", m.composerLine(80))
 			}
 
-			// Pressing Ctrl while bare Space is still held delivers an
-			// auto-repeated Ctrl+Space just before C lands.
 			at = at.Add(30 * time.Millisecond)
 			pressKey(t, m, tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl})
 			if m.dictation.phase != dictRecording {
@@ -385,8 +351,6 @@ func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 				t.Fatalf("dimmed live text must be discarded on Ctrl+C: %q", m.composerLine(80))
 			}
 
-			// Remaining auto-repeats of the still-held Space must neither type
-			// spaces nor start a new recording that refills live text.
 			holdSpace(t, m, &at, repeatGaps(80, 30*time.Millisecond)...)
 			if m.dictation.phase != dictIdle {
 				t.Fatalf("held Space after Ctrl+C restarted dictation: phase = %v", m.dictation.phase)
@@ -395,7 +359,6 @@ func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 				t.Fatalf("held Space after Ctrl+C modified composer = %q, want %q", got, "rascunho")
 			}
 
-			// Late partial and final transcript from the cancelled session must drop.
 			*m = m.handleDictationPartial(sttPartialMsg{sessionID: cancelledSession, text: "volta a preencher"})
 			updated, _ = m.Update(dictationTranscribedMsg{sessionID: cancelledSession, text: "volta a preencher", streaming: true})
 			*m = updated.(model)
@@ -403,8 +366,6 @@ func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 				t.Fatalf("late streaming messages modified composer = %q, want %q", got, "rascunho")
 			}
 
-			// Outside recording, Ctrl+C keeps its normal behavior: first clears
-			// the non-empty box, next arms exit, third quits.
 			updated, _ = m.Update(testKeyCtrl('c'))
 			*m = updated.(model)
 			if got := m.composerValue(); got != "" || m.exitConfirmActive || m.exiting {
@@ -424,10 +385,6 @@ func TestDictationCtrlCDuringSpaceHoldCancelsAndRestoresComposer(t *testing.T) {
 	}
 }
 
-// Ctrl+C during a Ctrl+Space recording cancels dictation, discards dimmed live
-// partials even when the cursor started mid-text with paste previews, restores
-// the exact pre-recording composer state, and ignores trailing chord repeats
-// and releases.
 func TestDictationCtrlCDuringCtrlSpaceRestoresExactMidCursorComposer(t *testing.T) {
 	acceptCacheTrueColor(t)
 	at := time.Unix(1_700_000_000, 0)
@@ -451,7 +408,6 @@ func TestDictationCtrlCDuringCtrlSpaceRestoresExactMidCursorComposer(t *testing.
 	m.dictation.streamStop = stopStream
 	cancelledSession := m.dictation.sessionID
 
-	// Two cumulative partials arrive while the cursor was mid-text.
 	*m = m.handleDictationPartial(sttPartialMsg{sessionID: cancelledSession, text: "um"})
 	*m = m.handleDictationPartial(sttPartialMsg{sessionID: cancelledSession, text: "um dois tres"})
 
@@ -477,7 +433,6 @@ func TestDictationCtrlCDuringCtrlSpaceRestoresExactMidCursorComposer(t *testing.
 		t.Fatal("live region must be inactive after Ctrl+C")
 	}
 
-	// Trailing Ctrl+Space repeat and key releases after Ctrl+C must be inert.
 	at = at.Add(30 * time.Millisecond)
 	pressKey(t, m, tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl})
 	updated, _ = m.Update(tea.KeyReleaseMsg(tea.Key{Code: tea.KeySpace, Mod: tea.ModCtrl}))

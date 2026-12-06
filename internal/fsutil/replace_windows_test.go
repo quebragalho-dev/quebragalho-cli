@@ -13,10 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TestReplaceWithRetryPreservesDestinationCreationTime proves the publish goes
-// through ReplaceFileW and not os.Rename: ReplaceFileW carries selected metadata,
-// including creation time, from the destination to the replacement. A rename
-// would carry the temporary file's creation time over instead.
 func TestReplaceWithRetryPreservesDestinationCreationTime(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "manifest.md")
@@ -29,8 +25,6 @@ func TestReplaceWithRetryPreservesDestinationCreationTime(t *testing.T) {
 	if err := os.WriteFile(src, []byte("new"), 0o600); err != nil {
 		t.Fatalf("WriteFile src: %v", err)
 	}
-	// Push the replacement's own creation time clearly past the destination's so a
-	// rename would be visible in the comparison below.
 	future := windows.NsecToFiletime(created.Nanoseconds() + int64(10*1e9))
 	setCreationTime(t, src, future)
 
@@ -53,18 +47,12 @@ func TestReplaceWithRetryPreservesDestinationCreationTime(t *testing.T) {
 	}
 }
 
-// TestReplaceWithRetryPreservesDestinationDACL is the regression test for the
-// second half of the finding: the replacement is a freshly created temporary file
-// carrying the directory's inherited DACL, so publishing it with a rename would
-// REPLACE the restrictive descriptor an explicitly locked-down file had.
 func TestReplaceWithRetryPreservesDestinationDACL(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "manifest.md")
 	if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
 		t.Fatalf("WriteFile dst: %v", err)
 	}
-	// A protected DACL granting only the owner: distinct from whatever the temp
-	// file inherits from the directory.
 	restricted, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;OW)")
 	if err != nil {
 		t.Skipf("cannot build a test security descriptor: %v", err)
@@ -100,9 +88,6 @@ func TestReplaceWithRetryPreservesDestinationDACL(t *testing.T) {
 	assertNoReplaceBackups(t, dir)
 }
 
-// TestReplaceWithRetryPublishesWhenDestinationIsMissing covers the no-destination
-// case: ReplaceFileW requires an existing file to replace, so there is a rename
-// fallback (and nothing to preserve).
 func TestReplaceWithRetryPublishesWhenDestinationIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, ".manifest.tmp")
@@ -119,8 +104,6 @@ func TestReplaceWithRetryPublishesWhenDestinationIsMissing(t *testing.T) {
 	assertNoReplaceBackups(t, dir)
 }
 
-// TestReplaceWithRetryRetriesTransientLockViolation keeps the retry behavior that
-// RenameWithRetry provides for antivirus/indexer holds.
 func TestReplaceWithRetryRetriesTransientLockViolation(t *testing.T) {
 	attempts := 0
 	err := ReplaceWithRetry("src", "dst", func(src, dst string) error {
@@ -138,20 +121,7 @@ func TestReplaceWithRetryRetriesTransientLockViolation(t *testing.T) {
 	}
 }
 
-// TestReplaceFileFlagsDoNotIgnoreMergeErrors is the regression test for jatmn's
-// #757 P1 finding on flags: the call used to pass REPLACEFILE_IGNORE_MERGE_ERRORS
-// (0x2) while the comment claimed ACL failures were fail-closed. Microsoft
-// documents 0x2 and REPLACEFILE_IGNORE_ACL_ERRORS (0x4) identically — with either
-// one set, a call lacking WRITE_DAC "succeeds but the ACLs are not preserved" —
-// so passing 0x2 let a --force overwrite silently publish the temporary file's
-// inherited directory DACL over a restricted specialist and expose its system
-// prompt.
-//
-// This asserts the flag word directly rather than a live denied merge because a
-// denied merge is not constructible for a file this process owns: Windows grants
-// an object's owner READ_CONTROL and WRITE_DAC implicitly, so no DACL a test can
-// apply to its own temp file can withhold WRITE_DAC from it. Pinning the flags is
-// what actually prevents the regression — re-adding either bit fails here.
+// #757 P1: flags must not pass REPLACEFILE_IGNORE_MERGE_ERRORS (silent DACL loss).
 func TestReplaceFileFlagsDoNotIgnoreMergeErrors(t *testing.T) {
 	const (
 		ignoreMergeErrors = 0x00000002
@@ -229,8 +199,6 @@ func TestReplaceExistingCleansManagedBackup(t *testing.T) {
 		if renameErr := os.Rename(replaced, backup); renameErr != nil {
 			t.Fatalf("stage backup: %v", renameErr)
 		}
-		// Windows refuses to remove a read-only file. The cleanup path must clear
-		// that attribute without changing the backup's DACL, then remove it.
 		if chmodErr := os.Chmod(backup, 0o400); chmodErr != nil {
 			t.Fatalf("make backup read-only: %v", chmodErr)
 		}
@@ -304,8 +272,6 @@ func TestReplaceExistingKeeps1176FilesAtOriginalNames(t *testing.T) {
 	}
 
 	err := replaceExistingWith(src, dst, func(_, _, _ string) error {
-		// With a backup name, Microsoft documents that 1176 leaves the replaced
-		// and replacement files under their original names.
 		return errorUnableToMoveReplacement
 	}, nil)
 	if !errors.Is(err, errorUnableToMoveReplacement) {
@@ -394,9 +360,6 @@ func TestReplaceExistingPreserves1177BackupWhenRollbackFails(t *testing.T) {
 	if !strings.Contains(err.Error(), backupPath) {
 		t.Fatalf("error = %v, want retained backup path %q", err, backupPath)
 	}
-	// The terminal state an operator has to fix by hand: the original exists only
-	// under the backup name and nothing is at dst, so the error has to name both
-	// and say what to do, not just report the Windows code.
 	if !strings.Contains(err.Error(), dst) {
 		t.Fatalf("error = %v, want the destination %q an operator must restore to", err, dst)
 	}
@@ -477,11 +440,7 @@ func TestRecoverPartialReplaceLeavesIntactStatesAlone(t *testing.T) {
 	}
 }
 
-// assertErrorDoesNotAdvertiseReplacement guards the messaging fixed for jatmn's
-// #757 P3 finding: recovery errors used to say the replacement "remains at" the
-// caller's temporary path, but the only caller removes that file in a deferred
-// cleanup before the error ever surfaces. Recovery is always about the original,
-// so an operator must never be sent looking for the replacement.
+// #757 P3: recovery errors must not advertise the replacement path.
 func assertErrorDoesNotAdvertiseReplacement(t *testing.T, err error, replacement string) {
 	t.Helper()
 	if err == nil {

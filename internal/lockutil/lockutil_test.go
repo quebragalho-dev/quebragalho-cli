@@ -156,9 +156,6 @@ func TestFileLockAtRejectsEscapingPath(t *testing.T) {
 	}
 }
 
-// TestFileLockReleasedByProcessExit proves crash recovery is provided by the
-// kernel lock lifetime. The child exits without calling Release; the next
-// process can then lock the same persistent file without moving or deleting it.
 func TestFileLockReleasedByProcessExit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lock")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFileLockHelperProcess$")
@@ -216,5 +213,5 @@ func TestFileLockHelperProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
-	runtime.KeepAlive(lock) // deliberately exit without Release
+	runtime.KeepAlive(lock)
 }

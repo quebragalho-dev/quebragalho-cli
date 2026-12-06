@@ -14,7 +14,7 @@ func TestBackoffBaseExponentialAndCap(t *testing.T) {
 		{1, 2 * time.Second},
 		{2, 4 * time.Second},
 		{3, 8 * time.Second},
-		{20, backoffCap}, // far past the cap
+		{20, backoffCap},
 	}
 	for _, tc := range cases {
 		if got := backoffBase(tc.attempt); got != tc.want {

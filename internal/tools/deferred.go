@@ -18,12 +18,8 @@ var (
 	collapseWhitespace = regexp.MustCompile(`\s+`)
 )
 
-// mcpToolNamePrefix mirrors the prefix used by mcp.registryToolName.
 const mcpToolNamePrefix = "mcp_"
 
-// mcpServerFromToolName extracts the server token from a synthesized MCP tool
-// name produced by mcp.registryToolName ("mcp_<server>_<tool>"). It returns ""
-// for non-MCP names and for names that lack both a server and a tool segment.
 func mcpServerFromToolName(name string) string {
 	rest, ok := strings.CutPrefix(name, mcpToolNamePrefix)
 	if !ok {
@@ -31,25 +27,15 @@ func mcpServerFromToolName(name string) string {
 	}
 	sep := strings.IndexByte(rest, '_')
 	if sep <= 0 || sep == len(rest)-1 {
-		// No server token, or nothing after the server token (no tool part).
 		return ""
 	}
 	return rest[:sep]
 }
 
-// mcpServerNamed is an optional interface a deferred MCP tool implements to
-// report its true (un-sanitized-token) server name for discovery labels. When
-// a tool provides it, DeferredLine prefers it over the name-derived token, which
-// would mislabel a server whose sanitized name itself contains an underscore
-// (e.g. "git_hub" → "git"). It affects the cosmetic discovery label only; tool
-// resolution never depends on this.
 type mcpServerNamed interface {
 	MCPServerName() string
 }
 
-// DeferredSource reports the compact source label used in tool_search's dynamic
-// description. MCP tools use their configured server name; other deferred tools
-// fall back to the first name segment so families such as swarm_* are grouped.
 func DeferredSource(t Tool) string {
 	if t == nil {
 		return ""
@@ -72,9 +58,6 @@ func DeferredSource(t Tool) string {
 	return name
 }
 
-// DeferredToolDiscoveryLine renders the compact name/source entry used in
-// tool_search's dynamic description. It intentionally omits descriptions and
-// schemas; those are revealed only after tool_search loads a matching tool.
 func DeferredToolDiscoveryLine(t Tool) string {
 	if t == nil {
 		return ""
@@ -90,10 +73,6 @@ func DeferredToolDiscoveryLine(t Tool) string {
 	return name + " — " + source
 }
 
-// BuildToolSearchDescription renders the model-facing discovery instructions for
-// deferred tools. This belongs on the tool_search tool definition, not as an
-// extra user message, so the model can discover tools without treating discovery
-// metadata as something to answer or acknowledge.
 func BuildToolSearchDescription(deferred []Tool) string {
 	seen := make(map[string]bool)
 	lines := make([]string, 0, len(deferred))

@@ -15,8 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// liveBorderModel opens a run with an injectable clock so the estimate math
-// is deterministic: every assertion below controls time, never sleeps.
 func liveBorderModel(t *testing.T, now time.Time) (model, *time.Time) {
 	t.Helper()
 	m := batchThreeLiveModel(t)
@@ -54,13 +52,10 @@ func TestExactRateReplacesEstimate(t *testing.T) {
 	*clock = now.Add(2 * time.Second)
 	next, _ = m.Update(agentUsageProgressMsg{runID: m.activeRunID, usage: qgruntime.Usage{OutputTokens: 850, Elapsed: time.Second}})
 	m = next.(model)
-	// The usage arrival ends the live state: exact rate, faint, no dot.
 	got := plainRender(t, m.composerTopBorder(120))
 	if !strings.Contains(got, "850 tok/s") || strings.Contains(got, "●") {
 		t.Fatalf("usage arrival must settle faint, got %q", got)
 	}
-	// More output opens a new live window: the exact partial wins over the
-	// fresh estimate.
 	next, _ = m.Update(agentTextMsg{runID: m.activeRunID, delta: strings.Repeat("b", 4000)})
 	m = next.(model)
 	*clock = now.Add(4 * time.Second)
@@ -120,7 +115,6 @@ func TestBorderWidthsNeverBreak(t *testing.T) {
 			t.Fatalf("width %d: rate must survive truncation, got %q", width, got)
 		}
 	}
-	// Too narrow for model plus rate: the rate drops, the model stays.
 	now := time.Unix(1_000_000, 0)
 	m, clock := liveBorderModel(t, now)
 	m.modelName = longName
@@ -175,8 +169,6 @@ func TestApprovalWaitShowsFaintRate(t *testing.T) {
 }
 
 func TestRateClearedOnModelSwitch(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	m := batchThreeLiveModel(t)
 	m.providerProfile.Name = "qg"

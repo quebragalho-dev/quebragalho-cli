@@ -68,34 +68,13 @@ var sensitiveKeys = map[string]struct{}{
 	"qg_api_key":            {},
 }
 
-// openaiKeyPattern mirrors secrets.Scan's broad sk- body. Known OpenAI
-// prefixes (sk-proj-/sk-svcacct-/sk-admin-) are always redacted; other sk-
-// digit-free matches with an interior hyphen are left alone (kebab-case false
-// positives), while digit-free legacy sk- credentials are still redacted.
-// Applied via ReplaceAllStringFunc rather than the plain list below.
 var openaiKeyPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`)
 
-// textSecret is one shaped-secret pattern plus the substrings every match
-// must contain. RedactString probes the markers with strings.Contains before
-// running the regexp: on large secret-free output the full scan is pure cost
-// (notably under -race on slow machines), while the probe is memchr-fast.
-// Each marker is a NECESSARY condition of its pattern, not a heuristic —
-// when absent the pattern cannot match and the replacement is the identity,
-// so skipping is output-identical.
 type textSecret struct {
 	markers []string
 	re      *regexp.Regexp
 }
 
-// textSecretPatterns mirror secrets.Scan for end-boundary behavior and the
-// shared high-confidence shapes. A leading \b keeps each pattern from firing
-// mid-word; a trailing \b is omitted so a secret followed by more word
-// characters outside its body class (e.g. AKIA…EXAMPLEEXTRA) still matches,
-// and a secret that ends in "-" (allowed by some body classes) is fully
-// redacted rather than leaving the hyphen behind. ASIA temporary access keys
-// are kept alongside AKIA.
-// openai keys are handled separately (digit filter). JWT has a strict form
-// (both segments start with eyJ) and a looser three-segment form.
 var textSecretPatterns = []textSecret{
 	{[]string{"sk-ant-"}, regexp.MustCompile(`\bsk-ant-(?:api\d{2}-)?[A-Za-z0-9_-]{20,}`)},
 	{[]string{"github_pat_"}, regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`)},
@@ -112,15 +91,9 @@ var (
 	privateKeyPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`)
 	jsonStringPattern = regexp.MustCompile(`("([^"\\]*(?:\\.[^"\\]*)*)"\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)"`)
 	assignPattern     = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_.-]*)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s&]+))`)
-	// Redact the ENTIRE credential after the scheme (to end of line), not just the
-	// first token: parameterized schemes (Digest, OAuth, AWS4-HMAC-SHA256) spread
-	// the secret across comma-separated params (…, response=…, Signature=…), so a
-	// single-token capture would leave the actual secret visible. A known scheme is
-	// kept for readability; the scheme is OPTIONAL so an opaque or custom-scheme
-	// credential (no recognized scheme) still has its whole value redacted (M12).
-	headerPattern = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*:\s*(?:(bearer|basic|token|apikey|api-key|digest|negotiate|oauth|aws4-hmac-sha256)\s+)?([^\r\n]+)`)
-	secretHeader  = regexp.MustCompile(`(?i)\b(x-api-key|api-key|cookie|set-cookie)\s*:\s*([^\r\n]+)`)
-	queryPattern  = regexp.MustCompile(`([?&])([^=&#\s]+)=([^&#\s]+)`)
+	headerPattern     = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization)\s*:\s*(?:(bearer|basic|token|apikey|api-key|digest|negotiate|oauth|aws4-hmac-sha256)\s+)?([^\r\n]+)`)
+	secretHeader      = regexp.MustCompile(`(?i)\b(x-api-key|api-key|cookie|set-cookie)\s*:\s*([^\r\n]+)`)
+	queryPattern      = regexp.MustCompile(`([?&])([^=&#\s]+)=([^&#\s]+)`)
 )
 
 func IsSensitiveKey(key string, options Options) bool {
@@ -139,11 +112,6 @@ func IsSensitiveKey(key string, options Options) bool {
 	return keyLooksSensitive(normalized)
 }
 
-// secretKeySegments are "_"-delimited segments that mark the whole key sensitive
-// even when the full name isn't in the exact list, so compound names like
-// db_password, session_secret, and stripe_secret_key are caught. "token" is
-// handled separately (suffix-only, in keyLooksSensitive) so the agent's many
-// token-COUNT fields (max_tokens, prompt_tokens, token_count) are never redacted.
 var secretKeySegments = map[string]struct{}{
 	"password":    {},
 	"passwd":      {},
@@ -154,24 +122,15 @@ var secretKeySegments = map[string]struct{}{
 	"apikey":      {},
 }
 
-// keyLooksSensitive applies conservative structural heuristics to a normalized
-// key (already lower-cased and "_"-delimited by normalizeKey). It is deliberately
-// narrow: a bare "token"/"key" segment is NOT enough, so token-count and ordinary
-// "*_key" fields (max_tokens, primary_key, public_key) stay un-redacted.
 func keyLooksSensitive(normalized string) bool {
 	segments := strings.Split(normalized, "_")
 	for i, seg := range segments {
 		if _, ok := secretKeySegments[seg]; ok {
 			return true
 		}
-		// "<x>_token" (singular, trailing) is a credential — auth_token, csrf_token,
-		// vault_token. NOT "tokens" (plural count) and NOT "token_<x>" (token_count,
-		// token_usage), where token is pluralized or not the trailing segment.
 		if seg == "token" && i > 0 && i == len(segments)-1 {
 			return true
 		}
-		// "api_key" / "private_key" as adjacent segments. A bare "key" stays
-		// non-sensitive (primary_key, public_key, cache_key, foreign_key, …).
 		if seg == "key" && i > 0 {
 			switch segments[i-1] {
 			case "api", "private":
@@ -226,8 +185,6 @@ func RedactString(value string, options Options) string {
 	}
 	redacted = headerPattern.ReplaceAllStringFunc(redacted, func(match string) string {
 		groups := headerPattern.FindStringSubmatch(match)
-		// groups[2] is the known scheme (kept for readability) or "" for an opaque /
-		// custom-scheme credential — in which case the whole value is redacted (M12).
 		if groups[2] != "" {
 			return groups[1] + ": " + groups[2] + " " + replacement
 		}
@@ -244,8 +201,6 @@ func RedactString(value string, options Options) string {
 			return parts[1] + parts[2] + "=" + replacement
 		})
 	}
-	// openai keys first so the filter can drop kebab-case false positives
-	// before any other pattern rewrites nearby text.
 	if strings.Contains(redacted, "sk-") {
 		redacted = openaiKeyPattern.ReplaceAllStringFunc(redacted, func(match string) string {
 			if !knownOpenAIKeyPrefix(match) && !secretMatchHasDigit(match) &&
@@ -264,9 +219,6 @@ func RedactString(value string, options Options) string {
 	return redacted
 }
 
-// containsAnyMarker reports whether text holds at least one marker substring.
-// Kept next to its callers so the skip reads as part of the redaction pass,
-// not a distant helper with its own contract.
 func containsAnyMarker(text string, markers []string) bool {
 	for _, marker := range markers {
 		if strings.Contains(text, marker) {
@@ -276,15 +228,12 @@ func containsAnyMarker(text string, markers []string) bool {
 	return false
 }
 
-// knownOpenAIKeyPrefix is the redaction-side twin of secrets.knownOpenAIKeyPrefix:
-// known OpenAI-issued forms redact even with an alphabet-only body.
 func knownOpenAIKeyPrefix(match string) bool {
 	return strings.HasPrefix(match, "sk-proj-") ||
 		strings.HasPrefix(match, "sk-svcacct-") ||
 		strings.HasPrefix(match, "sk-admin-")
 }
 
-// secretMatchHasDigit is the redaction-side twin of secrets.containsDigit.
 func secretMatchHasDigit(s string) bool {
 	for _, r := range s {
 		if r >= '0' && r <= '9' {
@@ -367,9 +316,6 @@ func redactReflect(value reflect.Value, context redactionContext, depth int) any
 			return CircularReference
 		}
 		context.seen[ptr] = struct{}{}
-		// Track only the current DFS path: drop the pointer after recursing so a
-		// shared (non-cyclic) reference reached again via a SIBLING branch is not
-		// mistaken for a cycle. Only an ancestor still on the path triggers it.
 		out := redactReflect(value.Elem(), context, depth+1)
 		delete(context.seen, ptr)
 		return out
@@ -519,7 +465,6 @@ func normalizeKey(key string) string {
 var urlWithCredsPattern = regexp.MustCompile(`\b(?:https?|wss?|ftp)://[^\s]+`)
 
 func redactURLPasswords(value string, replacement string) string {
-	// Every match carries the literal "://"; without it the scan is identity.
 	if !strings.Contains(value, "://") {
 		return value
 	}

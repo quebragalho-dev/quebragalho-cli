@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// upgradeEntry builds a minimal valid active entry with an upgrade target set.
 func upgradeEntry(id, alias, upgradeTargetID string) ModelEntry {
 	entry := mkEntry(id, alias)
 	entry.UpgradeTargetID = upgradeTargetID
@@ -16,9 +15,8 @@ func upgradeTestRegistry(t *testing.T) Registry {
 	t.Helper()
 	haiku := upgradeEntry("claude-haiku-4-5", "haiku-4.5", "claude-sonnet-4-5")
 	sonnet := upgradeEntry("claude-sonnet-4-5", "sonnet-4.5", "claude-opus-4-1")
-	opus := mkEntry("claude-opus-4-1", "opus-4.1") // top-tier: no UpgradeTargetID
+	opus := mkEntry("claude-opus-4-1", "opus-4.1")
 
-	// A model whose target points at a deprecated entry must not escalate.
 	legacy := upgradeEntry("legacy-mini", "legacy-m", "legacy-retired")
 	retired := mkEntry("legacy-retired", "legacy-r")
 	retired.Status = ModelStatusDeprecated
@@ -42,7 +40,6 @@ func TestUpgradeTargetResolvesConcreteEntry(t *testing.T) {
 		t.Fatalf("UpgradeTarget(haiku) = %q, want claude-sonnet-4-5", target.ID)
 	}
 
-	// Resolution should also work through an alias for the source model.
 	if target, ok := reg.UpgradeTarget("sonnet-4.5"); !ok || target.ID != "claude-opus-4-1" {
 		t.Fatalf("UpgradeTarget(sonnet alias) = %q/%v, want claude-opus-4-1/true", target.ID, ok)
 	}
@@ -70,9 +67,6 @@ func TestUpgradeTargetDeprecatedTargetRejected(t *testing.T) {
 }
 
 func TestNewRegistryRejectsDanglingUpgradeTarget(t *testing.T) {
-	// A non-empty UpgradeTargetID that does not resolve to a known model is a
-	// catalog typo; NewRegistry must fail loudly rather than silently disabling
-	// escalation at runtime (mirrors the deprecation-fallback validation).
 	dangling := upgradeEntry("dangling-mini", "dangling-m", "does-not-exist")
 	_, err := NewRegistry([]ModelEntry{dangling})
 	if err == nil {

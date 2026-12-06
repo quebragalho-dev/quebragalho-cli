@@ -19,11 +19,6 @@ import (
 )
 
 const (
-	// Raw-body budgets. HTML responses are converted to markdown before they
-	// reach the model (see web_fetch_markdown.go), so a generous raw budget
-	// does not translate into a generous context cost — conversion typically
-	// shrinks a page by an order of magnitude. 64KiB of raw HTML often held
-	// nothing but a page's <head>, which starved research tasks.
 	defaultWebFetchMaxBytes = 256 * 1024
 	maxWebFetchMaxBytes     = 2 * 1024 * 1024
 	webFetchTimeout         = 30 * time.Second
@@ -139,10 +134,6 @@ func newWebFetchToolWithClientAndResolver(client *http.Client, resolver webFetch
 				Reason:          "Fetches remote URL content over the network.",
 				AdvertiseInAuto: true,
 			},
-			// Concurrent-safe: net/http.Client is documented as safe for
-			// concurrent use; each call issues independent request I/O.
-			// parallelSafeToolCall still requires PermissionAllow (prompted
-			// network fetches stay sequential until auto-allowed).
 			capabilities: ToolCapabilities{Effect: EffectReadOnly, ThreadSafe: true, ResourceKeys: endpointResourceKeys},
 		},
 		client:   client,
@@ -168,9 +159,6 @@ func (tool webFetchTool) RejectBeforePermission(args map[string]any) (Result, bo
 	return Result{}, false
 }
 
-// RunWithSandbox follows the normal web_fetch path. The sandbox network policy
-// gates sandboxed shell egress; web_fetch is an in-process tool guarded by the
-// permission flow plus URL, redirect, host, and port safety checks.
 func (tool webFetchTool) RunWithSandbox(ctx context.Context, args map[string]any, _ *qgSandbox.Engine) Result {
 	return tool.run(ctx, args)
 }
@@ -250,10 +238,6 @@ func (tool webFetchTool) run(ctx context.Context, args map[string]any) Result {
 	}
 	body = redactWebFetchText(body)
 
-	// HTML responses are converted to compact markdown by default: raw HTML is
-	// mostly markup, so conversion typically shrinks the page by an order of
-	// magnitude and the model reads content instead of boilerplate. format=raw
-	// is the escape hatch for pages the converter mangles.
 	converted := false
 	if format == "markdown" || (format == "auto" && looksLikeHTML(contentType, body)) {
 		if markdown := htmlToMarkdown(body); markdown != "" {
@@ -310,8 +294,6 @@ func webFetchSafeTransport(roundTripper http.RoundTripper, resolver webFetchReso
 	case *http.Transport:
 		transport = typed.Clone()
 	case *proxydial.Transport:
-		// Already guarded: rebuild from the inner transport so a second pass
-		// installs one dialer rather than nesting wrappers.
 		transport = typed.Clone()
 	default:
 		return roundTripper
@@ -343,11 +325,6 @@ func webFetchSafeTransport(roundTripper http.RoundTripper, resolver webFetchReso
 
 func webFetchSafeDialContext(resolver webFetchResolver, dialer webFetchDialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network string, address string) (net.Conn, error) {
-		// The proxy is not the target. See webFetchSafeTransport for why the
-		// proxy is honoured at all; here, the dial the transport opens to the
-		// proxy it selected for this request skips the pin, and nothing else
-		// does. A direct dial is pinned as it always was, including one whose
-		// address happens to equal a configured proxy endpoint.
 		if proxydial.IsProxyDial(ctx) {
 			return dialer.DialContext(ctx, network, address)
 		}

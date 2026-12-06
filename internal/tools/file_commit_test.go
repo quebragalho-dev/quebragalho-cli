@@ -111,7 +111,6 @@ func TestOverwriteDoesNotStatOpenedFileAfterFinalPreimageComparison(t *testing.T
 			installFileWriteStat(t, func(file *os.File) (os.FileInfo, error) {
 				statCalls++
 				if statCalls == 2 {
-					// This preserves the inode, so identity-only checks cannot detect it.
 					if err := os.WriteFile(target, []byte("other writer\n"), 0o644); err != nil {
 						t.Fatal(err)
 					}

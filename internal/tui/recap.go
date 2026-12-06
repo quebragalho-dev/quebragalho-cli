@@ -13,30 +13,19 @@ import (
 )
 
 const (
-	// recapIdleDelay keeps recap generation off the critical path of ordinary
-	// turns. A recap is useful when returning to a quiet session, not immediately
-	// after reading the answer that it would otherwise repeat.
-	recapIdleDelay = 4 * time.Minute
-	// recapTimeout bounds a single recap generation so a hung provider can never
-	// wedge the background command.
-	recapTimeout = 30 * time.Second
-	// recapMaxContextChars bounds the recent conversation excerpt sent to the
-	// provider. Goal and plan hints are added separately.
+	recapIdleDelay       = 4 * time.Minute
+	recapTimeout         = 30 * time.Second
 	recapMaxContextChars = 4800
 	recapMaxRows         = 8
 )
 
 const recapSystemPrompt = "The user is returning to an idle coding session. In under 40 words and 1-2 plain sentences, state the overall goal or current task, then the next actionable step. Reply with only the recap: no markdown, preamble, or trailing question."
 
-// recapIdleMsg marks the end of an inactivity window. seq makes abandoned
-// timers cheap: any subsequent user activity or run invalidates the message.
 type recapIdleMsg struct {
 	runID int
 	seq   int
 }
 
-// recapGeneratedMsg carries the outcome of a background recap generation back to
-// the Update loop.
 type recapGeneratedMsg struct {
 	runID int
 	seq   int
@@ -44,8 +33,6 @@ type recapGeneratedMsg struct {
 	err   error
 }
 
-// cleanGeneratedRecap normalizes a raw model response into a single recap line:
-// the first non-empty line, surrounding markup stripped.
 func cleanGeneratedRecap(raw string) string {
 	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 		if trimmed := strings.Trim(line, " \t\r\n\"'`*#"); trimmed != "" {
@@ -55,8 +42,6 @@ func cleanGeneratedRecap(raw string) string {
 	return ""
 }
 
-// generateRecap asks the provider for a compact orientation note using bounded
-// session context. It is an isolated side request with no tools.
 func generateRecap(ctx context.Context, provider qgruntime.Provider, sessionContext string) (string, error) {
 	if provider == nil {
 		return "", errors.New("no provider configured")
@@ -86,9 +71,6 @@ func generateRecap(ctx context.Context, provider qgruntime.Provider, sessionCont
 	return recap, nil
 }
 
-// recapContext builds the bounded orientation material used by the idle recap.
-// Goal and plan state are authoritative; recent user/final-assistant rows fill
-// in enough conversational context when neither exists.
 func (m model) recapContext() string {
 	var sections []string
 	if goal := m.activeSession.Goal; goal != nil && strings.TrimSpace(goal.Objective) != "" {
@@ -128,8 +110,6 @@ func (m model) recapContext() string {
 	return strings.Join(sections, "\n\n")
 }
 
-// generateRecapCmd builds the cancellable background command that generates an
-// idle recap off the Update goroutine.
 func (m model) generateRecapCmd(ctx context.Context, cancel context.CancelFunc, runID, seq int) tea.Cmd {
 	provider := m.provider
 	sessionContext := m.recapContext()
@@ -140,8 +120,6 @@ func (m model) generateRecapCmd(ctx context.Context, cancel context.CancelFunc, 
 	}
 }
 
-// maybeScheduleIdleRecap arms a one-shot inactivity window after a successful
-// turn. It performs no provider work until that window actually elapses.
 func (m model) maybeScheduleIdleRecap(runID int, answer string) (model, tea.Cmd) {
 	if !m.recapsEnabled || m.provider == nil || strings.TrimSpace(answer) == "" {
 		return m, nil
@@ -168,8 +146,6 @@ func (m model) scheduleIdleRecap(runID int) (model, tea.Cmd) {
 	}
 }
 
-// cancelIdleRecap invalidates pending timers, aborts provider work, and clears
-// the ephemeral orientation note as soon as the user resumes activity.
 func (m model) cancelIdleRecap() model {
 	m.recapIdleArmed = false
 	m.recapIdleRunID = 0
@@ -191,9 +167,6 @@ func (m model) clearIdleRecapWork() model {
 	return m
 }
 
-// resetIdleRecapAfterActivity restarts the inactivity window for a completed
-// turn. Activity still cancels in-flight generation and clears the ephemeral
-// note, but scrolling or reading no longer disables recaps until another turn.
 func (m model) resetIdleRecapAfterActivity() (model, tea.Cmd) {
 	armed := m.recapIdleArmed
 	runID := m.recapIdleRunID
@@ -204,8 +177,6 @@ func (m model) resetIdleRecapAfterActivity() (model, tea.Cmd) {
 	return m.scheduleIdleRecap(runID)
 }
 
-// handleRecapIdle starts generation only if the same run is still genuinely
-// idle. Busy UI, a draft, a modal, or newer activity silently abandons it.
 func (m model) handleRecapIdle(msg recapIdleMsg) (model, tea.Cmd) {
 	if msg.seq != m.recapSeq || msg.runID != m.runID || !m.recapsEnabled ||
 		m.provider == nil || m.pending || m.compactInFlight || m.recapRunning ||
@@ -222,8 +193,6 @@ func (m model) handleRecapIdle(msg recapIdleMsg) (model, tea.Cmd) {
 	return m, m.generateRecapCmd(ctx, cancel, msg.runID, msg.seq)
 }
 
-// handleRecapGenerated publishes an ephemeral orientation note above the
-// composer. Stale, cancelled, failed, or now-busy results are silent.
 func (m model) handleRecapGenerated(msg recapGeneratedMsg) (model, tea.Cmd) {
 	if msg.seq != m.recapSeq || msg.runID != m.runID {
 		return m, nil
@@ -241,9 +210,6 @@ func (m model) handleRecapGenerated(msg recapGeneratedMsg) (model, tea.Cmd) {
 	return m, nil
 }
 
-// handleConfigCommand applies a "/config <setting> <value>" toggle and returns a
-// status string. Currently only "recaps on|off". A failed persist surfaces an
-// error instead of falsely reporting success.
 func (m model) handleConfigCommand(arg string) (model, string) {
 	switch arg {
 	case "recaps on", "recaps off":
@@ -268,8 +234,6 @@ func (m model) handleConfigCommand(arg string) (model, string) {
 	}
 }
 
-// persistRecapsEnabled writes the recap preference to the user config, mirroring
-// persistFavoriteModels. A no-op when there is no user config path.
 func (m model) persistRecapsEnabled() error {
 	if strings.TrimSpace(m.userConfigPath) == "" {
 		return nil

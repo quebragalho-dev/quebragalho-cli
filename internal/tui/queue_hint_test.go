@@ -7,12 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The queue notice must sit BELOW the last pending row of the whole
-// Sussurro block — interleave, parked batch and FIFO — carrying the total
-// count of visible pending messages. Before the fix the interleave-only
-// case rendered no notice at all, and a mixed block showed a notice below
-// the FIFO rows with a count that ignored the interleaves.
-
 func TestInterleaveOnlyShowsNotice_N1(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -129,9 +123,6 @@ func TestUpArrowMixedPopsTheLastDrawnFirst(t *testing.T) {
 	m.interleave.push("INTERLEAVE A")
 	m.interleave.push("INTERLEAVE B")
 	m.queuedMessages = []string{"FIFO tail"}
-	// Note: the second ↑ happens while the composer is single-line; a
-	// multi-line composer consumes ↑ for cursor movement first, so deeper
-	// multi-pop chains are only reachable with the caret at the top line.
 
 	updated, _ := m.Update(testKey(tea.KeyUp))
 	m = updated.(model)

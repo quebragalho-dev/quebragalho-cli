@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// Tool names. All swarm tools are additive and only act when invoked; the
-// existing single "Task" tool is unchanged.
 const (
 	SpawnToolName   = "swarm_spawn"
 	SendToolName    = "swarm_send"
@@ -22,8 +20,6 @@ const (
 	CollectToolName = "swarm_collect"
 )
 
-// RegisterTools registers the seven swarm tools backed by one shared Swarm. The
-// caller owns the Swarm's lifetime (call Swarm.Close on shutdown).
 func RegisterTools(registry *tools.Registry, sw *Swarm) {
 	registry.Register(&spawnTool{sw: sw})
 	registry.Register(&sendTool{sw: sw})
@@ -34,42 +30,12 @@ func RegisterTools(registry *tools.Registry, sw *Swarm) {
 	registry.Register(&scheduleTool{sw: sw})
 }
 
-// deferredSwarmTool marks a swarm tool as deferred-eligible. Swarm tools are an
-// advanced, rarely-first-move orchestration feature and the base system prompt
-// does not name them, so they are hidden behind tool_search (loaded on demand)
-// instead of shipping their full schemas in the eager per-request tool prefix.
-// Embedding it keys each tool into partitionTools' deferral, exactly like MCP.
-//
-// The COORDINATION tools (swarm_send/swarm_status/swarm_inbox/swarm_collect)
-// override Deferred() to un-defer (expose eagerly) once a swarm is active (see
-// hasActiveSwarm): a weaker model coordinating a live swarm that can't see those
-// tools tends to misroute the calls to the specialist tool ("specialist
-// swarm_send not found") in a retry loop. The ENTRY-POINT tools (swarm_spawn/
-// swarm_schedule) and swarm_handoff keep the default true — they stay
-// discoverable via tool_search from a cold start.
-//
-// Un-deferring a coordination tool must NOT lower the global deferral count and
-// risk dropping it below DeferThreshold (which would deactivate deferral and
-// force-expose every other deferred tool, e.g. MCP). DeferralEligible() keeps
-// every swarm tool counting toward the threshold even while exposed eagerly, so
-// partitionTools' active-gate is unaffected by the un-defer in ANY config —
-// raised threshold or filtered tools included (see tools.IsDeferralEligible).
 type deferredSwarmTool struct{}
 
 func (deferredSwarmTool) Deferred() bool { return true }
 
-// DeferralEligible keeps a swarm tool counting toward the DeferThreshold even
-// when a coordination tool un-defers (Deferred()==false). This decouples
-// "counts toward the threshold" from "currently hidden", so un-deferring the
-// coordination tools can never deactivate deferral for other tools.
 func (deferredSwarmTool) DeferralEligible() bool { return true }
 
-// hasActiveSwarm reports whether the swarm currently tracks any task — i.e. a
-// swarm exists worth coordinating (members running, queued, on standby, or done
-// awaiting collection). It is the gate the coordination tools' Deferred() reads,
-// so they surface eagerly for the swarm's whole life rather than flapping as
-// members move to standby/done. Thread-safe (Summarize RLocks the coordinator)
-// and nil-safe: a zero-value or unwired Swarm reports inactive (stays deferred).
 func (s *Swarm) hasActiveSwarm() bool {
 	if s == nil || s.coord == nil {
 		return false
@@ -77,8 +43,6 @@ func (s *Swarm) hasActiveSwarm() bool {
 	return s.coord.Summarize().Total > 0
 }
 
-// policyFrom derives the member-inheritance policy from the live tool options so
-// each spawned member runs on the orchestrator's current model + permission mode.
 func policyFrom(options tools.RunOptions) Policy {
 	return Policy{Model: options.Model, PermissionMode: options.PermissionMode}
 }
@@ -103,12 +67,6 @@ func errResult(format string, a ...any) tools.Result {
 	return tools.Result{Status: tools.StatusError, Output: "Error: " + fmt.Sprintf(format, a...)}
 }
 
-// agentTypeProperty builds the schema for an agent-type parameter, constraining it
-// to the roster's currently registered types (the built-ins plus any user-registered
-// agents) via an enum so a model can't spawn or hand off to an unknown type — the
-// schema teaches the valid set up front instead of the model learning it from a
-// failed call. Falls back to a free-form string if the roster is unavailable or
-// empty (so the tool never advertises an empty, un-satisfiable enum).
 func agentTypeProperty(sw *Swarm, description string) tools.PropertySchema {
 	prop := tools.PropertySchema{Type: "string", Description: description}
 	if sw == nil {
@@ -121,8 +79,6 @@ func agentTypeProperty(sw *Swarm, description string) tools.PropertySchema {
 	}
 	return prop
 }
-
-// ---- swarm_spawn -----------------------------------------------------------
 
 type spawnTool struct {
 	sw *Swarm
@@ -179,14 +135,11 @@ func (t *spawnTool) RunWithOptions(_ context.Context, args map[string]any, optio
 	return res
 }
 
-// ---- swarm_send ------------------------------------------------------------
-
 type sendTool struct {
 	sw *Swarm
 	deferredSwarmTool
 }
 
-// Deferred un-defers swarm_send once a swarm is active (see deferredSwarmTool).
 func (t *sendTool) Deferred() bool { return !t.sw.hasActiveSwarm() }
 
 func (t *sendTool) Name() string { return SendToolName }
@@ -240,14 +193,11 @@ func (t *sendTool) RunWithOptions(_ context.Context, args map[string]any, _ tool
 	return okResult(out, "swarm", out)
 }
 
-// ---- swarm_inbox -----------------------------------------------------------
-
 type inboxTool struct {
 	sw *Swarm
 	deferredSwarmTool
 }
 
-// Deferred un-defers swarm_inbox once a swarm is active (see deferredSwarmTool).
 func (t *inboxTool) Deferred() bool { return !t.sw.hasActiveSwarm() }
 
 func (t *inboxTool) Name() string { return InboxToolName }
@@ -267,8 +217,6 @@ func (t *inboxTool) Parameters() tools.Schema {
 }
 func (t *inboxTool) Safety() tools.Safety {
 	return tools.Safety{
-		// Reading an inbox marks messages read (a benign metadata flip in an
-		// owner-only file), so it is classified as a write but auto-allowed.
 		SideEffect:      tools.SideEffectWrite,
 		Permission:      tools.PermissionAllow,
 		Reason:          "Reads and marks-read an owner-only swarm inbox file.",
@@ -305,14 +253,11 @@ func (t *inboxTool) RunWithOptions(_ context.Context, args map[string]any, _ too
 	return okResult(out, "swarm", fmt.Sprintf("%d message(s)", len(messages)))
 }
 
-// ---- swarm_status ----------------------------------------------------------
-
 type statusTool struct {
 	sw *Swarm
 	deferredSwarmTool
 }
 
-// Deferred un-defers swarm_status once a swarm is active (see deferredSwarmTool).
 func (t *statusTool) Deferred() bool { return !t.sw.hasActiveSwarm() }
 
 func (t *statusTool) Name() string { return StatusToolName }
@@ -355,8 +300,6 @@ func (t *statusTool) RunWithOptions(_ context.Context, args map[string]any, _ to
 	}
 	return okResult(renderTasks(t.sw.Coordinator(), tasks, team), "swarm", fmt.Sprintf("%d task(s)", len(tasks)))
 }
-
-// ---- swarm_handoff ---------------------------------------------------------
 
 type handoffTool struct {
 	sw *Swarm
@@ -411,14 +354,11 @@ func (t *handoffTool) RunWithOptions(_ context.Context, args map[string]any, opt
 	return res
 }
 
-// ---- swarm_collect ---------------------------------------------------------
-
 type collectTool struct {
 	sw *Swarm
 	deferredSwarmTool
 }
 
-// Deferred un-defers swarm_collect once a swarm is active (see deferredSwarmTool).
 func (t *collectTool) Deferred() bool { return !t.sw.hasActiveSwarm() }
 
 func (t *collectTool) Name() string { return CollectToolName }
@@ -454,16 +394,9 @@ const (
 	maxCollectWaitTimeout     = 30 * time.Minute
 )
 
-// collectWaitTimeout reads the optional timeout_seconds arg (JSON numbers arrive
-// as float64), falling back to the default and clamping to the max so a single
-// collect call can never block unboundedly.
 func collectWaitTimeout(args map[string]any) time.Duration {
 	if v, ok := args["timeout_seconds"]; ok {
 		if f, ok := v.(float64); ok && f > 0 {
-			// Clamp in float space first: a very large f * float64(time.Second)
-			// overflows the int64 nanosecond Duration and wraps negative, which
-			// would make context.WithTimeout fire immediately instead of honoring
-			// the cap. Compare seconds, then convert only a known-safe value.
 			if f >= maxCollectWaitTimeout.Seconds() {
 				return maxCollectWaitTimeout
 			}
@@ -475,10 +408,6 @@ func collectWaitTimeout(args map[string]any) time.Duration {
 
 func (t *collectTool) RunWithOptions(ctx context.Context, args map[string]any, _ tools.RunOptions) tools.Result {
 	team := swarmStr(args, "team")
-	// Block until the team's members all finish so the orchestrator gets final
-	// results in one call instead of polling. Bounded by the run context (user
-	// cancel) and a timeout cap; on timeout/cancel it returns the latest partial
-	// state rather than hanging on a stuck member.
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -499,8 +428,6 @@ func (t *collectTool) RunWithOptions(ctx context.Context, args map[string]any, _
 	}
 	out := strings.TrimRight(b.String(), "\n")
 	res := okResult(out, "swarm", fmt.Sprintf("%d task(s)", len(tasks)))
-	// Surface each completed member's durable session id (task_id -> session_id)
-	// so the TUI can make the AGENTS sidebar rows drill into the member's session.
 	meta := map[string]string{}
 	for _, task := range tasks {
 		if task.SessionID != "" {
@@ -513,7 +440,6 @@ func (t *collectTool) RunWithOptions(ctx context.Context, args map[string]any, _
 	return res
 }
 
-// renderTasks formats a status summary + per-task lines, colored per agent.
 func renderTasks(coord *Coordinator, tasks []Task, team string) string {
 	s := coord.Summarize()
 	var b strings.Builder
@@ -532,12 +458,10 @@ func renderTasks(coord *Coordinator, tasks []Task, team string) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// collapse trims a possibly-multiline string to a single compact line for
-// status/collect output.
 func collapse(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.Join(strings.Fields(s), " ")
-	const max = 200 // runes, not bytes — never slice mid-character
+	const max = 200
 	runes := []rune(s)
 	if len(runes) > max {
 		return string(runes[:max]) + "…"

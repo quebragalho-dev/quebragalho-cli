@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-// Kind describes the broad purpose of a detected verification check.
 type Kind string
 
 const (
@@ -20,7 +19,6 @@ const (
 	KindLint      Kind = "lint"
 )
 
-// Framework identifies the runner family used to execute or parse a check.
 type Framework string
 
 const (
@@ -31,7 +29,6 @@ const (
 	FrameworkCargo  Framework = "cargo"
 )
 
-// Check is a runnable workspace verification command discovered from project files.
 type Check struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -40,7 +37,6 @@ type Check struct {
 	Framework Framework `json:"framework"`
 }
 
-// Summary is the structured test result parsed from runner output.
 type Summary struct {
 	Framework Framework `json:"framework"`
 	Total     int       `json:"total,omitempty"`
@@ -50,7 +46,6 @@ type Summary struct {
 	Failures  []Failure `json:"failures,omitempty"`
 }
 
-// Failure captures the most useful location and message for a failing test.
 type Failure struct {
 	Name    string `json:"name"`
 	File    string `json:"file,omitempty"`
@@ -85,7 +80,6 @@ var (
 	summaryCountPrefix = regexp.MustCompile(`(?i)(\d+)\s+(pass|passes|passed|fail|fails|failed|skip|skips|skipped|ignored)\b`)
 )
 
-// Detect discovers common test and verification commands in root.
 func Detect(root string) ([]Check, error) {
 	resolvedRoot, err := resolveRoot(root)
 	if err != nil {
@@ -123,7 +117,6 @@ func Detect(root string) ([]Check, error) {
 	return checks, nil
 }
 
-// ParseSummary extracts structured test counts and failures from runner output.
 func ParseSummary(check Check, stdout string, stderr string) *Summary {
 	framework := check.Framework
 	if framework == "" {

@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/skills"
 )
 
-// A non-typable skill picked from the picker has no raw spelling, so the
-// wire it produces is pinned on the FIFO and sent literally when the turn
-// drains — a skill token INSIDE the body must NOT expand a second time.
 func TestPickerNonSlashableSkillPendingQueueStaysLiteralOnDrain(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		Cwd: t.TempDir(),
@@ -50,9 +47,6 @@ func TestPickerNonSlashableSkillPendingQueueStaysLiteralOnDrain(t *testing.T) {
 	}
 }
 
-// /retry after a picker pick of a non-typable skill resends the wire
-// verbatim — the body is the prompt; re-dispatching it as a command line
-// would re-expand any skill tokens inside it.
 func TestPickerNonSlashableSkillRetryResendsWireLiteral(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		Cwd: t.TempDir(),

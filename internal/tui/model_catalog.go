@@ -55,15 +55,6 @@ func (m model) modelListText() string {
 	})
 }
 
-// modelContextWindow resolves the active model's context window (max input
-// tokens) from the model registry to size agent-loop compaction. An unknown or
-// custom model resolves to 0, leaving compaction DISABLED as a safe default.
-// modelContextWindow resolves a model's exact context window (max input tokens) for
-// the context gauges: the curated registry value, else a value learned from live
-// provider discovery (so proxy/custom models like GPT-5 Codex, xAI, or Ollama-cloud
-// get an accurate window once /model has discovered them), else 0 (unknown). The
-// agent-run compaction path wraps this in modelregistry.AgentContextWindow to apply
-// a positive fallback so compaction is enabled even for unknown models.
 func (m model) modelContextWindow(modelName string) int {
 	trimmed := strings.TrimSpace(modelName)
 	if trimmed == "" {
@@ -72,9 +63,6 @@ func (m model) modelContextWindow(modelName string) int {
 	if entry, ok := m.modelCatalog.Resolve(trimmed); ok && entry.ContextLimits.ContextWindow > 0 {
 		return entry.ContextLimits.ContextWindow
 	}
-	// Live-discovered window, preferring the ACTIVE provider's models so a model ID
-	// shared across providers resolves to the provider actually in use; only then
-	// fall back to other providers that surfaced the same ID.
 	if descriptor, ok := m.activeProviderDescriptor(); ok {
 		if window := discoveredContextWindow(m.modelPickerLiveByProvider[descriptor.ID], trimmed); window > 0 {
 			return window
@@ -85,13 +73,9 @@ func (m model) modelContextWindow(modelName string) int {
 			return window
 		}
 	}
-	// Unknown: report 0 so display gauges show no denominator. Compaction enablement
-	// applies its own positive fallback via modelregistry.AgentContextWindow.
 	return 0
 }
 
-// discoveredContextWindow returns the context window of the model whose ID matches
-// name in a provider's live-discovered model list, or 0 when absent.
 func discoveredContextWindow(models []providermodeldiscovery.Model, name string) int {
 	for _, dm := range models {
 		if strings.EqualFold(strings.TrimSpace(dm.ID), name) && dm.ContextWindow > 0 {

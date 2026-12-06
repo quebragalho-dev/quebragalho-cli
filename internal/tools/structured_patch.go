@@ -30,30 +30,18 @@ const (
 	structuredPatchAdd structuredPatchKind = iota
 	structuredPatchDelete
 	structuredPatchUpdate
-	// structuredPatchCopy creates movePath from path's content (plus any
-	// hunks) and keeps path; produced by a unified diff's "copy from/to".
 	structuredPatchCopy
 )
 
 type structuredPatchOperation struct {
-	kind     structuredPatchKind
-	path     string
-	movePath string
-	contents string
-	chunks   []structuredPatchChunk
-	line     int
-	// eofNewline lets a unified diff's "\ No newline at end of file" marker
-	// force the trailing-newline state of the result; structured patches keep
-	// the file's existing state.
-	eofNewline eofNewlineMode
-	// verifyDelete marks a deletion that carries the expected old content
-	// (a unified diff's "+++ /dev/null" hunks, or git's header-only form for
-	// an empty file): the removed lines must equal the current file byte for
-	// byte, otherwise the deletion is stale and refused. A structured
-	// "*** Delete File" means "delete this path" and has no chunks.
+	kind         structuredPatchKind
+	path         string
+	movePath     string
+	contents     string
+	chunks       []structuredPatchChunk
+	line         int
+	eofNewline   eofNewlineMode
 	verifyDelete bool
-	// oldNoNewline records a unified diff's "\ No newline at end of file"
-	// on the removed side, i.e. the old content did not end with a newline.
 	oldNoNewline bool
 }
 
@@ -72,11 +60,8 @@ type structuredPatchChunk struct {
 	new              []string
 	newSourceOffsets []int
 	endOfFile        bool
-	// hint is the 0-based line the hunk is expected at (from a unified diff's
-	// "@@ -a,b" range). When the expected lines match there it is used as-is;
-	// otherwise the hunk is located by content like a structured hunk.
-	hint    int
-	hasHint bool
+	hint             int
+	hasHint          bool
 }
 
 type structuredPatchTarget struct {
@@ -95,26 +80,14 @@ type structuredPatchChange struct {
 	beforeInfo os.FileInfo
 }
 
-// unifiedHunkRangePattern recognises a unified-diff range header ("-12,4 +12,6",
-// optionally followed by "@@ heading") written inside a structured hunk marker.
-// The line numbers carry no information for the context-anchored grammar, so
-// the range is dropped and only an explicit heading is kept as the anchor.
 var unifiedHunkRangePattern = regexp.MustCompile(`^-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s*(?:@@\s*(.*))?$`)
 
 const structuredPatchFormatHint = ` (format: "*** Begin Patch", then "*** Update File: path" / "*** Add File: path" / "*** Delete File: path" sections whose hunks start with "@@" and use " " context, "-" removed and "+" added lines, then "*** End Patch")`
 
-// structuredPatchMarker classifies a line as the "begin" or "end" marker of a
-// structured patch, or "" when it is neither. The classifier is owned by the
-// sandbox package so the boundary check and the tool accept exactly the same
-// spellings; a strict byte-equal match here once made every patch from some
-// models fail on line 1 and pushed them into whole-file rewrites.
 func structuredPatchMarker(line string) string {
 	return sandbox.StructuredPatchMarker(line)
 }
 
-// structuredHunkAnchor normalises the text after a hunk's "@@ " marker. A
-// unified-diff range is dropped (its optional heading survives as the anchor);
-// anything else is used verbatim.
 func structuredHunkAnchor(context string) string {
 	context = strings.TrimSpace(context)
 	if match := unifiedHunkRangePattern.FindStringSubmatch(context); match != nil {
@@ -135,10 +108,6 @@ func (tool applyPatchTool) runStructuredPatch(applyRoot, relativeRoot, patch str
 	return applyPatchOperations(applyRoot, relativeRoot, operations, options)
 }
 
-// applyPatchOperations applies parsed operations (from either patch format)
-// through an opened workspace root: every stat, read, create and write is
-// descriptor-relative and refuses to follow a link out of the root, so there
-// is no pathname check-to-use window between validation and write.
 func applyPatchOperations(applyRoot, relativeRoot string, operations []structuredPatchOperation, options RunOptions) Result {
 	workspace, err := os.OpenRoot(applyRoot)
 	if err != nil {
@@ -178,8 +147,6 @@ func applyPatchOperations(applyRoot, relativeRoot string, operations []structure
 			options.FileTracker.Forget(change.from.absolute)
 			recordStructuredPatchFile(options.FileTracker, change.to.absolute, false, wasWhole)
 		case structuredPatchCopy:
-			// The source is untouched; the destination inherits only what the
-			// model had actually seen of the source.
 			recordStructuredPatchFile(options.FileTracker, change.to.absolute, true, wholeBefore[change.from.absolute])
 		}
 	}
@@ -239,12 +206,10 @@ func fileDiffsFromStructuredPatch(_ string, changes []structuredPatchChange) []F
 				group = append(group, diff)
 			}
 		case change.kind == structuredPatchCopy && change.from.absolute != change.to.absolute:
-			// A copy leaves its source unchanged; the destination is a create.
 			if diff, ok := makeDiff(change.to.absolute, "", change.after, false, true); ok {
 				group = append(group, diff)
 			}
 		case change.kind == structuredPatchUpdate && change.from.absolute != change.to.absolute:
-			// A move is two filesystem changes, not a destination overwrite.
 			from, fromOK := makeDiff(change.from.absolute, change.before, "", true, false)
 			to, toOK := makeDiff(change.to.absolute, "", change.after, false, true)
 			if fromOK && toOK {
@@ -508,10 +473,6 @@ func planStructuredPatch(root *os.Root, operations []structuredPatchOperation, t
 }
 
 func resolveStructuredPatchTarget(root, path string) (structuredPatchTarget, error) {
-	// Relative traversal is rejected outright. An absolute path is allowed when
-	// it resolves inside the apply root (models routinely echo the absolute path
-	// they were shown by read_file); resolveWorkspaceTargetPath rejects anything
-	// that lands outside.
 	if path == ".." || strings.HasPrefix(filepath.ToSlash(path), "../") {
 		return structuredPatchTarget{}, fmt.Errorf("patch path %q must stay inside the workspace", path)
 	}
@@ -546,13 +507,6 @@ func applyStructuredPatchUpdate(content, path string, chunks []structuredPatchCh
 			lineIndex = index + 1
 		}
 		if len(chunk.old) == 0 {
-			// A context anchor identifies the line immediately before a pure
-			// insertion. Only an explicit end-of-file hunk (or an unanchored
-			// insertion) belongs at the file end. A unified diff names the
-			// insertion point in its range instead; a qg-context hunk (as
-			// from `git diff -U0`) has nothing to verify the position against,
-			// so it is position-trusting by design — the same semantics git
-			// apply uses without fuzz. Hunks that carry context are verified.
 			start := lineIndex
 			if chunk.hasHint {
 				start = max(chunk.hint, lineIndex)
@@ -611,11 +565,6 @@ func applyStructuredPatchUpdate(content, path string, chunks []structuredPatchCh
 	return updated, nil
 }
 
-// verifyUnifiedDeletion checks, byte for byte, that the lines a unified
-// deletion removes are exactly the file's current content. A deletion is not
-// recoverable, so none of the whitespace tolerance used to locate update
-// hunks applies here; only the file's own line-ending style is normalised.
-// With no hunks (git's header-only form) the file must be empty.
 func verifyUnifiedDeletion(current, path string, operation structuredPatchOperation) error {
 	var removed []string
 	for _, chunk := range operation.chunks {
@@ -641,7 +590,6 @@ func verifyUnifiedDeletion(current, path string, operation structuredPatchOperat
 	return nil
 }
 
-// sequenceMatchesAt reports whether wanted appears verbatim at lines[start:].
 func sequenceMatchesAt(lines, wanted []string, start int) bool {
 	if start < 0 || start+len(wanted) > len(lines) {
 		return false
@@ -654,8 +602,6 @@ func sequenceMatchesAt(lines, wanted []string, start int) bool {
 	return true
 }
 
-// applyEOFNewline forces or strips a single trailing line ending when a
-// unified diff's end-of-file marker asked for it.
 func applyEOFNewline(content string, mode eofNewlineMode) string {
 	switch mode {
 	case eofNewlinePresent:
@@ -755,9 +701,6 @@ type structuredPatchChangeOutcome struct {
 }
 
 func applyStructuredPatchChanges(root *os.Root, relativeRoot string, changes []structuredPatchChange, tracker *FileTracker) (structuredPatchApplyOutcome, error) {
-	// committed lists, in order, the paths whose change reached disk before a
-	// later change failed, so the caller (and the model) knows exactly which
-	// files now hold the patched content and which were never touched.
 	var outcome structuredPatchApplyOutcome
 	for _, change := range changes {
 		changeOutcome, err := applyStructuredPatchChange(root, change)
@@ -789,10 +732,6 @@ func applyStructuredPatchChanges(root *os.Root, relativeRoot string, changes []s
 	return outcome, nil
 }
 
-// completedStructuredPatchEffect turns a partially completed compound change
-// into the exact filesystem sub-effect that is still verifiable after the
-// error. In particular, a failed move may have published its destination while
-// leaving the source in place; that is a destination creation, not a move.
 func completedStructuredPatchEffect(root *os.Root, change structuredPatchChange) (structuredPatchChange, bool) {
 	if change.to.relative == "" {
 		return structuredPatchChange{}, false
@@ -864,29 +803,16 @@ func forgetStructuredPatchFiles(tracker *FileTracker, changes []structuredPatchC
 	}
 }
 
-// structuredPatchBeforeCommit, when set, runs before each change's pre-commit
-// recheck. Tests use it to alter the filesystem between planning and commit
-// deterministically; it is nil in production.
 var structuredPatchBeforeCommit func(change structuredPatchChange)
 
-// structuredPatchBeforeRename runs after a same-path update has staged and
-// closed its replacement but before the final preimage recheck and rename.
-// Tests use it to reproduce a competing writer deterministically.
 var structuredPatchBeforeRename func(change structuredPatchChange)
 
-// structuredPatchRemove is a deterministic test seam for failures after a
-// move destination has been published. Production removes through the opened
-// workspace root.
 var structuredPatchRemove = func(root *os.Root, name string) error { return root.Remove(name) }
 
 func applyStructuredPatchChange(root *os.Root, change structuredPatchChange) (structuredPatchChangeOutcome, error) {
 	if structuredPatchBeforeCommit != nil {
 		structuredPatchBeforeCommit(change)
 	}
-	// The planner validated the source against the bytes it read; re-read
-	// through the same root immediately before committing so a change made
-	// by another process in between is refused rather than overwritten or
-	// removed.
 	if change.kind != structuredPatchAdd {
 		if err := recheckStructuredPatchPreimage(root, change); err != nil {
 			return structuredPatchChangeOutcome{}, err
@@ -983,9 +909,6 @@ func publishStructuredPatchNoReplace(root *os.Root, source, target string, mode 
 	return publishStructuredPatchNoReplaceWith(root, source, target, mode, root.Link)
 }
 
-// structuredPatchPublishNoReplace is a deterministic test seam for failures
-// after a create-only target has become visible. Production uses the atomic
-// no-replace publisher above.
 var structuredPatchPublishNoReplace = publishStructuredPatchNoReplace
 
 func publishStructuredPatchNoReplaceWith(root *os.Root, source, target string, mode os.FileMode, link func(string, string) error) (bool, error) {
@@ -1114,8 +1037,6 @@ func changedFilesFromStructuredPatch(relativeRoot string, changes []structuredPa
 				targets = append([]structuredPatchTarget{change.from}, targets...)
 			}
 		default:
-			// Adds and copies mutate only their destination; the copy source is
-			// evidence for the operation, not a changed file.
 			targets = []structuredPatchTarget{change.to}
 		}
 		for _, target := range targets {

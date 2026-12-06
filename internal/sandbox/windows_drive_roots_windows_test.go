@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// THE POLICY SEES EVERY DRIVE, NOT JUST THE CURRENT ONE.
 func TestPolicyFilesystemReadRootsCoversAllDrives(t *testing.T) {
 	drives := windowsLogicalDriveRoots()
 	if len(drives) == 0 {

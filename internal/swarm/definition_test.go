@@ -46,7 +46,6 @@ func TestRegistryRegisterOverrideAndDefaultModel(t *testing.T) {
 	if def.Model != modelInherit {
 		t.Fatalf("default model = %q, want inherit", def.Model)
 	}
-	// Override a builtin.
 	if err := r.Register(Definition{AgentType: "teammate", Model: "fixed-model"}); err != nil {
 		t.Fatalf("override Register: %v", err)
 	}

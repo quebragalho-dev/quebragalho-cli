@@ -2,7 +2,6 @@ package qgruntime
 
 import "fmt"
 
-// NormalizeUsage converts provider token aliases into the shared runtime shape.
 func NormalizeUsage(input TokenUsage) (Usage, error) {
 	inputTokens, err := providerAlias(input.InputTokens, input.PromptTokens, "input tokens")
 	if err != nil {
@@ -26,8 +25,6 @@ func NormalizeUsage(input TokenUsage) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	// Cache-read and cache-write are disjoint subsets of the input; together they
-	// can never exceed it. Clamp the write portion to whatever input remains.
 	if cacheWriteTokens > inputTokens-cachedInputTokens {
 		cacheWriteTokens = inputTokens - cachedInputTokens
 	}

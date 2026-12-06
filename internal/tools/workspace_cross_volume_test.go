@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// Pins the decision for a target that has no path relative to the workspace
-// root (another Windows volume): refused when confined, passed through with
-// its absolute slash path in an unsafe run.
 func TestCrossVolumeTargetIsRefusedUnlessUnsafe(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "elsewhere", "file.txt")
 

@@ -58,8 +58,6 @@ func TestWriteFrameRejectsOversize(t *testing.T) {
 }
 
 func TestReadFrameRejectsOversizeBeforeAlloc(t *testing.T) {
-	// A header advertising a 4 GiB payload must be rejected without reading or
-	// allocating that payload.
 	header := make([]byte, frameHeaderSize)
 	binary.BigEndian.PutUint32(header[:4], MaxFrameSize+1)
 	header[4] = byte(KindCtrl)
@@ -71,7 +69,6 @@ func TestReadFrameRejectsOversizeBeforeAlloc(t *testing.T) {
 
 func TestReadFrameUnknownKind(t *testing.T) {
 	var buf bytes.Buffer
-	// Hand-write a frame with an unknown kind byte (7) and a small payload.
 	header := make([]byte, frameHeaderSize)
 	binary.BigEndian.PutUint32(header[:4], 2)
 	header[4] = 7
@@ -84,7 +81,6 @@ func TestReadFrameUnknownKind(t *testing.T) {
 }
 
 func TestReadFrameTruncated(t *testing.T) {
-	// Header promises 10 bytes but only 3 follow → unexpected EOF.
 	var buf bytes.Buffer
 	header := make([]byte, frameHeaderSize)
 	binary.BigEndian.PutUint32(header[:4], 10)
@@ -107,7 +103,7 @@ func TestNegotiateVersion(t *testing.T) {
 		wantOK bool
 	}{
 		{client: 1, want: 1, wantOK: true},
-		{client: 99, want: ProtoVersion, wantOK: true}, // clamp down to ours
+		{client: 99, want: ProtoVersion, wantOK: true},
 		{client: 0, want: 0, wantOK: false},
 		{client: -3, want: 0, wantOK: false},
 	}

@@ -78,9 +78,6 @@ func TestSandboxedBashStillPromptsWithoutSandbox(t *testing.T) {
 
 func TestSandboxedBashAutoAllowDoesNotAffectNonShell(t *testing.T) {
 	engine := sandboxedShellEngine(t, nativeWrappingBackend)
-	// A non-shell prompt tool must still prompt; auto-allow is shell-only. Use a
-	// generic write tool name so the workspace file-tool auto-allow does not
-	// apply.
 	decision := engine.Evaluate(context.Background(), Request{
 		ToolName:       "custom_writer",
 		SideEffect:     SideEffectWrite,
@@ -93,13 +90,7 @@ func TestSandboxedBashAutoAllowDoesNotAffectNonShell(t *testing.T) {
 	}
 }
 
-// Forged re-entrancy markers (ambient QG_SANDBOXED=1 + QG_SANDBOX_BACKEND at
-// an unsandboxed process boundary) must NOT let a shell command combine an
-// auto-allow decision with an unwrapped pass-through plan (issue #727). The
-// runner skips wrapping when the markers are present, so the policy must stop
-// auto-allowing on the basis of an "active sandbox" — the command takes the
-// normal prompt instead. Without the markers the identical setup auto-allows
-// (TestSandboxedBashAutoAllowedWhenSandboxActive), so this is the before/after.
+// See #727.
 func TestForgedReentrancyMarkersDoNotAutoAllowUnwrappedShell(t *testing.T) {
 	t.Setenv(EnvSandboxed, "1")
 	t.Setenv(EnvSandboxBackend, string(BackendLinuxBwrap))
@@ -110,14 +101,11 @@ func TestForgedReentrancyMarkersDoNotAutoAllowUnwrappedShell(t *testing.T) {
 		Backend:       nativeWrappingBackend,
 	})
 
-	// Policy side: the shell command must NOT be auto-allowed.
 	decision := engine.Evaluate(context.Background(), bashRequest())
 	if decision.Action != ActionPrompt || decision.AutoAllowed {
 		t.Fatalf("forged markers must not auto-allow the shell command, got %#v", decision)
 	}
 
-	// Planning side: the same command is an unwrapped pass-through. Together with
-	// the prompt above, this proves auto-allow and unwrapped can no longer combine.
 	plan, err := engine.BuildCommandPlan(CommandSpec{Name: "/bin/sh", Args: []string{"-c", "echo hi"}, Dir: root})
 	if err != nil {
 		t.Fatalf("BuildCommandPlan: %v", err)
@@ -127,7 +115,6 @@ func TestForgedReentrancyMarkersDoNotAutoAllowUnwrappedShell(t *testing.T) {
 	}
 }
 
-// TestShellSandboxActive reports correctly across backends and policy modes.
 func TestShellSandboxActive(t *testing.T) {
 	root := t.TempDir()
 

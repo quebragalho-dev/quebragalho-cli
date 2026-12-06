@@ -7,13 +7,7 @@ import (
 	"testing"
 )
 
-// On Windows a workspace created under an 8.3 short path is resolved by
-// EvalSymlinks to its long form, so NormalizePrefixForRoot must resolve a raw
-// request's prefix to match — the same alias handling it does for macOS
-// /var -> /private/var. If the volume root were mishandled (drive path
-// mangled to a drive-relative form), the engine gate would fail OPEN or DENY
-// legitimate extra-root writes. This pins both directions on Windows. Caught
-// on PR #162's windows smoke run.
+// See PR #162: volume-root mishandling fails OPEN, so this pins both directions.
 func TestScopeValidateHandlesVolumePathsOnWindows(t *testing.T) {
 	workspace := t.TempDir()
 	extra := t.TempDir()
@@ -22,9 +16,6 @@ func TestScopeValidateHandlesVolumePathsOnWindows(t *testing.T) {
 		t.Fatalf("NewScope: %v", err)
 	}
 
-	// A path inside a granted root must be allowed even when the workspace/
-	// extra dirs were created under 8.3 short names and the scope stored their
-	// long forms.
 	if block := scope.validate(filepath.Join(extra, "ok.txt")); block != nil {
 		t.Fatalf("validate(extra-root path) = %v, want nil", block)
 	}
@@ -32,8 +23,6 @@ func TestScopeValidateHandlesVolumePathsOnWindows(t *testing.T) {
 		t.Fatalf("validate(workspace path) = %v, want nil", block)
 	}
 
-	// An absolute path outside all roots must still be denied (no fail-open
-	// from drive-path mangling).
 	outside := outsideDefaultTempPath(workspace, "escape.txt")
 	block := scope.validate(outside)
 	if block == nil {

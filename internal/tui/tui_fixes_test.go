@@ -12,7 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// FIX 3 (safety): "!cmd" runs only in unsafe permission mode; auto/ask gate it.
 func TestBashEscapeGatedByPermissionMode(t *testing.T) {
 	lastSystemText := func(m model) string {
 		for i := len(m.transcript) - 1; i >= 0; i-- {
@@ -43,7 +42,6 @@ func TestBashEscapeGatedByPermissionMode(t *testing.T) {
 	}
 }
 
-// The "!" escape must use the same detected host shell as the agent tools.
 func TestEscapeShellWrapsCommandForPlatform(t *testing.T) {
 	name, args := tools.HostShellCommand("echo hi")
 	if name == "" {
@@ -62,7 +60,6 @@ func TestEscapeShellWrapsCommandForPlatform(t *testing.T) {
 	}
 }
 
-// FIX 1: a bare "/" surfaces the full command palette (was suppressed).
 func TestBareSlashListsCommandPalette(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m = typeRunes(t, m, "/")
@@ -77,7 +74,6 @@ func TestBareSlashListsCommandPalette(t *testing.T) {
 	}
 }
 
-// FIX 4: "@" helpers — trailing-token detection and replacement.
 func TestTrailingAtToken(t *testing.T) {
 	cases := []struct {
 		in    string
@@ -88,7 +84,7 @@ func TestTrailingAtToken(t *testing.T) {
 		{"@foo", "foo", true},
 		{"read @foo/bar", "foo/bar", true},
 		{"hello", "", false},
-		{"read @foo done", "", false}, // trailing word is "done", not an @token
+		{"read @foo done", "", false},
 		{"", "", false},
 	}
 	for _, c := range cases {
@@ -108,12 +104,11 @@ func TestReplaceTrailingAtToken(t *testing.T) {
 	}
 }
 
-// FIX 4: "@" surfaces workspace files, filters, and skips VCS dirs.
 func TestFileSuggestionsListsAndFiltersWorkspaceFiles(t *testing.T) {
 	dir := t.TempDir()
 	mustWrite(t, filepath.Join(dir, "main.go"))
 	mustWrite(t, filepath.Join(dir, "internal", "loop.go"))
-	mustWrite(t, filepath.Join(dir, ".git", "config")) // must be skipped
+	mustWrite(t, filepath.Join(dir, ".git", "config"))
 
 	all := suggestionNames2(fileSuggestions(dir, ""))
 	if !contains(all, "@main.go") || !contains(all, "@internal/loop.go") {
@@ -130,7 +125,6 @@ func TestFileSuggestionsListsAndFiltersWorkspaceFiles(t *testing.T) {
 	}
 }
 
-// FIX 3: "!cmd" parses as a shell escape, not a chat prompt.
 func TestParseCommandBangIsShellEscape(t *testing.T) {
 	got := parseCommand("!ls -la")
 	if got.kind != commandBash || got.text != "ls -la" {

@@ -9,8 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// qgSetupOptions builds a first-run setup state the way the launch path will:
-// QG-only catalog entry, gateway validator injected.
 func qgSetupOptions(save func(SetupSelection) (SetupResult, error), validate func(context.Context, string) error) SetupOptions {
 	return SetupOptions{
 		Visible:    true,
@@ -24,7 +22,6 @@ func qgSetupOptions(save func(SetupSelection) (SetupResult, error), validate fun
 	}
 }
 
-// The wizard is exactly three QG screens: welcome, API key, model.
 func TestSetupStagesAreThreeQGOnlyScreens(t *testing.T) {
 	m := newModel(context.Background(), Options{Setup: qgSetupOptions(nil, nil)})
 	got := m.setupStages()
@@ -39,8 +36,6 @@ func TestSetupStagesAreThreeQGOnlyScreens(t *testing.T) {
 	}
 }
 
-// The credential screen demands a key and validates it against the gateway
-// before the model screen is reachable.
 func TestSetupCredentialsRequiresAndValidatesKey(t *testing.T) {
 	checked := ""
 	m := newModel(context.Background(), Options{Setup: qgSetupOptions(nil, func(_ context.Context, key string) error {
@@ -87,8 +82,6 @@ func TestSetupCredentialsRequiresAndValidatesKey(t *testing.T) {
 	}
 }
 
-// A rejected key keeps the credential screen, surfaces the gateway error, and
-// never echoes the key itself.
 func TestSetupCredentialsValidationFailureKeepsStage(t *testing.T) {
 	m := newModel(context.Background(), Options{Setup: qgSetupOptions(nil, func(context.Context, string) error {
 		return errors.New("the gateway rejected the API key (HTTP 401)")
@@ -116,9 +109,6 @@ func TestSetupCredentialsValidationFailureKeepsStage(t *testing.T) {
 	}
 }
 
-// The model screen is the offline 16-model QG conversation catalog (decision
-// models stay out) with the default model preselected, so Enter alone completes
-// a correct setup.
 func TestSetupModelListIsQG16WithMuseSparkPreselected(t *testing.T) {
 	m := newModel(context.Background(), Options{Setup: qgSetupOptions(nil, nil)})
 	m.setup.stage = setupStageModel
@@ -137,8 +127,6 @@ func TestSetupModelListIsQG16WithMuseSparkPreselected(t *testing.T) {
 	}
 }
 
-// The welcome screen names Quebra Galho and announces the browser login that
-// follows it.
 func TestSetupWelcomeNamesQuebraGalhoAndLogin(t *testing.T) {
 	m := newModel(context.Background(), Options{Setup: qgSetupOptions(nil, nil)})
 	m.width, m.height = 100, 30

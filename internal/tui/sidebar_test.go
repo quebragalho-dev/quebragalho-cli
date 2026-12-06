@@ -16,16 +16,13 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestSidebarActivityLines: the ACTIVITY feed is a bounded, newest-first list of
-// recent completed work (stripped of the "tool result:" prefix), with a live
-// "gerando…" pulse when the run is active and quiet.
 func TestSidebarActivityLines(t *testing.T) {
 	m := model{now: time.Now}
 	m.transcript = []transcriptRow{
 		{kind: rowToolCall, tool: "bash", id: "c1", arg: "mkdir -p boutique-site"},
 		{kind: rowToolResult, tool: "bash", id: "c1", status: tools.StatusOK, text: "tool result: bash ok Command completed with no output."},
 		{kind: rowToolResult, tool: "write_file", id: "c2", status: tools.StatusOK, text: "tool result: write_file ok Created styles.css (1045 lines)."},
-		{kind: rowAssistant, text: "Now the JS…"}, // ignored: not a work result
+		{kind: rowAssistant, text: "Now the JS…"},
 	}
 	joined := plainRender(t, strings.Join(m.sidebarActivityLines(40, 10), "\n"))
 
@@ -44,12 +41,11 @@ func TestSidebarActivityLines(t *testing.T) {
 		t.Errorf("qg budget: want nil, got %v", got)
 	}
 
-	// Active + quiet run -> a live "gerando…" pulse.
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	live := model{now: func() time.Time { return base.Add(30 * time.Second) }}
 	live.activeRunID = 7
 	live.turnStartedAt = base
-	live.lastStreamActivity = base.Add(2 * time.Second) // 28s quiet
+	live.lastStreamActivity = base.Add(2 * time.Second)
 	if got := plainRender(t, strings.Join(live.sidebarActivityLines(40, 10), "\n")); !strings.Contains(got, "gerando") {
 		t.Errorf("active+quiet run should show a generating pulse:\n%s", got)
 	}
@@ -95,7 +91,6 @@ func TestSwarmMemberRowCarriesSessionID(t *testing.T) {
 }
 
 func TestSidebarMemberClickDoesNotInterceptFullWidthChat(t *testing.T) {
-	// A real member session proves that a stale rail coordinate cannot open it.
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{Title: "member: build the homepage", ModelID: "gpt-4.1", Provider: "openai"})
 	if err != nil {
@@ -110,7 +105,7 @@ func TestSidebarMemberClickDoesNotInterceptFullWidthChat(t *testing.T) {
 
 	m := swarmSidebarTestModel(t, map[string]string{"subagent-1": session.SessionID})
 	m.sessionStore = store
-	x := m.width - 2 // former sidebar rail: must stay inside full-width chat
+	x := m.width - 2
 	next, _, handled := m.handleTranscriptSelectionMouse(testMouseClick(tea.MouseLeft, x, 1))
 	if handled {
 		t.Fatal("an invisible rail coordinate must not be handled")
@@ -143,12 +138,7 @@ func sidebarTestModel() model {
 	m.height = 30
 	m.altScreen = true
 	m.headerPrinted = true
-	// Real conversation content so the home-screen gate doesn't suppress the
-	// sidebar (it stays single-column until the transcript has non-welcome rows).
 	m.transcript = append(m.transcript, transcriptRow{kind: rowToolCall, tool: "read_file", detail: "main.go"})
-	// A plan gives the sidebar content so it isn't auto-hidden as empty (the panel
-	// only claims a column when there are agents or an active plan). Tests that
-	// exercise specific agent/plan states set their own and override this.
 	m.plan.steps = []planStep{{content: "wire it up", status: "in_progress"}}
 	return m
 }
@@ -159,7 +149,6 @@ func TestChatColumnWidthUsesFullConversationWidth(t *testing.T) {
 		t.Fatalf("chat width = %d, want full width %d", got, want)
 	}
 
-	// When the sidebar is inactive, chat width is the full chat width.
 	narrow := m
 	narrow.width = 50
 	if got := narrow.chatColumnWidth(); got != chatWidth(narrow.width) {
@@ -170,7 +159,6 @@ func TestChatColumnWidthUsesFullConversationWidth(t *testing.T) {
 func TestSidebarShowsSpawnedAgents(t *testing.T) {
 	m := sidebarTestModel()
 	now := time.Now()
-	// One running subagent with live tool activity, one completed.
 	m.specialists.start("explorer", "map the codebase", "sess-1", now)
 	m.specialists.setCurrentTool("sess-1", "grep", "auth")
 	m.specialists.incrementToolCount("sess-1")
@@ -185,11 +173,9 @@ func TestSidebarShowsSpawnedAgents(t *testing.T) {
 	if !strings.Contains(plain, "reviewer") {
 		t.Fatalf("completed subagent name missing:\n%s", plain)
 	}
-	// The running subagent surfaces its live working detail (current tool).
 	if !strings.Contains(plain, "grep") {
 		t.Fatalf("running subagent working detail missing:\n%s", plain)
 	}
-	// Header shows the total agent count.
 	hdr := stripSidebar([]string{m.sidebarAgentHeader(width)})
 	if !strings.Contains(hdr, "AGENTS") || !strings.Contains(hdr, "2") {
 		t.Fatalf("agent header should show AGENTS 2, got: %s", hdr)
@@ -198,15 +184,11 @@ func TestSidebarShowsSpawnedAgents(t *testing.T) {
 
 func TestSidebarShowsSwarmSpawnedAgents(t *testing.T) {
 	m := sidebarTestModel()
-	// Each swarm member is a CALL row (detail = the task briefing, as argHint
-	// would produce it) paired with its following RESULT row (yielding the id).
-	// The sidebar names the agent by the task, not the opaque "subagent-N".
 	m.transcript = append(m.transcript,
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "audit the auth flow"},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default."},
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "write integration tests"},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-2 on team default."},
-		// Duplicate id (a re-report): deduped, keeps the first member's name.
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "audit the auth flow"},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default."},
 	)
@@ -222,7 +204,6 @@ func TestSidebarShowsSwarmSpawnedAgents(t *testing.T) {
 	}
 	width := 40
 	plain := stripSidebar(m.sidebarAgentLines(width))
-	// The sidebar shows the short task-derived names, not the raw ids or full task.
 	if !strings.Contains(plain, "audit auth") || !strings.Contains(plain, "write integration") {
 		t.Fatalf("swarm member short task names missing from sidebar:\n%s", plain)
 	}
@@ -232,22 +213,17 @@ func TestSidebarShowsSwarmSpawnedAgents(t *testing.T) {
 	}
 }
 
-// TestSwarmSpawnedAgentFallsBackToID covers a result row with no preceding call
-// row (e.g. a resumed transcript that dropped the call): the member is still
-// A finished member stays visible (and clickable) while the run is still in
-// flight, so the user can inspect it; only once the turn ends does it drop.
 func TestSwarmAgentDropsOnOwnCompletionEvenMidRun(t *testing.T) {
 	base := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC)
 	m := sidebarTestModel()
 	m.now = func() time.Time { return base }
-	m.pending = true  // run STILL going — a member must still drop on its OWN completion
-	m.activeRunID = 7 // exercise the run-scoped filter with a non-zero id
+	m.pending = true
+	m.activeRunID = 7
 	m.transcript = append(m.transcript,
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "build homepage", runID: 7},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default.", runID: 7},
 		transcriptRow{kind: rowToolResult, tool: "swarm_collect", detail: "Results: 1 task(s)\n- subagent-1 [done] build homepage", runID: 7},
 	)
-	// Just finished, still within the linger window: shows briefly with a fading ✓.
 	m.swarmDoneAt = map[string]time.Time{"subagent-1": base.Add(-sidebarAgentLinger / 2)}
 	agents := m.swarmSpawnedAgents()
 	if len(agents) != 1 {
@@ -257,27 +233,20 @@ func TestSwarmAgentDropsOnOwnCompletionEvenMidRun(t *testing.T) {
 		t.Fatalf("a finished member should render done (✓), got %+v", agents[0])
 	}
 
-	// Past the linger window: it drops — even though the overall run is still in
-	// flight (previously a finished member lingered until the whole turn ended).
 	m.swarmDoneAt = map[string]time.Time{"subagent-1": base.Add(-2 * sidebarAgentLinger)}
 	if got := len(m.swarmSpawnedAgents()); got != 0 {
 		t.Fatalf("a member past its linger window must drop on its own completion mid-run, got %d", got)
 	}
 }
 
-// Members AND statuses from a previous run must not bleed into a later run, even
-// when task ids repeat — both the spawn rows and the swarm_status/collect rows
-// are scoped to the active run.
 func TestSwarmAgentsScopedToActiveRun(t *testing.T) {
 	m := sidebarTestModel()
 	m.pending = true
 	m.activeRunID = 2
 	m.transcript = append(m.transcript,
-		// Old run (runID 1): the SAME task id, and a stale "done" status for it.
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "old task", runID: 1},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default.", runID: 1},
 		transcriptRow{kind: rowToolResult, tool: "swarm_status", detail: "- subagent-1 [done] old task", runID: 1},
-		// Current run (runID 2): the same id is reused and is still running.
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "new task", runID: 2},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default.", runID: 2},
 	)
@@ -285,13 +254,11 @@ func TestSwarmAgentsScopedToActiveRun(t *testing.T) {
 	if len(agents) != 1 || agents[0].id != "subagent-1" {
 		t.Fatalf("only the current run's member should show, got %+v", agents)
 	}
-	// The stale prior-run "done" status must NOT mark the current member finished.
 	if agents[0].finishing || agents[0].state == "done" {
 		t.Fatalf("stale prior-run status must not affect the current member: %+v", agents[0])
 	}
 }
 
-// shown, named by its id.
 func TestSwarmSpawnedAgentFallsBackToID(t *testing.T) {
 	m := sidebarTestModel()
 	m.transcript = append(m.transcript,
@@ -332,12 +299,10 @@ func TestSwarmAgentsLingerThenDisappearWhenDone(t *testing.T) {
 	if got := len(m.swarmSpawnedAgents()); got != 2 {
 		t.Fatalf("expected 2 live members before any status report, got %d", got)
 	}
-	// teammate-1 reported done, teammate-2 still running.
 	m.transcript = append(m.transcript, transcriptRow{
 		kind: rowToolResult, tool: "swarm_status",
 		detail: "Swarm status (team default): 2 task(s)\n– teammate-1 [done] (cyan) explore repo\n– teammate-2 [running] (blue) review branch",
 	})
-	// Freshly done (not yet stamped by the tick): teammate-1 LINGERS (finishing).
 	agents := m.swarmSpawnedAgents()
 	if len(agents) != 2 {
 		t.Fatalf("a freshly-done member should linger, got %d: %+v", len(agents), agents)
@@ -352,22 +317,17 @@ func TestSwarmAgentsLingerThenDisappearWhenDone(t *testing.T) {
 		t.Fatalf("teammate-1 should be finishing (lingering), got %+v", agents)
 	}
 
-	// The spinner tick stamps the done time; once the linger window elapses the
-	// member is removed.
 	m.stampSwarmDone()
 	if _, ok := m.swarmDoneAt["teammate-1"]; !ok {
 		t.Fatal("stampSwarmDone should record the finished member")
 	}
-	m.swarmDoneAt["teammate-1"] = base.Add(-2 * sidebarAgentLinger) // past the window
+	m.swarmDoneAt["teammate-1"] = base.Add(-2 * sidebarAgentLinger)
 	agents = m.swarmSpawnedAgents()
 	if len(agents) != 1 || agents[0].id != "teammate-2" {
 		t.Fatalf("after the linger the done member should be gone; got %+v", agents)
 	}
 }
 
-// Regression: a swarm_collect that runs WHILE members are still working must not
-// clear the AGENTS panel. Previously any swarm_collect result wiped the roster,
-// so the sidebar showed "no agents spawned" mid-run even with 4 subagents live.
 func TestSwarmAgentsStayVisibleWhileCollectRunsMidFlight(t *testing.T) {
 	m := sidebarTestModel()
 	m.transcript = append(m.transcript,
@@ -375,7 +335,6 @@ func TestSwarmAgentsStayVisibleWhileCollectRunsMidFlight(t *testing.T) {
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-1 on team default."},
 		transcriptRow{kind: rowToolCall, tool: "swarm_spawn", detail: "build the stylesheet"},
 		transcriptRow{kind: rowToolResult, tool: "swarm_spawn", detail: "Spawned subagent as task subagent-2 on team default."},
-		// A collect mid-flight, both members still running.
 		transcriptRow{kind: rowToolResult, tool: "swarm_collect",
 			detail: "Results for team default: 2 task(s)\n- subagent-1 [running] build the homepage\n- subagent-2 [running] build the stylesheet"},
 	)
@@ -402,8 +361,6 @@ func TestSwarmAgentsStayVisibleWhileCollectRunsMidFlight(t *testing.T) {
 func TestSidebarHidesNotFoundSpecialistMisroutes(t *testing.T) {
 	m := sidebarTestModel()
 	now := time.Now()
-	// A real running specialist + a failed tool-misroute (a swarm tool name called
-	// as a specialist → "specialist not found"), which should be filtered out.
 	m.specialists.start("worker", "build frontend", "sess-real", now)
 	m.specialists.start("swarm_send", "coordinate", "sess-bogus", now)
 	m.specialists.complete("sess-bogus", specialistError, 0, `specialist "swarm_send" not found`, now)
@@ -496,12 +453,10 @@ func TestFullWidthFooterKeepsContextAndComposerVisible(t *testing.T) {
 	}
 }
 
-// stripSidebar joins sidebar lines and strips ANSI for content assertions.
 func stripSidebar(lines []string) string {
 	return ansiPattern.ReplaceAllString(strings.Join(lines, "\n"), "")
 }
 
-// The `/` command palette must not reduce the conversation width.
 func TestCommandPaletteKeepsConversationWidth(t *testing.T) {
 	m := sidebarTestModel()
 	m.altScreen = true
@@ -512,7 +467,6 @@ func TestCommandPaletteKeepsConversationWidth(t *testing.T) {
 	if !m.suggestionsActive() {
 		t.Fatal("precondition: suggestions should be active")
 	}
-	// The palette is bounded within the full-width transcript.
 	chatW := m.chatColumnWidth()
 	for _, line := range strings.Split(plainRender(t, m.suggestionOverlay(chatW)), "\n") {
 		if w := lipgloss.Width(line); w > chatW {

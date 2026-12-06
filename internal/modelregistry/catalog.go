@@ -7,22 +7,8 @@ import (
 
 const DefaultModelID = "muse-spark-1.3-contributor"
 
-// FallbackContextWindow is the assumed context window (max input tokens) for a
-// model that isn't in the curated registry and wasn't resolved from live provider
-// discovery — e.g. proxy/custom models like the GPT-5 Codex, xAI, or Ollama-cloud
-// variants. A positive value here is what enables agent-loop compaction (both
-// the proactive trigger — the automatic threshold at about 70% of the window,
-// or the user's /autocompact limit — and the reactive post-overflow recovery)
-// for those models;
-// without it compaction stays disabled and long sessions overflow. It is only a
-// backstop: an exact window from the registry or live discovery always wins.
 const FallbackContextWindow = 200_000
 
-// AgentContextWindow turns a resolved context window into the value used to enable
-// agent-loop compaction: the resolved window when known, else FallbackContextWindow
-// so compaction is enabled even for uncatalogued models. Kept separate from the
-// raw resolver so display gauges still show nothing (not a guessed denominator)
-// when the real window is unknown.
 func AgentContextWindow(resolved int) int {
 	if resolved <= 0 {
 		return FallbackContextWindow
@@ -30,8 +16,6 @@ func AgentContextWindow(resolved int) int {
 	return resolved
 }
 
-// sourceLastVerified records the last live observation of GET /v1/models
-// (ids, vision/reasoning flags, per-1M prices).
 const sourceLastVerified = "2026-11-02"
 
 const qgPricingSource = "https://api.quebragalho.dev/v1"
@@ -47,14 +31,6 @@ func DefaultRegistry() (Registry, error) {
 }
 
 func DefaultModelEntries() []ModelEntry {
-	// The 18 models served by https://api.quebragalho.dev/v1, observed via
-	// GET /v1/models on 2026-11-02: prices are the live standard per-1M USD
-	// rates (promo offers ignored), vision/reasoning come from the live
-	// capabilities flags, and MaxOutputTokens stays 0 because the API
-	// publishes no output cap. Live context_length was null, so chat models
-	// keep the previously observed 1M window and jev keeps its reported 32k.
-	// jev is typed decision (the gateway confirms it since): it resolves for
-	// cost and history but never lists as a conversation model.
 	entries := []ModelEntry{
 		qgModel("muse-spark-1.3-contributor", "Muse Spark", 1_000_000, []ModelCapability{ModelCapabilityVision, ModelCapabilityReasoning}, ModelCost{InputPerMillion: 0.09, OutputPerMillion: 0.18, CachedInputPerMillion: 0.0018}, []string{"muse-spark"}),
 		qgModel("muse-wonder", "Muse Wonder", 1_000_000, []ModelCapability{ModelCapabilityVision, ModelCapabilityReasoning}, ModelCost{InputPerMillion: 2.40, OutputPerMillion: 12.00, CachedInputPerMillion: 0.12}, nil),
@@ -79,11 +55,6 @@ func DefaultModelEntries() []ModelEntry {
 	return cloneModelEntries(entries)
 }
 
-// decorateModelDepth layers registry-depth metadata (fuzzy match patterns,
-// default reasoning efforts, deprecation fallbacks, and escalation targets)
-// onto the base catalog entries. Upgrade targets follow ascending input price
-// within a model family (live rates observed 2026-11-02), so escalate_model
-// moves a struggling session up one tier instead of across vendors.
 func decorateModelDepth(entries []ModelEntry) {
 	depth := map[string]struct {
 		defaultEffort ReasoningEffort
@@ -98,16 +69,12 @@ func decorateModelDepth(entries []ModelEntry) {
 		"deepseek-v4.1-flash": {upgradeTarget: "deepseek-v4-pro"},
 		"glm-5.2": {
 			upgradeTarget: "glm-5.3",
-			// Live probe 2026-11-02 (few tokens each): minimal/low/medium/high
-			// all return 200 on the gateway; title picks the smallest (minimal).
-			efforts: []ReasoningEffort{ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
+			efforts:       []ReasoningEffort{ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 		},
 		"glm-5.3-flash": {upgradeTarget: "glm-5.3"},
 		"gpt-6-luna": {
 			upgradeTarget: "gpt-6.1-terra",
-			// Live probe 2026-11-02 (few tokens each): minimal/low/medium/high
-			// all return 200 on the gateway; title picks the smallest (minimal).
-			efforts: []ReasoningEffort{ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
+			efforts:       []ReasoningEffort{ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh},
 		},
 	}
 	for index := range entries {
@@ -183,51 +150,31 @@ func (registry Registry) ReasoningEfforts(pattern string) []ReasoningEffort {
 	if model, ok := registry.Get(pattern); ok {
 		return append([]ReasoningEffort{}, effectiveReasoningEfforts(model)...)
 	}
-	// Unknown model not in the curated catalog — e.g. a GPT-5 / Codex / o-series
-	// variant served via a gateway or a custom OpenAI-compatible endpoint.
-	// Infer from the name so /effort still shows controls for it.
 	return reasoningEffortsForModelName(pattern)
 }
 
-// reasoningEffortsForModelName infers reasoning-effort controls from a model name
-// for known reasoning families not present in the catalog. It returns nil for
-// non-reasoning models (e.g. GPT-4.1 / GPT-4o), so /effort stays empty there.
 func reasoningEffortsForModelName(name string) []ReasoningEffort {
 	n := strings.ToLower(strings.TrimSpace(name))
-	if i := strings.IndexByte(n, ':'); i >= 0 { // drop a "provider:" qualifier
+	if i := strings.IndexByte(n, ':'); i >= 0 {
 		n = n[i+1:]
 	}
-	// Gateway ids also carry a slash-form "vendor/" qualifier (e.g. the
-	// OpenGateway's tencent/hy3, github's openai/o3-mini) — match on the bare name.
 	if i := strings.LastIndexByte(n, '/'); i >= 0 {
 		n = n[i+1:]
 	}
 	switch {
 	case strings.HasPrefix(n, "gpt-5") || strings.HasPrefix(n, "gpt5"):
-		// GPT-5 / Codex (gpt-5.x) add a "minimal" tier below low.
 		return []ReasoningEffort{ReasoningEffortMinimal, ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}
 	case strings.Contains(n, "codex") || isOSeriesModelName(n):
 		return []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}
 	case strings.HasPrefix(n, "hy3") || strings.Contains(n, "hunyuan"):
-		// Tencent Hunyuan reasoning models (served via OpenAI-compatible gateways).
-		// The client forwards reasoning_effort; whether the upstream honors it is
-		// the gateway's translation concern — unknown fields are ignored, so the
-		// worst case is a silent no-op rather than a 400.
 		return []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}
 	case strings.Contains(n, "deepseek"):
-		// DeepSeek V4 (deepseek-v4-flash / deepseek-v4-pro) exposes thinking-mode
-		// effort control through the OpenAI-compatible reasoning_effort parameter.
-		// The API accepts low/high/max and maps medium/xhigh onto high, so only
-		// the three distinct tiers are advertised.
 		return []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}
 	default:
 		return nil
 	}
 }
 
-// isOSeriesModelName reports whether name is an OpenAI o-series reasoning model
-// (o1/o3/o4, optionally with a -mini/-pro suffix), without matching unrelated
-// names that merely start with the same letters.
 func isOSeriesModelName(n string) bool {
 	for _, prefix := range []string{"o1", "o3", "o4"} {
 		if n == prefix || strings.HasPrefix(n, prefix+"-") || strings.HasPrefix(n, prefix+"mini") {
@@ -248,10 +195,6 @@ func (registry Registry) RequireProvider(pattern string, provider ProviderKind) 
 	return model, nil
 }
 
-// qgModel builds a curated entry for a model served by the QG API. Every entry
-// is active, has no advertised output cap (0 = unknown; the factory omits
-// max_tokens), and can be reached over both the qg primary kind and the
-// openai-compatible transport the endpoint actually speaks.
 func qgModel(id string, displayName string, window int, extraCapabilities []ModelCapability, cost ModelCost, extraAliases []string) ModelEntry {
 	cost.Currency = "USD"
 	cost.Unit = "per_1m_tokens"
@@ -273,9 +216,6 @@ func qgModel(id string, displayName string, window int, extraCapabilities []Mode
 	}
 }
 
-// qgDecisionModel builds a gateway decision-model entry: it resolves for cost
-// and history like any other model, but Type keeps it out of the
-// conversation model lists and pickers.
 func qgDecisionModel(id string, displayName string, window int, cost ModelCost) ModelEntry {
 	entry := qgModel(id, displayName, window, nil, cost, nil)
 	entry.Type = ModelTypeDecision

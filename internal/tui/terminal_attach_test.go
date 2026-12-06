@@ -108,8 +108,6 @@ func TestTerminalAttachPasteKeepsBracketedFraming(t *testing.T) {
 		t.Fatalf("writes = %q, want [%q]", tool.writes, want)
 	}
 
-	// A disable sequence in later output turns framing back off once the
-	// refresh tick observes it.
 	tool.sessions[0].RecentOutput += "\x1b[?2004l"
 	updated, _ = next.Update(terminalAttachTickMsg{})
 	next = updated.(model)
@@ -263,7 +261,6 @@ func TestFooterViewWhileAttachedDropsComposer(t *testing.T) {
 func TestTerminalAttachResizesPTYOnOpenAndResize(t *testing.T) {
 	m, tool := attachedModel(t)
 
-	// A resize while nothing is attached must not reach the controller.
 	if updated, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 35}); updated != nil {
 		m = updated.(model)
 	}
@@ -285,7 +282,6 @@ func TestTerminalAttachResizesPTYOnOpenAndResize(t *testing.T) {
 		t.Fatalf("resize = %d calls %dx%d, want 2 calls %dx%d", tool.resizeCalls, tool.resizeCols, tool.resizeRows, wantCols, wantRows)
 	}
 
-	// A no-change resize is not forwarded again.
 	_, _ = next.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	if tool.resizeCalls != 2 {
 		t.Fatalf("unchanged size resized again: %d calls", tool.resizeCalls)
@@ -351,7 +347,6 @@ func TestTerminalAutoAttachSkipsKnownSession(t *testing.T) {
 	m.activeRunID = 3
 	m.pending = true
 
-	// Session 5 predates the tool call — it is not this call's session.
 	updated, _ := m.Update(interactiveExecStartMsg{runID: 3, known: map[int]bool{5: true}})
 	next := updated.(model)
 	updated, cmd := next.Update(terminalAutoAttachTickMsg{runID: 3})
@@ -374,9 +369,6 @@ func TestTerminalAutoAttachSkipsKnownSession(t *testing.T) {
 }
 
 func TestInteractiveExecStartBaselinePredatesSessionRegistration(t *testing.T) {
-	// The baseline is captured when OnToolCall fires, before the tool's Run
-	// registers the session — a snapshot taken at Update time would already
-	// contain it and wrongly exclude it as pre-existing.
 	tool := &fakeExecSessionTool{
 		sessions: []tools.ExecSessionSnapshot{
 			{ID: 5, TTY: true, Status: "running", Command: "top", StartedAt: time.Unix(100, 0)},
@@ -409,7 +401,7 @@ func TestTerminalAutoAttachDoesNotReattachSeen(t *testing.T) {
 	m := modelWithFakeExecSessions(tool, time.Unix(200, 0))
 	m.activeRunID = 3
 	m.pending = true
-	m.terminalAttachSeen = map[int]bool{7: true} // user already attached and detached
+	m.terminalAttachSeen = map[int]bool{7: true}
 
 	updated, _ := m.Update(interactiveExecStartMsg{runID: 3})
 	next := updated.(model)
@@ -472,7 +464,6 @@ func TestBTWRoutesAutoAttachTickToHiddenParent(t *testing.T) {
 		t.Fatal("watcher was not armed on the hidden parent")
 	}
 
-	// A tick tagged for the side run must not reach the parent watcher.
 	if routed, _, ok := side.routeBTWParentMessage(terminalAutoAttachTickMsg{runID: side.btw.sideRunIDBase}); ok || routed.btw.parent.terminalAttach != nil {
 		t.Fatal("a side-run tick must not reach the parent watcher")
 	}
@@ -583,8 +574,6 @@ func TestTerminalAutoAttachWaitsForPermissionPrompt(t *testing.T) {
 		decide:  func(agent.PermissionDecision) {},
 	}
 
-	// The watcher is armed before the session registers? Session already here —
-	// simplest equivalent: arm it directly and confirm the modal blocks opening.
 	m.terminalAutoAttach = &terminalAutoAttachState{
 		runID: 3, known: map[int]bool{}, deadline: m.now().Add(terminalAutoAttachTimeout),
 	}
@@ -605,8 +594,6 @@ func TestTerminalAutoAttachWaitsForPermissionPrompt(t *testing.T) {
 	}
 }
 
-// The user's keystrokes go to the PTY and nowhere else: not the transcript,
-// not the composer, not a notice.
 func TestTerminalAttachNeverEchoesInput(t *testing.T) {
 	m, tool := attachedModel(t)
 	next, _ := m.openTerminalAttach(7)

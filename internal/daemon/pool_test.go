@@ -11,12 +11,10 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// --- test doubles ---------------------------------------------------------
-
 type fakeLines struct {
 	lines []string
 	i     int
-	err   error // when set, returned once after the lines are exhausted (read-error tests)
+	err   error
 }
 
 func (f *fakeLines) Next() (string, bool, error) {
@@ -36,10 +34,10 @@ func (f *fakeLines) Next() (string, bool, error) {
 type fakeWorker struct {
 	pid      int
 	out      []string
-	outErr   error // a stdout read error surfaced after the lines (read-error tests)
+	outErr   error
 	exitCode int
 	killed   int32
-	waitCh   chan struct{} // when non-nil, Wait blocks until closed (drain tests)
+	waitCh   chan struct{}
 }
 
 func (w *fakeWorker) Stdout() Lines { return &fakeLines{lines: w.out, err: w.outErr} }
@@ -62,7 +60,6 @@ func (w *fakeWorker) Kill() error {
 }
 func (w *fakeWorker) Pid() int { return w.pid }
 
-// seqLauncher hands out the given workers in order, then errors.
 func seqLauncher(workers ...*fakeWorker) (Launcher, *int32) {
 	var calls int32
 	l := func(_ context.Context, _ WorkerSpec) (WorkerHandle, error) {
@@ -87,8 +84,6 @@ func (c *collectSink) Line(line string) {
 	c.mu.Unlock()
 }
 
-// --- tests ----------------------------------------------------------------
-
 func TestPoolRunStreamsAndSucceeds(t *testing.T) {
 	launcher, calls := seqLauncher(&fakeWorker{pid: 1, out: []string{"a", "b"}, exitCode: 0})
 	pool, err := NewPool(PoolOptions{Size: 2, Launcher: launcher})
@@ -110,9 +105,9 @@ func TestPoolRunStreamsAndSucceeds(t *testing.T) {
 
 func TestPoolRunRetriesWithBackoff(t *testing.T) {
 	launcher, calls := seqLauncher(
-		&fakeWorker{pid: 1, exitCode: 1},                      // crash
-		&fakeWorker{pid: 2, exitCode: 1},                      // crash
-		&fakeWorker{pid: 3, exitCode: 0, out: []string{"ok"}}, // success
+		&fakeWorker{pid: 1, exitCode: 1},
+		&fakeWorker{pid: 2, exitCode: 1},
+		&fakeWorker{pid: 3, exitCode: 0, out: []string{"ok"}},
 	)
 	var backoffArgs []int
 	pool, _ := NewPool(PoolOptions{
@@ -127,7 +122,6 @@ func TestPoolRunRetriesWithBackoff(t *testing.T) {
 	if *calls != 3 {
 		t.Fatalf("launcher calls = %d, want 3 (2 crashes + success)", *calls)
 	}
-	// Backoff invoked between attempts with an increasing 1-based restart count.
 	if len(backoffArgs) != 2 || backoffArgs[0] != 1 || backoffArgs[1] != 2 {
 		t.Fatalf("backoff attempts = %v, want [1 2]", backoffArgs)
 	}
@@ -192,7 +186,6 @@ func TestPoolQueuesWhenFull(t *testing.T) {
 		_, _ = pool.Run(context.Background(), WorkerSpec{Session: "a"}, &collectSink{})
 	}()
 	<-started
-	// Wait until the first run holds the only slot.
 	testutil.WaitFor(t, "queue depth 1", func() bool { return pool.QueueDepth() == 1 })
 
 	secondDone := make(chan struct{})
@@ -200,13 +193,11 @@ func TestPoolQueuesWhenFull(t *testing.T) {
 		_, _ = pool.Run(context.Background(), WorkerSpec{Session: "b"}, &collectSink{})
 		close(secondDone)
 	}()
-	// The second run must NOT complete while the slot is held.
 	select {
 	case <-secondDone:
 		t.Fatal("second run completed while the only slot was busy (no queueing)")
 	case <-time.After(50 * time.Millisecond):
 	}
-	// Free the slot; the queued run now proceeds.
 	close(block)
 	select {
 	case <-secondDone:
@@ -228,7 +219,7 @@ func TestPoolDrainKillsStraggler(t *testing.T) {
 	}()
 	testutil.WaitFor(t, "queue depth 1", func() bool { return pool.QueueDepth() == 1 })
 
-	pool.Drain() // KillTimeout elapses, straggler is force-killed
+	pool.Drain()
 	if atomic.LoadInt32(&straggler.killed) != 1 {
 		t.Fatal("Drain must kill a straggler still running after KillTimeout")
 	}
@@ -238,16 +229,12 @@ func TestPoolDrainKillsStraggler(t *testing.T) {
 		t.Fatal("run did not finish after drain kill")
 	}
 
-	// A new Run after drain is refused.
 	if _, err := pool.Run(context.Background(), WorkerSpec{Session: "b"}, &collectSink{}); !errors.Is(err, ErrPoolDraining) {
 		t.Fatalf("Run after drain err = %v, want ErrPoolDraining", err)
 	}
 }
 
 func TestPoolRunSurfacesStdoutReadError(t *testing.T) {
-	// A worker stdout read error must surface as a failure (not be swallowed and
-	// reported as clean success), and the worker is killed so it can't block on an
-	// unread pipe (D1/D2).
 	w := &fakeWorker{pid: 1, out: []string{"partial"}, outErr: errors.New("read failed")}
 	launcher, _ := seqLauncher(w)
 	pool, err := NewPool(PoolOptions{Size: 1, Launcher: launcher, MaxAttempts: 1, Backoff: func(int) time.Duration { return 0 }})

@@ -7,16 +7,11 @@ import (
 	"time"
 )
 
-// TestClientHandshakeTimesOut verifies the handshake is bounded: a peer that
-// accepts the connection but never completes the version exchange makes
-// NewClientConn fail promptly instead of blocking forever (D9).
 func TestClientHandshakeTimesOut(t *testing.T) {
 	orig := handshakeTimeout
 	handshakeTimeout = 100 * time.Millisecond
 	defer func() { handshakeTimeout = orig }()
 
-	// net.Pipe is synchronous: with no reader on the server end the client's hello
-	// write blocks, so only the handshake deadline can unblock it.
 	client, server := net.Pipe()
 	defer server.Close()
 
@@ -36,10 +31,6 @@ func TestClientHandshakeTimesOut(t *testing.T) {
 	}
 }
 
-// serveClientStream runs the fake peer side of a Run/Attach stream on server:
-// it completes the handshake, consumes the single Run/Attach request, then
-// replays one data line followed by an end frame carrying endMessage (empty
-// for a normal end). It reports the first peer-side failure on done.
 func serveClientStream(server net.Conn, endMessage string, done chan<- error) {
 	hello, err := ReadControl(server)
 	if err != nil {
@@ -69,10 +60,6 @@ func serveClientStream(server net.Conn, endMessage string, done chan<- error) {
 	done <- nil
 }
 
-// TestClientStreamEndWithMessageIsAnError verifies a truncated stream is not
-// reported as success: an end frame carrying a message (the daemon shutting
-// down mid-run) must surface as an error for both Run and Attach, while the
-// data delivered before the cut is still passed to onLine.
 func TestClientStreamEndWithMessageIsAnError(t *testing.T) {
 	for _, method := range []string{"run", "attach"} {
 		t.Run(method, func(t *testing.T) {
@@ -107,8 +94,6 @@ func TestClientStreamEndWithMessageIsAnError(t *testing.T) {
 	}
 }
 
-// TestClientStreamPlainEndIsSuccess verifies a normal end frame with no
-// message still reports success.
 func TestClientStreamPlainEndIsSuccess(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()

@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// nativeBackendStub reports as an active wrapping sandbox so shellSandboxActive
-// is true. Its executable does not exist, so the command itself fails to launch
-// — that is fine: these tests assert the *permission gate*, not execution.
 func nativeBackendStub() sandbox.Backend {
 	return sandbox.Backend{
 		Name:            sandbox.BackendLinuxBwrap,
@@ -23,7 +20,6 @@ func nativeBackendStub() sandbox.Backend {
 
 func sandboxedBashPolicy() sandbox.Policy {
 	policy := sandbox.DefaultPolicy()
-	// Network deny so no proxy is started for these gate-only tests.
 	return policy
 }
 

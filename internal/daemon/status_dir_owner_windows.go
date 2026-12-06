@@ -21,12 +21,9 @@ const statusDirectoryWriteAccess = windows.ACCESS_MASK(
 		windows.FILE_APPEND_DATA |
 		windows.FILE_WRITE_ATTRIBUTES |
 		windows.FILE_WRITE_EA |
-		0x40, // FILE_DELETE_CHILD
+		0x40,
 )
 
-// checkStatusDirOwner validates ownership and write access through a handle
-// opened beneath root. Path-based ACL inspection would recreate the ancestor
-// swap race that Root is intended to close.
 func checkStatusDirOwner(root *os.Root, _ os.FileInfo) (returnErr error) {
 	directory, err := root.Open(".")
 	if err != nil {

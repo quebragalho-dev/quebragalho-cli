@@ -46,12 +46,9 @@ func TestServerForReturnsACopy(t *testing.T) {
 }
 
 func TestAvailableReflectsPATH(t *testing.T) {
-	// An unconfigured extension is never available.
 	if Available("/x/README.md") {
 		t.Fatal("unconfigured extension must report unavailable")
 	}
-	// For a configured extension, Available agrees with exec.LookPath — robust
-	// whether or not the server binary is installed in this environment.
 	cmd, _ := ServerFor("/x/main.go")
 	_, lookErr := exec.LookPath(cmd[0])
 	if Available("/x/main.go") != (lookErr == nil) {

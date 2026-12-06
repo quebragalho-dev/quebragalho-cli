@@ -34,7 +34,6 @@ func TestChangedSpan(t *testing.T) {
 	}
 }
 
-// A single-token change word-highlights; a near-rewrite falls back to whole-line.
 func TestWordDiffPairGating(t *testing.T) {
 	if _, _, ok := renderWordDiffPair(1, 1, "const x = 90", "const x = 300", 40, true); !ok {
 		t.Error("a small single-token change should word-diff")
@@ -45,25 +44,20 @@ func TestWordDiffPairGating(t *testing.T) {
 }
 
 func TestIsolatedReplacementDetection(t *testing.T) {
-	// one "-" then one "+" => isolated
 	iso := []string{"@@", "-old", "+new", " ctx"}
 	if !isIsolatedReplacement(iso, 1) {
 		t.Error("a lone -/+ pair should be isolated")
 	}
-	// block: two dels then two adds => not isolated
 	block := []string{"@@", "-a", "-b", "+c", "+d"}
 	if isIsolatedReplacement(block, 1) {
 		t.Error("a multi-line del block should not be treated as isolated")
 	}
 }
 
-// The whole diff body still renders and the changed token lands on the brighter
-// word background (the dark addBgWord/delBgWord), not the base band.
 func TestDiffBodyWordHighlightRenders(t *testing.T) {
 	d := "--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-timeout = 90\n+timeout = 300"
 	body := diffCardBody(d, 70, cardRenderOptions{bodyCap: 20})
 	joined := strings.Join(body.lines, "\n")
-	// addBgWord #2e654d -> "46;101;77"; delBgWord #502d30 -> "80;45;48"
 	if !strings.Contains(joined, "46;101;77") || !strings.Contains(joined, "80;45;48") {
 		t.Errorf("expected changed spans on the brighter word bg, got:\n%s", joined)
 	}

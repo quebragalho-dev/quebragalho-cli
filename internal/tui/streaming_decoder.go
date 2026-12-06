@@ -2,33 +2,25 @@ package tui
 
 import "strings"
 
-// streamingDecoder incrementally decodes a tool call's streaming JSON arguments
-// for the live "writing" preview. Each delta is processed exactly once, so the
-// preview costs O(fragment) per delta instead of re-scanning the whole growing
-// args buffer on every render (the previous O(n²) behavior — M14/L6/L7).
-//
-// It buffers raw args until the content value starts (extracting the file path
-// from the head), then decodes the content's JSON-string escapes as fragments
-// arrive, keeping only a bounded tail of lines plus a running line count.
 type streamingDecoder struct {
 	pathKeys    []string
 	contentKeys []string
 	tailCap     int
 
-	rawLen   int    // total raw arg bytes seen (for the "receiving N KB" indicator)
-	head     []byte // raw args before the content value; dropped once content starts
-	pathScan []byte // bounded post-content args used only to recover a late path
+	rawLen   int
+	head     []byte
+	pathScan []byte
 	path     string
 	pathDone bool
 
 	inContent bool
-	closed    bool // the content value's closing quote was seen
+	closed    bool
 
-	tail       []string // last tailCap completed content lines
-	cur        []byte   // the in-progress (incomplete) last line
-	lineCount  int      // completed content lines (decoded newlines)
-	pendingEsc bool     // the previous byte was a lone backslash
-	uSkip      int      // remaining hex digits to skip after a \uXXXX escape
+	tail       []string
+	cur        []byte
+	lineCount  int
+	pendingEsc bool
+	uSkip      int
 }
 
 func newStreamingDecoder() *streamingDecoder {
@@ -39,7 +31,6 @@ func newStreamingDecoder() *streamingDecoder {
 	}
 }
 
-// feed consumes one streamed argument fragment.
 func (d *streamingDecoder) feed(fragment string) {
 	d.rawLen += len(fragment)
 	if d.closed {
@@ -54,13 +45,11 @@ func (d *streamingDecoder) feed(fragment string) {
 	}
 	d.head = append(d.head, fragment...)
 	if !d.pathDone {
-		// Best effort: the path completes quickly (it precedes the content), and a
-		// partial value just updates until it's whole.
 		d.setPathFrom(string(d.head))
 	}
 	start := d.contentValueStart()
 	if start < 0 {
-		return // content value hasn't begun yet
+		return
 	}
 	d.inContent = true
 	rest := string(d.head[start:])
@@ -93,8 +82,6 @@ func (d *streamingDecoder) scanPathFragment(fragment string) {
 	d.setPathFrom(string(d.pathScan))
 }
 
-// contentValueStart returns the index in head just past the opening quote of the
-// first content value, or -1 if no content value has started yet.
 func (d *streamingDecoder) contentValueStart() int {
 	s := string(d.head)
 	best := -1
@@ -106,13 +93,11 @@ func (d *streamingDecoder) contentValueStart() int {
 	return best
 }
 
-// consume decodes content bytes, splitting on decoded newlines into tail lines,
-// stopping at the value's closing quote, and returning any bytes after it.
 func (d *streamingDecoder) consume(b string) string {
 	for i := 0; i < len(b); i++ {
 		c := b[i]
 		if d.uSkip > 0 {
-			d.uSkip-- // skip the 4 hex digits of a \uXXXX escape (not decoded for a preview)
+			d.uSkip--
 			continue
 		}
 		if d.pendingEsc {
@@ -123,10 +108,9 @@ func (d *streamingDecoder) consume(b string) string {
 			case 't':
 				d.cur = append(d.cur, '\t')
 			case 'r':
-				// drop carriage returns from the preview
 			case 'u':
 				d.uSkip = 4
-			default: // " \ / and anything else: take the literal char
+			default:
 				d.cur = append(d.cur, c)
 			}
 			continue
@@ -135,7 +119,7 @@ func (d *streamingDecoder) consume(b string) string {
 		case '\\':
 			d.pendingEsc = true
 		case '"':
-			d.closed = true // closing quote of the content value
+			d.closed = true
 			return b[i+1:]
 		default:
 			d.cur = append(d.cur, c)
@@ -153,18 +137,15 @@ func (d *streamingDecoder) newline() {
 	d.lineCount++
 }
 
-// hasContent reports whether the content value has begun streaming.
 func (d *streamingDecoder) hasContent() bool { return d.inContent }
 
-// lineTotal is the line count shown in the header (completed lines plus the
-// in-progress one).
 func (d *streamingDecoder) lineTotal() int {
 	if !d.inContent {
 		return 0
 	}
 	n := d.lineCount
 	if len(d.cur) > 0 || !d.closed {
-		n++ // the current (possibly empty, still-open) line
+		n++
 	}
 	if n < 1 {
 		n = 1
@@ -172,8 +153,6 @@ func (d *streamingDecoder) lineTotal() int {
 	return n
 }
 
-// jsonStringValueStart finds `"key"` then, tolerating whitespace around the colon,
-// returns the index just past the opening quote of its string value, or -1.
 func jsonStringValueStart(s, key string) int {
 	marker := `"` + key + `"`
 	idx := strings.Index(s, marker)

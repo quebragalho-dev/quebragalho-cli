@@ -1,19 +1,5 @@
 package tui
 
-// PromptPhase names the single blocking prompt the TUI can show.
-//
-//	Text diagram:
-//	  None -> Permission -> PermissionTyping -> None (submit/cancel/cancelRun)
-//	  None -> AskUser -> None (submit/esc/cancelRun)
-//	  None -> SpecReview -> None (approve/reject/cancel; survives cancelRun)
-//	  None -> PeerApproval -> None (decide/expire/release/cancelRun; cancelRun keeps queue)
-//	Only one prompt may be live at a time; a second open while busy is illegal
-//	and must be refused (the newcomer is resolved with Cancel, never overwrites).
-//
-// The live fields are the twins: pendingPermission.typing/savedDraft share the
-// composer input, and peerPendingApproval pairs with a peer ToolCallID prompt.
-// promptTransition is the single writer that fixes those twins together.
-
 import (
 	"fmt"
 
@@ -108,11 +94,6 @@ func (e PromptEvent) String() string {
 	}
 }
 
-// promptLegal is the single table of legal (phase x event) transitions.
-// Replace/expire/release/cancelRun/settleEnd are legal in every busy phase:
-// a new tool/ask request explicitly denies/answers any superseded prompt
-// before installing the newcomer, and a queued peer expire/release removes
-// its queue entry even with a modal open.
 var promptLegal = map[PromptPhase]map[PromptEvent]bool{
 	PromptNone: {
 		PromptEvOpenPermission: true,
@@ -177,9 +158,6 @@ func promptEventLegal(phase PromptPhase, ev PromptEvent) bool {
 	return promptLegal[phase][ev]
 }
 
-// promptPhase derives the current blocking-prompt phase from the live fields.
-// More than one pending* non-nil is an impossible split-brain: the first in
-// priority wins here; the table forbids reaching it (second open is refused).
 func (m model) promptPhase() PromptPhase {
 	if m.peerPendingApproval != nil {
 		return PromptPeerApproval
@@ -199,39 +177,22 @@ func (m model) promptPhase() PromptPhase {
 	return PromptNone
 }
 
-// promptArgs carries the optional payload for a transition.
 type promptArgs struct {
 	permReq    *agent.PermissionRequest
 	permDecide func(agent.PermissionDecision)
 	askReq     *agent.AskUserRequest
 	askAnswer  func(answers []string, human bool)
 	askStates  []askUserAnswerState
-	// askHuman marks a submit the person performed (Enter/Esc on the
-	// prompt) as opposed to an automatic resolution; it travels with
-	// answers to the answer callback so only human text can unlock gates.
-	askHuman bool
-	spec     *pendingSpecReviewPrompt
-	peer     *peermsg.InboundMessage
-	decision permissionDecision
-	reason   string
-	answers  []string
-	expireID string
-	released *peermsg.InboundMessage
+	askHuman   bool
+	spec       *pendingSpecReviewPrompt
+	peer       *peermsg.InboundMessage
+	decision   permissionDecision
+	reason     string
+	answers    []string
+	expireID   string
+	released   *peermsg.InboundMessage
 }
 
-// promptTransition is the single point that writes the prompt fields. It
-// validates (phase x event) against promptLegal, refuses illegal transitions
-// with an error while keeping state, and fixes twin fields together.
-// Replace events explicitly resolve any displaced permission (fail-closed Deny)
-// or ask_user (nil answers) callback before installing the newcomer so no
-// blocked caller is stranded. CancelRun restores a typing draft and drops
-// tool/ask prompts without answering; SettleEnd answers ask with nil
-// (agentResponseMsg parity) without restoring a draft. A peer expire/release
-// only clears a pending prompt whose ToolCallID matches; queue entries are
-// removed in every phase. Opening (or replacing) any prompt cancels a pending
-// leader chord: the follow-up key must go to the modal, never to a stale
-// Ctrl+X slash; the chord's tick is invalidated via the seq bump, like
-// clearLeader.
 func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 	phase := m.promptPhase()
 	if !promptEventLegal(phase, ev) {
@@ -288,8 +249,6 @@ func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 			},
 			decide: a.permDecide,
 		}
-		// Fill the display-only fields the direct constructor sets; the
-		// transition owns the twins, callers own presentation.
 		if m.pendingPermission != nil && a.permReq != nil {
 			m.pendingPermission.request = *a.permReq
 			m.pendingPermission.decide = a.permDecide
@@ -326,8 +285,6 @@ func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 		if pending.decide != nil {
 			pending.decide(agent.PermissionDecision{Action: agent.PermissionDecisionAction(a.decision), Reason: a.reason})
 		}
-		// A feedback submit restores the composer draft; a plain resolve
-		// leaves the composer alone. Typing twins are dropped with the struct.
 		if pending.typing {
 			m.input.SetValue(pending.savedDraft)
 		}
@@ -347,10 +304,6 @@ func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 	case PromptEvResolveSpecReview:
 		m.pendingSpecReview = nil
 	case PromptEvCancelRun:
-		// Restore a typing draft, clear any pending peer approval (denying its
-		// callback so the sender/queue settles cleanly instead of leaving an
-		// orphaned peerPendingApproval without a card), drop tool/ask prompts,
-		// and preserve spec review (idle modal).
 		wasPeer := m.peerPendingApproval != nil
 		prevPerm := m.pendingPermission
 		if prevPerm != nil && prevPerm.typing {
@@ -366,8 +319,6 @@ func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 			})
 		}
 	case PromptEvSettleEnd:
-		// Pre-machine agentResponseMsg parity: drop the tool prompt without
-		// restoring a draft, answer a live ask with nil, preserve spec/peer.
 		if m.peerPendingApproval == nil {
 			m.pendingPermission = nil
 		}
@@ -410,8 +361,6 @@ func (m *model) promptTransition(ev PromptEvent, a promptArgs) error {
 	return nil
 }
 
-// retireSupersededPrompts resolves and clears any live permission or ask_user
-// prompt displaced by an incoming replacement so its blocked caller never hangs.
 func (m *model) retireSupersededPrompts() {
 	if prev := m.pendingPermission; prev != nil {
 		if prev.typing {
@@ -433,6 +382,3 @@ func (m *model) retireSupersededPrompts() {
 		}
 	}
 }
-
-// pendingActionToAgent maps the TUI decision to the agent action. The TUI
-// permissionDecision is an alias of the agent action, so this is identity.

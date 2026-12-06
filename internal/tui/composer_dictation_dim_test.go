@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// Live dictation renders dimmed until the transcript is final, then it
-// becomes ordinary composer text.
-
-// The live region is drawn dimmed while the untouched prefix keeps the
-// normal ink colour.
 func TestDimLiveRegionIsDimmed(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -32,7 +27,6 @@ func TestDimLiveRegionIsDimmed(t *testing.T) {
 	}
 }
 
-// A newer partial moves the dim range to the refined transcript.
 func TestDimRangeFollowsNewerPartial(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -49,7 +43,6 @@ func TestDimRangeFollowsNewerPartial(t *testing.T) {
 	}
 }
 
-// The final transcript returns to the normal colour and stays editable.
 func TestDimFinalTranscriptReturnsToInk(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -75,7 +68,6 @@ func TestDimFinalTranscriptReturnsToInk(t *testing.T) {
 	}
 }
 
-// Cancelling drops the live region entirely.
 func TestDimCancelRemovesLiveRegion(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -94,7 +86,6 @@ func TestDimCancelRemovesLiveRegion(t *testing.T) {
 	}
 }
 
-// Selection keeps precedence over the live dim range.
 func TestDimSelectionWinsOverDim(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -113,7 +104,6 @@ func TestDimSelectionWinsOverDim(t *testing.T) {
 	}
 }
 
-// A skill token inside the live region is dimmed, not accented.
 func TestDimSkillTokenInsideRegionIsDimmed(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -133,8 +123,6 @@ func TestDimSkillTokenInsideRegionIsDimmed(t *testing.T) {
 	}
 }
 
-// A paste preview before the region shifts the dim range into display
-// coordinates: the label stays ink and the transcript stays dimmed.
 func TestDimPastePreviewBeforeRegion(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -158,7 +146,6 @@ func TestDimPastePreviewBeforeRegion(t *testing.T) {
 	}
 }
 
-// An inactive range changes nothing, even with non-zero bounds.
 func TestDimInactiveRangeChangesNothing(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -171,8 +158,6 @@ func TestDimInactiveRangeChangesNothing(t *testing.T) {
 	}
 }
 
-// A stale region (inactive but with non-zero bounds) must not render dimmed:
-// composerLine respects regionActive.
 func TestDimStaleInactiveRegionShowsNoDim(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -192,9 +177,6 @@ func TestDimStaleInactiveRegionShowsNoDim(t *testing.T) {
 	}
 }
 
-// When the final streaming transcript extends past the last partial (for
-// example, trailing words decoded after key release), the composer updates to
-// the full final text and returns to the normal ink colour.
 func TestStreamingFinalTranscriptUpdatesTruncatedPartialAndClearsDim(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})
@@ -225,8 +207,6 @@ func TestStreamingFinalTranscriptUpdatesTruncatedPartialAndClearsDim(t *testing.
 	}
 }
 
-// When streaming finishes before any partial was rendered (e.g. a short
-// recording), the final transcript is still inserted in normal ink.
 func TestStreamingFinalTranscriptInsertsWhenNoPartialArrived(t *testing.T) {
 	acceptCacheTrueColor(t)
 	m := newModel(t.Context(), Options{})

@@ -1,25 +1,5 @@
 package swarm
 
-// taskPhase names the single internal state of a swarm task: the visible
-// Status plus the invisible handoff claim bit.
-//
-//	Text diagram:
-//	  pending -> running : launch (SetStatus)
-//	  pending -> handingOffPending : begin
-//	  running -> handingOffRunning : begin
-//	  handingOffPending -> pending : abort (back to origin)
-//	  handingOffRunning -> running : abort (back to origin)
-//	  handingOffPending -> handedOff : commit (successor pending)
-//	  handingOffRunning -> handedOff : commit (successor pending)
-//	  pending/running -> done/failed : finish or SetStatus
-//	  pending/running -> pending : reassign (new owner)
-//	  handedOff/done/failed -> (terminal, no exit)
-//	Only (*Coordinator).transitionLocked writes Status/handoff (the twins are
-//	installed together from the target phase); handing-off phases project to
-//	pending/running outside the package, so no output, event, or disk byte
-//	ever shows "handing-off".
-
-// taskPhase is the internal task state.
 type taskPhase int
 
 const (
@@ -32,9 +12,6 @@ const (
 	phaseFailed
 )
 
-// String reports the phase for debug/test output only. It is never used for
-// coordinator output, events, or persistence, so the handing-off spellings
-// here cannot leak into anything the user or the disk sees.
 func (p taskPhase) String() string {
 	switch p {
 	case phasePending:
@@ -56,9 +33,6 @@ func (p taskPhase) String() string {
 	}
 }
 
-// status projects the phase to the externally visible Status. Handing-off
-// phases project to their origin (pending/running), exactly as the code did
-// before the machine was explicit.
 func (p taskPhase) status() TaskStatus {
 	switch p {
 	case phasePending, phaseHandingOffPending:
@@ -76,13 +50,10 @@ func (p taskPhase) status() TaskStatus {
 	}
 }
 
-// claimed reports whether the phase holds the invisible handoff claim.
 func (p taskPhase) claimed() bool {
 	return p == phaseHandingOffPending || p == phaseHandingOffRunning
 }
 
-// terminal reports whether the phase is final. It mirrors TaskStatus.terminal
-// over the projection.
 func (p taskPhase) terminal() bool {
 	switch p {
 	case phaseHandedOff, phaseDone, phaseFailed:
@@ -92,10 +63,6 @@ func (p taskPhase) terminal() bool {
 	}
 }
 
-// phaseOf derives the internal phase from the stored twins. It reports false
-// for combinations the writers never produce (unknown status, or a handoff
-// claim on a terminal status) so callers fail closed instead of reasoning
-// about an undefined state.
 func phaseOf(status TaskStatus, handoff bool) (taskPhase, bool) {
 	switch status {
 	case StatusPending:
@@ -128,9 +95,6 @@ func phaseOf(status TaskStatus, handoff bool) (taskPhase, bool) {
 	}
 }
 
-// taskEvent names the operation attempting a task transition. The SetStatus
-// targets are separate events so the table below fixes legality per
-// (phase x event) pair with no extra dimension.
 type taskEvent int
 
 const (
@@ -148,7 +112,6 @@ const (
 	evReassign
 )
 
-// String reports the event for debug/test output only.
 func (e taskEvent) String() string {
 	switch e {
 	case evSetPending:
@@ -180,7 +143,6 @@ func (e taskEvent) String() string {
 	}
 }
 
-// allTaskPhases lists every internal phase for the exhaustive table test.
 var allTaskPhases = []taskPhase{
 	phasePending,
 	phaseRunning,
@@ -191,7 +153,6 @@ var allTaskPhases = []taskPhase{
 	phaseFailed,
 }
 
-// allTaskEvents lists every event for the exhaustive table test.
 var allTaskEvents = []taskEvent{
 	evSetPending,
 	evSetRunning,
@@ -207,10 +168,6 @@ var allTaskEvents = []taskEvent{
 	evReassign,
 }
 
-// taskLegal is the single table of legal (phase x event) transitions. The
-// value is the target phase; absence means the pair is refused (the task is
-// left untouched and the caller reports its legacy error). evReserve and the
-// idempotent self-sets map a phase to itself.
 var taskLegal = map[taskPhase]map[taskEvent]taskPhase{
 	phasePending: {
 		evSetPending:   phasePending,
@@ -258,14 +215,11 @@ var taskLegal = map[taskPhase]map[taskEvent]taskPhase{
 	},
 }
 
-// taskNext reports the target phase for a (phase x event) pair, or false when
-// the pair is illegal. It is the only reader of taskLegal for transitions.
 func taskNext(cur taskPhase, ev taskEvent) (taskPhase, bool) {
 	next, ok := taskLegal[cur][ev]
 	return next, ok
 }
 
-// setStatusEvent maps a SetStatus target to its table event.
 func setStatusEvent(status TaskStatus) (taskEvent, bool) {
 	switch status {
 	case StatusPending:

@@ -8,17 +8,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/skills"
 )
 
-// skillTool lets the model pull a reusable instruction "skill" into context on
-// demand (PRD F15). It reads the skills directory itself via the internal/skills
-// loader and returns the named skill's markdown body as its Output, so the model
-// can opt into reusable guidance only when relevant. It is read-only.
 type skillTool struct {
 	baseTool
 	dir string
 }
 
-// NewSkillTool builds the skill tool. An empty dir resolves to the standard
-// skills data directory (skills.DefaultDir); pass an explicit dir in tests.
 func NewSkillTool(dir string) *skillTool {
 	if strings.TrimSpace(dir) == "" {
 		dir = skills.DefaultDir(nil)
@@ -42,10 +36,6 @@ func NewSkillTool(dir string) *skillTool {
 						Description: "Alias for name; supply either name or skill.",
 					},
 				},
-				// Intentionally no strict Required: the tool needs exactly one of
-				// name/skill, which Run enforces via aliasedStringArg. Declaring both
-				// here keeps the alias usable under schema validators that reject
-				// unknown keys (AdditionalProperties:false).
 				AdditionalProperties: false,
 			},
 			safety:       readOnlySafety("Reads a local skill file; gathers reusable instructions only."),
@@ -54,8 +44,6 @@ func NewSkillTool(dir string) *skillTool {
 	}
 }
 
-// Run loads the named skill and returns its Content. Unknown names return a
-// clear error listing the available skill names so the model can self-correct.
 func (tool *skillTool) Run(_ context.Context, args map[string]any) Result {
 	name, err := aliasedStringArg(args, []string{"name", "skill"}, "", true, false)
 	if err != nil {

@@ -20,7 +20,6 @@ func TestResponseStyleContext(t *testing.T) {
 			t.Errorf("style %q directive should name the style, got %q", style, got)
 		}
 	}
-	// It lands in the assembled prompt for a real style, and not for balanced.
 	if !strings.Contains(buildSystemPrompt(Options{ResponseStyle: "concise"}), "Response style: concise") {
 		t.Error("buildSystemPrompt should inject the concise directive")
 	}

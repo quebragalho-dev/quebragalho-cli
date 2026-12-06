@@ -18,8 +18,6 @@ import (
 )
 
 func TestSetupTakeoverRendersAndCompletes(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	var saved SetupSelection
 	m := newModel(context.Background(), Options{
@@ -59,7 +57,6 @@ func TestSetupTakeoverRendersAndCompletes(t *testing.T) {
 		t.Fatalf("stage = %v, want credentials", m.setup.stage)
 	}
 
-	// Paste the key and continue; fixtures inject no validator, so Enter moves on.
 	updated, _ = m.Update(testPaste("sk-takeover"))
 	m = updated.(model)
 	updated, _ = m.Update(testKey(tea.KeyEnter))
@@ -90,8 +87,6 @@ func TestSetupTakeoverRendersAndCompletes(t *testing.T) {
 	}
 }
 func TestSetupCompletionResetsChatSurfaceInsideAltScreen(t *testing.T) {
-	// completeSetup exports QG_PROVIDER through the real process env: pin it
-	// here so the export cannot leak into later tests' Resolve (env fallback).
 	t.Setenv(config.ActiveProviderEnv, "")
 	m := newModel(context.Background(), Options{
 		DiscoverProviderModels: func(ctx context.Context, profile config.ProviderProfile) ([]providermodeldiscovery.Model, error) {
@@ -167,8 +162,6 @@ func TestSetupTakeoverBlocksPromptSubmission(t *testing.T) {
 	if m.pending {
 		t.Fatal("setup enter should not start a prompt")
 	}
-	// Enter on welcome moves into setup like Space does; it must not leave
-	// the wizard or submit anything.
 	if m.setup.stage != setupStageCredentials {
 		t.Fatalf("stage = %v, want credentials because Enter advances welcome", m.setup.stage)
 	}
@@ -217,9 +210,6 @@ func TestSetupRightArrowDoesNotAdvance(t *testing.T) {
 
 func TestSetupEnterDoesNotAdvanceSpaceOnlyStages(t *testing.T) {
 	saveCalls := 0
-	// Welcome left this list: Enter advances it like Space (it carries no
-	// input and confirms nothing). Credentials without an active key field
-	// stays Enter-dead so Enter can never skip it.
 	for _, stage := range []setupStage{
 		setupStageCredentials,
 	} {
@@ -255,8 +245,6 @@ func TestSetupEnterDoesNotAdvanceSpaceOnlyStages(t *testing.T) {
 }
 
 func TestSetupCredentialsAcceptsPastedAPIKeyWithoutRenderingSecret(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	const secret = "sk-pasted-secret"
 	var saved SetupSelection
@@ -297,7 +285,7 @@ func TestSetupCredentialsAcceptsPastedAPIKeyWithoutRenderingSecret(t *testing.T)
 		t.Fatalf("setup view should show masked API key, got:\n%s", view)
 	}
 
-	m = pressSetupContinueOnce(m) // credentials -> model
+	m = pressSetupContinueOnce(m)
 	updated, _ = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
 
@@ -526,11 +514,6 @@ func absInt(value int) int {
 	return value
 }
 
-// Completing setup switches the live provider, so it must export QG_PROVIDER
-// exactly like the /model, /provider, and wizard switch paths — a stale value
-// from an earlier switch would otherwise win over config in every spawned
-// child (applyEnv) and pin specialists/swarm members to the OLD provider's
-// credentials.
 func TestCompleteSetupExportsActiveProviderEnv(t *testing.T) {
 	t.Setenv(config.ActiveProviderEnv, "stale-previous-provider")
 	m := newModel(context.Background(), Options{
@@ -565,14 +548,12 @@ func TestCompleteSetupExportsActiveProviderEnv(t *testing.T) {
 	}
 }
 
-// fakeDeviceLogin stands in for the QG device-flow client and the browser
-// opener; it never touches the network or launches a browser.
 type fakeDeviceLogin struct {
 	mu       sync.Mutex
 	auth     DeviceAuth
 	waitKey  string
 	waitErr  error
-	block    bool // wait blocks until its context is cancelled, then returns waitKey/waitErr
+	block    bool
 	openErr  error
 	starts   int
 	opened   []string
@@ -636,7 +617,6 @@ func (f *fakeDeviceLogin) snapshot() (starts int, opened, validated []string, wa
 	return f.starts, append([]string{}, f.opened...), append([]string{}, f.validate...), f.waitCtx
 }
 
-// eventually polls until the goroutine-driven fake reaches the expected state.
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -662,9 +642,6 @@ func newDeviceSetupModel(f *fakeDeviceLogin) model {
 	return m
 }
 
-// setupRuntime emulates the Bubble Tea runtime for setup commands: every
-// command runs on its own goroutine and its message comes back on msgs, so a
-// blocking device wait behaves like it does in the real program.
 type setupRuntime struct {
 	t    *testing.T
 	m    model
@@ -700,7 +677,6 @@ func (r *setupRuntime) press(key tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-// until applies arriving messages until done(view) holds.
 func (r *setupRuntime) until(what string, done func(view string) bool) string {
 	r.t.Helper()
 	deadline := time.After(2 * time.Second)
@@ -720,7 +696,6 @@ func (r *setupRuntime) until(what string, done func(view string) bool) string {
 	}
 }
 
-// drain applies every message that arrives within a short quiet window.
 func (r *setupRuntime) drain() {
 	for {
 		select {
@@ -774,8 +749,6 @@ func TestBrowserLoginShowsURLAndCodeAndOpensBrowser(t *testing.T) {
 }
 
 func TestDeviceApprovedValidatesKeyThenAdvancesToModel(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	const key = "sk-device-approved"
 	f := &fakeDeviceLogin{waitKey: key}
@@ -820,7 +793,6 @@ func TestDeviceDeniedAndExpiredShowErrorAndReturnToChoice(t *testing.T) {
 			if r.m.setup.stage != setupStageCredentials {
 				t.Fatalf("stage = %v, want credentials", r.m.setup.stage)
 			}
-			// Enter retries with a fresh code.
 			r.press(testKey(tea.KeyEnter))
 			r.until("a second start", func(string) bool { starts, _, _, _ := f.snapshot(); return starts == 2 })
 		})
@@ -851,8 +823,6 @@ func TestEscCancelsDeviceWaitAndKeepsApp(t *testing.T) {
 }
 
 func TestStaleDeviceMsgIgnoredAfterEsc(t *testing.T) {
-	// The approval lands just as the user presses Esc: the late key must not
-	// move the screen the user already left.
 	f := &fakeDeviceLogin{block: true, waitKey: "sk-late-approval"}
 	r := newSetupRuntime(t, newDeviceSetupModel(f))
 
@@ -893,8 +863,6 @@ func TestTabSwitchesToPasteKeyMode(t *testing.T) {
 	}
 }
 
-// A cut-off URL can be neither clicked nor copied: the short URI and the code
-// always render, the pre-filled link only when it fits whole.
 func TestBrowserLoginNeverTruncatesVerificationURL(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -956,7 +924,6 @@ func TestPasteOnBrowserScreenSwitchesToKeyMode(t *testing.T) {
 }
 
 func TestSetupCompletionWarmsModelDiscoveryForCallCost(t *testing.T) {
-	// Same process-env export as the other setup completion path: isolate it.
 	t.Setenv(config.ActiveProviderEnv, "")
 	discovered := make(chan struct{}, 1)
 	m := newModel(context.Background(), Options{

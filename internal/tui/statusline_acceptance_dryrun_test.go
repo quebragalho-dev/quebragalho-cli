@@ -10,9 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// statusline/.dryrun is reserved and private. A link planted there
-// must never lead the stale-copy sweep or the fresh copy outside it: the
-// setup refuses or replaces the link, and outside files stay as they were.
 func TestStatusLineAcceptance_DryRunDirLinkKeepsOutsideFiles(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)

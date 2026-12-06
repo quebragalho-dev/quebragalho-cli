@@ -34,8 +34,6 @@ func TestFFmpegAssetForKnownPlatforms(t *testing.T) {
 	}
 }
 
-// O detector único de vídeo: os 5 contêineres suportados (case-insensitive);
-// .avi e o resto não são vídeo (caem no caminho de imagem, que recusa).
 func TestIsVideoPathMatchesSupportedContainers(t *testing.T) {
 	for _, path := range []string{"a.mov", "A.MP4", "a.webm", "a.mkv", "a.m4v"} {
 		if !IsVideoPath(path) {
@@ -57,8 +55,6 @@ func TestFFmpegAssetForDarwinIsSystemOnly(t *testing.T) {
 	}
 }
 
-// fakeFFmpegZip monta um pacote zip mínimo com os dois binários (scripts
-// falsos que ecoam os argumentos, para provar chamada sem shell).
 func fakeFFmpegZip(t *testing.T, goos string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -147,7 +143,6 @@ func TestEnsureFFmpegDownloadsAndVerifiesZipBundle(t *testing.T) {
 		}
 	}
 
-	// Segunda chamada reaproveita sem baixar de novo: servidor fora do ar.
 	second, _, err := EnsureFFmpeg(t.Context(), FFmpegInstallOptions{
 		Root:           root,
 		HTTPClient:     &http.Client{},
@@ -165,9 +160,6 @@ func TestEnsureFFmpegDownloadsAndVerifiesZipBundle(t *testing.T) {
 }
 
 func TestEnsureFFmpegDownloadsAndVerifiesNativeBundle(t *testing.T) {
-	// O pacote exercitado é o do runner: zip no Windows, tar.xz no Unix.
-	// Bits +x não existem no Windows (a extração funciona, só o assert de
-	// modo falhava), então lá valem o sufixo .exe e a existência.
 	goos := "linux"
 	archive := fakeFFmpegTarXz(t, goos)
 	if runtime.GOOS == "windows" {

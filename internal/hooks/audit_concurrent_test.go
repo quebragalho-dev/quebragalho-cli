@@ -6,11 +6,6 @@ import (
 	"testing"
 )
 
-// Multiple AuditStore handles (separate store.mu, standing in for separate
-// processes) appending CONCURRENTLY to the same shared log must still get unique,
-// dense sequence numbers — only the cross-process lockAudit serializes the
-// read-then-append. Without it, two appends read the same last sequence and
-// collide. (The sequential TestAuditStoreSequenceTailRead cannot catch this.)
 func TestAuditStoreSequenceConcurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	const storeCount = 4

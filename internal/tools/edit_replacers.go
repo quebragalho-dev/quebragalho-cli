@@ -1,22 +1,11 @@
 package tools
 
-// Fuzzy fallback matching for edit_file. When the model's old_string fails to
-// match byte-for-byte (drifted indentation, collapsed whitespace, escaped
-// characters), these replacers propose candidate spans that differ only by the
-// normalization each strategy explicitly handles. They never infer a match
-// from similar but different content.
-//
-// Strategy cascade ported from opencode's edit tool, whose replacers were in
-// turn distilled from Cline's diff-apply evals and gemini-cli's edit corrector.
-
 import (
 	"errors"
 	"regexp"
 	"strings"
 )
 
-// editReplacer proposes candidate spans for find inside content. Candidates
-// are re-validated by fuzzyEditMatch before use.
 type editReplacer func(content, find string) []string
 
 var (
@@ -24,11 +13,6 @@ var (
 	errEditFuzzyAmbiguous = errors.New("fuzzy match for old_string is ambiguous")
 )
 
-// fuzzyEditMatch runs the replacer cascade and returns the exact span of
-// content to replace. When replaceAll is false the span must be unique in
-// content; an ambiguous candidate is skipped in favor of later candidates and
-// only reported if nothing unique is found. A span wildly larger than
-// old_string is refused outright rather than risking a destructive edit.
 func fuzzyEditMatch(content, find string, replaceAll bool) (string, error) {
 	replacers := []editReplacer{
 		lineTrimmedReplacer,
@@ -39,11 +23,6 @@ func fuzzyEditMatch(content, find string, replaceAll bool) (string, error) {
 	}
 	found := false
 	for _, replacer := range replacers {
-		// Collect the replacer's DISTINCT candidate spans that literally occur in
-		// content. Two or more distinct spans from one strategy (e.g. duplicate
-		// blocks at different indentation, each occurring once) mean the model's
-		// intent is genuinely ambiguous — silently editing the first would be a
-		// wrong-span write, so it is rejected instead.
 		var candidates []string
 		seen := map[string]bool{}
 		for _, search := range replacer(content, find) {
@@ -73,8 +52,6 @@ func fuzzyEditMatch(content, find string, replaceAll bool) (string, error) {
 		if strings.Index(content, search) == strings.LastIndex(content, search) {
 			return search, nil
 		}
-		// The single candidate occurs at multiple positions; a later, stricter
-		// strategy may still resolve a unique span, so keep cascading.
 	}
 	if !found {
 		return "", errEditFuzzyNotFound
@@ -82,8 +59,6 @@ func fuzzyEditMatch(content, find string, replaceAll bool) (string, error) {
 	return "", errEditFuzzyAmbiguous
 }
 
-// isDisproportionateEditMatch guards against a fuzzy replacer matching a span
-// far larger than the text the model asked to replace.
 func isDisproportionateEditMatch(search, find string) bool {
 	findLines := strings.Count(find, "\n") + 1
 	searchLines := strings.Count(search, "\n") + 1
@@ -106,8 +81,6 @@ func isDisproportionateEditMatch(search, find string) bool {
 	return searchTrimmed > byteLimit
 }
 
-// splitFindLines splits find into lines, dropping the trailing empty line a
-// trailing newline produces so windows align with real content lines.
 func splitFindLines(find string) []string {
 	lines := strings.Split(find, "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -116,8 +89,6 @@ func splitFindLines(find string) []string {
 	return lines
 }
 
-// lineTrimmedReplacer matches when every line equals the corresponding
-// old_string line after trimming surrounding whitespace.
 func lineTrimmedReplacer(content, find string) []string {
 	contentLines := strings.Split(content, "\n")
 	findLines := splitFindLines(find)
@@ -146,9 +117,6 @@ func normalizeEditWhitespace(text string) string {
 	return strings.TrimSpace(editWhitespaceRun.ReplaceAllString(text, " "))
 }
 
-// whitespaceNormalizedReplacer matches after collapsing all whitespace runs to
-// a single space: full lines, sub-line spans (via a word-boundary regex), and
-// multi-line windows.
 func whitespaceNormalizedReplacer(content, find string) []string {
 	normalizedFind := normalizeEditWhitespace(find)
 	if normalizedFind == "" {
@@ -195,8 +163,6 @@ func whitespaceNormalizedReplacer(content, find string) []string {
 	return candidates
 }
 
-// stripCommonIndentation removes the minimum leading-whitespace width shared
-// by all non-empty lines, so blocks match regardless of their nesting depth.
 func stripCommonIndentation(text string) string {
 	lines := strings.Split(text, "\n")
 	minIndent := -1
@@ -239,9 +205,6 @@ func indentationFlexibleReplacer(content, find string) []string {
 
 var editEscapeSequence = regexp.MustCompile("\\\\(n|t|r|'|\"|`|\\\\|\\n|\\$)")
 
-// unescapeEditString undoes one level of string escaping (\n, \t, \", \\, a
-// backslash-newline continuation, \$) — the model sometimes reproduces file
-// content as it appeared inside a quoted string literal.
 func unescapeEditString(text string) string {
 	return editEscapeSequence.ReplaceAllStringFunc(text, func(match string) string {
 		switch match[1:] {
@@ -254,7 +217,6 @@ func unescapeEditString(text string) string {
 		case "\n":
 			return "\n"
 		default:
-			// ', ", `, \, $ all unescape to themselves.
 			return match[1:]
 		}
 	})
@@ -277,8 +239,6 @@ func escapeNormalizedReplacer(content, find string) []string {
 	return candidates
 }
 
-// trimmedBoundaryReplacer tolerates stray leading/trailing whitespace (often
-// blank lines) around an otherwise-exact old_string.
 func trimmedBoundaryReplacer(content, find string) []string {
 	trimmedFind := strings.TrimSpace(find)
 	if trimmedFind == find || trimmedFind == "" {
@@ -299,18 +259,6 @@ func trimmedBoundaryReplacer(content, find string) []string {
 	return candidates
 }
 
-// adaptReplacementToSpan re-shapes the model's replacement to the span a
-// tolerant matcher resolved. When old_string only matched after normalization,
-// new_string was written at old_string's (wrong) shape, so applying it raw
-// would strip the file's indentation or drop a trailing CR:
-//
-//  1. Uniform re-indent: when every span line equals delta + the corresponding
-//     find line's indentation (the line-trimmed / indentation-flexible shapes),
-//     the same delta is prepended to every non-blank replacement line. Any
-//     line that breaks the uniform-delta relationship disables the shift.
-//  2. Trailing CR: a span from a CRLF file ends mid-line at "\r" (candidates
-//     are built by joining lines split on "\n"); the replacement gets the same
-//     trailing "\r" so the file's CRLF pairs stay intact.
 func adaptReplacementToSpan(span, find, replacement string) string {
 	if delta, ok := uniformIndentDelta(span, find); ok && delta != "" {
 		lines := strings.Split(replacement, "\n")
@@ -328,10 +276,6 @@ func adaptReplacementToSpan(span, find, replacement string) string {
 	return replacement
 }
 
-// uniformIndentDelta returns the indentation prefix that, prepended to every
-// non-blank find line, yields the corresponding span line's indentation. ok is
-// false when line counts differ, any line pair disagrees on the delta, or the
-// span is not simply a uniformly deeper-indented copy of find.
 func uniformIndentDelta(span, find string) (string, bool) {
 	spanLines := strings.Split(span, "\n")
 	findLines := splitFindLines(find)

@@ -18,8 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// The stdin payload carries session facts and never credentials: no key,
-// token, secret, or password may appear in any field name or value.
 func TestStatuslineStdinHasNoSecrets(t *testing.T) {
 	m := limeTestModel()
 	m.activeSession = sessions.Metadata{SessionID: "sess-1"}
@@ -45,10 +43,9 @@ func TestStatuslineStdinHasNoSecrets(t *testing.T) {
 	}
 }
 
-// Unknown values ride as null, never absent: keys are always present.
 func TestStatuslineStdinNullsWhenUnknown(t *testing.T) {
 	m := limeTestModel()
-	m.gitBranch = "" // unknown branch reads as null, not as the test runner's branch
+	m.gitBranch = ""
 	payload := m.statuslineStdin(100)
 	var decoded map[string]any
 	if err := json.Unmarshal(payload, &decoded); err != nil {
@@ -85,7 +82,6 @@ func TestStatuslineStdinNullsWhenUnknown(t *testing.T) {
 	}
 }
 
-// Context numbers and BRL cost ride the payload when known.
 func TestStatuslineStdinContextAndCost(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	m.sessionEvents = []sessions.Event{
@@ -107,8 +103,6 @@ func TestStatuslineStdinContextAndCost(t *testing.T) {
 	}
 }
 
-// Only SGR color escapes survive sanitizing; OSC links, cursor moves, and
-// control bytes are removed. At most three lines reach the footer.
 func TestSanitizeStatuslineOutput(t *testing.T) {
 	in := "\x1b[32mgreen\x1b[0m plain\n" +
 		"\x1b]8;;https://example.com\x07link\x1b]8;;\x07\n" +
@@ -132,8 +126,6 @@ func TestSanitizeStatuslineOutput(t *testing.T) {
 	}
 }
 
-// The allowlist matches exactly on Unix and case-insensitively on Windows,
-// where "Path" and "SystemRoot" carry the canonical casing.
 func TestStatuslineChildEnvMatchesHostCaseRules(t *testing.T) {
 	environ := []string{"PATH=/bin", "Path=C:\\Windows", "SystemRoot=C:\\Windows", "FOO=1", "TMPDIR=/tmp", "LANG=en_US.UTF-8", "QG_API_KEY=x"}
 	unix := statuslineChildEnvFor("linux", environ, 0, 0)
@@ -162,8 +154,6 @@ func TestStatuslineChildEnvMatchesHostCaseRules(t *testing.T) {
 	}
 }
 
-// The child environment is an allowlist: PATH and locale basics in, every
-// credential-like variable out — even when set in the parent process.
 func TestStatuslineChildEnvScrubbed(t *testing.T) {
 	t.Setenv("QG_API_KEY", "key-parents-must-not-leak")
 	t.Setenv("MY_SERVICE_TOKEN", "tok-parents-must-not-leak")
@@ -177,7 +167,6 @@ func TestStatuslineChildEnvScrubbed(t *testing.T) {
 	}
 	names := joined
 	if runtime.GOOS == "windows" {
-		// Windows names the variable "Path"; names are case-insensitive there.
 		names = strings.ToUpper(joined)
 	}
 	if !strings.Contains(names, "PATH=") {
@@ -185,8 +174,6 @@ func TestStatuslineChildEnvScrubbed(t *testing.T) {
 	}
 }
 
-// A run that exceeds the timeout is killed: the message carries a timeout
-// note and empty output, so the model keeps the last good value.
 func TestStatuslineCommandTimeout(t *testing.T) {
 	restore := stubStatuslineShell(sleepHelperCommand("5s"))
 	defer restore()
@@ -199,13 +186,9 @@ func TestStatuslineCommandTimeout(t *testing.T) {
 	}
 }
 
-// Output over three lines is capped; a failing command keeps the error note.
 func TestStatuslineCommandRun(t *testing.T) {
 	restore := stubStatuslineShell(echoHelperCommand("a\nb\nc\nd"))
 	defer restore()
-	// This test is about output capping, not about the deadline (see
-	// TestStatuslineCommandTimeout), so the budget stays far away from the cost
-	// of a shell start on a loaded machine.
 	msg := execStatuslineRun(context.Background(), "whatever", string(`{}`), statuslineChildEnv(80, 24), 30*time.Second)
 	if len(msg.lines) != 3 {
 		t.Fatalf("lines = %#v, want 3", msg.lines)
@@ -215,8 +198,6 @@ func TestStatuslineCommandRun(t *testing.T) {
 	}
 }
 
-// The Update loop starts a due run async, folds its result, drops stale
-// results, and never starts a second run while one is in flight.
 func TestStatuslinePollRunLifecycle(t *testing.T) {
 	restore := stubStatuslineShell(echoHelperCommand("hello custom"))
 	defer restore()
@@ -234,7 +215,6 @@ func TestStatuslinePollRunLifecycle(t *testing.T) {
 	if !nm.statuslineCmdInFlight {
 		t.Fatal("in-flight flag not set after starting a run")
 	}
-	// A second trigger while the run is in flight starts nothing.
 	if _, second := nm.startStatuslineRun(false); second != nil {
 		t.Fatal("second trigger started an overlapping run")
 	}
@@ -250,7 +230,6 @@ func TestStatuslinePollRunLifecycle(t *testing.T) {
 	if !strings.Contains(fm.statuslineCmdOutput, "hello custom") {
 		t.Fatalf("output = %q, want the script text", fm.statuslineCmdOutput)
 	}
-	// A stale result (newer run started since) is dropped, never painted.
 	stale := msg
 	stale.seq = fm.statuslineCmdSeq - 1
 	kept, _ := fm.Update(stale)
@@ -259,8 +238,6 @@ func TestStatuslinePollRunLifecycle(t *testing.T) {
 	}
 }
 
-// A failure keeps the last good value and marks discreetly; the next success
-// clears the mark.
 func TestStatuslinePollFailureKeepsLastGood(t *testing.T) {
 	m := limeTestModel()
 	m.statuslineCfg = config.StatusLineConfig{
@@ -283,8 +260,6 @@ func TestStatuslinePollFailureKeepsLastGood(t *testing.T) {
 	}
 }
 
-// A forced refresh that lands while a run is in flight is not lost: it is
-// queued and consumed when the in-flight run completes.
 func TestStatuslineForcedRefreshQueuedDuringFlight(t *testing.T) {
 	m := limeTestModel()
 	m.statuslineCfg = config.StatusLineConfig{Command: &config.StatusLineCommand{Command: "echo hi"}}
@@ -309,9 +284,6 @@ func TestStatuslineForcedRefreshQueuedDuringFlight(t *testing.T) {
 	}
 }
 
-// Quitting with a run in flight kills the script process: no orphan
-// survives the exit (the timeout dies with the program, so only the tree
-// kill saves a stuck script).
 func TestStatuslineQuitKillsInFlightRun(t *testing.T) {
 	requireSh(t)
 	dir := t.TempDir()
@@ -331,7 +303,6 @@ func TestStatuslineQuitKillsInFlightRun(t *testing.T) {
 	if !statuslineTestProcessAlive(pid) {
 		t.Fatal("precondition: script is not running")
 	}
-	// A red run must not leak the parked sleep into the suite.
 	t.Cleanup(func() {
 		if statuslineTestProcessAlive(pid) {
 			if proc, err := os.FindProcess(pid); err == nil {
@@ -356,9 +327,6 @@ func TestStatuslineQuitKillsInFlightRun(t *testing.T) {
 	}
 }
 
-// killStatuslineSync returns only after the runner returns: without the
-// bounded wait the exit could slip ahead of the tree kill and orphan the
-// script, so the wait is load-bearing (this fails if it is removed).
 func TestStatuslineKillSyncWaitsForRunner(t *testing.T) {
 	m := limeTestModel()
 	release := make(chan struct{})
@@ -381,8 +349,6 @@ func TestStatuslineKillSyncWaitsForRunner(t *testing.T) {
 	}
 }
 
-// A grandchild that outlives the shell holding stdout open must not wedge
-// the runner: the timeout kills the tree and the next cycle runs.
 func TestStatuslineCommandKillsTreeOnTimeout(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 	reapStatuslineTestHelper(t, pidFile)
@@ -397,7 +363,6 @@ func TestStatuslineCommandKillsTreeOnTimeout(t *testing.T) {
 	if bound := 200*time.Millisecond + statuslineTreeKillGrace + 10*time.Second; elapsed > bound {
 		t.Fatalf("leaked grandchild stalled the run for %v (bound %v)", elapsed, bound)
 	}
-	// The next cycle still runs: nothing wedged.
 	restore()
 	restore = stubStatuslineShell(echoHelperCommand("again"))
 	defer restore()
@@ -410,9 +375,6 @@ func TestStatuslineCommandKillsTreeOnTimeout(t *testing.T) {
 	}
 }
 
-// When only a grandchild holds stdout open (the shell itself already exited),
-// Wait can only unblock via WaitDelay: the output already received is kept
-// and the process group is killed, so no orphan survives per refresh.
 func TestStatuslineCommandKeepsOutputOnWaitDelay(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
@@ -439,7 +401,6 @@ func TestStatuslineCommandKeepsOutputOnWaitDelay(t *testing.T) {
 	}
 }
 
-// statuslineTestWaitPID polls a pid file written by a helper grandchild.
 func statuslineTestWaitPID(t *testing.T, path string) int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -454,9 +415,6 @@ func statuslineTestWaitPID(t *testing.T, path string) int {
 	return 0
 }
 
-// Unbounded output is capped in memory: the buffer keeps exactly the 64 KiB
-// head no matter how large the flood is, and a fast finite flood still
-// succeeds end to end (capped to three sanitized lines).
 func TestStatuslineCommandCapsOutput(t *testing.T) {
 	kept := &cappedStatuslineBuffer{cap: maxStatuslineCmdOutputBytes}
 	chunk := make([]byte, 8192)
@@ -481,8 +439,6 @@ func TestStatuslineCommandCapsOutput(t *testing.T) {
 	}
 }
 
-// stubStatuslineShell swaps the shell constructor for a helper-process
-// re-exec, so runner tests never depend on a platform shell or sleep binary.
 func stubStatuslineShell(args []string) func() {
 	previous := statuslineShellCommand
 	statuslineShellCommand = func(ctx context.Context, command, stdin string, env []string) *exec.Cmd {
@@ -498,17 +454,10 @@ func sleepHelperCommand(duration string) []string { return []string{"sleep", dur
 
 func echoHelperCommand(text string) []string { return []string{"echo", text} }
 
-// leakHelperCommand spawns a helper that orphans a grandchild holding the
-// stdout pipe open, then exits at once: without tree kill + WaitDelay, the
-// run below would block until the grandchild's hold expires (30s, far past
-// the test bound).
 func leakHelperCommand(pidFile string) []string {
 	return []string{"leak", "holdpid", pidFile, "30s"}
 }
 
-// reapStatuslineTestHelper kills the grandchild recorded in pidFile when the
-// test ends as a safety net so a failing run does not leak a copy of the test
-// binary (which on Windows would keep go test from removing the binary).
 func reapStatuslineTestHelper(t *testing.T, pidFile string) {
 	t.Helper()
 	t.Cleanup(func() {
@@ -530,17 +479,12 @@ func reapStatuslineTestHelper(t *testing.T, pidFile string) {
 	})
 }
 
-// leakPrintHelperCommand orphans a grandchild holding stdout open (recorded
-// in a pid file), then prints text and exits at once: Wait can only unblock
-// via WaitDelay, but the output already received must be kept.
 func leakPrintHelperCommand(pidFile, text string) []string {
 	return []string{"leakprint", pidFile, text}
 }
 
 func spamHelperCommand(bytes int) []string { return []string{"spam", strconv.Itoa(bytes)} }
 
-// TestStatuslineSleepHelper is not a real test: the stubbed shell re-execs
-// the test binary into this function, which sleeps or echoes.
 func TestStatuslineSleepHelper(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
@@ -565,10 +509,6 @@ func TestStatuslineSleepHelper(t *testing.T) {
 	case "echo":
 		os.Stdout.WriteString(args[1] + "\n")
 	case "leak":
-		// Orphan a grandchild that holds the stdout pipe: the direct child
-		// exits at once, so only a tree kill (or WaitDelay) unblocks the
-		// reader. Stdout is inherited explicitly — exec does not inherit it
-		// by default.
 		grandchild := exec.Command(os.Args[0], append([]string{"-test.run=TestStatuslineSleepHelper", "--"}, args[1:]...)...)
 		grandchild.Env = []string{"GO_WANT_HELPER_PROCESS=1"}
 		grandchild.Stdout = os.Stdout
@@ -598,8 +538,6 @@ func TestStatuslineSleepHelper(t *testing.T) {
 		if len(args) < 3 {
 			os.Exit(2)
 		}
-		// Same orphaned-grandchild setup as "leak", but the parent prints
-		// before exiting so there is output to keep.
 		grandchild := exec.Command(os.Args[0],
 			"-test.run=TestStatuslineSleepHelper", "--", "holdpid", args[1], "30s")
 		grandchild.Env = []string{"GO_WANT_HELPER_PROCESS=1"}
@@ -613,9 +551,6 @@ func TestStatuslineSleepHelper(t *testing.T) {
 		if len(args) < 3 {
 			os.Exit(2)
 		}
-		// Spawn a grandchild with no inherited stdio pipes (so cmd.Wait returns
-		// nil immediately when this parent exits), wait until it records its
-		// PID, then print output and exit 0.
 		grandchild := exec.Command(os.Args[0],
 			"-test.run=TestStatuslineSleepHelper", "--", "holdpid", args[1], "30s")
 		grandchild.Env = []string{"GO_WANT_HELPER_PROCESS=1"}

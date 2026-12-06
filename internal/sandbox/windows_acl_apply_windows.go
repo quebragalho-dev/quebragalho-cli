@@ -16,9 +16,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// procSetKernelObjectSecurity writes a security descriptor directly to an open
-// handle (via NtSetSecurityObject) without SetSecurityInfo's recursive
-// user-mode propagation across existing descendants.
 var procSetKernelObjectSecurity = windows.NewLazySystemDLL("advapi32.dll").NewProc("SetKernelObjectSecurity")
 
 const windowsFileDeleteChild windows.ACCESS_MASK = 0x00000040
@@ -31,9 +28,7 @@ const (
 )
 
 type windowsACLPathGroup struct {
-	Path string
-	// Anchor is the write root Path was derived from, empty when the operator
-	// named the path. See verifyWindowsACLHandleUnderAnchor.
+	Path                string
 	Anchor              string
 	Entries             []WindowsACLEntry
 	Materialize         bool
@@ -85,13 +80,7 @@ func groupWindowsACLPlanByPath(plan WindowsACLPlan) []windowsACLPathGroup {
 		}
 		group.Entries = append(group.Entries, entry)
 		group.Materialize = group.Materialize || entry.Materialize
-		// Only skip retroactive propagation when EVERY entry in the group opts
-		// in. A single entry needing propagation (such as a workspace allow or
-		// a deny on the same directory) keeps full SetSecurityInfo propagation.
 		group.NoPropagateExisting = group.NoPropagateExisting && entry.NoPropagateExisting
-		// One path is derived from at most one root, so the first anchor seen is
-		// the anchor. Taking it rather than overwriting keeps a later
-		// operator-named duplicate of the same path from clearing it.
 		if group.Anchor == "" {
 			group.Anchor = entry.Anchor
 		}
@@ -111,13 +100,7 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 	if path == "" || len(group.Entries) == 0 {
 		return windowsACLSnapshot{}, false, nil
 	}
-	// Open ONE no-follow handle to the target and drive every ACL operation
-	// (read + write) through it, so the read and the write hit the same kernel
-	// object. The previous pathname-based Stat/GetNamedSecurityInfo/
-	// SetNamedSecurityInfo each re-resolved the path independently, so during
-	// elevated setup a lower-privileged local user could swap the target for a
-	// symlink/junction between operations and redirect the ACL change onto a
-	// system object it never validated (issue #728, a TOCTOU privilege boundary).
+	// See #728.
 	materialized := false
 	handle, isDir, err := openWindowsACLTarget(path)
 	if err != nil {
@@ -130,10 +113,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 			}
 			return windowsACLSnapshot{}, false, nil
 		}
-		// Before creating anything: os.MkdirAll walks a pathname and follows every
-		// reparse point on it, so a junction on the derived tail would have this
-		// elevated setup create the directory outside the write root and only the
-		// containment check below would notice, after the fact.
 		if err := verifyWindowsACLPathUnderAnchor(group.Anchor, path); err != nil {
 			return windowsACLSnapshot{}, false, err
 		}
@@ -147,8 +126,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 			return windowsACLSnapshot{}, false, fmt.Errorf("open materialized windows ACL target %s: %w", path, err)
 		}
 	}
-	// From here the handle is open; every early return must close it first (and
-	// remove a freshly materialized target) so a failure leaks neither.
 	fail := func(err error) (windowsACLSnapshot, bool, error) {
 		_ = windows.CloseHandle(handle)
 		if materialized {
@@ -156,12 +133,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 		}
 		return windowsACLSnapshot{}, false, err
 	}
-	// THE OBJECT HAS TO BE WHERE THE PLAN SAID IT WOULD BE. The open above
-	// refuses a reparse point at the final component and resolves every one
-	// above it, which is right for a path the operator named and not enough for
-	// one this package derived from a write root: a junction on the derived tail
-	// redirects the handle out of the sandbox with nothing about the final
-	// object looking wrong.
 	if err := verifyWindowsACLHandleUnderAnchor(handle, group.Anchor, path); err != nil {
 		return fail(err)
 	}
@@ -186,8 +157,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 	} else {
 		nextDACL = baseDACL
 	}
-	// Skip writing an unchanged DACL so repeat applies on an already-granted
-	// directory do not trigger a redundant SetSecurityInfo subtree walk.
 	if !materialized && windowsACLsEqual(oldDACL, nextDACL) {
 		_ = windows.CloseHandle(handle)
 		return windowsACLSnapshot{}, false, nil
@@ -202,10 +171,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 			return fail(fmt.Errorf("apply windows ACL for %s: %w", path, err))
 		}
 	}
-	// The apply is committed; the retained descriptor is the rollback baseline.
-	// The handle has served its purpose (read+write bound to one object) and is
-	// closed now — rollback re-opens no-follow rather than holding a handle for
-	// the whole sandbox lifetime, since one caller discards the rollback closure.
 	_ = windows.CloseHandle(handle)
 	return windowsACLSnapshot{
 		Path:                path,
@@ -215,11 +180,6 @@ func applyWindowsACLPathGroup(group windowsACLPathGroup) (windowsACLSnapshot, bo
 	}, true, nil
 }
 
-// setWindowsKernelObjectDACL writes nextDACL onto handle's own security
-// descriptor via SetKernelObjectSecurity (NtSetSecurityObject), preserving
-// DACL inheritance control flags from oldDesc without retroactively walking
-// existing directory descendants. New children still inherit any OI|CI ACEs
-// automatically through NTFS.
 func setWindowsKernelObjectDACL(handle windows.Handle, oldDesc *windows.SECURITY_DESCRIPTOR, nextDACL *windows.ACL) error {
 	sd, err := windows.NewSecurityDescriptor()
 	if err != nil {
@@ -233,8 +193,6 @@ func setWindowsKernelObjectDACL(handle windows.Handle, oldDesc *windows.SECURITY
 			const mask = windows.SE_DACL_PROTECTED | windows.SE_DACL_AUTO_INHERITED | windows.SE_DACL_AUTO_INHERIT_REQ
 			bits := ctrl & mask
 			if bits&windows.SE_DACL_AUTO_INHERITED != 0 {
-				// NtSetSecurityObject only preserves SE_DACL_AUTO_INHERITED when
-				// SE_DACL_AUTO_INHERIT_REQ is also set on the input descriptor.
 				bits |= windows.SE_DACL_AUTO_INHERIT_REQ
 			}
 			if err := sd.SetControl(mask, bits); err != nil {
@@ -259,7 +217,6 @@ func setWindowsKernelObjectDACL(handle windows.Handle, oldDesc *windows.SECURITY
 	return nil
 }
 
-// windowsACLsEqual reports whether two DACLs are byte-identical.
 func windowsACLsEqual(a, b *windows.ACL) bool {
 	if a == nil || b == nil {
 		return false
@@ -275,14 +232,6 @@ func windowsACLsEqual(a, b *windows.ACL) bool {
 	)
 }
 
-// openWindowsACLTarget opens path for reading and rewriting its DACL without
-// following a final-component reparse point (FILE_FLAG_OPEN_REPARSE_POINT), and
-// with FILE_FLAG_BACKUP_SEMANTICS so a directory can be opened. It returns the
-// handle and whether the target is a directory. A reparse-point target is
-// rejected outright: a sandbox setup target that resolves to a symlink/junction
-// during elevated setup is the signature of a path-swap attack, and following it
-// is exactly the redirection this guard exists to prevent. A missing target is
-// surfaced as os.ErrNotExist so the caller's materialize path still fires.
 func openWindowsACLTarget(path string) (windows.Handle, bool, error) {
 	utf16Path, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -298,8 +247,6 @@ func openWindowsACLTarget(path string) (windows.Handle, bool, error) {
 		0,
 	)
 	if err != nil {
-		// syscall.Errno.Is maps ERROR_FILE_NOT_FOUND/ERROR_PATH_NOT_FOUND to
-		// os.ErrNotExist, so the %w keeps the caller's errors.Is check working.
 		return 0, false, fmt.Errorf("open windows ACL target %s: %w", path, err)
 	}
 	var info windows.ByHandleFileInformation
@@ -333,7 +280,6 @@ func prepareWindowsACLPathGroupEntries(entries []WindowsACLEntry, isDir bool, ol
 			return nil, nil, fmt.Errorf("parse windows capability SID %q: %w", entry.Capability, err)
 		}
 		if entry.Action == WindowsACLRevokeCapability {
-			// Clear all explicit write-deny ACEs for sid from baseDACL while preserving any DenyRead
 			if baseDACL != nil {
 				filtered, err := windowsFilterDACL(baseDACL, sid)
 				if err != nil {
@@ -344,13 +290,6 @@ func prepareWindowsACLPathGroupEntries(entries []WindowsACLEntry, isDir bool, ol
 			continue
 		}
 		if entry.Action == WindowsACLDenyWrite {
-			// Replace any pre-existing broader DenyWrite mask (e.g. from
-			// builds that included SYNCHRONIZE) with the current narrow
-			// mask. We patch the mask in-place within a DACL copy rather
-			// than filtering the old ACE and re-adding via ACLFromEntries,
-			// because SetEntriesInAcl merges DENY entries for the same
-			// SID — which would combine the new DenyWrite with any
-			// co-resident DenyRead into a single deny-all ACE.
 			if baseDACL != nil && windowsHasExplicitDenyWriteForSID(baseDACL, sid) {
 				migrated, err := windowsMigrateDenyWriteInDACL(baseDACL, sid, isDir, entry.NoInherit)
 				if err != nil {
@@ -434,8 +373,6 @@ func windowsFilterDACL(oldDACL *windows.ACL, removeSID *windows.SID) (*windows.A
 					if windowsIsExperimentalWriteDenyMask(ace.Mask) {
 						continue
 					}
-					// If this is a combined read/write deny ACE, preserve its DenyRead
-					// bits by stripping the write-denial bits rather than dropping the ACE.
 					if ace.Mask&windowsReadContentBits != 0 && windowsHasWriteDenyBits(ace.Mask) {
 						dest := buf[offset : offset+aceSize]
 						srcSlice := unsafe.Slice((*byte)(unsafe.Pointer(ace)), aceSize)
@@ -457,11 +394,6 @@ func windowsFilterDACL(oldDACL *windows.ACL, removeSID *windows.SID) (*windows.A
 	return (*windows.ACL)(unsafe.Pointer(hdr)), nil
 }
 
-// windowsMigrateDenyWriteInDACL copies oldDACL and narrows any explicit
-// deny-write ACE for targetSID to the current narrow mask, carrying requested
-// inheritance (isDir, noInherit) into the migrated ACE. It drops inherit-only
-// ACEs when no inheritance is requested, avoiding propagation to children.
-// All other ACEs (including DenyRead) are preserved in their original positions.
 func windowsMigrateDenyWriteInDACL(oldDACL *windows.ACL, targetSID *windows.SID, isDir bool, noInherit bool) (*windows.ACL, error) {
 	if oldDACL == nil || targetSID == nil {
 		return oldDACL, nil
@@ -485,7 +417,6 @@ func windowsMigrateDenyWriteInDACL(oldDACL *windows.ACL, targetSID *windows.SID,
 			(ace.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE || ace.Header.AceType == windowsAccessDeniedObjectAceType) {
 			if sid, ok := windowsAceSID(ace); ok && sid.Equals(targetSID) && windowsHasWriteDenyBits(ace.Mask) {
 				if shouldDropInheritOnly && (ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0) {
-					// Drop inherit-only ACE when no inheritance is requested on the target
 					continue
 				}
 			}
@@ -569,11 +500,6 @@ func windowsHasExplicitDenyWriteForSID(oldDACL *windows.ACL, wantSID *windows.SI
 	return false
 }
 
-// windowsPreservedReadDenyAccessEntries returns DENY_ACCESS EXPLICIT_ACCESS
-// entries that re-apply any non-write-related DENY ACEs for wantSID from
-// oldDACL. Write-related DENY ACEs (the experimental shared/descendant
-// DenyWrite shape) are intentionally omitted so migration revoke can drop
-// them without also clearing a live DenyRead for the same SID.
 func windowsPreservedReadDenyAccessEntries(oldDACL *windows.ACL, wantSID *windows.SID, isDir bool) ([]windows.EXPLICIT_ACCESS, error) {
 	if oldDACL == nil || wantSID == nil {
 		return nil, nil
@@ -597,10 +523,6 @@ func windowsPreservedReadDenyAccessEntries(oldDACL *windows.ACL, wantSID *window
 		if windowsIsExperimentalWriteDenyMask(ace.Mask) {
 			continue
 		}
-		// Preserve non-write DENY ACEs (typically DenyRead for the stable
-		// sandbox-home ReadOnly SID), keeping their original inheritance
-		// scope rather than promoting every variant to container+object or
-		// dropping inherit-only ACEs that SET_ACCESS qg-mask already cleared.
 		inheritance := uint32(0)
 		if isDir {
 			inheritance = uint32(ace.Header.AceFlags) & (windows.OBJECT_INHERIT_ACE |
@@ -632,9 +554,6 @@ const (
 	windowsReadContentBits = windows.FILE_READ_DATA | windows.FILE_READ_EA | windows.FILE_EXECUTE
 )
 
-// windowsHasWriteDenyBits reports whether mask contains content-write, delete,
-// or ownership deny bits that indicate write denial (whether pure or combined
-// with read denial).
 func windowsHasWriteDenyBits(mask windows.ACCESS_MASK) bool {
 	_, writeMask, err := windowsACLAccess(WindowsACLDenyWrite)
 	if err != nil {
@@ -646,11 +565,6 @@ func windowsHasWriteDenyBits(mask windows.ACCESS_MASK) bool {
 	return mask&windowsWriteContentBits != 0
 }
 
-// windowsIsExperimentalWriteDenyMask reports whether mask is a synthetic
-// DenyWrite (or partial write deny) from earlier broadening builds without any
-// co-resident DenyRead bits — the only ACEs migration revoke may drop for the
-// stable ReadOnly SID. If the mask also denies read-content bits, it is a combined
-// read/write deny rather than a pure experimental write deny.
 func windowsIsExperimentalWriteDenyMask(mask windows.ACCESS_MASK) bool {
 	if !windowsHasWriteDenyBits(mask) {
 		return false
@@ -688,7 +602,6 @@ func windowsACLAccess(action WindowsACLAction) (windows.ACCESS_MODE, windows.ACC
 	case WindowsACLDenyWrite:
 		return windows.DENY_ACCESS, (windows.FILE_GENERIC_WRITE | windows.DELETE | windowsFileDeleteChild | windows.WRITE_DAC | windows.WRITE_OWNER) &^ windows.SYNCHRONIZE, nil
 	case WindowsACLRevokeCapability:
-		// Handled specially in windowsExplicitAccessEntries (preserve DenyRead).
 		return windows.SET_ACCESS, 0, nil
 	default:
 		return 0, 0, fmt.Errorf("unsupported windows ACL action %q", action)
@@ -710,11 +623,6 @@ func rollbackWindowsACLSnapshots(snapshots []windowsACLSnapshot) error {
 			errs = append(errs, fmt.Errorf("read rollback windows DACL for %s: %w", snapshot.Path, err))
 			continue
 		}
-		// Re-open no-follow rather than restoring by pathname: the restore must
-		// land on the real object, not a reparse point swapped in since apply. The
-		// residual window is small because the target is ACL-restricted by now, but
-		// a handle keeps the restore honest. On a materialized-target rollback we
-		// remove it above, so only the restore-existing path opens here.
 		handle, _, err := openWindowsACLTarget(snapshot.Path)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("re-open windows ACL target %s for rollback: %w", snapshot.Path, err))

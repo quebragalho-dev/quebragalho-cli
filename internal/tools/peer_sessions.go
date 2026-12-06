@@ -13,9 +13,6 @@ type peerSessionService interface {
 	Send(context.Context, string, string, string) (peermsg.SendResult, error)
 }
 
-// NewPeerSessionTools exposes live-session discovery and messaging through the
-// canonical tool registry. The peer runtime still owns resolution, transport,
-// framing, and delivery policy.
 func NewPeerSessionTools(service peerSessionService) []Tool {
 	if service == nil {
 		return nil
@@ -39,9 +36,6 @@ func NewPeerSessionTools(service peerSessionService) []Tool {
 	}
 }
 
-// NewPeerReplyTool exposes send_message eagerly for a turn that originated
-// from another session. Ordinary turns keep the same tool deferred so sessions
-// that never use peer messaging pay no schema cost.
 func NewPeerReplyTool(service peerSessionService) Tool {
 	if service == nil {
 		return nil

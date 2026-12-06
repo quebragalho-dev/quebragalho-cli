@@ -10,15 +10,8 @@ import (
 	"testing"
 )
 
-// Colar no macOS faz uma única execução do osascript: lista os arquivos
-// copiados e, sem arquivo, grava o PNG da imagem no destino. Não se chama
-// `clipboard info`, que converte o print em todos os formatos antes de responder
-// (0,70 s para um print de 27 MB). O runner é injetado, então estes testes rodam
-// em qualquer SO e nunca tocam o clipboard real.
-
 const darwinTestPNG = "\x89PNG\r\n\x1a\n" + "png-rest"
 
-// hermeticClipboardHome isola o diretório privado do clipboard (0700) do home real.
 func hermeticClipboardHome(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -26,13 +19,9 @@ func hermeticClipboardHome(t *testing.T) {
 	t.Setenv("HOME", dir)
 }
 
-// stubDarwinContent troca o runner único. reply recebe o destino (argv[0]) e
-// devolve a saída do script; o destino e o modo observados voltam para os asserts.
 func stubDarwinContent(t *testing.T, reply func(dest string) (string, error)) (calls *int, gotDest, gotFlag *string) {
 	t.Helper()
 	hermeticClipboardHome(t)
-	// A leitura nativa lê a área de transferência geral: aqui ela fica
-	// indisponível, para o osascript falso ser o caminho testado.
 	prevNative := clipboardNativeReader
 	t.Cleanup(func() { clipboardNativeReader = prevNative })
 	clipboardNativeReader = func(bool) (ClipboardContent, error) {
@@ -102,14 +91,12 @@ func TestDarwinClipboardContentScriptShape(t *testing.T) {
 		"$.NSBitmapImageFileTypePNG",
 		"writeToFileAtomically(dest, true)",
 		"JSON.stringify(out)",
-		// Arquivo copiado suprime a imagem, a não ser que o modo peça.
 		"if (out.files.length > 0 && !imageWithFiles) { return JSON.stringify(out); }",
 	} {
 		if !strings.Contains(darwinClipboardContentScript, want) {
 			t.Fatalf("script não contém %q:\n%s", want, darwinClipboardContentScript)
 		}
 	}
-	// A regra de arquivo tem que vir antes da leitura de tipos de imagem.
 	if strings.Index(darwinClipboardContentScript, "out.files.length > 0") > strings.Index(darwinClipboardContentScript, "imageTypes =") {
 		t.Fatal("a regra de arquivo precisa vir antes da leitura da imagem")
 	}
@@ -126,8 +113,8 @@ func TestReadClipboardContentDarwinCases(t *testing.T) {
 	cases := []struct {
 		name     string
 		report   darwinClipboardReport
-		writePNG bool   // o script gravou bytes PNG no destino
-		raw      string // resposta crua, no lugar do JSON
+		writePNG bool
+		raw      string
 		runErr   error
 		want     ClipboardContent
 		wantErr  error
@@ -225,8 +212,6 @@ func reportReplyJSON(t *testing.T, r darwinClipboardReport) string {
 	return string(b)
 }
 
-// ReadClipboardImage pede imagem de propósito: com arquivo copiado ela continua
-// sendo lida (modo "1"), e a ilegível ainda é erro acionável.
 func TestReadClipboardImageDarwinKeepsImageWithFiles(t *testing.T) {
 	calls, _, gotFlag := stubDarwinContent(t, func(dest string) (string, error) {
 		if err := os.WriteFile(dest, []byte(darwinTestPNG), 0o600); err != nil {
@@ -255,7 +240,6 @@ func TestReadClipboardImageDarwinUnreadableIsActionable(t *testing.T) {
 	}
 }
 
-// Lista de arquivos com espaço, acento, aspas e quebra de linha; sem imagem.
 func TestReadClipboardFilesDarwin(t *testing.T) {
 	t.Run("vários arquivos com espaço e acento", func(t *testing.T) {
 		stubDarwinContent(t, reportReply(t, darwinClipboardReport{
@@ -293,9 +277,6 @@ func TestReadClipboardFilesDarwin(t *testing.T) {
 	})
 }
 
-// A mensagem é a única coisa que o usuário vê quando a extração falha. Mandar
-// instalar pngpaste/PyObjC era o defeito: num Mac de fábrica nenhum dos dois
-// está disponível.
 func TestClipboardImageUnreadableMessageIsPortugueseAndInstallsNothing(t *testing.T) {
 	msg := ErrClipboardImageUnreadable.Error()
 	if !strings.HasPrefix(msg, "A área de transferência tem uma imagem") {

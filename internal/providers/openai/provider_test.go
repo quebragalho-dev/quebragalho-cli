@@ -120,11 +120,6 @@ func TestStreamCompletionPostsChatCompletionRequest(t *testing.T) {
 	}
 }
 
-// TestStreamCompletionSerializesTypedNilPropertiesAsEmptyObject locks in the
-// normalizeToolParameters fix: a tool whose parameters carry a typed-nil
-// properties map must serialize "properties":{} on the wire, never
-// "properties":null, because strict OpenAI-compatible servers (LM Studio)
-// reject the null form.
 func TestStreamCompletionSerializesTypedNilPropertiesAsEmptyObject(t *testing.T) {
 	t.Parallel()
 	var gotBody map[string]any
@@ -491,9 +486,6 @@ func TestStreamCompletionClassifiesHTTPErrorsAndRedactsToken(t *testing.T) {
 			if !strings.HasPrefix(events[0].Error, tc.wantPrefix) {
 				t.Fatalf("error = %q, want prefix %q", events[0].Error, tc.wantPrefix)
 			}
-			// The real security property: the secret token must never appear. Redact now
-			// preserves the word "Bearer" and scrubs only the token-shaped value after it,
-			// so we assert the token is gone rather than that "Bearer" was rewritten. (AUDIT-H7)
 			if strings.Contains(events[0].Error, "sk-secret") {
 				t.Fatalf("error leaked token: %q", events[0].Error)
 			}
@@ -503,10 +495,6 @@ func TestStreamCompletionClassifiesHTTPErrorsAndRedactsToken(t *testing.T) {
 
 func TestStreamCompletionHumanizesUpstreamUnreachableGatewayError(t *testing.T) {
 	t.Parallel()
-	// A local Ollama daemon serving a "-cloud" model answers on localhost but
-	// returns HTTP 502 with an opaque proxied transport error when it cannot reach
-	// its cloud backend. The adapter must surface a clear connectivity message
-	// naming the host, not the raw proxied JSON body.
 	provider := newTestProviderWithKey(t, "sk-secret", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"Post \"https://ollama.com:443/v1/chat/completions?ts=1\": net/http: TLS handshake timeout"}`, http.StatusBadGateway)
 	})
@@ -549,11 +537,6 @@ func TestStreamCompletionEmitsStreamErrorObject(t *testing.T) {
 
 func TestStreamCompletionClassifiesStreamErrorCode(t *testing.T) {
 	t.Parallel()
-	// The error arrives inside a 200 OK SSE payload's "code" field, not the
-	// HTTP status, so this exercises openAIStreamErrorStatusByCode directly:
-	// both the numeric-string codes some providers send and the semantic
-	// string codes OpenAI-compatible providers commonly send instead must
-	// classify identically.
 	cases := []struct {
 		name       string
 		code       string
@@ -626,16 +609,12 @@ func TestStreamCompletionEmitsErrorWhenContextCancels(t *testing.T) {
 	}
 }
 
-// A parent-context deadline surfaces as a transport error whose string contains
-// "context deadline exceeded" plus the request host. That must be reported as a
-// caller timeout, NOT humanized into an "upstream unreachable" outage (the host
-// is reachable; the caller's clock ran out).
 func TestStreamCompletionContextDeadlineNotHumanizedAsUpstream(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
 	defer close(release)
 	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
-		<-release // hold the request open until the parent deadline fires
+		<-release
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -810,10 +789,6 @@ func TestStreamCompletionDoesNotHangOnEOFWithOpenToolCall(t *testing.T) {
 				if len(eventsOfType(events, qgruntime.StreamEventToolCallEnd)) != 1 {
 					t.Fatalf("events = %#v, want one tool-call-end on EOF", events)
 				}
-				// An open tool call cut off by a clean EOF without any
-				// terminator is a truncated transport, not a complete turn:
-				// the incomplete call is closed, an error (not Done) ends
-				// the stream, and the agent retries the turn.
 				if len(eventsOfType(events, qgruntime.StreamEventError)) != 1 {
 					t.Fatalf("events = %#v, want one transport error on unterminated EOF", events)
 				}
@@ -845,8 +820,6 @@ func TestStreamCompletionSkipsNamelessToolCallOnEOF(t *testing.T) {
 	if len(eventsOfType(events, qgruntime.StreamEventToolCallEnd)) != 0 {
 		t.Fatalf("events = %#v, want no end for nameless tool call", events)
 	}
-	// The nameless call is dropped, and the clean EOF without any terminator
-	// ends the stream with a transport error, never with Done.
 	if len(eventsOfType(events, qgruntime.StreamEventDone)) != 0 {
 		t.Fatalf("events = %#v, want no done event on unterminated EOF", events)
 	}
@@ -859,8 +832,6 @@ func TestStreamCompletionIdleTimeoutAbortsStalledStream(t *testing.T) {
 	t.Parallel()
 	released := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Send one token, then hang without sending [DONE] or closing —
-		// simulating a stalled upstream (the freeze in the screenshot).
 		writeSSE(w, `{"choices":[{"delta":{"content":"hi"}}]}`)
 		select {
 		case <-r.Context().Done():
@@ -884,7 +855,6 @@ func TestStreamCompletionIdleTimeoutAbortsStalledStream(t *testing.T) {
 		t.Fatalf("StreamCompletion returned error: %v", err)
 	}
 
-	// Must terminate (channel closes) rather than hang forever.
 	done := make(chan []qgruntime.StreamEvent, 1)
 	go func() { done <- readAll(stream) }()
 	var events []qgruntime.StreamEvent
@@ -1033,9 +1003,6 @@ func TestStreamCompletionOmitsMaxCompletionTokensWhenUnset(t *testing.T) {
 	}
 }
 
-// A finish_reason of "length" means the response was truncated at the output cap.
-// The provider must surface it on the done event so a clipped answer is not
-// mistaken for a complete one.
 func TestStreamCompletionSurfacesLengthFinishReason(t *testing.T) {
 	t.Parallel()
 	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
@@ -1060,14 +1027,12 @@ func TestStreamCompletionSurfacesLengthFinishReason(t *testing.T) {
 		t.Fatalf("done FinishReason = %q, want %q", doneReason, qgruntime.FinishReasonLength)
 	}
 
-	// And it round-trips through the runtime collector's FinishReason.
 	collected := qgruntime.CollectStream(context.Background(), replay(events))
 	if collected.FinishReason != qgruntime.FinishReasonLength {
 		t.Fatalf("collected = %+v, want truncated length", collected)
 	}
 }
 
-// A content_filter finish_reason maps to the runtime's content-filter reason.
 func TestStreamCompletionSurfacesContentFilterFinishReason(t *testing.T) {
 	t.Parallel()
 	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
@@ -1090,7 +1055,6 @@ func TestStreamCompletionSurfacesContentFilterFinishReason(t *testing.T) {
 	}
 }
 
-// A normal "stop" finish must leave FinishReason empty on the done event.
 func TestStreamCompletionNormalFinishHasNoReason(t *testing.T) {
 	t.Parallel()
 	provider := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
@@ -1113,14 +1077,10 @@ func TestStreamCompletionNormalFinishHasNoReason(t *testing.T) {
 	}
 }
 
-// The shared SSE reader must join multi-line "data:" continuation fields into a
-// single payload (the OpenAI provider previously parsed one line at a time and
-// would drop the continuation, producing malformed JSON).
 func TestStreamCompletionJoinsMultiLineDataFields(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		// One SSE event whose JSON payload is split across two data: lines.
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"joined\"}}]}\n\n"))
 		_, _ = w.Write([]byte("data: [DONE]\n\n"))
 		if f, ok := w.(http.Flusher); ok {
@@ -1160,7 +1120,6 @@ func replay(events []qgruntime.StreamEvent) <-chan qgruntime.StreamEvent {
 func TestStreamCompletionEmitsDroppedOnNamelessToolCall(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A tool call with arguments + finish_reason but no function name.
 		writeSSE(w, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_x","function":{"arguments":"{}"}}]}}]}`)
 		writeSSE(w, `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 		writeSSE(w, `[DONE]`)
@@ -1205,7 +1164,6 @@ func TestContentPartImageURLMarshalsDataURI(t *testing.T) {
 		t.Fatalf("content parts JSON =\n  %s\nwant\n  %s", got, want)
 	}
 
-	// The text field is omitted on an image-only part; image_url is omitted on a text part.
 	imgOnly, _ := json.Marshal(contentPart{Type: "image_url", ImageURL: &imageURLPart{URL: "data:image/png;base64,QQ=="}})
 	if strings.Contains(string(imgOnly), `"text"`) {
 		t.Fatalf("image-only part must omit empty text, got: %s", imgOnly)
@@ -1237,12 +1195,10 @@ func TestMapMessageBuildsImageURLContentParts(t *testing.T) {
 	if parts[0].Type != "text" || parts[0].Text != "describe these" {
 		t.Fatalf("part[0] = %#v, want text part", parts[0])
 	}
-	// Data "ABC" base64-encodes to "QUJD".
 	if parts[1].Type != "image_url" || parts[1].ImageURL == nil ||
 		parts[1].ImageURL.URL != "data:image/png;base64,QUJD" {
 		t.Fatalf("part[1] = %#v, want png data URI", parts[1])
 	}
-	// {0xff,0xd8,0xff} base64-encodes to "/9j/".
 	if parts[2].ImageURL == nil || parts[2].ImageURL.URL != "data:image/jpeg;base64,/9j/" {
 		t.Fatalf("part[2] = %#v, want jpeg data URI", parts[2])
 	}
@@ -1262,7 +1218,6 @@ func TestMapMessageImageOnlyOmitsTextPart(t *testing.T) {
 	if len(parts) != 1 {
 		t.Fatalf("len(parts) = %d, want 1 (image only, no text part)", len(parts))
 	}
-	// Data "A" base64-encodes to "QQ==".
 	if parts[0].Type != "image_url" || parts[0].ImageURL == nil ||
 		parts[0].ImageURL.URL != "data:image/png;base64,QQ==" {
 		t.Fatalf("part[0] = %#v, want image-only png part", parts[0])
@@ -1281,11 +1236,6 @@ func TestMapMessageTextOnlyKeepsStringContent(t *testing.T) {
 	}
 }
 
-// TestMapMessageNonUserRolesNeverCarryImages locks the invariant that only the
-// user role emits image content-parts. Anthropic/Gemini only attach images on
-// their user branches; OpenAI funnels every role through mapMessage, so an
-// assistant/tool/system message that happens to carry Images must still
-// serialize plain string content (never a content-parts array).
 func TestMapMessageNonUserRolesNeverCarryImages(t *testing.T) {
 	t.Parallel()
 	images := []qgruntime.ImageBlock{{MediaType: "image/png", Data: []byte("ABC")}}
@@ -1360,12 +1310,6 @@ func TestStreamCompletionSerializesImageContentParts(t *testing.T) {
 	}
 }
 
-// TestOpenAIRequestEmptyContentHandling locks in the fix for strict OpenAI-
-// compatible servers (e.g. glm-* on Ollama-cloud) that reject a message whose
-// `content` is absent/null with "invalid message content type: <nil>": a
-// contentless assistant turn with no tool calls is dropped, and every other
-// message serializes an explicit `"content"` field (empty string when there is
-// no text) instead of omitting it.
 func TestOpenAIRequestEmptyContentHandling(t *testing.T) {
 	t.Parallel()
 	provider, err := New(Options{Model: "gpt-test"})
@@ -1376,14 +1320,10 @@ func TestOpenAIRequestEmptyContentHandling(t *testing.T) {
 	req := provider.openAIRequest(qgruntime.CompletionRequest{
 		Messages: []qgruntime.Message{
 			{Role: qgruntime.MessageRoleUser, Content: "hi"},
-			// Degenerate empty assistant turn (e.g. a sub-agent that failed with no
-			// output): must be dropped, not sent.
 			{Role: qgruntime.MessageRoleAssistant, Content: "   "},
-			// Assistant with tool calls but no text: kept, content present as "".
 			{Role: qgruntime.MessageRoleAssistant, Content: "", ToolCalls: []qgruntime.ToolCall{{
 				ID: "call_1", Name: "read_file", Arguments: "{}",
 			}}},
-			// Tool result with empty content: kept, content present as "".
 			{Role: qgruntime.MessageRoleTool, Content: "", ToolCallID: "call_1"},
 		},
 	})
@@ -1392,7 +1332,6 @@ func TestOpenAIRequestEmptyContentHandling(t *testing.T) {
 		t.Fatalf("empty assistant turn should be dropped; got %d messages: %#v", len(req.Messages), req.Messages)
 	}
 
-	// No message may serialize with an absent/null content field.
 	for i, message := range req.Messages {
 		if message.Content == nil {
 			t.Fatalf("message %d has nil content (would serialize as null/omitted): %#v", i, message)
@@ -1409,7 +1348,6 @@ func TestOpenAIRequestEmptyContentHandling(t *testing.T) {
 	if req.Messages[0].Content != "hi" {
 		t.Fatalf("user content = %#v, want \"hi\"", req.Messages[0].Content)
 	}
-	// The kept-but-textless messages must send content as an explicit empty string.
 	for _, idx := range []int{1, 2} {
 		data, err := json.Marshal(req.Messages[idx])
 		if err != nil {
@@ -1424,12 +1362,6 @@ func TestOpenAIRequestEmptyContentHandling(t *testing.T) {
 	}
 }
 
-// TestOpenAIRequestPromptCacheKey locks in prompt_cache_key forwarding: a
-// session-carrying request serializes the key so the backend can route to a
-// replica holding the cached prefix, a keyless request omits the field
-// entirely (strict servers see byte-identical requests to before),
-// DisablePromptCacheKey (used for openai-compatible gateways) suppresses it,
-// and QG_DISABLE_PROMPT_CACHE_KEY is the env kill switch for any endpoint.
 func TestOpenAIRequestPromptCacheKey(t *testing.T) {
 	provider, err := New(Options{Model: "gpt-test"})
 	if err != nil {
@@ -1460,8 +1392,6 @@ func TestOpenAIRequestPromptCacheKey(t *testing.T) {
 		t.Fatalf("keyless request must omit prompt_cache_key: %s", data)
 	}
 
-	// openai-compatible providers are constructed with DisablePromptCacheKey so
-	// strict gateways (NVIDIA NIM, …) never see the OpenAI-only field.
 	compat, err := New(Options{Model: "gpt-test", DisablePromptCacheKey: true})
 	if err != nil {
 		t.Fatalf("New(DisablePromptCacheKey) returned error: %v", err)
@@ -1489,8 +1419,6 @@ func TestOpenAIRequestPromptCacheKey(t *testing.T) {
 		t.Fatalf("kill switch ignored; PromptCacheKey = %q", req.PromptCacheKey)
 	}
 
-	// Explicitly-falsy kill switch values must NOT disable forwarding — only
-	// truthy values flip the toggle (same parsing as QG_FORMAT_ON_WRITE).
 	for _, value := range []string{"0", "false", "FALSE"} {
 		t.Setenv("QG_DISABLE_PROMPT_CACHE_KEY", value)
 		req = provider.openAIRequest(qgruntime.CompletionRequest{
@@ -1562,11 +1490,6 @@ func TestOpenAIRequestPreservesCacheablePrefixAcrossTurns(t *testing.T) {
 	}
 }
 
-// TestStreamCompletionSerializesNonMapPropertiesAsEmptyObject locks in the
-// normalizeToolParameters type-assert branch: when a tool's parameters carry a
-// `properties` field whose value is a non-map (e.g., an empty slice), it must
-// be normalized to "properties":{} on the wire, never "properties":[] or
-// "properties":null.
 func TestStreamCompletionSerializesNonMapPropertiesAsEmptyObject(t *testing.T) {
 	t.Parallel()
 	var gotBody map[string]any
@@ -1628,8 +1551,6 @@ func TestStreamCompletionSerializesNonMapPropertiesAsEmptyObject(t *testing.T) {
 
 func TestUsageCarriesCallIdentityAndDurationThroughCollector(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Longer than one tick of the coarse Windows clock (about 16ms), so
-		// the measured duration is never zero on a loopback round trip.
 		time.Sleep(40 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n")

@@ -22,10 +22,6 @@ func titleEffort(t *testing.T, modelID string) string {
 	return provider.requests[0].ReasoningEffort
 }
 
-// The title call sends reasoning effort only when the model supports it, and
-// then the smallest supported tier: muse-spark has no effort list (Sonda:
-// minimal changes nothing there), deepseek advertises low/high/max,
-// glm-5.2 and gpt-6-luna measured minimal as accepted and cheapest.
 func TestSessionTitleEffortFollowsModelSupport(t *testing.T) {
 	cases := []struct {
 		model string
@@ -44,8 +40,6 @@ func TestSessionTitleEffortFollowsModelSupport(t *testing.T) {
 	}
 }
 
-// A silent title failure must not retry forever: two attempts per session,
-// then the gate stays shut.
 func TestAutoTitleStopsAfterTwoFailures(t *testing.T) {
 	store := testSessionStore(t)
 	session := createAutoTitledSession(t, store, "how do I add a fetch call", "Use the fetch tool.")
@@ -73,7 +67,6 @@ func TestAutoTitleStopsAfterTwoFailures(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected sessionTitleGeneratedMsg, got %#v", msg)
 		}
-		// Empty title from the fake provider counts as a silent failure.
 		updated, _ := next.handleSessionTitleGenerated(sessionTitleGeneratedMsg{sessionID: session.SessionID, err: msg.err, title: msg.title})
 		return updated
 	}
@@ -84,7 +77,6 @@ func TestAutoTitleStopsAfterTwoFailures(t *testing.T) {
 	if _, cmd := m.maybeAutoTitleActiveSession(); cmd != nil {
 		t.Fatal("after two failed attempts no further title attempt may be scheduled")
 	}
-	// The gate stays shut on later turns too.
 	if _, cmd := m.maybeAutoTitleActiveSession(); cmd != nil {
 		t.Fatal("exhausted title attempts must stay exhausted")
 	}

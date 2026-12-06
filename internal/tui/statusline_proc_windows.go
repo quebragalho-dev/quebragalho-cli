@@ -12,11 +12,6 @@ type statuslineProcessHandle struct {
 	job *execution.WindowsProcessJob
 }
 
-// statuslineHardenCmd prepares a Windows statusline run to start suspended so
-// it can be assigned to a Job Object (with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-// before executing any code. Cancel and close terminate the job (falling back
-// to taskkill /T via the retained process handle if job setup failed) so no
-// backgrounded descendant survives exit, timeout, or cancellation.
 func statuslineHardenCmd(cmd *exec.Cmd) *statuslineProcessHandle {
 	execution.PrepareWindowsSuspendedProcess(cmd)
 	job := execution.NewWindowsProcessJob(cmd)

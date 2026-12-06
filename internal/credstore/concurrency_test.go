@@ -19,9 +19,6 @@ func fileStore(t *testing.T, dir string) *Store {
 	return store
 }
 
-// THE REPRODUCTION, kept as the regression. Before the lock this reliably kept
-// 1 of 100: every writer read the same map, added its own provider, and the
-// last rename published a file missing all the others.
 func TestConcurrentSetKeepsEveryKey(t *testing.T) {
 	dir := t.TempDir()
 	store := fileStore(t, dir)
@@ -51,7 +48,6 @@ func TestConcurrentSetKeepsEveryKey(t *testing.T) {
 	if len(got) != n {
 		t.Fatalf("kept %d of %d concurrent writes", len(got), n)
 	}
-	// ...and every value is the one its own writer wrote, not a neighbour's.
 	for i := 0; i < n; i++ {
 		key, ok, err := store.Get(fmt.Sprintf("p%03d", i))
 		if err != nil {
@@ -63,19 +59,10 @@ func TestConcurrentSetKeepsEveryKey(t *testing.T) {
 	}
 }
 
-// DELETE RACES SET, and an unlocked delete loses the other writer's key.
-//
-// A first version of this only checked that keys nobody deleted survived — and
-// every reader sees those, so it passed with the lock removed from Delete. The
-// case that actually breaks is a Delete whose stale read predates a concurrent
-// Set: it writes back a map that never contained the new key, and the Set is
-// gone. So the assertion is on the SETS surviving, not on the bystanders.
 func TestADeleteCannotClobberAConcurrentSet(t *testing.T) {
 	dir := t.TempDir()
 	store := fileStore(t, dir)
 
-	// Throwaway keys for the deleters to remove, written first so a delete
-	// always has something to do.
 	const churn = 40
 	for i := 0; i < churn; i++ {
 		if err := store.Set(fmt.Sprintf("churn%02d", i), "v"); err != nil {
@@ -120,8 +107,6 @@ func TestADeleteCannotClobberAConcurrentSet(t *testing.T) {
 		t.Fatalf("%d of %d concurrent Set calls were clobbered by a racing Delete: %v",
 			len(missing), adds, missing)
 	}
-	// ...and every churn key really was removed, so the deletes were not
-	// no-ops that would make the check above vacuous.
 	for i := 0; i < churn; i++ {
 		if survivors[fmt.Sprintf("churn%02d", i)] {
 			t.Fatalf("churn%02d survived; the deletes did nothing and this test proves nothing", i)
@@ -129,17 +114,12 @@ func TestADeleteCannotClobberAConcurrentSet(t *testing.T) {
 	}
 }
 
-// ACROSS PROCESSES, which is the case that matters: a plan running with
-// max_workers > 1 spawns child PROCESSES, and an in-process mutex would not
-// have helped any of them. The race detector cannot see this one either — it is
-// two OS processes — so it is driven for real.
 func TestConcurrentSetAcrossProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns processes")
 	}
 	helper := os.Getenv("QG_CREDSTORE_HELPER_DIR")
 	if helper != "" {
-		// Child mode: write our slice of the keys and exit.
 		store, err := New(Options{Dir: helper, Storage: "file"})
 		if err != nil {
 			os.Exit(3)
@@ -187,9 +167,6 @@ func TestConcurrentSetAcrossProcesses(t *testing.T) {
 	}
 }
 
-// The lock lives BESIDE the data file, never on it. write publishes by rename,
-// so a lock taken on the data file would be attached to an inode the next
-// writer has already replaced — every writer would appear to hold it.
 func TestTheLockIsNotTheDataFile(t *testing.T) {
 	dir := t.TempDir()
 	store := fileStore(t, dir)
@@ -205,7 +182,6 @@ func TestTheLockIsNotTheDataFile(t *testing.T) {
 	if _, err := os.Stat(store.lockPath()); err != nil {
 		t.Fatalf("the lock file was not created: %v", err)
 	}
-	// ...and it survives a write, since the rename replaces only the data file.
 	if err := store.Set("q", "k"); err != nil {
 		t.Fatal(err)
 	}
@@ -214,15 +190,10 @@ func TestTheLockIsNotTheDataFile(t *testing.T) {
 	}
 }
 
-// The lock is a security boundary, so the path where it CANNOT be taken needs
-// coverage too: an operation that could not lock must report that, never proceed
-// unserialized and never report success. Replacing the credential directory with
-// a regular file makes the lock's MkdirAll fail on every platform.
 func TestOperationsFailWhenTheLockCannotBeAcquired(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "creds")
 	store := fileStore(t, dir)
-	// Where the store expects its directory, put a regular file.
 	if err := os.WriteFile(dir, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +210,6 @@ func TestOperationsFailWhenTheLockCannotBeAcquired(t *testing.T) {
 	if _, err := store.Providers(); err == nil {
 		t.Error("Providers reported success although the lock could not be acquired")
 	}
-	// And nothing may have been written through the failed path.
 	if raw, err := os.ReadFile(dir); err != nil || string(raw) != "not a directory" {
 		t.Errorf("the blocking file was modified: %q (err %v)", raw, err)
 	}

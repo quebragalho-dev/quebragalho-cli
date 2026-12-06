@@ -32,9 +32,6 @@ func withoutDiscoveryRedirects(client *http.Client) *http.Client {
 	return &copied
 }
 
-// discoverProtectedResourceAuthorizationServer follows the RFC 9728 URL
-// advertised by a protected MCP resource. found is false when the endpoint does
-// not advertise protected-resource metadata, allowing legacy direct discovery.
 func discoverProtectedResourceAuthorizationServer(ctx context.Context, client *http.Client, resourceURL string) (issuer string, found bool, err error) {
 	resourceURL = strings.TrimSpace(resourceURL)
 	client = withoutDiscoveryRedirects(client)

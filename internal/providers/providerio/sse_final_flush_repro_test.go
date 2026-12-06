@@ -6,12 +6,8 @@ import (
 	"testing"
 )
 
-// Repro for M2: the final flush after the scanner loop must respect handle's
-// false (provider asked to stop because it already emitted its terminal
-// error). On dev it ignores the return and reports a second generic
-// "sse stream ended without [DONE]" error on top of the classified one.
 func TestScanFinalFlushRespectsHandleFalse(t *testing.T) {
-	body := "data: bad\n" // no blank line, no [DONE]: final-flush path
+	body := "data: bad\n"
 	scanner := bufio.NewScanner(strings.NewReader(body))
 	scanner.Buffer(make([]byte, 0, 4096), maxSSELineBytes)
 	calls := 0

@@ -1,5 +1,3 @@
-// sidebar.go retains compact data-formatting helpers used by the run-details
-// surface. Conversation rendering is single-column.
 package tui
 
 import (
@@ -14,37 +12,24 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// sidebarHasContent reports whether the context sidebar has anything worth a
-// column: at least one agent (a specialist delegation or a swarm member) or a
-// non-empty plan. Used to auto-hide the panel — and reclaim its width for the
-// chat — during plain idle stretches with neither.
 func (m model) sidebarHasContent() bool {
 	if len(m.sidebarSpecialists()) > 0 || len(m.swarmSpawnedAgents()) > 0 {
 		return true
 	}
 	if m.hasTouchedFiles() || m.liveEditingPath() != "" {
-		// A live in-flight write counts before its result row exists, so the
-		// FILES pulse for the session's first mutation isn't hidden.
 		return true
 	}
 	return !m.plan.isEmpty()
 }
 
-// chatColumnWidth is the full conversation width. All frame and geometry
-// callers route through this so transcript, composer, and mouse hit-testing
-// share one layout.
 func (m model) chatColumnWidth() int {
 	return chatWidth(m.width)
 }
 
-// transcriptGutter is the left indent applied to transcript body rows. Keep this
-// at qg so content starts at the chat edge and tool/code blocks can use the
-// full available width.
 func transcriptGutter(columnWidth int) int {
 	return 0
 }
 
-// transcriptContentWidth is the wrap width for transcript body rows.
 func transcriptContentWidth(columnWidth int) int {
 	cw := columnWidth - transcriptGutter(columnWidth)
 	if cw < 24 {
@@ -53,12 +38,6 @@ func transcriptContentWidth(columnWidth int) int {
 	return cw
 }
 
-// sidebarSpecialists returns the specialist delegations worth surfacing in the
-// AGENTS panel, EXCLUDING failed tool-misroutes: when a model calls a swarm (or
-// any other) tool name as if it were a specialist, the lookup fails with
-// "specialist <name> not found". That was never a real sub-agent, so it would
-// otherwise pile up bogus "× swarm_send" rows. Real specialists (e.g. "worker")
-// and genuine run failures still show.
 func (m model) sidebarSpecialists() []specialistInfo {
 	all := m.specialists.all()
 	out := all[:0:0]
@@ -66,8 +45,6 @@ func (m model) sidebarSpecialists() []specialistInfo {
 		if a.status == specialistError && strings.Contains(strings.ToLower(a.errorMsg), "not found") {
 			continue
 		}
-		// Linger a finished specialist for sidebarAgentLinger (a fading ✓), then
-		// drop it — a smooth exit rather than an abrupt pop.
 		if a.status != specialistRunning && !a.completedAt.IsZero() &&
 			m.now().Sub(a.completedAt) >= sidebarAgentLinger {
 			continue
@@ -77,14 +54,10 @@ func (m model) sidebarSpecialists() []specialistInfo {
 	return out
 }
 
-// sidebarHasAgents reports whether the session has agent activity worth keeping
-// alive for the compact run-details surface.
 func (m model) sidebarHasAgents() bool {
 	return len(m.sidebarSpecialists())+len(m.swarmSpawnedAgents()) > 0
 }
 
-// sidebarAgentHeader renders the AGENTS section header with the total count of
-// active agents — specialist delegations plus swarm/team members.
 func (m model) sidebarAgentHeader(width int) string {
 	n := len(m.sidebarSpecialists()) + len(m.swarmSpawnedAgents())
 	if n == 0 {
@@ -93,40 +66,23 @@ func (m model) sidebarAgentHeader(width int) string {
 	return sidebarHeaderWithCount("AGENTS", fmt.Sprintf("%d", n), qgTheme.muted, width)
 }
 
-// swarmSpawnRe extracts a member id from a swarm_spawn tool result, whose text
-// is "Spawned <type> as task <id> on team <team>." (internal/swarm/tools.go).
 var swarmSpawnRe = regexp.MustCompile(`as task (\S+) on team`)
 
-// swarmAgent is one spawned swarm/team member surfaced in the sidebar: the
-// stable id recovered from the spawn result, plus a human display name derived
-// from the spawn call's task briefing (falling back to the id).
 type swarmAgent struct {
-	id         string    // e.g. "subagent-1" — the dedup key and fallback name
-	name       string    // the task briefing (argHint of the call row), or id when empty
-	state      string    // latest reported state (running/done/failed/…), "" until a report lands
-	sessionID  string    // member's durable child session id (from swarm_collect), "" until known
-	finishing  bool      // done/failed but still lingering before removal (smooth exit)
-	finishedAt time.Time // when first seen finished (qg until the spinner tick stamps it)
+	id         string
+	name       string
+	state      string
+	sessionID  string
+	finishing  bool
+	finishedAt time.Time
 }
 
-// swarmSpawnedAgents derives the swarm/team members from the transcript's
-// swarm_spawn rows — the swarm roster lives in the CLI runtime, not the TUI
-// model, so members are recovered from the tool stream. Each member pairs a
-// swarm_spawn CALL row (whose detail = the task briefing, via argHint) with the
-// next swarm_spawn RESULT row (whose text yields the id, via swarmSpawnRe), so
-// the sidebar can name the agent by what it was asked to do rather than an
-// opaque "subagent-N". Only spawns that produced a result row (success) are
-// returned, and the list is deduped by id.
 func (m model) swarmSpawnedAgents() []swarmAgent {
 	seen := map[string]bool{}
 	var agents []swarmAgent
-	// pendingTask holds the task from the most recent unmatched swarm_spawn call
-	// row, to be paired with the next swarm_spawn result row.
 	pendingTask := ""
 	havePending := false
 	for _, row := range m.transcript {
-		// Scope to the current run's spawns so finished members from an earlier
-		// turn don't reappear when a later run keeps members visible (below).
 		if row.tool != "swarm_spawn" || row.runID != m.activeRunID {
 			continue
 		}
@@ -157,12 +113,6 @@ func (m model) swarmSpawnedAgents() []swarmAgent {
 			agents = append(agents, swarmAgent{id: id, name: name, sessionID: m.swarmSessionMap[id]})
 		}
 	}
-	// Finished members stay in the panel (✓, still clickable) while the run is in
-	// flight, so the user can drill into what each subagent did even after it
-	// completes mid-turn. Only once the turn ends do they LINGER briefly with a
-	// fading ✓ then drop — a smooth exit, not an abrupt pop. Members not yet in a
-	// status report (just spawned) stay live. The done-time is stamped by the
-	// spinner tick (stampSwarmDone) for the post-turn fade.
 	if status := m.swarmMemberStatus(); len(status) > 0 {
 		live := agents[:0:0]
 		for _, a := range agents {
@@ -170,14 +120,9 @@ func (m model) swarmSpawnedAgents() []swarmAgent {
 			switch a.state {
 			case "done", "failed", "completed", "cancelled":
 				a.finishing = true
-				// A member drops once ITS OWN task completes — not when the whole turn
-				// ends: fade out over the linger window from when it was first seen
-				// finished (stamped each tick by stampSwarmDone), then remove. This
-				// holds whether or not the overall run is still in flight, mirroring
-				// how finished specialists drop (sidebarSpecialists).
 				doneAt, stamped := m.swarmDoneAt[a.id]
 				if stamped && m.now().Sub(doneAt) >= sidebarAgentLinger {
-					continue // past the linger window — remove
+					continue
 				}
 				a.finishedAt = doneAt
 				live = append(live, a)
@@ -190,20 +135,8 @@ func (m model) swarmSpawnedAgents() []swarmAgent {
 	return agents
 }
 
-// swarmStatusRe matches one member line of a swarm_status result, e.g.
-// "– teammate-1 [done] (cyan) <task>" → captures the id and the status word.
 var swarmStatusRe = regexp.MustCompile(`(?m)^\s*[-–—]?\s*(\S+)\s+\[([a-zA-Z]+)\]`)
 
-// swarmMemberStatus parses the LATEST swarm roster report in the transcript into
-// id → status (lowercased). Both swarm_status and swarm_collect results list
-// every member with its "[state]", so either one refreshes the live roster; the
-// last report in transcript order wins. Empty when no report has run yet. This
-// is what lets a swarm_collect that runs while members are still working keep the
-// AGENTS panel populated instead of clearing it.
-//
-// Scoped to the active run, exactly like the spawn rows in swarmSpawnedAgents: a
-// prior run's status/collect (whose task ids can repeat) must not mark a current
-// member done/failed and drop or fade it.
 func (m model) swarmMemberStatus() map[string]string {
 	status := map[string]string{}
 	for _, row := range m.transcript {
@@ -224,15 +157,8 @@ func (m model) swarmMemberStatus() map[string]string {
 	return status
 }
 
-// sidebarAgentLinger is how long a finished agent (specialist or swarm member)
-// stays in the AGENTS panel with a fading ✓ before it's removed, so the exit
-// reads as "done" rather than an abrupt pop.
 const sidebarAgentLinger = 1500 * time.Millisecond
 
-// stampSwarmDone records the first time each swarm member is seen finished, so
-// swarmSpawnedAgents can linger it for sidebarAgentLinger before dropping it. It
-// only adds entries (never clears) and is called from the spinner tick while the
-// sidebar holds agents. Mutates the (always-initialised) swarmDoneAt map.
 func (m *model) stampSwarmDone() {
 	for id, s := range m.swarmMemberStatus() {
 		switch s {
@@ -244,27 +170,17 @@ func (m *model) stampSwarmDone() {
 	}
 }
 
-// sidebarAgentHit marks a rendered agent line (by its index within the agent
-// lines block) that is clickable, carrying the member session to drill into.
 type sidebarAgentHit struct {
 	lineOffset int
 	sessionID  string
 	title      string
 }
 
-// sidebarAgentLines renders one line per active agent. Specialist delegations
-// show a live status glyph (• running, ✓ done, ✗ error) plus a "↳ <tool>" working
-// line; swarm/team members (from swarm_spawn) show a ready dot and their id.
-// Returns nil when there are none (the caller shows a placeholder).
 func (m model) sidebarAgentLines(width int) []string {
 	lines, _ := m.sidebarAgentRows(width)
 	return lines
 }
 
-// sidebarAgentRows renders the agent lines and, alongside, records which lines
-// are clickable swarm members (those whose member session is known), so a click
-// in the sidebar can drill into the member's subchat. lineOffset indexes the
-// returned lines slice.
 func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 	specialists := m.sidebarSpecialists()
 	swarm := m.swarmSpawnedAgents()
@@ -278,13 +194,10 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 		var icon string
 		switch a.status {
 		case specialistRunning:
-			// A working specialist spins (same glyph its transcript card uses) so
-			// the sidebar reads "this one is busy" at a glance; the tick is kept
-			// alive by sidebarHasAgents. Static "•" stays for idle/parked members.
 			icon = qgTheme.accent.Render(m.spinnerGlyph())
 		case specialistError:
 			icon = qgTheme.red.Render("✗")
-		default: // completed
+		default:
 			icon = qgTheme.green.Render("✓")
 		}
 		name := strings.TrimSpace(a.name)
@@ -292,8 +205,6 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 			name = "agent"
 		}
 		nameStyle := qgTheme.ink
-		// As a finished specialist nears the end of its linger, dim the whole row
-		// toward faint so its removal reads as a fade-out rather than a pop.
 		if a.status != specialistRunning && m.agentExitFading(a.completedAt) {
 			glyph := "✓"
 			if a.status == specialistError {
@@ -306,8 +217,6 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 		if a.status != specialistRunning {
 			continue
 		}
-		// Live working detail for a running subagent: current tool + arg hint,
-		// falling back to the running tool count.
 		detail := strings.TrimSpace(a.currentTool)
 		if d := strings.TrimSpace(a.currentDetail); d != "" {
 			if detail != "" {
@@ -323,13 +232,8 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 			lines = append(lines, "   "+qgTheme.faint.Render("↳ "+truncateStep(detail, maxInt(2, room-2))))
 		}
 	}
-	// Swarm/team members: a live member's whole task-name carries a mild, slow cool
-	// pulse (NOT a per-letter ripple). A finished member instead shows a green ✓
-	// that dims toward faint over its linger — a smooth exit before removal.
 	style := m.swarmNameStyle()
 	for _, a := range swarm {
-		// A member with a known session is clickable: record the hit at the index
-		// this line will occupy before appending it.
 		if a.sessionID != "" {
 			hits = append(hits, sidebarAgentHit{lineOffset: len(lines), sessionID: a.sessionID, title: a.name})
 		}
@@ -343,9 +247,6 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 			lines = append(lines, " "+icon+" "+nameStyle.Render(truncateStep(a.name, room)))
 			continue
 		}
-		// A non-running state (pending/handoff/…) is shown faintly after the task
-		// so the panel reports the member's actual status; running is left implied
-		// by the live pulse to keep the common case clean.
 		nameRoom := room
 		suffix := ""
 		if st := strings.TrimSpace(a.state); st != "" && st != "running" {
@@ -357,17 +258,10 @@ func (m model) sidebarAgentRows(width int) ([]string, []sidebarAgentHit) {
 	return lines, hits
 }
 
-// agentExitFading reports whether a finished agent is in the later half of its
-// linger window (sidebarAgentLinger), so its row dims toward faint just before
-// it's removed. A qg finishedAt (not yet stamped) is not fading.
 func (m model) agentExitFading(finishedAt time.Time) bool {
 	return !finishedAt.IsZero() && m.now().Sub(finishedAt) >= sidebarAgentLinger/2
 }
 
-// swarmNameStyle returns a gentle, whole-line cool tint for a live swarm member
-// name: mostly a calm blue, easing through a dimmer shade on a slow cycle — a
-// mild breathe, not a flashing per-letter ripple. Static blue under reduced
-// motion (or when the animation clock isn't advancing).
 func (m model) swarmNameStyle() lipgloss.Style {
 	if m.reducedMotion {
 		return qgTheme.blue
@@ -376,8 +270,6 @@ func (m model) swarmNameStyle() lipgloss.Style {
 	if len(styles) == 0 {
 		return qgTheme.blue
 	}
-	// Slow ping-pong through the subtle ramp for a smooth, slight breathe: the
-	// index eases up then back down so the colour never jumps (no flicker).
 	n := len(styles)
 	period := 2 * (n - 1)
 	if period <= 0 {
@@ -391,10 +283,6 @@ func (m model) swarmNameStyle() lipgloss.Style {
 	return styles[idx]
 }
 
-// swarmPulseStyles is a short, SUBTLE ramp from the cool blue toward a slightly
-// dimmer shade — only the bright portion of a blue→muted blend, so the dim end
-// stays bluish (a slight shift, not a blue→grey swing). Smooth gradient = no
-// flicker. Returns nil when the theme has no parseable colours (static fallback).
 func swarmPulseStyles() []lipgloss.Style {
 	fg := qgTheme.blue.GetForeground()
 	dim := qgTheme.muted.GetForeground()
@@ -403,7 +291,7 @@ func swarmPulseStyles() []lipgloss.Style {
 	}
 	blend := lipgloss.Blend1D(12, fg, dim)
 	if len(blend) > 5 {
-		blend = blend[:5] // brightest portion: blue → slightly dimmed blue
+		blend = blend[:5]
 	}
 	out := make([]lipgloss.Style, len(blend))
 	for i, c := range blend {
@@ -413,9 +301,6 @@ func swarmPulseStyles() []lipgloss.Style {
 	return out
 }
 
-// shortTaskName condenses a task briefing into a 1-2 word agent name: the first
-// significant word (usually the verb) plus the next non-filler word, so a member
-// reads as e.g. "Explore repository" instead of the full one-line briefing.
 func shortTaskName(task string) string {
 	task = strings.TrimSpace(task)
 	if task == "" {
@@ -441,25 +326,16 @@ func shortTaskName(task string) string {
 	return strings.Join(picked, " ")
 }
 
-// nameFillerWords are skipped (after the first word) when condensing a task into
-// a short agent name, so "Review the current branch" → "Review current".
 var nameFillerWords = map[string]bool{
 	"the": true, "a": true, "an": true, "to": true, "of": true, "for": true,
 	"and": true, "or": true, "on": true, "in": true, "with": true, "any": true,
 	"all": true, "its": true, "this": true, "that": true, "into": true, "from": true,
 }
 
-// sidebarHeader renders a bold-muted uppercase section label. Bold muted (vs the
-// faint body items and placeholders) gives the header enough weight to read as a
-// section heading rather than more filler. The width arg is unused — kept so it
-// shares a signature with sidebarHeaderWithCount.
 func sidebarHeader(label string, _ int) string {
 	return qgTheme.muted.Bold(true).Render(strings.ToUpper(label))
 }
 
-// sidebarHeaderWithCount renders a bold-muted section label with a right-aligned
-// count (e.g. "PLAN   2/5") rendered in countStyle, so a section can colour its
-// count by state — accent while in-flight, green when complete.
 func sidebarHeaderWithCount(label, count string, countStyle lipgloss.Style, width int) string {
 	left := qgTheme.muted.Bold(true).Render(strings.ToUpper(label))
 	right := countStyle.Render(count)
@@ -482,7 +358,6 @@ func (m model) sidebarPlanHeader(width int) string {
 			done++
 		}
 	}
-	// Stateful count: green once every step is done, accent while in-flight.
 	countStyle := qgTheme.accent
 	if done == total {
 		countStyle = qgTheme.green
@@ -490,10 +365,6 @@ func (m model) sidebarPlanHeader(width int) string {
 	return sidebarHeaderWithCount("PLAN", fmt.Sprintf("%d/%d", done, total), countStyle, width)
 }
 
-// sidebarPlanLines renders the plan step list for the sidebar using the same
-// status glyphs as the pinned panel (✓ done, • in-progress, ○ pending, ✗
-// failed), reading m.plan directly so it stays in sync. Returns nil for an
-// empty plan (the caller then shows a placeholder).
 func (m model) sidebarPlanLines(width int) []string {
 	state := m.plan
 	if state.isEmpty() {
@@ -513,7 +384,7 @@ func (m model) sidebarPlanLines(width int) []string {
 		case "failed":
 			icon = qgTheme.red.Render("✗")
 			body = qgTheme.muted.Render(truncateStep(step.content, room))
-		default: // pending
+		default:
 			icon = qgTheme.faint.Render("○")
 			body = qgTheme.faint.Render(truncateStep(step.content, room))
 		}
@@ -522,20 +393,10 @@ func (m model) sidebarPlanLines(width int) []string {
 	return lines
 }
 
-// maxSidebarActivityLines caps the ACTIVITY feed so it stays a glanceable tail,
-// not a scrolling log.
 const maxSidebarActivityLines = 5
 
-// maxSidebarActivityScan bounds how many trailing transcript rows the activity
-// feed inspects per render, so a sparse-work transcript stays O(window).
 const maxSidebarActivityScan = 200
 
-// sidebarActivityLines builds the ACTIVITY feed: a live, phase-aware pulse atop
-// the most recent completed work (files written, commands run). The quiet-run
-// warning still replaces the phase label when needed. It scans the transcript
-// BACKWARD and stops after the cap, so the cost is bounded by the cap — never a
-// full-transcript walk per frame. budget is the rows available before the token
-// floor; the feed clips itself to it.
 func (m model) sidebarActivityLines(width, budget int) []string {
 	if budget <= 0 {
 		return nil
@@ -543,9 +404,6 @@ func (m model) sidebarActivityLines(width, budget int) []string {
 	room := maxInt(4, width-3)
 	limit := minInt(maxSidebarActivityLines, budget)
 	var work []string
-	// Bound the rows inspected per render so a long, work-sparse transcript can't
-	// turn this hot path into a full O(transcript) walk; recent work sits near the
-	// end, so a window comfortably finds the latest items.
 	scanned := 0
 	for i := len(m.transcript) - 1; i >= 0 && len(work) < limit && scanned < maxSidebarActivityScan; i-- {
 		scanned++
@@ -578,10 +436,6 @@ func (m model) sidebarActivityLines(width, budget int) []string {
 	return lines
 }
 
-// activitySummary renders one ACTIVITY line: a command's command-line (recovered
-// from its call row) for bash/exec, else the tool result's first line with the
-// "tool result: <tool> <status> " prefix stripped (e.g. "Created styles.css
-// (1045 lines).").
 func (m model) activitySummary(row transcriptRow) string {
 	if isPlanCommandTool(row.tool) {
 		if cmd := m.activityCommandForRow(row.id, row.runID); cmd != "" {
@@ -601,9 +455,6 @@ func (m model) activitySummary(row transcriptRow) string {
 	return text
 }
 
-// activityCommandForRow recovers a command tool's command-line from its paired
-// call row (whose arg hint carries the command), matched by BOTH id and runID so
-// a reused tool-call id from a later run can't attribute the wrong command.
 func (m model) activityCommandForRow(id string, runID int) string {
 	if id == "" {
 		return ""
@@ -617,8 +468,6 @@ func (m model) activityCommandForRow(id string, runID int) string {
 	return ""
 }
 
-// sidebarTokenText computes the token figure shown at the sidebar floor from
-// the latest provider step's token footprint.
 func (m model) sidebarTokenText() string {
 	if m.usageTracker == nil {
 		return ""

@@ -44,12 +44,6 @@ type staticRenderCacheEntry struct {
 	chars int
 }
 
-// renderRowKey is the exact cache identity of one rendered transcript row. Every
-// field that the old concatenated string key carried lives here as its own
-// typed field, so building the key copies only string headers and small values
-// instead of the whole row text on every frame. String comparison never
-// allocates, and struct equality is exact: two rows share a key only when every
-// field matches, so the cache can never return another row's drawing.
 type renderRowKey struct {
 	version      string
 	width        int
@@ -90,8 +84,6 @@ func newStaticRenderCache(maxEntries int, maxCharacters int) *staticRenderCache 
 	}
 }
 
-// clear drops every cached render. Called when the active theme changes so stale
-// entries painted in the old palette are never reused.
 func (c *staticRenderCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -203,8 +195,6 @@ func (m model) renderRowCacheKey(row transcriptRow, width int, rc rowContext, op
 		turnElapsed:  row.turnElapsed,
 		attachImages: row.attachments.images,
 		attachDocs:   row.attachments.documents,
-		// The FILES selection tints this row's card border, so selecting/deselecting
-		// a file must miss the cache entry rendered under the other state.
 		fileSelected: m.rowTouchesSelectedFile(row),
 		rcHint:       rcHint,
 		rcArg:        rcArg,

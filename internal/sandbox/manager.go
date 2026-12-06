@@ -12,28 +12,12 @@ import (
 	"time"
 )
 
-// Linux backend diagnostics, exported so the doctor can name the missing piece
-// from the backend message without resolving the helper a second time.
 const (
-	// LinuxSandboxHelperMissingMessage reports that qg-linux-sandbox was found
-	// neither beside the running qg binary nor on PATH.
 	LinuxSandboxHelperMissingMessage = "Linux sandbox helper is not available"
-	// BubblewrapMissingMessage reports that bwrap was not found on PATH.
-	BubblewrapMissingMessage = "bubblewrap is not installed"
-	// BubblewrapUnusableMessagePrefix starts the Portuguese message reporting
-	// that bwrap exists but a live probe failed: the binary is installed yet
-	// cannot build a sandbox on this machine (e.g. Ubuntu 24.04+ where
-	// AppArmor blocks unprivileged user namespaces by default). The probe's
-	// own stderr is appended after this prefix, so match it with a prefix
-	// comparison, never with equality.
-	BubblewrapUnusableMessagePrefix = "bubblewrap (bwrap) está instalado, mas não consegue criar o ambiente isolado"
+	BubblewrapMissingMessage         = "bubblewrap is not installed"
+	BubblewrapUnusableMessagePrefix  = "bubblewrap (bwrap) está instalado, mas não consegue criar o ambiente isolado"
 )
 
-// bubblewrapUnusableMessage explains in Portuguese why the installed bwrap
-// cannot be used here and how to fix it, keeping the probe's own diagnostic
-// for support. The message is user-facing (it surfaces as the backend message,
-// the downgrade reason, and the doctor warning), so it names both approved
-// remediations: an AppArmor profile for bwrap or the sysctl knob.
 func bubblewrapUnusableMessage(detail string) string {
 	message := BubblewrapUnusableMessagePrefix + " neste sistema."
 	if trimmed := strings.TrimSpace(detail); trimmed != "" {
@@ -48,20 +32,8 @@ func bubblewrapUnusableMessage(detail string) string {
 	return message
 }
 
-// linuxBwrapProbe checks that bwrap can actually build a sandbox on this
-// machine. Indirected through a variable so tests can stub the probe without
-// touching the real binary.
 var linuxBwrapProbe = runLinuxBwrapProbe
 
-// runLinuxBwrapProbe executes bwrap once with the same user/pid/network
-// namespace flags the helper always applies, so backend selection reflects
-// whether bwrap really works here instead of only whether the binary exists.
-// An existence check is not enough: on Ubuntu 24.04+ with the default AppArmor
-// restriction (kernel.apparmor_restrict_unprivileged_userns=1),
-// /usr/bin/bwrap is installed but fails with "bwrap: loopback: Failed
-// RTM_NEWADDR: Operation not permitted", and every wrapped command would fail
-// with it. A failing probe returns the probe's stderr so the caller can name
-// the cause.
 func runLinuxBwrapProbe(bwrapPath string) error {
 	path := strings.TrimSpace(bwrapPath)
 	if path == "" {
@@ -90,33 +62,16 @@ func runLinuxBwrapProbe(bwrapPath string) error {
 	return nil
 }
 
-// errWindowsSandboxNotInitialized is returned only to a caller that explicitly
-// REQUIRED the sandbox (--sandbox require) on Windows before `qg sandbox setup`
-// has run. The default (auto) preference degrades instead — see BuildExecutionRequest.
 var errWindowsSandboxNotInitialized = errors.New(
 	"the Windows sandbox is not initialized — run `qg sandbox setup` from an elevated (Administrator) terminal, " +
 		"or drop `--sandbox require` to run with workspace path-confinement and per-command approval")
 
-// windowsSetupDowngradeReason is surfaced when Windows falls back to the
-// in-process policy gate because the OS sandbox has not been set up.
 const windowsSetupDowngradeReason = "Windows OS sandbox inactive — commands run with workspace path-confinement and " +
 	"per-command approval only. Run `qg sandbox setup` from an elevated (Administrator) terminal for full filesystem and network isolation."
 
-// windowsUnelevatedDowngradeReason is surfaced when Windows runs the sandbox in
-// the unelevated tier: the restricted-token write-jail is enforced (the command
-// runner applies the workspace ACLs itself, which needs no Administrator
-// rights), but the WFP network filters are Administrator-only and absent.
 const windowsUnelevatedDowngradeReason = "Windows sandbox running unelevated — the filesystem write-jail is enforced, but network " +
 	"isolation still relies on per-command approval. Run `qg sandbox setup` from an elevated (Administrator) terminal for OS-level network enforcement."
 
-// windowsSandboxInitialized reports whether the per-host Windows sandbox setup
-// marker exists. A missing marker is the common fresh-install state, so the
-// caller degrades rather than bricking the command. Indirected through a var so
-// tests can drive both the initialized and not-initialized paths.
-// WindowsSandboxInitialized reports whether the per-host Windows sandbox setup
-// marker exists. A missing marker means neither `qg sandbox setup` nor the
-// runner's on-demand apply has provisioned this host yet; commands still run
-// (unelevated tier), but without OS-level network enforcement.
 func WindowsSandboxInitialized() bool {
 	return windowsSandboxInitialized()
 }
@@ -196,10 +151,6 @@ func NewSandboxManager(options SandboxManagerOptions) SandboxManager {
 	return SandboxManager{goos: goos, backend: backend}
 }
 
-// resolveProfileTargetGOOS picks the platform a permission profile is built
-// for: the backend's own platform first, then the platform its name implies,
-// then the host. An empty backend (unavailable/degraded paths) falls through
-// to the host, matching the previous behavior.
 func resolveProfileTargetGOOS(platform string, name BackendName) string {
 	if strings.TrimSpace(platform) != "" {
 		return platform
@@ -227,9 +178,6 @@ func (manager SandboxManager) Backend() Backend {
 	return manager.backend
 }
 
-// isExecutable checks whether a file is executable. On Unix, this checks the
-// execute permission bits. On Windows, Go's os.FileMode does not set execute
-// bits, so we check for common executable extensions instead.
 func isExecutable(fi os.FileInfo) bool {
 	if !fi.Mode().IsRegular() {
 		return false
@@ -244,15 +192,12 @@ func isExecutable(fi os.FileInfo) bool {
 	return fi.Mode()&0o111 != 0
 }
 
-// lookupExecutable checks whether a named binary exists and is executable,
-// using os.Stat instead of exec.LookPath. exec.LookPath internally uses the
-// faccessat2 syscall, which is blocked by Android's seccomp filter (SIGSYS).
 func lookupExecutable(name string) (string, error) {
 	if !strings.Contains(name, string(os.PathSeparator)) {
 		path := os.Getenv("PATH")
 		for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
 			if dir == "" {
-				continue // skip empty entries (e.g. trailing colon)
+				continue
 			}
 			candidate := filepath.Join(dir, name)
 			if fi, err := os.Stat(candidate); err == nil {
@@ -287,11 +232,6 @@ func selectPlatformBackend(goos string, lookup func(string) (string, error), det
 			if bwrapErr != nil {
 				return unavailableBackend(goos, BubblewrapMissingMessage)
 			}
-			// Probe the real binary: existing does not mean working. A bwrap that
-			// cannot build namespaces (Ubuntu 24.04+ AppArmor default) must
-			// select the honest unavailable backend with a remediation
-			// message, never the native backend that would fail every
-			// wrapped command.
 			if probeErr := linuxBwrapProbe(bwrapPath); probeErr != nil {
 				return unavailableBackend(goos, bubblewrapUnusableMessage(probeErr.Error()))
 			}
@@ -348,17 +288,6 @@ func (manager SandboxManager) BuildExecutionRequest(request SandboxManagerReques
 	if request.ValidateExecution && preference != SandboxPreferenceForbid && backend.SupportLevel() != BackendSupportNative && policyHasExplicitDeny(policy) {
 		return SandboxExecutionRequest{}, errors.New("native sandbox unavailable: configured deny_read or deny_write rules cannot be enforced")
 	}
-	// Windows: the FULL OS sandbox needs a one-time elevated `qg sandbox setup`
-	// (it applies WFP network filters + workspace ACLs and writes a marker).
-	// Without it, a restricted-filesystem profile can still run in the UNELEVATED
-	// tier: the command runner applies the workspace ACL plan itself (DACL edits
-	// on user-owned roots need no Administrator rights) and wraps the command in
-	// the write-restricted token, so the filesystem write-jail holds. Only the
-	// WFP network filters are Administrator-only, so network stays with the
-	// in-process approval gate at that tier. A profile that needs the sandbox
-	// solely for network isolation gains nothing from the unelevated tier and
-	// DEGRADES to the policy gate as before. A strict caller (--sandbox require)
-	// still gets a clear error pointing at setup.
 	windowsNeedsSetup := false
 	if manager.goos == "windows" && requiresPlatformSandbox && enforcementLevel == EnforcementNative && !windowsSandboxInitialized() {
 		if preference == SandboxPreferenceRequire {

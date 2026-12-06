@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// buildToolFiles are basenames that indicate a build system.
 var buildToolFiles = map[string]bool{
 	"Makefile": true, "go.mod": true, "Cargo.toml": true, "package.json": true,
 	"pyproject.toml": true, "setup.py": true, "pom.xml": true,
@@ -13,7 +12,6 @@ var buildToolFiles = map[string]bool{
 	"Gemfile": true, "composer.json": true,
 }
 
-// testToolFiles are basenames that indicate a test framework/config.
 var testToolFiles = map[string]bool{
 	"jest.config.js": true, "jest.config.ts": true, "jest.config.mjs": true,
 	"vitest.config.ts": true, "vitest.config.js": true,
@@ -22,7 +20,6 @@ var testToolFiles = map[string]bool{
 	"playwright.config.ts": true, "playwright.config.js": true, "karma.conf.js": true,
 }
 
-// workspaceMarkers maps a marker basename to a monorepo workspace type.
 var workspaceMarkers = map[string]string{
 	"pnpm-workspace.yaml": "pnpm",
 	"go.work":             "go-work",
@@ -30,7 +27,6 @@ var workspaceMarkers = map[string]string{
 	"nx.json":             "nx",
 }
 
-// cicdForPath returns a CI/CD system name for a repo-relative path, or "".
 func cicdForPath(filePath string) string {
 	switch {
 	case strings.HasPrefix(filePath, ".github/workflows/"):
@@ -51,7 +47,6 @@ func cicdForPath(filePath string) string {
 	return ""
 }
 
-// sortedUnique returns the keys of set as a sorted slice (never nil).
 func sortedUnique(set map[string]bool) []string {
 	out := make([]string, 0, len(set))
 	for key := range set {

@@ -11,11 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// slInflightScript is a statusline command that logs one line per run. While
-// <dir>/slow exists, a run parks in a background sleep (its pid saved in
-// <dir>/child.<pid>) until something kills it; otherwise it lasts 0.3s. Each
-// run first lists the other runs still alive (zombies excluded), so a run
-// started on top of another records the overlap itself.
 func slInflightScript(dir string) string {
 	return `ts=$(perl -MTime::HiRes=time -e 'printf "%.6f\n", time')
 cat >/dev/null
@@ -64,8 +59,6 @@ func slInflightRuns(log *slRunLog) []slInflightRun {
 	return runs
 }
 
-// slKillInflight kills every script run and parked sleep the test recorded,
-// so a red run never leaves processes behind.
 func slKillInflight(dir string) {
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
@@ -85,10 +78,6 @@ func slKillInflight(dir string) {
 	}
 }
 
-// Apply and reset while a statusline run is in flight: the old run (and the
-// sleep it parked) is killed, no two runs of the script are ever alive at
-// once, and the cadence of the config left in place takes over (a new
-// refreshMs after apply, none after reset).
 func TestStatusLineAcceptance_ApplyAndResetKillInFlightRun(t *testing.T) {
 	requireSh(t)
 	slWarmupPerl(t)

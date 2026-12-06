@@ -1,4 +1,3 @@
-// Package browser opens http(s) URLs in the user's default browser.
 package browser
 
 import (
@@ -9,13 +8,10 @@ import (
 	"runtime"
 )
 
-// runCommand is a variable so tests can replace the real process launch.
 var runCommand = func(ctx context.Context, name string, args ...string) error {
 	return exec.CommandContext(ctx, name, args...).Run()
 }
 
-// Open launches rawURL in the default browser. Only http and https URLs are
-// accepted so that a crafted value cannot reach a local file or another handler.
 func Open(ctx context.Context, rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {

@@ -1,7 +1,5 @@
 package tui
 
-// The /mcp panel shows where each server comes from.
-
 import (
 	"strings"
 	"testing"
@@ -9,8 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// acceptancePanelServerLine returns the header line of one server in the
-// rendered panel ("<name> · ...").
 func acceptancePanelServerLine(t *testing.T, panel string, name string) string {
 	t.Helper()
 	for _, line := range strings.Split(panel, "\n") {

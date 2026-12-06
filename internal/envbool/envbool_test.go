@@ -8,7 +8,6 @@ func TestParse(t *testing.T) {
 		def  bool
 		want bool
 	}{
-		// Recognized true words (case and whitespace ignored).
 		{"1", false, true},
 		{"true", false, true},
 		{"TRUE", false, true},
@@ -19,7 +18,6 @@ func TestParse(t *testing.T) {
 		{"on", false, true},
 		{"ON", false, true},
 		{" On ", false, true},
-		// Recognized false words (case and whitespace ignored).
 		{"0", true, false},
 		{"false", true, false},
 		{"FALSE", true, false},
@@ -30,7 +28,6 @@ func TestParse(t *testing.T) {
 		{"off", true, false},
 		{"OFF", true, false},
 		{" Off ", true, false},
-		// Empty and unrecognized values yield the caller's default.
 		{"", false, false},
 		{"", true, true},
 		{"   ", false, false},
@@ -52,7 +49,6 @@ func TestLoose(t *testing.T) {
 		raw  string
 		want bool
 	}{
-		// Legacy "any non-empty enables" behavior is preserved.
 		{"", false},
 		{"   ", false},
 		{"1", true},
@@ -61,7 +57,6 @@ func TestLoose(t *testing.T) {
 		{"on", true},
 		{"banana", true},
 		{"2", true},
-		// Explicitly-false words stay off.
 		{"0", false},
 		{"false", false},
 		{"FALSE", false},

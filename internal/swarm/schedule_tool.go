@@ -13,14 +13,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// ScheduleToolName is the recurring-spawn scheduler tool.
 const ScheduleToolName = "swarm_schedule"
-
-// ---- swarm_schedule --------------------------------------------------------
 
 type scheduleTool struct {
 	sw  *Swarm
-	now func() time.Time // injectable for tests; nil => time.Now
+	now func() time.Time
 	deferredSwarmTool
 }
 
@@ -50,8 +47,6 @@ func (t *scheduleTool) Parameters() tools.Schema {
 
 func (t *scheduleTool) Safety() tools.Safety {
 	return tools.Safety{
-		// Adding a schedule spawns members repeatedly over time, so the tool is
-		// classified like swarm_spawn (prompts) even though list/cancel are light.
 		SideEffect:      tools.SideEffectShell,
 		Permission:      tools.PermissionPrompt,
 		Reason:          "Schedules recurring swarm member spawns under the orchestrator's sandbox and policy.",
@@ -106,9 +101,6 @@ func (t *scheduleTool) add(args map[string]any, options tools.RunOptions) tools.
 		if err != nil {
 			return errResult("%v", err)
 		}
-		// Daily mode: Every=24h satisfies validation/display, but the scheduler
-		// recomputes each fire from Hour:Minute so the wall-clock time holds across
-		// DST instead of drifting by a fixed 24h.
 		sch.Every = 24 * time.Hour
 		sch.Daily = true
 		sch.Hour = hour
@@ -189,7 +181,6 @@ func (t *scheduleTool) clock() time.Time {
 	return time.Now()
 }
 
-// parseClock parses a 24-hour "HH:MM" local time of day.
 func parseClock(s string) (hour, minute int, err error) {
 	parts := strings.Split(strings.TrimSpace(s), ":")
 	if len(parts) != 2 {
@@ -206,7 +197,6 @@ func parseClock(s string) (hour, minute int, err error) {
 	return hour, minute, nil
 }
 
-// swarmInt reads an integer argument, accepting JSON numbers or numeric strings.
 func swarmInt(args map[string]any, key string) (int, bool) {
 	if args == nil {
 		return 0, false
@@ -217,8 +207,6 @@ func swarmInt(args map[string]any, key string) (int, bool) {
 	}
 	switch n := v.(type) {
 	case float64:
-		// Reject non-integer / non-finite JSON numbers so e.g. max_runs=1.9 is an
-		// error rather than silently truncating to 1.
 		if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
 			return 0, false
 		}

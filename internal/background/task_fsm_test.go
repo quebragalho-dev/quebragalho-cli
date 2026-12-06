@@ -11,9 +11,6 @@ import (
 
 var errTestKillDenied = errors.New("test kill denied")
 
-// The phase x event x status table, fixed literally. The implementation
-// consults legalTaskTransition; terminal phases have no outgoing edges to
-// any other state.
 func TestLegalTaskTransitionCoversAllStateEventPairs(t *testing.T) {
 	phases := []taskPhase{phaseRunning, phaseKilling, phaseCompleted, phaseError, phaseKilled}
 	events := []taskEvent{taskEventUpdate, taskEventExit, taskEventBeginKill, taskEventCommitKill, taskEventAbortKill, taskEventSetPID}
@@ -79,9 +76,6 @@ func TestLegalTaskTransitionCoversAllStateEventPairs(t *testing.T) {
 	}
 }
 
-// The transition writes the twins together: running always has zero
-// CompletedAt and exit 0, killed always carries exit -1, completed/error
-// always stamp CompletedAt, and SetPID touches only the PID.
 func TestTaskTransitionKeepsTwinsCoherent(t *testing.T) {
 	now := sequenceClock(
 		time.Date(2026, 6, 7, 9, 0, 0, 0, time.UTC),
@@ -116,9 +110,6 @@ func TestTaskTransitionKeepsTwinsCoherent(t *testing.T) {
 	}
 }
 
-// The transition fixes the twins even when the event carries junk: commitKill
-// forces exit -1, abortKill without a pending exit zeroes the exit, and
-// terminal states cannot be reverted back to running.
 func TestTaskTransitionFixesTwinsAgainstCallerJunk(t *testing.T) {
 	manager, err := NewManagerWithOptions(ManagerOptions{RootDir: t.TempDir()})
 	if err != nil {
@@ -158,8 +149,6 @@ func TestTaskTransitionFixesTwinsAgainstCallerJunk(t *testing.T) {
 	}
 }
 
-// A failed Kill restores the running twins exactly: status running, exit 0,
-// zero CompletedAt, same pid.
 func TestTaskFailedKillRestoresRunningTwins(t *testing.T) {
 	manager, err := NewManagerWithOptions(ManagerOptions{
 		RootDir:     t.TempDir(),
@@ -180,8 +169,6 @@ func TestTaskFailedKillRestoresRunningTwins(t *testing.T) {
 	}
 }
 
-// abortKill on any terminal task is a silent no-op that leaves the terminal
-// state untouched.
 func TestTaskAbortKillOffKillingIsSilentNoOp(t *testing.T) {
 	manager, err := NewManagerWithOptions(ManagerOptions{
 		RootDir:     t.TempDir(),
@@ -221,8 +208,6 @@ func TestTaskAbortKillOffKillingIsSilentNoOp(t *testing.T) {
 	}
 }
 
-// Kill with a failing terminate keeps running when the process is still alive,
-// and settles on the recorded exit when the process exited naturally meanwhile.
 func TestTaskKillFailedRestoreParity(t *testing.T) {
 	newDeniedManager := func(t *testing.T, mutate func(*Manager)) *Manager {
 		t.Helper()
@@ -271,10 +256,6 @@ func TestTaskKillFailedRestoreParity(t *testing.T) {
 	})
 }
 
-// SetPID on a terminal task is a silent no-op (nil) that stores nothing:
-// the launch-result parity the instant-exit race depends on, with the
-// invariant (never store a pid on a terminal task) intact. The table still
-// calls it illegal; only the public method maps it to nil.
 func TestTaskSetPIDOnTerminalIsSilentNoOp(t *testing.T) {
 	root := t.TempDir()
 	manager, err := NewManagerWithOptions(ManagerOptions{
@@ -327,7 +308,6 @@ func TestTaskSetPIDOnTerminalIsSilentNoOp(t *testing.T) {
 	}
 }
 
-// Same-terminal UpdateStatus is an idempotent no-op: it keeps the first
 func TestTaskUpdateStatusSameTerminalIsIdempotent(t *testing.T) {
 	root := t.TempDir()
 	manager, err := NewManagerWithOptions(ManagerOptions{RootDir: root})
@@ -362,8 +342,6 @@ func TestTaskUpdateStatusSameTerminalIsIdempotent(t *testing.T) {
 	}
 }
 
-// Refused transitions are pure rejections: in-memory state and persisted
-// JSON stay byte-for-byte identical.
 func TestTaskRefusedTransitionLeavesPersistedJSONUntouched(t *testing.T) {
 	root := t.TempDir()
 	manager, err := NewManagerWithOptions(ManagerOptions{

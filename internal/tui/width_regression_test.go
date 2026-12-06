@@ -36,7 +36,6 @@ func TestBatchOneLayoutFitsRequiredWidths(t *testing.T) {
 					}
 					assertNotContains(t, title, "ollama-cloud")
 					assertNotContains(t, title, "model-")
-					// Only the welcome card carries the model, cut to its width.
 					if m.emptyStateTier(width) != brandTierCard {
 						assertNotContains(t, empty, "model-")
 					}

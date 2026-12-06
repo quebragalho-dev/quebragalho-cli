@@ -27,7 +27,6 @@ func TestSpillDirRejectsSymlink(t *testing.T) {
 	if err := os.Mkdir(elsewhere, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// An attacker pre-creates the spill path as a symlink to redirect spills.
 	if err := os.Symlink(elsewhere, filepath.Join(tmp, spillDirName())); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +66,6 @@ func TestResolveSpillReadPathContainment(t *testing.T) {
 		t.Fatal("the spill dir itself is not a readable file target")
 	}
 	if runtime.GOOS != "windows" {
-		// A symlink planted inside the spill dir pointing outside must not leak.
 		link := filepath.Join(spillRootPath(), "sneaky-link")
 		if err := os.Symlink("/etc/hosts", link); err == nil {
 			if _, ok := resolveSpillReadPath(link); ok {

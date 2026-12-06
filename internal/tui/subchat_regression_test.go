@@ -7,11 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The subchat drill-in (viewing a subagent/swarm child session) swaps the
-// on-screen transcript to m.subchat.childRows. These tests guard that mouse
-// selection resolves against those child rows, plans are never pinned above the
-// composer, and selection extends across wheel scrolling.
-
 func TestFooterDoesNotPinPlanDuringSubchat(t *testing.T) {
 	m := runningPlanModel(t, 3)
 	m.altScreen = true
@@ -34,9 +29,6 @@ func TestFooterDoesNotPinPlanDuringSubchat(t *testing.T) {
 func TestTranscriptSelectionInSubchatUsesChildSessionRows(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	// Parent transcript has DIFFERENT text than the child session: if selection
-	// hit-tests against the wrong (parent) rows, this proves it by either matching
-	// nothing or matching the wrong text.
 	m.transcript = appendRow(m.transcript, rowUser, "parent transcript text")
 	m.subchat.active = true
 	m.subchat.childSessionID = "child-1"
@@ -56,11 +48,6 @@ func TestTranscriptSelectionInSubchatUsesChildSessionRows(t *testing.T) {
 func TestTranscriptSelectionExtendsAcrossWheelScroll(t *testing.T) {
 	m := mouseTestModel()
 	m.mouseCapture = true
-	// Enough rows that the transcript overflows the viewport, so a wheel-scroll is
-	// a real (non-clamped) scroll. chatScrollOffset=0 anchors to the BOTTOM (newest
-	// content, see transcriptViewport.window: start = totalLines-height-offset), so
-	// with overflow content the topmost VISIBLE line is not the transcript's first
-	// line — topmostVisibleTranscriptMouseY (window-aware) finds it correctly.
 	for i := 0; i < 80; i++ {
 		m.transcript = appendRow(m.transcript, rowUser, "line content")
 	}
@@ -74,10 +61,6 @@ func TestTranscriptSelectionExtendsAcrossWheelScroll(t *testing.T) {
 	cursorBefore := m.transcriptSelection.cursor.bodyY
 	scrollBefore := m.chatScrollOffset
 
-	// Wheel UP reveals OLDER content above (offset increases -> window.start
-	// decreases): re-evaluating the SAME on-screen Y afterward must land on an
-	// EARLIER (smaller bodyY) line now that the viewport has shifted, extending the
-	// selection upward instead of leaving the cursor pinned to the pre-scroll line.
 	updated, _ = m.Update(testMouseWheel(tea.MouseWheelUp, 0, textY))
 	m = updated.(model)
 
@@ -92,12 +75,6 @@ func TestTranscriptSelectionExtendsAcrossWheelScroll(t *testing.T) {
 	}
 }
 
-// topmostVisibleTranscriptMouseY returns the on-screen Y of the topmost currently
-// VISIBLE selectable text line — window-aware (unlike firstTranscriptTextMouseY,
-// which walks the full unwindowed layout and only lands on-screen when everything
-// fits in one viewport). It resolves against transcriptHitTestSource, the same
-// subchat-aware source transcriptLineAtMouse uses, so it works for both the parent
-// transcript and a subchat child session.
 func topmostVisibleTranscriptMouseY(t *testing.T, m model) int {
 	t.Helper()
 	header, items, width := m.transcriptHitTestSource()

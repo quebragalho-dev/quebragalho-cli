@@ -430,7 +430,6 @@ func TestLoadExcludesProjectPlugin(t *testing.T) {
 
 func TestLoadKeepsUserPluginWhenProjectExcluded(t *testing.T) {
 	dir := t.TempDir()
-	// User plugin lives under the resolved XDG config home; project plugin under ./.qg.
 	writePluginManifest(t, filepath.Join(dir, "xdg", "qg", "plugins", "user"), map[string]any{
 		"schemaVersion": 1,
 		"id":            "qg.user",

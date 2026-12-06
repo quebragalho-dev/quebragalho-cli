@@ -19,15 +19,15 @@ func TestReasoningEffortsFallbackForGPT5AndOSeries(t *testing.T) {
 		{"tencent/hy3", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}},
 		{"hy3", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}},
 		{"hunyuan-t1", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}},
-		{"openai/o3-mini", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}}, // github-style vendor/ id
+		{"openai/o3-mini", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}},
 		{"deepseek-v4-flash", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}},
 		{"deepseek-v4-pro", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}},
 		{"deepseek-reasoner", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}},
 		{"deepseek-chat", []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}},
-		{"gpt-4.1", nil}, // non-reasoning, registered: stays empty
+		{"gpt-4.1", nil},
 		{"gpt-4o-mini", nil},
 		{"ollama/llama3.1", nil},
-		{"nvidia/llama-3.1-nemotron-70b-instruct", nil}, // vendor/ id, non-reasoning: stays empty
+		{"nvidia/llama-3.1-nemotron-70b-instruct", nil},
 	}
 	for _, c := range cases {
 		got := reg.ReasoningEfforts(c.name)

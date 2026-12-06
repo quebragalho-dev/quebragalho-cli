@@ -154,8 +154,6 @@ func parseGoalObjective(input string) (string, int, error) {
 			return "", 0, fmt.Errorf("o orçamento de tokens da meta deve ser um inteiro não negativo")
 		}
 		budget = value
-		// Strip only the "--tokens N" prefix, preserving the rest of the
-		// text verbatim, so a multi-line goal keeps its line breaks.
 		input = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input[len("--tokens"):]), fields[1]))
 	}
 	if input == "" {
@@ -175,10 +173,6 @@ func goalBudgetSpecified(input string) bool {
 	return strings.HasPrefix(strings.TrimSpace(input), "--tokens")
 }
 
-// goalContinuationSummary renders the "Continuando meta:" row: only the
-// first non-empty line, cut at 80 runes with "…" when truncated, so a
-// long multi-line objective does not flood the transcript on every
-// continuation.
 func goalContinuationSummary(objective string) string {
 	for _, line := range strings.Split(objective, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
@@ -239,8 +233,6 @@ func (m model) goalFooterSummary() string {
 	return "meta " + goalStatusDisplay(m.activeSession.Goal.Status)
 }
 
-// goalStatusDisplay renders a goal status in Portuguese for display. The
-// sessions.GoalStatus value itself stays in English as the stored contract.
 func goalStatusDisplay(status sessions.GoalStatus) string {
 	switch status {
 	case sessions.GoalStatusActive:
@@ -260,7 +252,6 @@ func goalStatusDisplay(status sessions.GoalStatus) string {
 	}
 }
 
-// goalStatusSentence renders a one-line goal status change in Portuguese.
 func goalStatusSentence(status sessions.GoalStatus) string {
 	switch status {
 	case sessions.GoalStatusActive:

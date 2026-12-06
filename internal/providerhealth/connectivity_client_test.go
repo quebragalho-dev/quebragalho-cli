@@ -14,8 +14,8 @@ import (
 
 func TestDialValidatedAddrsFallsBackPastDeadAddress(t *testing.T) {
 	addrs := []netip.Addr{
-		netip.MustParseAddr("203.0.113.1"), // dead first record
-		netip.MustParseAddr("203.0.113.2"), // reachable second record
+		netip.MustParseAddr("203.0.113.1"),
+		netip.MustParseAddr("203.0.113.2"),
 	}
 	var dialed []string
 	dial := func(_ context.Context, address string) (net.Conn, error) {
@@ -52,8 +52,6 @@ func TestDialValidatedAddrsReturnsLastErrorWhenAllFail(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error when every address fails to dial")
 	}
-	// Distinct per-attempt errors lock in the "last error wins" contract — a
-	// regression that returned the first failure would otherwise pass.
 	if !errors.Is(err, lastErr) {
 		t.Fatalf("err = %v, want the last attempt's error", err)
 	}
@@ -81,8 +79,6 @@ func TestSafeDialContextRejectsResolvedPrivateAddress(t *testing.T) {
 }
 
 func TestSafeDialContextRejectsLiteralLinkLocalAddress(t *testing.T) {
-	// The cloud metadata address must be refused even when supplied as a literal,
-	// without consulting the resolver and without opening a socket.
 	dial := safeDialContext(staticResolver{err: errors.New("resolver must not be called")}, false)
 
 	conn, err := dial(context.Background(), "tcp", "169.254.169.254:80")
@@ -125,9 +121,6 @@ func TestConnectivityClientRefusesTooManyRedirects(t *testing.T) {
 }
 
 func TestConnectivityClientStripsCredentialsOnCrossHostRedirect(t *testing.T) {
-	// A 3xx to a different host must not carry the provider credential. Go's stdlib
-	// strips Authorization/Cookie but NOT x-api-key/x-goog-api-key/custom headers,
-	// so the CheckRedirect guard must delete them on a host change (AUDIT-M10).
 	sensitive := sensitiveAuthHeaderNames(config.ProviderProfile{
 		AuthHeader:    "x-custom-token",
 		CustomHeaders: map[string]string{"x-tenant-secret": "s3cr3t"},
@@ -148,7 +141,6 @@ func TestConnectivityClientStripsCredentialsOnCrossHostRedirect(t *testing.T) {
 		}
 	}
 
-	// Same-host redirect (only the path changes) must keep the credential.
 	same, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.anthropic.com/v1/other", nil)
 	same.Header.Set("x-api-key", "keep-me")
 	if err := client.CheckRedirect(same, []*http.Request{orig}); err != nil {
@@ -163,8 +155,6 @@ func TestValidateEndpointAllowsLoopbackOnlyForLocalProvider(t *testing.T) {
 	ctx := context.Background()
 	r := staticResolver{addr: netip.MustParseAddr("127.0.0.1")}
 
-	// AUDIT-H1: a user-configured local provider base_url (loopback) must pass when
-	// allowLoopback=true, so `qg setup ollama --verify` / doctor / providers check work.
 	for _, ep := range []string{"http://localhost:11434/api/tags", "http://127.0.0.1:11434/v1/models", "http://[::1]:1234/v1/models"} {
 		if err := validateEndpoint(ctx, ep, r, true); err != nil {
 			t.Errorf("local provider endpoint %q should be allowed with allowLoopback=true, got %v", ep, err)
@@ -174,14 +164,10 @@ func TestValidateEndpointAllowsLoopbackOnlyForLocalProvider(t *testing.T) {
 		}
 	}
 
-	// Loopback stays BLOCKED without the flag (e.g. a redirect target).
 	if err := validateEndpoint(ctx, "http://localhost:11434/api/tags", r, false); err == nil {
 		t.Error("loopback must remain blocked when allowLoopback=false (redirects / non-local)")
 	}
 
-	// allowLoopbackOrPrivate relaxes loopback AND private-network ranges — but
-	// link-local and other special ranges (cloud metadata, documentation) stay
-	// blocked even for a local provider config.
 	for _, ep := range []string{"http://169.254.169.254/latest/meta-data", "http://192.0.2.1:8080/v1"} {
 		if err := validateEndpoint(ctx, ep, staticResolver{addr: netip.MustParseAddr("169.254.169.254")}, true); err == nil {
 			t.Errorf("special-use address %q must stay blocked even with flag=true", ep)
@@ -191,9 +177,6 @@ func TestValidateEndpointAllowsLoopbackOnlyForLocalProvider(t *testing.T) {
 		}
 	}
 
-	// Private-network addresses (192.168.x.y / 10.x.y.z / 172.16.x.y) are
-	// now allowed when the flag is true — the user is pointing at their own
-	// LAN box (e.g. llama.cpp on another local machine).
 	for _, ep := range []string{"http://192.168.1.100:8080/v1", "http://10.0.0.5:8080/v1", "http://172.16.0.10:8080/v1"} {
 		if err := validateEndpoint(ctx, ep, staticResolver{addr: netip.MustParseAddr("192.168.1.100")}, true); err != nil {
 			t.Errorf("private-network address %q should be allowed with flag=true, got %v", ep, err)
@@ -205,8 +188,6 @@ func TestValidateEndpointAllowsLoopbackOnlyForLocalProvider(t *testing.T) {
 }
 
 func TestConnectivityClientLoopbackRedirectStillBlocked(t *testing.T) {
-	// AUDIT-H1: even a local-provider probe (allowLoopback=true) must NOT follow a
-	// redirect to loopback — that would be SSRF via a 3xx, not the user's base_url.
 	client := newConnectivityClient(5*time.Second, staticResolver{addr: netip.MustParseAddr("127.0.0.1")}, nil, true)
 	orig, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://localhost:11434/api/tags", nil)
 	redirect, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:9999/secret", nil)

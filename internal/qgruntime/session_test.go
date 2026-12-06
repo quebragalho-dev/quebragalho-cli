@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// recordingProvider captures every request and replays a scripted event stream,
-// so tests can assert the default session forwards verbatim.
 type recordingProvider struct {
 	requests []CompletionRequest
 	events   []StreamEvent
@@ -88,8 +86,6 @@ func TestDefaultTurnSessionPrewarmCloseNoop(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	// Idempotent: a second Close (e.g. after a mid-run swap already closed it)
-	// must also succeed.
 	if err := session.Close(); err != nil {
 		t.Fatalf("second Close: %v", err)
 	}

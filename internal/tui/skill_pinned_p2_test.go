@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/skills"
 )
 
-// P2a: a pinned wire drained from the FIFO must leave /retry literal — a
-// retry resends the wire verbatim instead of re-dispatching the body as a
-// command line (which would re-expand any skill citations inside it).
 func TestSondaPinDrainRetryStaysLiteral(t *testing.T) {
 	installed := []skills.Skill{
 		{Name: "has space", Content: "PINWIRE-BODY cites /reviewer today."},
@@ -51,8 +48,6 @@ func TestSondaPinDrainRetryStaysLiteral(t *testing.T) {
 	}
 }
 
-// UX: a ~100-line pinned wire renders in the Sussurro block as ONE line
-// naming the skill — never as the body.
 func TestSkillPinnedQueueEntryRendersNameOnly(t *testing.T) {
 	longBody := strings.Repeat("lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor.\n", 60)
 	m := newModel(context.Background(), Options{
@@ -80,8 +75,6 @@ func TestSkillPinnedQueueEntryRendersNameOnly(t *testing.T) {
 	}
 }
 
-// UX: ↑ on a pinned tail pops it with a short notice instead of dumping the
-// body into the composer.
 func TestSkillPinnedQueueEntryArrowUpPopsWithNotice(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		Cwd: t.TempDir(),
@@ -106,8 +99,6 @@ func TestSkillPinnedQueueEntryArrowUpPopsWithNotice(t *testing.T) {
 	}
 }
 
-// UX: double-Esc (returnQueuedMessagesToComposer) drops pinned entries with
-// a short notice each instead of pasting their bodies into the composer.
 func TestSkillPinnedQueueEntryDoubleEscSurrendersWithNotice(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		Cwd: t.TempDir(),

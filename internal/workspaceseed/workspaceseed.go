@@ -1,5 +1,3 @@
-// Package workspaceseed builds a compact, deterministic workspace context seed
-// for future agent prompt/session wiring.
 package workspaceseed
 
 import (
@@ -27,8 +25,6 @@ var detectedProjectFileOrder = []string{
 	"docs/STREAM_JSON_PROTOCOL.md",
 }
 
-// Input is the pure builder input. Callers provide paths and git metadata; the
-// builder never shells out.
 type Input struct {
 	CWD              string
 	GitBranch        string
@@ -38,15 +34,12 @@ type Input struct {
 	MaxLayoutEntries int
 }
 
-// GitInfo is metadata supplied by integration code that already knows git
-// state. BuildFromWorkspace does not invoke git.
 type GitInfo struct {
 	Branch  string
 	Dirty   *bool
 	Summary string
 }
 
-// Seed is the compact workspace context model ready for rendering.
 type Seed struct {
 	CWD          string
 	GitBranch    string
@@ -57,13 +50,11 @@ type Seed struct {
 	Truncated    bool
 }
 
-// RenderOptions controls text output budgets.
 type RenderOptions struct {
 	MaxLines int
 	Width    int
 }
 
-// Build creates a deterministic seed from simple, injectable inputs.
 func Build(input Input) Seed {
 	cwd := strings.TrimSpace(input.CWD)
 	if cwd != "" {
@@ -82,8 +73,6 @@ func Build(input Input) Seed {
 	}
 }
 
-// BuildFromWorkspace scans the local filesystem with workspaceindex and builds
-// a seed from the resulting file list. It performs no git operations.
 func BuildFromWorkspace(root string, git GitInfo) (Seed, error) {
 	summary, err := workspaceindex.Scan(root, workspaceindex.Options{
 		MaxFiles: workspaceindex.DefaultMaxFiles,
@@ -105,8 +94,6 @@ func BuildFromWorkspace(root string, git GitInfo) (Seed, error) {
 	}), nil
 }
 
-// Render formats a seed for prompt/session context while respecting simple line
-// and rune-width budgets.
 func Render(seed Seed, options RenderOptions) string {
 	maxLines := options.MaxLines
 	if maxLines <= 0 {

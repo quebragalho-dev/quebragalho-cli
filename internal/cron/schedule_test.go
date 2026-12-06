@@ -24,7 +24,7 @@ func TestParseValidFields(t *testing.T) {
 		{"0 0 1 */3 *", bits(0), bits(0), bits(1), bits(1, 4, 7, 10), full(0, 6), false, true},
 		{"0 0 * * SUN", bits(0), bits(0), full(1, 31), full(1, 12), bits(0), true, false},
 		{"0 0 * JAN,DEC *", bits(0), bits(0), full(1, 31), bits(1, 12), full(0, 6), true, true},
-		{"0 0 * * 7", bits(0), bits(0), full(1, 31), full(1, 12), bits(0), true, false}, // 7 => Sunday
+		{"0 0 * * 7", bits(0), bits(0), full(1, 31), full(1, 12), bits(0), true, false},
 	}
 	for _, c := range cases {
 		s, err := Parse(c.expr)
@@ -45,8 +45,8 @@ func TestParseValidFields(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	bad := []string{
-		"", "* * * *", "* * * * * *", // wrong field count
-		"60 * * * *", "* 24 * * *", "* * 0 * *", "* * 32 * *", "* * * 0 *", "* * * 13 *", "* * * * 8", // out of range
+		"", "* * * *", "* * * * * *",
+		"60 * * * *", "* 24 * * *", "* * 0 * *", "* * 32 * *", "* * * 0 *", "* * * 13 *", "* * * * 8",
 		"*/0 * * * *", "5-2 * * * *", "a * * * *", "* * * FOO *", "1- * * * *", "1,,2 * * * *",
 	}
 	for _, expr := range bad {

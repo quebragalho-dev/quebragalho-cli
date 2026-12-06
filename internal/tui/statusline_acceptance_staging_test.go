@@ -18,13 +18,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// slAtomicSwap exchanges two paths in one step (renamex_np RENAME_SWAP on
-// macOS, renameat2 RENAME_EXCHANGE on Linux). It stays nil where the OS has
-// no such call.
 var slAtomicSwap func(a, b string) error
 
-// slRequireAtomicSwap skips unless this OS and filesystem can exchange a
-// directory and a symlink atomically.
 func slRequireAtomicSwap(t *testing.T) func(a, b string) error {
 	t.Helper()
 	if slAtomicSwap == nil {
@@ -44,9 +39,6 @@ func slRequireAtomicSwap(t *testing.T) func(a, b string) error {
 	return slAtomicSwap
 }
 
-// slSwapLoop keeps exchanging the staging dir with a link to outside until
-// stop closes, then leaves the real dir back in place. When QG removes the
-// planted link, the loop puts the real dir back and plants a new link.
 func slSwapLoop(swap func(a, b string) error, staging, outside string, stop <-chan struct{}) *sync.WaitGroup {
 	parked := staging + ".swap"
 	_ = os.Symlink(outside, parked)
@@ -80,8 +72,6 @@ func slSwapLoop(swap func(a, b string) error, staging, outside string, stop <-ch
 	return &wg
 }
 
-// slRegularFiles lists every regular file under dir, relative and sorted.
-// Directories (an emptied staging or dry-run dir) do not count.
 func slRegularFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	var files []string
@@ -102,7 +92,6 @@ func slRegularFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-// slSetupSettled reports a setup turn that ended in a preview or a refusal.
 func slSetupSettled(frame string) bool {
 	plain := plainFrame(frame)
 	for _, s := range []string{"Prévia com os dados desta sessão", "proposta recusada", "rejeitado (", "não gerou proposta", "staging inválido", "staging ilegível"} {
@@ -113,9 +102,6 @@ func slSetupSettled(frame string) bool {
 	return false
 }
 
-// Discard checks the staging dir and removes only through that
-// checked directory. A loop exchanging the dir with a link to an outside
-// dir between the check and the removal must never delete outside files.
 func TestStatusLineDiscardRacingStagingSwapKeepsOutsideFiles(t *testing.T) {
 	swap := slRequireAtomicSwap(t)
 	root := t.TempDir()
@@ -166,9 +152,6 @@ func TestStatusLineDiscardRacingStagingSwapKeepsOutsideFiles(t *testing.T) {
 	}
 }
 
-// Finalize reads the proposal and the script only through the checked
-// staging dir. While a loop exchanges the dir with a link to an outside dir,
-// outside content never reaches the dry run.
 func TestStatusLineAcceptance_FinalizeReadsOnlyVerifiedStaging(t *testing.T) {
 	requireSh(t)
 	swap := slRequireAtomicSwap(t)
@@ -214,8 +197,6 @@ func TestStatusLineAcceptance_FinalizeReadsOnlyVerifiedStaging(t *testing.T) {
 	}
 }
 
-// An approved script survives the next setup turn whatever its name:
-// QG sweeps only its own dry-run area, never the installed scripts.
 func TestStatusLineAcceptance_InstalledScriptSurvivesNextSetup(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -273,8 +254,6 @@ func TestStatusLineAcceptance_InstalledScriptSurvivesNextSetup(t *testing.T) {
 	}
 }
 
-// With the staging dir swapped for a link after the preview, Esc and
-// Enter still remove the dry-run copy QG keeps outside the staging dir.
 func TestStatusLineAcceptance_SwapAfterPreviewLeavesNoCopy(t *testing.T) {
 	requireSh(t)
 	for _, key := range []string{"esc", "enter"} {
@@ -315,9 +294,6 @@ func TestStatusLineAcceptance_SwapAfterPreviewLeavesNoCopy(t *testing.T) {
 	}
 }
 
-// A fields-only proposal discards through the same identity check:
-// with the staging dir replaced by another real dir after the preview, Esc
-// and Enter leave that dir's files alone.
 func TestStatusLineAcceptance_FieldsOnlyDiscardChecksStagingIdentity(t *testing.T) {
 	for _, key := range []string{"esc", "enter"} {
 		t.Run(key, func(t *testing.T) {

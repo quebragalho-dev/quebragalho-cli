@@ -11,18 +11,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// Statusline field ids a custom layout may reference. Stable and English;
-// the display stays Portuguese. "cache" reuses the default statusline cache
-// segment ("cache —" before the first call, "cache 75%" after). The external
-// command is not a field: its output appends as its own footer lines (see
-// statusLineCustom).
 var statuslineFieldIDs = []string{
 	"mode", "effort", "voice", "background", "goal", "loop",
 	"context", "branch", "update", "cwd", "cache",
 	"model", "speed", "cost", "time",
 }
 
-// statuslineFieldKnown reports whether id names a registered field.
 func statuslineFieldKnown(id string) bool {
 	for _, known := range statuslineFieldIDs {
 		if id == known {
@@ -32,8 +26,6 @@ func statuslineFieldKnown(id string) bool {
 	return false
 }
 
-// unknownStatusLineFields lists every unregistered id in a custom layout, in
-// order, so /statusline surfaces one actionable warning.
 func unknownStatusLineFields(cfg config.StatusLineConfig) []string {
 	var unknown []string
 	for _, line := range cfg.Lines {
@@ -46,8 +38,6 @@ func unknownStatusLineFields(cfg config.StatusLineConfig) []string {
 	return unknown
 }
 
-// statuslineSeparator is the default join between segments, matching the
-// built-in line's separator ink.
 func (m model) statuslineSeparator() string {
 	if sep := m.statuslineCfg.Separator; sep != "" {
 		return qgTheme.line.Render(sep)
@@ -55,12 +45,6 @@ func (m model) statuslineSeparator() string {
 	return qgTheme.line.Render(" │ ")
 }
 
-// statusLineCustom renders a user/project-configured layout: up to three
-// lines, each with left ids and right ids joined by the separator, followed
-// by the external command's cached output filling the remaining footer rows.
-// With a command holding output or an error, the script keeps one guaranteed
-// line and the fields keep the rest, dropping the last field lines first.
-// It never runs on the default path, so the built-in line stays byte-identical.
 func (m model) statusLineCustom(width int) string {
 	cfg := m.statuslineCfg
 	lines := cfg.Lines
@@ -95,9 +79,6 @@ func (m model) statusLineCustom(width int) string {
 	if m.statuslineCmdErr != "" && strings.TrimSpace(m.statuslineCmdOutput) == "" && len(out) < maxStatusLineRenderLines {
 		out = append(out, fitStyledLine("  "+qgTheme.faint.Render(m.statuslineCmdErr), width))
 	}
-	// While an exit/cancel confirmation is armed, the first custom line shows
-	// the same hint the built-in line shows, keeping the footer height stable.
-	// When the confirmation expires the user layout returns untouched.
 	if hint, ok := m.customConfirmHintLine(width); ok {
 		if len(out) == 0 {
 			out = []string{hint}
@@ -156,9 +137,6 @@ func (m model) customMissingNoticesLine(lines []config.StatusLineLine, sep strin
 	return fitStyledLine("  "+strings.Join(parts, sep), width)
 }
 
-// customConfirmHintLine renders the armed exit/cancel hint with the same
-// text and styling the built-in status line uses, so a custom layout never
-// hides it. False when no confirmation is armed.
 func (m model) customConfirmHintLine(width int) (string, bool) {
 	prefix := "  "
 	btwChip := ""
@@ -183,11 +161,8 @@ func (m model) customConfirmHintLine(width int) (string, bool) {
 	}
 }
 
-// maxStatusLineRenderLines caps the custom render defensively; config
-// validation already rejects more.
 const maxStatusLineRenderLines = 3
 
-// joinStatuslineSegments renders the known ids and joins the non-empty ones.
 func joinStatuslineSegments(m model, ids []string, sep string, width int) string {
 	var parts []string
 	for _, id := range ids {
@@ -198,9 +173,6 @@ func joinStatuslineSegments(m model, ids []string, sep string, width int) string
 	return strings.Join(parts, sep)
 }
 
-// statuslineSegment renders one registered field, "" when it has nothing to
-// show at this width. Each case reuses the built-in builders so custom and
-// default agree on content.
 func (m model) statuslineSegment(id string, width int) string {
 	switch id {
 	case "mode":
@@ -213,7 +185,6 @@ func (m model) statuslineSegment(id string, width int) string {
 	case "effort":
 		return qgTheme.accent.Render(m.statusEffort())
 	case "voice":
-		// A model download or active recording takes over, like the built-in line.
 		if m.dictationDownloadActive() {
 			return qgTheme.accent.Render("⬇ ") + qgTheme.muted.Render(m.dictationDownloadBarText(width, "  ", ""))
 		}
@@ -248,8 +219,6 @@ func (m model) statuslineSegment(id string, width int) string {
 		}
 		return ""
 	case "cache":
-		// The session prompt-cache hit rate, reusing the default statusline
-		// cache segment: "cache —" before the first call, "cache 75%" after.
 		seg, _ := cacheStatusSegment(m.cacheStatusData())
 		return seg
 	case "model":
@@ -281,9 +250,6 @@ func (m model) statuslineSegment(id string, width int) string {
 	}
 }
 
-// rateText is the shared core behind the composer speed readout and the
-// custom "speed" field: the exact provider rate while emitting, the live
-// estimate, else the last completed rate. "" before the first response.
 func (m model) rateText() (string, bool) {
 	if m.pending && m.streamLive && m.pendingPermission == nil {
 		if exact := usageRate(m.streamUsage); exact != "" {
@@ -297,8 +263,6 @@ func (m model) rateText() (string, bool) {
 	return strings.TrimSpace(m.lastCompletedRate), false
 }
 
-// sessionElapsed renders the session wall time ("45s", "3m 4s", "2h 5m") from
-// the session creation stamp. "" when the stamp is missing or unparsable.
 func (m model) sessionElapsed() string {
 	created := strings.TrimSpace(m.activeSession.CreatedAt)
 	if created == "" {

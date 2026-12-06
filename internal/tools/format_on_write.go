@@ -15,61 +15,17 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// Format-on-write for the mutating file tools. When enabled, a successful
-// edit_file/write_file runs the language's standard formatter on the file it
-// just wrote, so the model's output always lands in project-canonical style
-// and never fails a CI format check it cannot see. Off by default (set
-// QG_FORMAT_ON_WRITE=1): auto-reformatting changes bytes the model did not
-// write, which strict workflows may not want.
-//
-// Ordering matters: formatting runs BEFORE the FileTracker re-baseline, and
-// the caller records the POST-format content. Formatting after the baseline
-// would make the very next edit look like an external modification and trip
-// the conflict guard.
-
-// formatOnWriteTimeout bounds one formatter run; a wedged formatter must never
-// hang a tool call. On timeout the unformatted write stands, and the caller
-// says so: see formatOnWriteResult.
-//
-// A var rather than a const so a test can shorten it. Nothing outside a test
-// assigns to it, and the deadline path was previously unreachable in a test at
-// any speed, which is part of why it went unnoticed that it reported nothing.
 var formatOnWriteTimeout = 10 * time.Second
 
-// formatOnWriteResult is the content after formatting, plus whether the
-// formatting that was supposed to happen actually did.
-//
-// A TIMEOUT IS NOT THE SAME KIND OF MISS AS THE OTHERS. Every other way this
-// falls back is a standing fact about the environment: the toggle is off, the
-// extension has no formatter, the binary is not installed. Those are silent on
-// purpose, because nothing is wrong and saying so on every write would be
-// noise. A deadline firing is different: formatting was configured, available
-// and expected, and the file was written unformatted anyway, on a machine that
-// was merely slow. Left silent, the caller believes it wrote canonical style
-// and finds out from a CI format check it cannot see, which is the thing this
-// feature exists to prevent.
 type formatOnWriteResult struct {
-	Content      string
-	ContentKnown bool
-	Info         os.FileInfo
-	// Formatter is the binary that was run, named in the notice so the user can
-	// tell a slow gofmt from a slow prettier.
-	Formatter string
-	TimedOut  bool
-	// RestoreFailed means the file on disk is not known to hold Content.
-	//
-	// These formatters edit in place, so one that is killed or fails partway
-	// can leave the target truncated or half-rewritten: what a dead
-	// `prettier --write` leaves behind is not the input and not the output.
-	// Returning the written bytes while disk holds something else would put the
-	// tracker baseline, the diff preview and the file itself into three
-	// different states, so the failure paths write the bytes back. When even
-	// that fails the user has to hear about it: it is their file.
+	Content       string
+	ContentKnown  bool
+	Info          os.FileInfo
+	Formatter     string
+	TimedOut      bool
 	RestoreFailed bool
 }
 
-// notice is the line appended to the tool summary when formatting was expected
-// and did not happen, and empty in every other case.
 func (result formatOnWriteResult) notice(relativePath string) string {
 	if result.RestoreFailed {
 		return "\n\nWARNING: " + relativePath + " may not hold what was written. " +
@@ -84,9 +40,6 @@ func (result formatOnWriteResult) notice(relativePath string) string {
 		". The file holds exactly what was written, so a project format check may still flag it."
 }
 
-// formatterCommands maps a file extension to the formatter argv; the file path
-// is appended as the final argument. Only in-place, config-respecting,
-// community-standard formatters — a missing binary silently skips formatting.
 var formatterCommands = map[string][]string{
 	".go":    {"gofmt", "-w"},
 	".rs":    {"rustfmt"},
@@ -118,9 +71,6 @@ var formatterCommands = map[string][]string{
 	".lua":   {"stylua"},
 }
 
-// formatOnWriteEnabled reports whether the opt-in env toggle is set. Any
-// non-empty value but an explicit false word (0/false/no/off) enables it, so
-// unrecognized values keep the legacy "set means on" behavior.
 func formatOnWriteEnabled() bool {
 	return envbool.Loose(os.Getenv("QG_FORMAT_ON_WRITE"))
 }
@@ -134,10 +84,6 @@ var runFormatOnWriteCommand = func(ctx context.Context, binaryPath string, argum
 
 var readFormattedFile = readRootedFile
 
-// maybeFormatWrittenFileScoped runs the configured formatter and returns only
-// content verified through a descriptor-bound root. Formatter failures restore
-// writtenContent through that same root; if restoration or the final read
-// fails, ContentKnown is false and callers omit exact diff evidence.
 func maybeFormatWrittenFileScoped(ctx context.Context, workspaceRoot string, scope PathScope, absolutePath string, writtenContent string, restoreMode os.FileMode) formatOnWriteResult {
 	unformatted := formatOnWriteResult{Content: writtenContent, ContentKnown: true}
 	if !formatOnWriteEnabled() {
@@ -198,10 +144,6 @@ func restoreFormattedFile(root *os.Root, relativePath string, content string, mo
 	return file.Close()
 }
 
-// openFormattedFileRoot opens the write root before the formatter runs and
-// computes the target relative to that descriptor-bound root. Atomic in-root
-// replacement remains valid; a formatter that swaps the target to an escaping
-// symlink is rejected when readFormattedFile opens it through the root.
 func openFormattedFileRoot(workspaceRoot string, scope PathScope, absolutePath string) (*os.Root, string, error) {
 	roots, err := scopedRoots(workspaceRoot, scope)
 	if err != nil {

@@ -22,11 +22,6 @@ type Model struct {
 	Source                 string
 }
 
-// qgCuratedModels is the fixed offline/pre-key fallback for the single QG
-// provider: the conversation model ids served by https://api.quebragalho.dev/v1
-// (observed via GET /v1/models). The live discovery probe replaces this whenever
-// a key is present; these are the picker's default order when offline. Decision,
-// image and video models never hold a conversation, so they stay out.
 var qgCuratedModels = []Model{
 	{ID: "muse-spark-1.3-contributor", Description: "catalog default (QG default coding model)"},
 	{ID: "muse-wonder", Description: "QG model"},

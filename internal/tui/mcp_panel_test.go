@@ -9,7 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// The panel states come from the startup probe: origin, status and auth need.
 func TestBuildMCPViewStateMarksOriginStatusAndAuthNeed(t *testing.T) {
 	cfg := config.MCPConfig{Servers: map[string]config.MCPServerConfig{
 		"exa":   config.DefaultMCPServers()["exa"],
@@ -43,7 +42,6 @@ func TestBuildMCPViewStateMarksOriginStatusAndAuthNeed(t *testing.T) {
 	}
 }
 
-// The manager meta line carries the state glyph, tool count and origin.
 func TestMCPManagerServerMetaShowsGlyphs(t *testing.T) {
 	meta := mcpManagerServerMeta(MCPServerView{Name: "a", State: "enabled", Transport: "http", ToolCount: 3, Status: "ok", Origin: "usuário"})
 	for _, want := range []string{"✔", "3 ferramentas", "usuário"} {
@@ -80,8 +78,6 @@ func (tool mcpPanelStubTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{}
 }
 
-// The selection detail shows the server's tools so the panel answers
-// "what does this server give me" without running another command.
 func TestMCPManagerSelectionDetailListsServerTools(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(mcpPanelStubTool{name: "mcp_docs_lookup"})

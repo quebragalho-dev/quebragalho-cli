@@ -8,9 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// testTicker returns a ticker factory backed by a single unbounded-handshake
-// channel: each send on ticks unblocks exactly one run-loop iteration, so a test
-// drives fires deterministically with no real time.
 func testTicker(ticks chan time.Time) tickerFunc {
 	return func(time.Duration) (<-chan time.Time, func()) {
 		return ticks, func() {}
@@ -27,7 +24,7 @@ func findJob(jobs []JobStatus, id string) (JobStatus, bool) {
 }
 
 func TestSchedulerFiresAndCountsRuns(t *testing.T) {
-	l := newLauncher(okFor) // members complete immediately
+	l := newLauncher(okFor)
 	sw := newSwarmFor(t, l)
 	sched := sw.Scheduler()
 	ticks := make(chan time.Time)
@@ -44,7 +41,6 @@ func TestSchedulerFiresAndCountsRuns(t *testing.T) {
 		testutil.WaitFor(t, "task completed", func() bool { return sw.Coordinator().Summarize().Done == want })
 	}
 
-	// After MaxRuns the job retires itself.
 	testutil.WaitFor(t, "job retired", func() bool { _, ok := findJob(sched.List(), id); return !ok })
 	if got := len(l.recorded()); got != 3 {
 		t.Fatalf("spawned %d members, want 3", got)
@@ -57,7 +53,7 @@ func TestSchedulerFiresAndCountsRuns(t *testing.T) {
 func TestSchedulerSkipsWhilePreviousRuns(t *testing.T) {
 	gate := make(chan struct{})
 	l := newLauncher(okFor)
-	l.gate = gate // members block until released
+	l.gate = gate
 	sw := newSwarmFor(t, l)
 	sched := sw.Scheduler()
 	ticks := make(chan time.Time)
@@ -68,11 +64,9 @@ func TestSchedulerSkipsWhilePreviousRuns(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	// Fire 1: spawns and the member stays running (gated).
 	ticks <- time.Time{}
 	testutil.WaitFor(t, "first spawn", func() bool { return len(l.recorded()) == 1 })
 
-	// Fire 2: previous still running => skipped, no new spawn.
 	ticks <- time.Time{}
 	testutil.WaitFor(t, "skip recorded", func() bool {
 		j, ok := findJob(sched.List(), id)
@@ -82,15 +76,10 @@ func TestSchedulerSkipsWhilePreviousRuns(t *testing.T) {
 		t.Fatalf("a skip must not spawn: recorded %d, want 1", got)
 	}
 
-	// Release the first member, then fire 3: previous terminal => spawns again.
 	close(gate)
 	testutil.WaitFor(t, "first done", func() bool { return sw.Coordinator().Summarize().Done == 1 })
 	ticks <- time.Time{}
 	testutil.WaitFor(t, "second spawn", func() bool { return len(l.recorded()) == 2 })
-	// fireIfIdle's spawn (what "second spawn" observes via the launcher) and
-	// run's subsequent job.incRuns() are sequential but distinct steps in the
-	// scheduler's goroutine; wait for Runs itself rather than assuming the
-	// launcher recording it means the job's counter is updated too.
 	testutil.WaitFor(t, "second run recorded", func() bool {
 		j, ok := findJob(sched.List(), id)
 		return ok && j.Runs == 2
@@ -127,7 +116,7 @@ func TestSchedulerCancel(t *testing.T) {
 	sw := newSwarmFor(t, newLauncher(okFor))
 	sched := sw.Scheduler()
 	ticks := make(chan time.Time)
-	sched.newTicker = testTicker(ticks) // never ticked => never fires
+	sched.newTicker = testTicker(ticks)
 
 	id, err := sched.Add(Policy{}, "team", "teammate", "t", "", Schedule{Every: time.Hour})
 	if err != nil {
@@ -157,7 +146,7 @@ func TestSchedulerCloseStopsJobs(t *testing.T) {
 			t.Fatalf("Add: %v", err)
 		}
 	}
-	sw.Close() // must return (wg waits) and leave no active jobs
+	sw.Close()
 	if got := len(sched.List()); got != 0 {
 		t.Fatalf("after Close, %d jobs remain, want 0", got)
 	}
@@ -188,8 +177,6 @@ func TestSchedulerCreatedAfterSwarmCloseIsClosed(t *testing.T) {
 func TestSchedulerAddRejectedAfterContextCancel(t *testing.T) {
 	sw := newSwarmFor(t, newLauncher(okFor))
 	sched := sw.Scheduler()
-	// Parent context canceled but s.closed not yet set: Add must still refuse so it
-	// never reports a job whose loop exits immediately.
 	sched.cancel()
 	if _, err := sched.Add(Policy{}, "team", "teammate", "t", "", Schedule{Every: time.Hour}); err == nil {
 		t.Fatal("Add after the scheduler context is canceled should fail")
@@ -206,8 +193,6 @@ func TestSchedulerDailyRecomputesNextDelay(t *testing.T) {
 		delays = append(delays, d)
 		return ticks, func() {}
 	}
-	// Freeze the clock at 10:00 local so the next 11:00 is deterministically 1h —
-	// not the fixed 24h Every. This is what guards against DST drift.
 	base := time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local)
 	sched.now = func() time.Time { return base }
 
@@ -222,7 +207,6 @@ func TestSchedulerDailyRecomputesNextDelay(t *testing.T) {
 	if len(delays) < 2 {
 		t.Fatalf("expected at least two requested delays, got %v", delays)
 	}
-	// The second iteration's delay is recomputed from the clock (1h), not Every (24h).
 	if delays[1] != time.Hour {
 		t.Fatalf("recomputed daily delay = %s, want 1h (next 11:00 from frozen 10:00)", delays[1])
 	}
@@ -237,7 +221,6 @@ func TestNextDailyDelay(t *testing.T) {
 	if got := nextDailyDelay(now, 9, 0); got != 23*time.Hour {
 		t.Fatalf("passed-today delay = %s, want 23h", got)
 	}
-	// Exactly now => next is tomorrow (strictly-after guard).
 	if got := nextDailyDelay(now, 10, 0); got != 24*time.Hour {
 		t.Fatalf("equal-now delay = %s, want 24h", got)
 	}
@@ -248,9 +231,6 @@ func TestNextDailyDelayHoldsWallClockAcrossDST(t *testing.T) {
 	if err != nil {
 		t.Skipf("tzdata unavailable: %v", err)
 	}
-	// US spring-forward 2026-03-08: clocks jump 02:00 -> 03:00 (a 23-hour day).
-	// At 06:00 EDT the 01:30 target has passed, so the next fire must be 01:30
-	// local tomorrow; a fixed Add(24h) would land at 02:30 instead.
 	now := time.Date(2026, 3, 8, 6, 0, 0, 0, loc)
 	got := now.Add(nextDailyDelay(now, 1, 30))
 	if got.Day() != 9 || got.Hour() != 1 || got.Minute() != 30 {
@@ -283,7 +263,6 @@ func TestSwarmInt(t *testing.T) {
 	if _, ok := swarmInt(nil, "n"); ok {
 		t.Fatal("nil args should not parse")
 	}
-	// A non-integer JSON number must be rejected, not truncated to an int.
 	if v, ok := swarmInt(map[string]any{"n": 1.9}, "n"); ok {
 		t.Fatalf("non-integer float should not parse, got %d", v)
 	}

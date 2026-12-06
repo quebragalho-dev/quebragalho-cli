@@ -162,10 +162,6 @@ func TestWindowsShellArgsHasNoSAndKeepsCommandTextWhole(t *testing.T) {
 }
 
 func TestWindowsShellCommandLineLeavesCommandTextUnescaped(t *testing.T) {
-	// The whole point of this function: commandText's own quotes must reach
-	// cmd.exe exactly as written, not re-quoted or backslash-escaped the way
-	// a normal argv-escaping function (like syscall.EscapeArg) would treat an
-	// argument containing spaces and embedded quotes.
 	commandText := `python -c "print(15 / 3)"`
 	got := WindowsShellCommandLine(commandText)
 	want := `cmd.exe /d /c python -c "print(15 / 3)"`
@@ -201,15 +197,7 @@ func TestWindowsShellCommandLineFromArgsRejectsOtherShapes(t *testing.T) {
 	}
 }
 
-// O servidor MCP de um projeto confiável recebe credenciais configuradas de
-// forma explícita na config (por ex. "ACCEPT_TOKEN": "${QG_ACCEPT_PROJECT_TOKEN}",
-// já expandido), e o plano do isolamento do Windows precisa preservá-las como
-// o Linux e o macOS já fazem. Regressão do bloqueio de credenciais (9bce876):
-// windowsRestrictedTokenCommandPlan ignorava skipHeuristicEnvScrub e aplicava
-// a heurística de redaction também para servidores MCP, então no Windows o
-// servidor recebia token vazio (internal/cli
-// TestAcceptanceMCPApprovedProjectServerRunsWithExpandedVars/interactive_start).
-// Roda no Linux exercitando a mesma montagem de ambiente do Windows.
+// Regressão de 9bce876: cobre a montagem de ambiente do Windows mesmo rodando no Linux.
 func TestWindowsRestrictedTokenPlanKeepsExplicitMCPServerCredentialEnv(t *testing.T) {
 	workspaceRoot := t.TempDir()
 	newRequest := func(skipHeuristic bool) SandboxExecutionRequest {
@@ -242,8 +230,6 @@ func TestWindowsRestrictedTokenPlanKeepsExplicitMCPServerCredentialEnv(t *testin
 		t.Fatalf("plano MCP no Windows removeu QG_ACCEPT_PROJECT_TOKEN explícito, servidor veria %q", got)
 	}
 
-	// Comandos do modelo continuam com o bloqueio de credenciais ligado: a
-	// mesma variável fora de um servidor MCP deve sair do ambiente.
 	modelPlan, err := windowsRestrictedTokenCommandPlan(newRequest(false), Policy{})
 	if err != nil {
 		t.Fatalf("windowsRestrictedTokenCommandPlan (comando do modelo): %v", err)

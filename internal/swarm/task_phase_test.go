@@ -4,9 +4,6 @@ import (
 	"testing"
 )
 
-// wantTaskLegal fixa o conjunto legal de pares (fase x evento) -> fase alvo.
-// É uma cópia independente da tabela de produção: qualquer par liberado ou
-// proibido por engano em task_phase.go quebra este teste.
 var wantTaskLegal = map[taskPhase]map[taskEvent]taskPhase{
 	phasePending: {
 		evSetPending:   phasePending,
@@ -121,7 +118,6 @@ func TestTaskPhaseTwinsRoundTrip(t *testing.T) {
 			t.Errorf("phaseOf(%q, claimed=%v) = %s,%v, want %s,true", phase.status(), phase.claimed(), back, ok, phase)
 		}
 	}
-	// Gêmeos que os escritores nunca produzem falham fechados.
 	for _, status := range []TaskStatus{StatusDone, StatusFailed, StatusHandedOff} {
 		if _, ok := phaseOf(status, true); ok {
 			t.Errorf("phaseOf(%q, claimed=true) deve falhar (terminal + claim)", status)
@@ -171,7 +167,6 @@ func TestTransitionLockedWritesTwinsTogether(t *testing.T) {
 				continue
 			}
 			if !wantOK {
-				// Recusa mantém o estado byte a byte.
 				if stored.Status != phase.status() || stored.handoff != phase.claimed() {
 					t.Errorf("recusa (%s, %s) mutou gêmeos para %q/%v", phase, ev, stored.Status, stored.handoff)
 				}
@@ -180,12 +175,10 @@ func TestTransitionLockedWritesTwinsTogether(t *testing.T) {
 			if gotNext != wantNext {
 				t.Errorf("transitionLocked(%s, %s) = %s, want %s", phase, ev, gotNext, wantNext)
 			}
-			// Gêmeos instalados juntos a partir da fase alvo.
 			if stored.Status != wantNext.status() || stored.handoff != wantNext.claimed() {
 				t.Errorf("gêmeos após (%s, %s) = %q/%v, want %q/%v",
 					phase, ev, stored.Status, stored.handoff, wantNext.status(), wantNext.claimed())
 			}
-			// A projeção resultante sempre re-deriva a fase alvo.
 			if back, ok := phaseOf(stored.Status, stored.handoff); !ok || back != wantNext {
 				t.Errorf("phaseOf após (%s, %s) = %s,%v, want %s,true", phase, ev, back, ok, wantNext)
 			}

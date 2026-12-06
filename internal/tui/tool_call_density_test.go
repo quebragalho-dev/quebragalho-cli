@@ -17,11 +17,7 @@ var sandboxBlockForTest = sandbox.Block{
 	Reason:   "writes must stay inside workspace",
 }
 
-// --- Fix 1: permissionEventIsNoteworthy ---------------------------------------
-
 func TestPermissionEventNoteworthySuppressesSilentAutoApprove(t *testing.T) {
-	// action=allow, no decisionAction → a silent auto-approve (auto mode, or a
-	// pre-granted scope that matched). Not noteworthy: the tool card speaks for it.
 	event := agent.PermissionEvent{
 		ToolName:       "mcp_filesystem_create_directory",
 		Action:         agent.PermissionActionAllow,
@@ -53,11 +49,7 @@ func TestPermissionEventNoteworthyKeepsRealDecisions(t *testing.T) {
 	}
 }
 
-// --- Fix 2+4: displayPath -----------------------------------------------------
-
 func TestDisplayPathRelativizesUnderCwd(t *testing.T) {
-	// Use a real OS-absolute path (t.TempDir is absolute on every platform) so
-	// filepath.IsAbs holds on Windows too (where "/work" is NOT absolute).
 	cwd := t.TempDir()
 	abs := filepath.Join(cwd, "examples", "calc", "calc.go")
 	if got := displayPath(cwd, abs); got != "examples/calc/calc.go" {
@@ -78,16 +70,14 @@ func TestDisplayPathAbbreviatesHome(t *testing.T) {
 }
 
 func TestDisplayPathTruncatesExternalToTail(t *testing.T) {
-	// A path that is OS-absolute but under neither cwd nor home → tail segments.
-	// Build it under a temp root, then point cwd/home elsewhere so neither matches.
-	external := t.TempDir() // absolute on every platform
+	external := t.TempDir()
 	abs := filepath.Join(external, "vendor", "deep", "pkg", "calc", "calc.go")
 
 	restore := userHomeDir
-	userHomeDir = func() (string, error) { return t.TempDir(), nil } // unrelated home
+	userHomeDir = func() (string, error) { return t.TempDir(), nil }
 	defer func() { userHomeDir = restore }()
 
-	got := displayPath(t.TempDir(), abs) // unrelated cwd
+	got := displayPath(t.TempDir(), abs)
 	if got != "…/pkg/calc/calc.go" {
 		t.Fatalf("displayPath external = %q, want …/pkg/calc/calc.go (last 3 segments)", got)
 	}
@@ -98,8 +88,6 @@ func TestDisplayPathLeavesRelativeInputUntouched(t *testing.T) {
 		t.Fatalf("relative input = %q, want examples/calc.go", got)
 	}
 }
-
-// --- Fix 3: collapse redundant success bodies ---------------------------------
 
 func TestRedundantConfirmationCollapsesSuccessBody(t *testing.T) {
 	m := limeTestModel()
@@ -148,7 +136,6 @@ func TestExplorationOutputSummarizesBody(t *testing.T) {
 
 func TestErrorConfirmationKeepsBody(t *testing.T) {
 	m := limeTestModel()
-	// Even if the text looks like a confirmation verb, an error keeps its body.
 	row := transcriptRow{
 		kind:   rowToolResult,
 		id:     "c3",
@@ -188,7 +175,6 @@ func TestConsecutiveExplorationResultsGroup(t *testing.T) {
 	}
 }
 
-// looksLikeRedundantConfirmation unit coverage (verb table + multiline guard).
 func TestLooksLikeRedundantConfirmation(t *testing.T) {
 	yes := []string{
 		"Created examples/calc.go (45 bytes).",
@@ -199,10 +185,10 @@ func TestLooksLikeRedundantConfirmation(t *testing.T) {
 	}
 	no := []string{
 		"",
-		"File: README.md\n1: # QG", // multi-line read
-		"internal/cli/root.go:41: fs := flag.NewSet", // grep hit
-		"3 matches found",  // not a known verb
-		"--- a/x\n+++ b/x", // diff
+		"File: README.md\n1: # QG",
+		"internal/cli/root.go:41: fs := flag.NewSet",
+		"3 matches found",
+		"--- a/x\n+++ b/x",
 	}
 	for _, s := range yes {
 		if !looksLikeRedundantConfirmation(s) {

@@ -26,8 +26,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeProvider streams a canned assistant message and ends the turn — enough to
-// drive the real agent.Run loop without a live model.
 type fakeProvider struct{ text string }
 
 func (f fakeProvider) StreamCompletion(_ context.Context, _ qgruntime.CompletionRequest) (<-chan qgruntime.StreamEvent, error) {
@@ -98,35 +96,25 @@ func testDeps(t *testing.T) Deps {
 	}
 }
 
-// clientHarness wires a client Conn to an Agent over in-memory pipes and collects
-// session/update text chunks.
 type clientHarness struct {
 	agent         *Agent
 	client        *Conn
 	updates       chan string
 	notifications chan ContentChunk
-	// tools carries replayed and live tool-call notifications. They are a
-	// different wire shape from a message chunk, so decoding them into
-	// ContentChunk would silently blank every field the assertions need.
-	tools chan ToolCallUpdate
-	stop  func()
+	tools         chan ToolCallUpdate
+	stop          func()
 }
 
 func newHarness(t *testing.T, deps Deps) *clientHarness {
 	t.Helper()
-	ar, bw := io.Pipe() // agent -> client
-	br, aw := io.Pipe() // client -> agent
+	ar, bw := io.Pipe()
+	br, aw := io.Pipe()
 	agentConn := NewConn(ar, aw)
 	client := NewConn(br, bw)
 	a := NewAgent(agentConn, deps)
 
 	h := &clientHarness{agent: a, client: client, updates: make(chan string, 128), notifications: make(chan ContentChunk, 128), tools: make(chan ToolCallUpdate, 128)}
 	client.HandleNotify(MethodSessionUpdate, func(_ context.Context, params json.RawMessage) {
-		// Decode the discriminator ALONE first. ContentChunk and ToolCallUpdate
-		// disagree on the shape of "content" (a block vs an array of them), so
-		// decoding straight into ContentChunk makes every tool_call_update fail
-		// to unmarshal and vanish — which reads exactly like a notification that
-		// was never sent.
 		var kind struct {
 			Update struct {
 				SessionUpdate string `json:"sessionUpdate"`
@@ -176,7 +164,6 @@ func TestACPEndToEndPrompt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// initialize
 	var initRes InitializeResult
 	if err := h.client.Call(ctx, MethodInitialize, InitializeParams{ProtocolVersion: ProtocolVersion}, &initRes); err != nil {
 		t.Fatalf("initialize: %v", err)
@@ -189,7 +176,6 @@ func TestACPEndToEndPrompt(t *testing.T) {
 		t.Fatalf("unexpected capabilities: %+v", initRes.AgentCapabilities)
 	}
 
-	// session/new
 	var newRes NewSessionResult
 	if err := h.client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: t.TempDir(), McpServers: []McpServer{}}, &newRes); err != nil {
 		t.Fatalf("session/new: %v", err)
@@ -207,7 +193,6 @@ func TestACPEndToEndPrompt(t *testing.T) {
 		t.Fatalf("mode config option = %+v", newRes.ConfigOptions[1])
 	}
 
-	// session/prompt
 	var promptRes PromptResult
 	if err := h.client.Call(ctx, MethodSessionPrompt, PromptParams{
 		SessionID: newRes.SessionID,
@@ -219,7 +204,6 @@ func TestACPEndToEndPrompt(t *testing.T) {
 		t.Fatalf("stopReason = %q, want %q", promptRes.StopReason, StopEndTurn)
 	}
 
-	// The streamed agent_message_chunk(s) should carry the assistant text.
 	if got := drainText(t, h.updates); !strings.Contains(got, "Hello from QG") {
 		t.Fatalf("streamed text = %q, want it to contain the assistant message", got)
 	}
@@ -259,11 +243,6 @@ func TestACPListsOnlyResumableSessionMetadata(t *testing.T) {
 	if _, found := byID["child-run"]; found {
 		t.Fatal("agent-owned child session leaked into the desktop session picker")
 	}
-	// The fixture's spelling is the INPUT; the resolver's is the OUTPUT the
-	// listing promises. Under a TMPDIR carrying a ".." component t.TempDir()
-	// keeps that spelling while the test resolver cleans it, and comparing the
-	// two representations failed a correct result. Expected values describe the
-	// output contract. Reported by @jatmn.
 	if got := byID["desktop-a"]; got.Title != "First" || got.Cwd != filepath.Clean(workspaceA) || got.Meta == nil || got.Meta.ModelID != "model-a" || got.Meta.CreatedAt == "" || got.UpdatedAt == "" {
 		t.Fatalf("desktop-a summary = %+v", got)
 	}
@@ -612,7 +591,6 @@ func TestACPSetModeUpdatesSession(t *testing.T) {
 	if err := h.client.Call(ctx, MethodSessionNew, NewSessionParams{Cwd: t.TempDir(), McpServers: []McpServer{}}, &newRes); err != nil {
 		t.Fatalf("session/new: %v", err)
 	}
-	// auto/ask are accepted.
 	if err := h.client.Call(ctx, MethodSessionSetMode, SetSessionModeParams{SessionID: newRes.SessionID, ModeID: string(agent.PermissionModeAsk)}, &SetSessionModeResult{}); err != nil {
 		t.Fatalf("set_mode ask: %v", err)
 	}
@@ -625,13 +603,9 @@ func TestACPSetModeUpdatesSession(t *testing.T) {
 	if got := configured.ConfigOptions[1].CurrentValue; got != string(agent.PermissionModeAuto) {
 		t.Fatalf("configured mode = %q", got)
 	}
-	// Plan is accepted: it only narrows capability (read-only), so unlike Unsafe
-	// there is no elevation risk in letting a client select it.
 	if err := h.client.Call(ctx, MethodSessionSetMode, SetSessionModeParams{SessionID: newRes.SessionID, ModeID: string(agent.PermissionModePlan)}, &SetSessionModeResult{}); err != nil {
 		t.Fatalf("set_mode plan: %v", err)
 	}
-	// Configuration path is a separate contract from MethodSessionSetMode: the
-	// mode option is advertised via configOptions and applied by handleSetConfigOption.
 	var planConfigured SetSessionConfigOptionResult
 	if err := h.client.Call(ctx, MethodSessionSetConfigOption, SetSessionConfigOptionParams{
 		SessionID: newRes.SessionID, ConfigID: configIDMode, Value: string(agent.PermissionModePlan),
@@ -651,19 +625,14 @@ func TestACPSetModeUpdatesSession(t *testing.T) {
 	if !hasPlanOption {
 		t.Fatalf("config mode options missing plan: %#v", planConfigured.ConfigOptions[1].Options)
 	}
-	// Unsafe must be rejected over ACP — a client can't self-grant no-prompt host access.
 	if err := h.client.Call(ctx, MethodSessionSetMode, SetSessionModeParams{SessionID: newRes.SessionID, ModeID: string(agent.PermissionModeUnsafe)}, &SetSessionModeResult{}); err == nil {
 		t.Fatal("expected Unsafe mode to be rejected over ACP")
 	}
-	// An unknown mode must be rejected.
 	if err := h.client.Call(ctx, MethodSessionSetMode, SetSessionModeParams{SessionID: newRes.SessionID, ModeID: "bogus"}, &SetSessionModeResult{}); err == nil {
 		t.Fatal("expected error for unknown mode")
 	}
 }
 
-// TestACPPlanModeWiresPermissionModeIntoAgentOptions confirms selecting "plan"
-// over ACP actually reaches agent.Options.PermissionMode for the next turn —
-// the same gap this test's TUI counterpart covers for /plan on.
 func TestACPPlanModeWiresPermissionModeIntoAgentOptions(t *testing.T) {
 	deps := testDeps(t)
 	var captured agent.Options
@@ -692,9 +661,6 @@ func TestACPPlanModeWiresPermissionModeIntoAgentOptions(t *testing.T) {
 	}
 }
 
-// TestACPRunTurnWiresSandboxAndScopedRegistry proves the sandbox engine and the
-// scoped registry from BuildWorkspace actually reach agent.Options — i.e. ACP
-// shell tools run confined, not unconfined on the host.
 func TestACPRunTurnWiresSandboxAndScopedRegistry(t *testing.T) {
 	deps := testDeps(t)
 	reg := tools.NewRegistry()
@@ -800,9 +766,6 @@ func TestACPRunTurnEmitsWorkspaceSetupNotices(t *testing.T) {
 	}
 }
 
-// TestACPRunTurnClosesWorkspace proves a per-turn workspace never outlives the
-// agent run. This is particularly important for MCP: its registry owns live
-// client connections and, for stdio servers, child processes.
 func TestACPRunTurnClosesWorkspaceAfterSuccessAndFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -847,8 +810,6 @@ func TestACPRunTurnClosesWorkspaceAfterSuccessAndFailure(t *testing.T) {
 	}
 }
 
-// TestACPRejectsInvalidCwd confirms session/new fails when the workspace root
-// resolver rejects the client cwd (e.g. filesystem root).
 func TestACPRejectsInvalidCwd(t *testing.T) {
 	deps := testDeps(t)
 	deps.ResolveWorkspaceRoot = func(string) (string, error) {
@@ -1033,7 +994,7 @@ func TestACPSameConnectionReloadRefreshesRecoveredHistory(t *testing.T) {
 		t.Fatalf("initial best-effort load: %v", err)
 	}
 	select {
-	case <-h.notifications: // discard the expected best-effort load warning
+	case <-h.notifications:
 	case <-ctx.Done():
 		t.Fatal("initial best-effort load did not surface its warning")
 	}
@@ -1080,7 +1041,6 @@ func TestACPSameConnectionReloadRefreshesRecoveredHistory(t *testing.T) {
 	}
 }
 
-// drainText collects streamed chunks for a short window and concatenates them.
 func drainText(t *testing.T, ch <-chan string) string {
 	t.Helper()
 	return drainTextUntil(t, ch, func(text string) bool {
@@ -1105,15 +1065,6 @@ func drainTextUntil(t *testing.T, ch <-chan string, done func(string) bool) stri
 	}
 }
 
-// normalisingResolver reproduces what ResolveWorkspaceRoot actually does — abs,
-// Clean, and a stat that the path exists — WITHOUT resolving symlinks or folding
-// case, which is the behaviour that makes two spellings of one directory produce
-// two different roots.
-//
-// The package's own testDeps resolver is the identity function. Under it the
-// workspace guard degenerates to "are these two strings different", fed two
-// unrelated temp directories, so it can only ever answer yes: the rejection
-// direction is pinned and the acceptance direction is asserted nowhere.
 func normalisingResolver(t *testing.T) func(string) (string, error) {
 	t.Helper()
 	return func(cwd string) (string, error) {
@@ -1133,19 +1084,10 @@ func normalisingResolver(t *testing.T) func(string) (string, error) {
 	}
 }
 
-// ONE DIRECTORY UNDER TWO SPELLINGS IS ONE WORKSPACE.
-//
-// A session persisted from the TUI has to stay resumable from an editor holding
-// a different spelling of the same project folder — the two processes most
-// likely to disagree about spelling, and the case this feature exists for. It
-// failed closed, so it blocked legitimate resumes rather than admitting foreign
-// ones, but session/list filtered by the other spelling returned nothing, which
-// makes it an invisible failure rather than a reported one.
 func TestACPResumesAcrossTwoSpellingsOfOneWorkspace(t *testing.T) {
 	real := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "alias")
 	directoryAlias(t, real, alias)
-	// The premise: the resolver really does produce two different strings.
 	resolve := normalisingResolver(t)
 	realRoot, err := resolve(real)
 	if err != nil {
@@ -1170,7 +1112,6 @@ func TestACPResumesAcrossTwoSpellingsOfOneWorkspace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// ACCEPTANCE: resume and load under the OTHER spelling must both work.
 	for _, method := range []string{MethodSessionLoad, MethodSessionResume} {
 		var result LoadSessionResult
 		if err := h.client.Call(ctx, method, LoadSessionParams{SessionID: created.SessionID, Cwd: alias, McpServers: []McpServer{}}, &result); err != nil {
@@ -1178,7 +1119,6 @@ func TestACPResumesAcrossTwoSpellingsOfOneWorkspace(t *testing.T) {
 		}
 	}
 
-	// And session/list filtered by the alias must still find it.
 	var listed ListSessionsResult
 	if err := h.client.Call(ctx, MethodSessionList, ListSessionsParams{Cwd: alias}, &listed); err != nil {
 		t.Fatalf("session/list: %v", err)
@@ -1193,7 +1133,6 @@ func TestACPResumesAcrossTwoSpellingsOfOneWorkspace(t *testing.T) {
 		t.Errorf("session/list filtered by an alias of its own workspace returned %d sessions without it", len(listed.Sessions))
 	}
 
-	// REJECTION still holds: a genuinely different directory is refused.
 	other := t.TempDir()
 	err = h.client.Call(ctx, MethodSessionResume, ResumeSessionParams{SessionID: created.SessionID, Cwd: other, McpServers: []McpServer{}}, &ResumeSessionResult{})
 	var rpcErr *rpcError
@@ -1255,12 +1194,6 @@ func TestACPResumeAppliesStandaloneSessionKindPolicy(t *testing.T) {
 	}
 }
 
-// THE WIRE KEYS ARE AN EXTERNAL CONTRACT, not internal names.
-//
-// Nothing pinned them, so renaming a Go field — or dropping an omitempty —
-// would break every client and leave the suite green. These are the keys this
-// feature adds to the protocol; a change here is a change to what editors
-// consume.
 func TestSessionWireKeysAreStable(t *testing.T) {
 	marshalled := func(v any) map[string]any {
 		t.Helper()
@@ -1298,8 +1231,6 @@ func TestSessionWireKeysAreStable(t *testing.T) {
 	has("ListSessionsParams", marshalled(ListSessionsParams{Cwd: "/w", Cursor: "c"}),
 		"cwd", "cursor")
 
-	// sessionCapabilities is omitempty, so it must appear when SET — a client
-	// discovers list/resume support through it.
 	has("AgentCapabilities", marshalled(AgentCapabilities{
 		LoadSession:         true,
 		SessionCapabilities: &SessionCapabilities{List: &struct{}{}, Resume: &struct{}{}},
@@ -1318,13 +1249,6 @@ func keysOf(m map[string]any) []string {
 	return out
 }
 
-// directoryAlias makes `alias` a second name for `target`.
-//
-// A JUNCTION ON WINDOWS, not a symlink. os.Symlink needs a privilege an ordinary
-// Windows session does not hold, so a test built on it SKIPS there — and Windows
-// is where junctions exist and where this bug came from. The guard would have
-// been verified only on the two platforms that never had the problem. mklink /J
-// needs no privilege, which is also how the defect was found.
 func directoryAlias(t *testing.T, target, alias string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -1338,12 +1262,6 @@ func directoryAlias(t *testing.T, target, alias string) {
 	}
 }
 
-// A SESSION WITH NO PERSISTED WORKSPACE IS NOT RESUMABLE, SO IT IS NOT LISTED.
-//
-// activatePersistedSession refuses a session whose Cwd is empty, but the listing
-// advertised it anyway — offering the client a menu entry that only fails when
-// taken. Both halves are asserted together, because the listing is only correct
-// relative to what resume will accept.
 func TestSessionListOmitsSessionsWithoutAWorkspace(t *testing.T) {
 	deps := testDeps(t)
 	workspace := t.TempDir()
@@ -1376,8 +1294,6 @@ func TestSessionListOmitsSessionsWithoutAWorkspace(t *testing.T) {
 		t.Errorf("session/list dropped a usable session while filtering; got %d", len(listed.Sessions))
 	}
 
-	// The other half of the contract: resuming the omitted one really does fail,
-	// which is why omitting it is right rather than merely tidy.
 	err = h.client.Call(ctx, MethodSessionResume, ResumeSessionParams{SessionID: "no-cwd", Cwd: workspace, McpServers: []McpServer{}}, &ResumeSessionResult{})
 	var rpcErr *rpcError
 	if !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Message, "persisted workspace") {
@@ -1385,12 +1301,6 @@ func TestSessionListOmitsSessionsWithoutAWorkspace(t *testing.T) {
 	}
 }
 
-// EVERY LISTED SESSION IS ONE THE CLIENT CAN ACTUALLY TAKE.
-//
-// Resolving the persisted workspace only when a cwd filter was supplied left two
-// shapes on the menu that resume then refuses: a session whose workspace has
-// since been deleted, and a legacy entry holding a relative path — reported as
-// cwd "." although ACP requires SessionInfo.cwd to be absolute.
 func TestSessionListResolvesEveryWorkspace(t *testing.T) {
 	deps := testDeps(t)
 	deps.ResolveWorkspaceRoot = normalisingResolver(t)
@@ -1429,18 +1339,9 @@ func TestSessionListResolvesEveryWorkspace(t *testing.T) {
 	if _, listedLive := seen["live-ws"]; !listedLive {
 		t.Error("a usable session was dropped while filtering unusable ones")
 	}
-	// THE RELATIVE ENTRY IS DROPPED. An earlier revision of this test asserted the
-	// opposite — that "." be normalised and kept — which reads as the generous
-	// choice but resolves the stored path against whatever directory this ACP
-	// server was started in. That does not recover the session's workspace; it
-	// invents one, and then advertises the invention as fact, so a conversation
-	// created for one project becomes resumable against another project's files,
-	// configuration and tools. The original base is not knowable from the
-	// metadata, so no entry is the only honest answer.
 	if invented, listedRelative := seen["relative-ws"]; listedRelative {
 		t.Errorf("a relative persisted workspace was listed as %q, rebased onto the current process directory", invented)
 	}
-	// EVERY reported cwd is absolute, which is the contract clients rely on.
 	for id, cwd := range seen {
 		if !filepath.IsAbs(cwd) {
 			t.Errorf("session %s was listed with a relative cwd %q; ACP requires an absolute path", id, cwd)
@@ -1449,11 +1350,6 @@ func TestSessionListResolvesEveryWorkspace(t *testing.T) {
 }
 
 func TestResumeRefusesARelativePersistedWorkspace(t *testing.T) {
-	// OMITTING THE ENTRY FROM THE LISTING IS NOT THE WHOLE FIX. A client can ask
-	// to resume any id it already knows, and a stored "." still resolves against
-	// this process's directory — so a request naming that directory would be told
-	// it matched, and the conversation bound to a workspace it never belonged to.
-	// Both doors need the same lock.
 	deps := testDeps(t)
 	deps.ResolveWorkspaceRoot = normalisingResolver(t)
 	if _, err := deps.Store.Create(sessions.CreateInput{SessionID: "relative-ws", Cwd: "."}); err != nil {
@@ -1465,41 +1361,25 @@ func TestResumeRefusesARelativePersistedWorkspace(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// The directory the stored "." rebases onto. Naming it explicitly is what
-	// makes this test reach the persisted-cwd guard: a request with no cwd is now
-	// refused earlier, for a different reason, and would pass either way.
 	here, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// BOTH ACTIVATING METHODS, not just one. session/load and session/resume are
-	// separate entry points that today share activatePersistedSession — so a test
-	// through either passes while the guard holds. Naming both here is what keeps
-	// that true: if resume is ever given its own path, this fails rather than
-	// silently covering half the surface it claims to.
 	elsewhere := t.TempDir()
 	var out LoadSessionResult
 	for _, method := range []string{MethodSessionLoad, MethodSessionResume} {
-		// The invented root offered back as the answer: without the guard the two
-		// sides agree, because both were produced by resolving "." here.
 		err := h.client.Call(ctx, method, LoadSessionParams{SessionID: "relative-ws", Cwd: here}, &out)
 		var rpcErr *rpcError
 		if !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Message, "not an absolute path") {
 			t.Errorf("%s of a relative persisted workspace into the ACP process directory %q = %v, want a persisted-workspace error", method, here, err)
 		}
-		// And an unrelated workspace must not be accepted as its home either.
 		if err := h.client.Call(ctx, method, ResumeSessionParams{SessionID: "relative-ws", Cwd: elsewhere}, &out); err == nil {
 			t.Errorf("%s of a relative persisted workspace into %q succeeded", method, elsewhere)
 		}
 	}
 }
 
-// processDirectoryResolver mirrors internal/cli/exec.go resolveWorkspaceRoot,
-// the resolver the real ACP surface is wired with: a blank cwd becomes the
-// directory the process was started in, a relative one is joined onto it. base
-// stands in for that directory so the test never depends on where `go test`
-// happens to run.
 func processDirectoryResolver(t *testing.T, base string) func(string) (string, error) {
 	t.Helper()
 	return func(cwd string) (string, error) {
@@ -1521,20 +1401,6 @@ func processDirectoryResolver(t *testing.T, base string) func(string) (string, e
 	}
 }
 
-// A REQUEST THAT NAMES NO WORKSPACE ACTIVATES NOTHING.
-//
-// ResumeSessionParams is an alias for LoadSessionParams, and cwd is a plain
-// string on both, so JSON decoding cannot tell an omitted field from an empty
-// one. The blank case used to be answered with the persisted cwd, which made
-// {"sessionId":"known"} — a request carrying no workspace at all — a complete
-// and successful activation. A relative cwd was worse than useless rather than
-// rejected: it was joined onto whatever directory the editor spawned `qg acp`
-// in, so it could agree with the persisted root by accident and hand the session
-// over anyway.
-//
-// The cases go over the wire as raw JSON on purpose. Marshalling a Go struct
-// always emits "cwd":"" and would never exercise the absent field, which is
-// where the defect lives.
 func TestActivationRequiresAnAbsoluteRequestWorkspace(t *testing.T) {
 	deps := testDeps(t)
 	processDir := t.TempDir()
@@ -1552,18 +1418,13 @@ func TestActivationRequiresAnAbsoluteRequestWorkspace(t *testing.T) {
 		params  json.RawMessage
 		message string
 	}{
-		// The finding: cwd absent from the wire entirely.
 		{"omitted", json.RawMessage(`{"sessionId":"persisted","mcpServers":[]}`), "cwd is required and must be an absolute path"},
 		{"empty", json.RawMessage(`{"sessionId":"persisted","cwd":"","mcpServers":[]}`), "cwd is required and must be an absolute path"},
 		{"whitespace", json.RawMessage(`{"sessionId":"persisted","cwd":"   ","mcpServers":[]}`), "cwd is required and must be an absolute path"},
-		// "project" resolves onto processDir and MATCHES the persisted root, so
-		// this is the relative case that used to be accepted, not merely mis-erroring.
 		{"relative", json.RawMessage(`{"sessionId":"persisted","cwd":"project","mcpServers":[]}`), "cwd must be an absolute path: project"},
 		{"dot relative", json.RawMessage(`{"sessionId":"persisted","cwd":"./project","mcpServers":[]}`), "cwd must be an absolute path: ./project"},
 	}
 
-	// BOTH ACTIVATING METHODS. They share activatePersistedSession today; naming
-	// both keeps this honest if resume is ever given its own path.
 	for _, method := range []string{MethodSessionLoad, MethodSessionResume} {
 		for _, tc := range cases {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
@@ -1584,10 +1445,6 @@ func TestActivationRequiresAnAbsoluteRequestWorkspace(t *testing.T) {
 				if rpcErr.Message != tc.message {
 					t.Errorf("%s %s error = %q, want %q", method, tc.params, rpcErr.Message, tc.message)
 				}
-				// AND THE SESSION IS NOT LIVE. The error alone would not prove it:
-				// activation publishes the session before it returns, so a refusal
-				// that still registered would leave session/prompt and session/set_mode
-				// working on a workspace the client never named.
 				modeErr := h.client.Call(ctx, MethodSessionSetMode,
 					SetSessionModeParams{SessionID: "persisted", ModeID: string(agent.PermissionModeAuto)},
 					&SetSessionModeResult{})
@@ -1598,8 +1455,6 @@ func TestActivationRequiresAnAbsoluteRequestWorkspace(t *testing.T) {
 		}
 	}
 
-	// The same request with the workspace spelled out is what the client is
-	// expected to send, and it still works.
 	h := newHarness(t, deps)
 	defer h.stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1610,10 +1465,6 @@ func TestActivationRequiresAnAbsoluteRequestWorkspace(t *testing.T) {
 	}
 }
 
-// session/new roots a BRAND NEW session, and its sandbox and file-tool
-// confinement, at the client's cwd. The same absent-field decoding applied
-// there: {"mcpServers":[]} created a session rooted at the ACP process's own
-// directory and persisted that invented path as the session's workspace.
 func TestSessionNewRequiresAnAbsoluteWorkspace(t *testing.T) {
 	deps := testDeps(t)
 	processDir := t.TempDir()
@@ -1655,9 +1506,6 @@ func TestSessionNewRequiresAnAbsoluteWorkspace(t *testing.T) {
 	}
 }
 
-// The cwd filter is the one ACP leaves optional, so blank still means "no
-// filter" — but a relative one would be rebased onto the ACP process directory
-// and answer about a workspace the client never named.
 func TestSessionListRejectsARelativeCwdFilter(t *testing.T) {
 	deps := testDeps(t)
 	processDir := t.TempDir()
@@ -1682,7 +1530,6 @@ func TestSessionListRejectsARelativeCwdFilter(t *testing.T) {
 		t.Errorf("session/list with a relative cwd filter = %v, want invalid params %q", err, "cwd must be an absolute path: project")
 	}
 
-	// Omitting the filter is still legal, and still lists the session.
 	if err := h.client.Call(ctx, MethodSessionList, ListSessionsParams{}, &out); err != nil {
 		t.Fatalf("session/list without a filter: %v", err)
 	}
@@ -1691,11 +1538,6 @@ func TestSessionListRejectsARelativeCwdFilter(t *testing.T) {
 	}
 }
 
-// A COMPACTED SESSION MUST RESUME AS THE CONVERSATION IT BECAME, NOT THE ONE IT
-// WAS. This session's first three turns were compacted into one summary. Reading
-// the raw log would replay those superseded turns and drop the summary; reading
-// the rehydrated view without projecting EventCompaction would drop the summary
-// and the turns both. Load and resume must agree, so both are asserted.
 func TestACPCompactedHistoryReplacesCompactedTurnsWithTheirSummary(t *testing.T) {
 	deps := testDeps(t)
 	workspace := t.TempDir()
@@ -1748,7 +1590,6 @@ func TestACPCompactedHistoryReplacesCompactedTurnsWithTheirSummary(t *testing.T)
 			t.Fatalf("replayed update %d never arrived", i)
 		}
 	}
-	// The compacted-away turns must NOT also be replayed after the summary.
 	select {
 	case update := <-loader.notifications:
 		t.Fatalf("a compacted-away turn was replayed: %+v", update)
@@ -1756,9 +1597,6 @@ func TestACPCompactedHistoryReplacesCompactedTurnsWithTheirSummary(t *testing.T)
 	}
 	loader.stop()
 
-	// Resume takes the same history. Its prompt context is what proves it: the
-	// summary must be in there and the compacted originals must not, so the
-	// prompt the agent loop actually receives is captured rather than inferred.
 	prompts := make(chan string, 4)
 	realRun := deps.RunAgent
 	deps.RunAgent = func(ctx context.Context, prompt string, provider qgruntime.Provider, opts agent.Options) (agent.Result, error) {
@@ -1785,9 +1623,6 @@ func TestACPCompactedHistoryReplacesCompactedTurnsWithTheirSummary(t *testing.T)
 	}
 }
 
-// Tool activity is part of the transcript a client redraws on session/load, and
-// a result is only renderable if it pairs with its call by the SAME id. Resume
-// stays replay-free.
 func TestACPLoadReplaysToolCallsPairedByTheirStoredOccurrence(t *testing.T) {
 	deps := testDeps(t)
 	workspace := t.TempDir()
@@ -1799,14 +1634,10 @@ func TestACPLoadReplaysToolCallsPairedByTheirStoredOccurrence(t *testing.T) {
 		{Type: sessions.EventMessage, Payload: map[string]any{"role": "user", "content": "read the file"}},
 		{Type: sessions.EventToolCall, Payload: map[string]any{"name": "read_file", "toolCallId": "call-77", "arguments": `{"path":"scope.go"}`}},
 		{Type: sessions.EventToolResult, Payload: map[string]any{"name": "read_file", "toolCallId": "call-77", "status": "ok", "output": "package sandbox", "changedFiles": []string{"scope.go", "scope_test.go"}}},
-		// An older record spells the id "id" rather than "toolCallId".
 		{Type: sessions.EventToolCall, Payload: map[string]any{"name": "bash", "id": "call-88", "arguments": `{"command":"go build"}`}},
 		{Type: sessions.EventToolResult, Payload: map[string]any{"name": "bash", "id": "call-88", "status": "error", "output": "build failed"}},
-		// A start with no result is an interrupted call, not a completed one.
 		{Type: sessions.EventToolCall, Payload: map[string]any{"name": "grep", "toolCallId": "call-99", "arguments": `{"pattern":"TODO"}`}},
-		// No id at all: unpairable, so it must be skipped rather than replayed.
 		{Type: sessions.EventToolCall, Payload: map[string]any{"name": "orphan", "arguments": "{}"}},
-		// An identified result is still unpairable when its start is absent.
 		{Type: sessions.EventToolResult, Payload: map[string]any{"name": "orphan", "toolCallId": "missing-call", "status": "ok", "output": "must not replay"}},
 	})
 	if err != nil {
@@ -1924,9 +1755,6 @@ func TestACPLoadDisambiguatesRepeatedStoredToolIDs(t *testing.T) {
 	}
 }
 
-// Drive the callback-to-store boundary through session/prompt rather than
-// seeding replay-shaped events by hand. A fresh agent must then reconstruct the
-// same call/result pair and changed-file locations from the durable log.
 func TestACPPromptPersistsToolActivityForFreshLoad(t *testing.T) {
 	deps := testDeps(t)
 	deps.RunAgent = func(_ context.Context, _ string, _ qgruntime.Provider, opts agent.Options) (agent.Result, error) {
@@ -2021,12 +1849,6 @@ func TestACPPromptPersistsToolActivityForFreshLoad(t *testing.T) {
 	}
 }
 
-// A COMPLETED TURN IS ONE STORE BATCH; ITS FAILURE IS ONE FAILURE. Persistence
-// used to append the buffered turn one event per call, so a failure part-way
-// left a durable prefix and the rule was "never append a dependent suffix after
-// a failed prerequisite". With the turn committed as a single batch there is
-// no suffix to protect: nothing of the turn is durable, the turn still reports
-// its real outcome, the warning is raised, and a fresh load finds no history.
 func TestACPPersistenceFailureCommitsNothingOfTheTurn(t *testing.T) {
 	deps := testDeps(t)
 	batches := 0
@@ -2076,8 +1898,6 @@ func TestACPPersistenceFailureCommitsNothingOfTheTurn(t *testing.T) {
 		t.Fatalf("durable events = %+v, want none: a failed batch must not leave a partial turn", events)
 	}
 
-	// A fresh instance loads the session and replays nothing: no orphan call,
-	// no answer whose prerequisite never landed.
 	loader := newHarness(t, deps)
 	defer loader.stop()
 	if err := loader.client.Call(ctx, MethodSessionLoad, LoadSessionParams{
@@ -2092,19 +1912,6 @@ func TestACPPersistenceFailureCommitsNothingOfTheTurn(t *testing.T) {
 	}
 }
 
-// TWO INSTANCES, ONE STORE: EACH TURN'S RECORDS STAY TOGETHER. An ACP
-// instance's turnMu serializes prompts within that instance only; two
-// instances that loaded the same session share nothing but the store, so the
-// store batch is the only thing standing between their turns. When the turn
-// was committed one event per call, another writer could land between two of
-// them and a fresh load paired user A with nothing and answer A with nothing.
-//
-// The seam here does not batch anything itself: it OBSERVES what production
-// hands it — the complete buffered turn — holds both writers at the commit
-// boundary until each has arrived, and then delegates to the real
-// Store.AppendEvents batch under the real session lock. Reverting persistTurn
-// to singleton writes fails this deterministically: the seam then sees
-// one-event batches, before any interleaving has to be provoked at all.
 func TestACPCompletedTurnsFromTwoInstancesStayContiguous(t *testing.T) {
 	deps := testDeps(t)
 	workspace := t.TempDir()
@@ -2118,7 +1925,6 @@ func TestACPCompletedTurnsFromTwoInstancesStayContiguous(t *testing.T) {
 	arrived := 0
 	release := make(chan struct{})
 	deps.PersistEvents = func(sessionID string, inputs []sessions.AppendEventInput) error {
-		// The whole turn, or the contiguity guarantee is already gone.
 		if len(inputs) != 4 {
 			t.Errorf("persist batch carried %d events, want the complete 4-event turn", len(inputs))
 		}
@@ -2183,7 +1989,6 @@ func TestACPCompletedTurnsFromTwoInstancesStayContiguous(t *testing.T) {
 	if len(events) != 8 {
 		t.Fatalf("durable events = %d, want 8", len(events))
 	}
-	// Each turn is a contiguous 4-record group in stored order.
 	for start := 0; start < 8; start += 4 {
 		group := events[start : start+4]
 		user := payloadString(group[0].Payload, "content")
@@ -2199,7 +2004,6 @@ func TestACPCompletedTurnsFromTwoInstancesStayContiguous(t *testing.T) {
 		}
 	}
 
-	// A fresh instance restores two correctly paired turns from that log.
 	deps.PersistEvents = nil
 	fresh := newHarness(t, deps)
 	defer fresh.stop()
@@ -2242,7 +2046,6 @@ func TestACPCompactionFailureFallsBackToRawHistory(t *testing.T) {
 	if _, err := deps.Store.AppendEvents(created.SessionID, []sessions.AppendEventInput{
 		{Type: sessions.EventMessage, Payload: map[string]any{"role": "user", "content": "raw question"}},
 		{Type: sessions.EventMessage, Payload: map[string]any{"role": "assistant", "content": "raw answer"}},
-		// JSON-valid but semantically invalid: rehydration rejects the missing summary.
 		{Type: sessions.EventCompaction, Payload: map[string]any{}},
 	}); err != nil {
 		t.Fatal(err)
@@ -2297,10 +2100,6 @@ func TestACPCompactionFailureFallsBackToRawHistory(t *testing.T) {
 	}
 }
 
-// sessionCapabilities is omitempty. The positive case is asserted above; this is
-// the other half — an agent that does NOT support list/resume must omit the key
-// entirely rather than send a null a client could read as "supported". Raised by
-// CodeRabbit.
 func TestSessionCapabilitiesAreOmittedWhenUnset(t *testing.T) {
 	encoded, err := json.Marshal(AgentCapabilities{LoadSession: true})
 	if err != nil {
@@ -2315,15 +2114,6 @@ func TestSessionCapabilitiesAreOmittedWhenUnset(t *testing.T) {
 	}
 }
 
-// A RESUME THAT CANNOT RESTORE ITS CONTEXT MUST FAIL, NOT SUCCEED QUIETLY.
-// Resume's entire contract is "carry on from where this left off". If the events
-// file is unreadable, the old behaviour registered the session anyway and
-// returned success: the client held a live session ID under the old identity
-// whose next prompt ran as a fresh conversation. Nothing on the wire said so.
-//
-// Load keeps the best-effort policy deliberately — it replays what it can and
-// warns — so both halves are asserted here to keep the two from being
-// accidentally unified again.
 func TestACPResumeFailsWhenHistoryCannotBeRestored(t *testing.T) {
 	deps := testDeps(t)
 	cwd := t.TempDir()
@@ -2345,8 +2135,6 @@ func TestACPResumeFailsWhenHistoryCannotBeRestored(t *testing.T) {
 	if err == nil {
 		t.Fatal("session/resume reported success despite unreadable history")
 	}
-	// And the session must not have been published: a prompt against it has to
-	// be refused, not silently answered with no context.
 	if err := resumer.client.Call(ctx, MethodSessionPrompt, PromptParams{
 		SessionID: meta.SessionID,
 		Prompt:    []ContentBlock{TextBlock("carry on")},
@@ -2354,7 +2142,6 @@ func TestACPResumeFailsWhenHistoryCannotBeRestored(t *testing.T) {
 		t.Fatal("a session whose resume failed was still promptable")
 	}
 
-	// Load is the deliberate exception and still opens.
 	loader := newHarness(t, deps)
 	defer loader.stop()
 	if err := loader.client.Call(ctx, MethodSessionLoad, LoadSessionParams{SessionID: meta.SessionID, Cwd: cwd, McpServers: []McpServer{}}, &LoadSessionResult{}); err != nil {
@@ -2404,8 +2191,6 @@ func TestACPResumeRejectsMissingPopulatedEventLog(t *testing.T) {
 	}
 }
 
-// payloadString reads one string field from a stored event's payload, which is
-// raw JSON once it has been read back from disk.
 func payloadString(payload any, key string) string {
 	raw, err := json.Marshal(payload)
 	if err != nil {

@@ -56,13 +56,10 @@ func TestDetailedTranscriptIncludesToolOutputBeyondLiveCap(t *testing.T) {
 	m.transcript = append(m.transcript, row)
 	m.flushed = len(m.transcript)
 
-	// Long generic tool output collapses in the live view (click to expand);
-	// the body is hidden behind a one-line summary.
 	compact := plainRender(t, m.renderRow(row, m.width, buildRowContext(m.transcript)))
 	assertNotContains(t, compact, "line-020")
 	assertContains(t, compact, "clique para expandir")
 
-	// The detailed transcript view (Ctrl+O) still shows the full, uncapped output.
 	updated, _ := m.Update(testKeyCtrl('o'))
 	next := updated.(model)
 	view := plainRender(t, next.View())
@@ -127,13 +124,11 @@ func transcriptViewTestModel() model {
 func TestPgUpDownScrollsDetailedTranscript(t *testing.T) {
 	m := transcriptViewTestModel()
 	m.altScreen = true
-	// Fill the transcript enough to overflow the 30-row viewport.
 	for i := 0; i < 60; i++ {
 		m.transcript = append(m.transcript, transcriptRow{kind: rowUser, text: "line content", final: true})
 	}
 	m.flushed = len(m.transcript)
 
-	// Enter detailed mode.
 	updated, _ := m.Update(testKeyCtrl('o'))
 	m = updated.(model)
 
@@ -144,14 +139,12 @@ func TestPgUpDownScrollsDetailedTranscript(t *testing.T) {
 		t.Fatal("sanity check failed: detailed transcript should start at bottom")
 	}
 
-	// PgUp reveals older content = positive scroll offset.
 	updated, _ = m.Update(testKey(tea.KeyPgUp))
 	m = updated.(model)
 	if m.chatScrollOffset <= 0 {
 		t.Fatalf("PgUp in detailed mode should scroll toward older content, got chatScrollOffset=%d", m.chatScrollOffset)
 	}
 
-	// PgDown scrolls back toward bottom.
 	updated, _ = m.Update(testKey(tea.KeyPgDown))
 	m = updated.(model)
 	if m.chatScrollOffset != 0 {
@@ -174,21 +167,18 @@ func TestUpDownArrowsScrollDetailedTranscript(t *testing.T) {
 		t.Fatal("sanity check failed: Ctrl+O should enter detailed mode")
 	}
 
-	// Arrow down scrolls one line toward newer content; at bottom it stays at 0.
 	updated, _ = m.Update(testKey(tea.KeyDown))
 	m = updated.(model)
 	if m.chatScrollOffset != 0 {
 		t.Fatalf("KeyDown at bottom should stay at 0, got %d", m.chatScrollOffset)
 	}
 
-	// Arrow up scrolls one line toward older content.
 	updated, _ = m.Update(testKey(tea.KeyUp))
 	m = updated.(model)
 	if m.chatScrollOffset != 1 {
 		t.Fatalf("KeyUp should scroll one line up, got chatScrollOffset=%d", m.chatScrollOffset)
 	}
 
-	// Arrow down scrolls back toward bottom.
 	updated, _ = m.Update(testKey(tea.KeyDown))
 	m = updated.(model)
 	if m.chatScrollOffset != 0 {

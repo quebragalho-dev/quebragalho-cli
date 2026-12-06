@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// baseRenderKeyInputs builds one stable, cacheable set of inputs for the row
-// cache key table. The row is a tool result so every text field the key carries
-// reads on screen through its card.
 func baseRenderKeyInputs() (model, transcriptRow, rowContext, cardRenderOptions, int, bool) {
 	m := newModel(context.Background(), Options{Cwd: "/work/qg"})
 	m.cwd = "/work/qg"
@@ -39,9 +36,6 @@ func baseRenderKeyInputs() (model, transcriptRow, rowContext, cardRenderOptions,
 	return m, row, rc, opts, 80, false
 }
 
-// renderTwice primes the cache with base inputs and renders once more with
-// mutated inputs. It reports how many times the render func ran: 1 means the
-// mutated inputs hit the base entry (a stale drawing), 2 means they missed.
 func renderTwice(t *testing.T, mutate func(*model, *transcriptRow, *rowContext, *cardRenderOptions, *int, *bool)) int {
 	t.Helper()
 	m, row, rc, opts, width, flush := baseRenderKeyInputs()
@@ -97,7 +91,6 @@ func TestRenderRowCacheKeyChangesMiss(t *testing.T) {
 		}},
 		{"id", func(_ *model, row *transcriptRow, rc *rowContext, _ *cardRenderOptions, _ *int, _ *bool) {
 			row.id = "call_2"
-			// Keep the rc-derived hint/arg/auto identical so only the id field changes.
 			rc.hints[rcKey(3, "call_2")] = rc.hints[rcKey(3, "call_1")]
 			rc.args[rcKey(3, "call_2")] = rc.args[rcKey(3, "call_1")]
 			rc.auto[rcKey(3, "call_2")] = rc.auto[rcKey(3, "call_1")]
@@ -125,7 +118,6 @@ func TestRenderRowCacheKeyChangesMiss(t *testing.T) {
 		}},
 		{"runID", func(_ *model, row *transcriptRow, rc *rowContext, _ *cardRenderOptions, _ *int, _ *bool) {
 			row.runID = 4
-			// Keep the rc-derived hint/arg/auto identical so only the runID field changes.
 			rc.hints[rcKey(4, "call_1")] = rc.hints[rcKey(3, "call_1")]
 			rc.args[rcKey(4, "call_1")] = rc.args[rcKey(3, "call_1")]
 			rc.auto[rcKey(4, "call_1")] = rc.auto[rcKey(3, "call_1")]
@@ -178,9 +170,6 @@ func TestRenderRowCacheKeyChangesMiss(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// The permission/askUser cases replace the base tool-result row, so
-			// prime the cache with the same replaced row to isolate the single
-			// field change under test.
 			if tc.name == "permission" || tc.name == "askUser" {
 				m, row, rc, opts, width, flush := baseRenderKeyInputs()
 				tc.mutate(&m, &row, &rc, &opts, &width, &flush)
@@ -195,7 +184,6 @@ func TestRenderRowCacheKeyChangesMiss(t *testing.T) {
 					t.Fatalf("base inputs must be stable")
 				}
 				_ = cache.render(firstKey, firstStable, render)
-				// Flip one more permission/askUser detail on top of the replaced row.
 				if tc.name == "permission" {
 					row.permission.Reason = "needs approval"
 				} else {
@@ -218,8 +206,6 @@ func TestRenderRowCacheKeyChangesMiss(t *testing.T) {
 	}
 }
 
-// TestRenderRowCacheKeyVersionPinsEntries guards the version field: entries
-// recorded under the current version never collide with another version.
 func TestRenderRowCacheKeyVersionPinsEntries(t *testing.T) {
 	m, row, rc, opts, width, flush := baseRenderKeyInputs()
 	key, stable := m.renderRowCacheKey(row, width, rc, opts, flush)
@@ -234,10 +220,6 @@ func TestRenderRowCacheKeyVersionPinsEntries(t *testing.T) {
 	}
 }
 
-// BenchmarkStreamRowDrawHits measures the per-frame cost of redrawing one
-// settled stream row: the cache is primed, so every op is a hit and the work
-// is key building plus the map lookup. The old string key copied the whole row
-// text on every frame; the struct key only copies headers.
 func BenchmarkStreamRowDrawHits(b *testing.B) {
 	m, row, _, opts, width, flush := baseRenderKeyInputs()
 	row.detail = baseRenderKeyInputsDetail()

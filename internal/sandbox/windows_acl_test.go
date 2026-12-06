@@ -48,25 +48,16 @@ func TestBuildWindowsACLPlanForWorkspaceWriteProfile(t *testing.T) {
 	assertWindowsACLEntry(t, plan, WindowsACLAllowWrite, `D:\cache`, cacheSID, false)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, `C:\workspace\vendor`, workspaceSID, false)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, `C:\workspace\.git`, workspaceSID, false)
-	// .qg is sandbox-owned metadata: its deny materializes so the directory
-	// cannot be created-and-owned by an isolated command first. .git above
-	// only guards (it is not sandbox-owned), so it keeps the old behaviour.
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, `C:\workspace\.qg`, workspaceSID, true)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, `C:\workspace\secret-write`, workspaceSID, false)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, `C:\workspace\secret-write`, cacheSID, false)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyRead, `C:\workspace\secret-read`, workspaceSID, true)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyRead, `C:\workspace\secret-read`, cacheSID, true)
 
-	// SID broadening is disabled, so the plan must not stamp shared system-path
-	// DenyWrite ACEs or revoke legacy capability SIDs. Revocation could weaken
-	// the boundary of a command launched by an earlier build.
 	assertNoSharedSystemDenyWrites(t, plan)
 	assertNoWindowsACLRevokes(t, plan)
 }
 
-// TestBuildWindowsACLPlanOmitsSharedDenyPathsWithoutDenyRead pins that
-// profiles without DenyRead never stamp shared system-path DenyWrite ACEs or
-// revoke old capability-SID guards that a running sandbox may still require.
 func TestBuildWindowsACLPlanOmitsSharedDenyPathsWithoutDenyRead(t *testing.T) {
 	home := t.TempDir()
 	plan, err := BuildWindowsACLPlan(WindowsSandboxCommandConfig{
@@ -88,9 +79,6 @@ func TestBuildWindowsACLPlanOmitsSharedDenyPathsWithoutDenyRead(t *testing.T) {
 	assertNoWindowsACLRevokes(t, plan)
 }
 
-// TestBuildWindowsACLPlanOmitsSharedDenyPathsWhenUnelevated pins that the
-// unelevated tier never stamps shared system-path DenyWrite ACEs (it also
-// never broadens the restricted-SID list).
 func TestBuildWindowsACLPlanOmitsSharedDenyPathsWhenUnelevated(t *testing.T) {
 	home := t.TempDir()
 	plan, err := BuildWindowsACLPlan(WindowsSandboxCommandConfig{
@@ -113,10 +101,6 @@ func TestBuildWindowsACLPlanOmitsSharedDenyPathsWhenUnelevated(t *testing.T) {
 	assertNoWindowsACLRevokes(t, plan)
 }
 
-// TestBuildWindowsACLPlanDoesNotRevokeLegacyGuards pins that a setup run does
-// not remove persistent guards installed by an older build. A previously
-// launched sandbox can still carry the legacy capability SID, so removing its
-// deny would widen that process's access.
 func TestBuildWindowsACLPlanDoesNotRevokeLegacyGuards(t *testing.T) {
 	home := t.TempDir()
 	plan, err := BuildWindowsACLPlan(WindowsSandboxCommandConfig{
@@ -223,12 +207,6 @@ func windowsPathListContains(paths []string, want string) bool {
 	return false
 }
 
-// TestDedupeWindowsACLEntriesKeepsInheritanceVariants pins NoInherit as part
-// of the entry identity: a direct-only deny and an inheritable deny on the
-// same path and SID are different ACL shapes, and collapsing them could
-// silently promote a deliberately non-inherited shared-path deny into an
-// inheritable one that SetNamedSecurityInfo would propagate across a huge
-// existing subtree.
 func TestDedupeWindowsACLEntriesKeepsInheritanceVariants(t *testing.T) {
 	entries := []WindowsACLEntry{
 		{Action: WindowsACLDenyWrite, Path: `C:\shared`, Capability: "S-1-5-21-1", NoInherit: true},
@@ -244,20 +222,6 @@ func TestDedupeWindowsACLEntriesKeepsInheritanceVariants(t *testing.T) {
 	}
 }
 
-// THE PLAN HAS TO CARRY THE ANCHOR, OR THE APPLY HAS NOTHING TO ENFORCE.
-//
-// The apply-side tests hand applyWindowsACLPathGroup an anchor directly, so they
-// pass whether or not anything ever sets one. This drives the real builder and
-// checks which entries come out anchored: the carveouts derived from a write
-// root, and not the paths the operator named, which have no owned tail and whose
-// intermediates are the operator's own business.
-//
-// NATIVE PATHS, NOT WINDOWS LITERALS. The builder is cross-platform and so is
-// this test, and the anchoring decision runs through pathWithinRoot, which is
-// filepath.Rel underneath. On Linux a backslash is an ordinary character, so
-// `C:\workspace\.git\hooks` is one component and is not under `C:\workspace`;
-// the neighbouring tests get away with such literals because they only compare
-// strings they built the same way and never ask whether one contains another.
 func TestBuildWindowsACLPlanAnchorsDerivedCarveouts(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -308,13 +272,6 @@ func TestBuildWindowsACLPlanAnchorsDerivedCarveouts(t *testing.T) {
 	}
 }
 
-// AND AN OUT-OF-ROOT READ-ONLY SUBPATH IS NOT ANCHORED AT ALL.
-//
-// ReadOnlySubpaths is a profile field an operator can set to any path. One
-// placed outside the write root is a configuration that works today, and
-// anchoring it to that root would turn it into a containment refusal: the
-// object is not under the root and never was. Only the paths that are actually
-// under it are held to it.
 func TestBuildWindowsACLPlanLeavesAnOutOfRootSubpathUnanchored(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -358,18 +315,6 @@ func TestBuildWindowsACLPlanLeavesAnOutOfRootSubpathUnanchored(t *testing.T) {
 	}
 }
 
-// A DENY ACE ON A PATH THAT DOES NOT EXIST YET DENIES NOTHING.
-//
-// The apply skips a missing target whose group carries no Materialize flag, so
-// a deny-write entry for <root>/.qg or <root>/.agents protects only a directory
-// somebody else created first. An isolated command can then create the directory
-// itself (creating a child of a granted write root is allowed) and write inside
-// it, inheriting the parent's capability allow ACE. The metadata-derived denies
-// must therefore materialize their targets: create the directory when it is
-// missing and stamp the inheritable deny on it, so the metadata stays
-// unwritable whether it existed before setup or not. Operator-named
-// ReadOnlySubpaths keep the old behaviour: creating arbitrary operator paths as
-// elevated setup would be host mutation, not confinement.
 func TestBuildWindowsACLPlanMaterializesProtectedMetadataWriteDenies(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -423,12 +368,6 @@ func TestBuildWindowsACLPlanMaterializesProtectedMetadataWriteDenies(t *testing.
 	}
 }
 
-// A DEDUPED DENY MUST NOT LOSE ITS MATERIALIZE FLAG.
-//
-// The same path can reach the plan twice: once operator-named (no materialize)
-// and once metadata-derived (materialize). Collapsing the pair must keep the
-// stronger shape, or whichever entry the dedupe sees first silently decides
-// whether the deny survives a missing target.
 func TestDedupeWindowsACLEntriesMergesMaterializeOnDuplicateDenyPaths(t *testing.T) {
 	entries := []WindowsACLEntry{
 		{Action: WindowsACLDenyWrite, Path: `C:\workspace\.qg`, Capability: "S-1-5-21-1"},
@@ -443,13 +382,6 @@ func TestDedupeWindowsACLEntriesMergesMaterializeOnDuplicateDenyPaths(t *testing
 	}
 }
 
-// THE FULL RESTRICTED TOKEN CHECKS READS TOO, SO IT NEEDS READ GRANTS.
-//
-// A profile with DenyRead runs without WRITE_RESTRICTED: the restricted-SID
-// check then applies to reads, and the workspace is unreadable unless the plan
-// grants the capability SIDs read access on it. These allow-read entries are
-// inert under WRITE_RESTRICTED (reads there already pass via the user identity)
-// and load-bearing without it.
 func TestBuildWindowsACLPlanGrantsCapabilityReadOnWriteRoots(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -474,10 +406,6 @@ func TestBuildWindowsACLPlanGrantsCapabilityReadOnWriteRoots(t *testing.T) {
 	assertWindowsACLEntry(t, plan, WindowsACLAllowRead, workspace, sid, false)
 }
 
-// mustResolveWindowsCredentialPath returns the spelling the Windows ACL plan
-// uses for an existing path: fully symlink-resolved. t.TempDir() sits under a
-// symlink on macOS (/var -> /private/var), so asserting the raw spelling
-// fails there while the plan is correct.
 func mustResolveWindowsCredentialPath(t *testing.T, path string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)
@@ -487,15 +415,6 @@ func mustResolveWindowsCredentialPath(t *testing.T, path string) string {
 	return resolved
 }
 
-// CREDENTIAL PATHS GET DENY ENTRIES WITHOUT MATERIALIZING.
-//
-// Credential stores (~/.ssh, tokens, ...) must be denied to the sandbox, but
-// the plan must never create them: materializing an absent ~/.ssh as elevated
-// setup would plant an admin-owned directory the user can no longer write,
-// breaking their own ssh. Best-effort like the Linux mount backend for absent
-// paths: deny what exists, skip what does not (a path created later is picked
-// up by the next on-demand apply, and creation races towards denial because the
-// apply denies whatever exists when it runs).
 func TestBuildWindowsACLPlanDeniesCredentialPathsWithoutMaterializing(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -520,8 +439,6 @@ func TestBuildWindowsACLPlanDeniesCredentialPathsWithoutMaterializing(t *testing
 	if err != nil {
 		t.Fatalf("WindowsWorkspaceCapabilitySID: %v", err)
 	}
-	// The plan stamps the resolved object, never the possibly-symlinked
-	// spelling the profile carried.
 	resolvedPresent := mustResolveWindowsCredentialPath(t, present)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyWrite, resolvedPresent, sid, false)
 	assertWindowsACLEntry(t, plan, WindowsACLDenyRead, resolvedPresent, sid, false)
@@ -532,20 +449,11 @@ func TestBuildWindowsACLPlanDeniesCredentialPathsWithoutMaterializing(t *testing
 	}
 }
 
-// CARVEOUTS STAY READABLE INSIDE A DENIED CREDENTIAL ROOT.
-//
-// A directory-level credential deny (QG's own config dir) would otherwise hide
-// the supported non-secret subtrees (plugins, specialists, commands) whose
-// contents run through the sandbox. The carveout allow-read ACEs sit on the
-// child objects themselves, so they win over the inherited parent deny.
 func TestBuildWindowsACLPlanKeepsCredentialCarveoutsReadable(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
 	parent := t.TempDir()
 	carveout := filepath.Join(parent, "plugins")
-	// The allow entry names an existing object: a carveout created later is
-	// picked up by the next plan build (and its hash change re-triggers the
-	// on-demand apply) instead of being spelled raw.
 	if err := os.Mkdir(carveout, 0o700); err != nil {
 		t.Fatalf("mkdir carveout: %v", err)
 	}
@@ -589,8 +497,6 @@ func TestBuildWindowsACLPlanMarksNoPropagateExistingOnHostTempRoots(t *testing.T
 	t.Setenv("TMP", hostTemp)
 	t.Setenv("TMPDIR", hostTemp)
 
-	// 1. PermissionProfileFromPolicyForGOOS marks host temp roots with
-	// NoPropagateExisting while keeping the workspace root propagating.
 	profile := PermissionProfileFromPolicyForGOOS(workspace, DefaultPolicy(), nil, "windows")
 	resolvedWorkspace := normalizeProfilePath(workspace)
 	resolvedTemp := normalizeProfilePath(hostTemp)
@@ -613,8 +519,6 @@ func TestBuildWindowsACLPlanMarksNoPropagateExistingOnHostTempRoots(t *testing.T
 		t.Fatalf("expected both workspace (%v) and host temp (%v) in WriteRoots: %#v", sawWorkspace, sawTemp, profile.FileSystem.WriteRoots)
 	}
 
-	// 2. BuildWindowsACLPlan propagates NoPropagateExisting to host temp allow
-	// entries even when a caller constructs WritableRoot without setting the flag.
 	plan, err := BuildWindowsACLPlan(WindowsSandboxCommandConfig{
 		SandboxHome:    home,
 		WorkspaceRoots: []string{workspace},
@@ -644,7 +548,6 @@ func TestBuildWindowsACLPlanMarksNoPropagateExistingOnHostTempRoots(t *testing.T
 		}
 	}
 
-	// 3. If the workspace root itself IS TEMP, it must keep full propagation.
 	sameRootProfile := PermissionProfileFromPolicyForGOOS(hostTemp, DefaultPolicy(), nil, "windows")
 	for _, root := range sameRootProfile.FileSystem.WriteRoots {
 		if windowsCapabilityPathKey(normalizeProfilePath(root.Root)) == windowsCapabilityPathKey(resolvedTemp) && root.NoPropagateExisting {
@@ -652,7 +555,6 @@ func TestBuildWindowsACLPlanMarksNoPropagateExistingOnHostTempRoots(t *testing.T
 		}
 	}
 
-	// 4. Duplicate entries fail safe: full propagation wins if either requires it.
 	deduped := dedupeWindowsACLEntries([]WindowsACLEntry{
 		{Action: WindowsACLAllowWrite, Path: hostTemp, Capability: "S-1-5-21-1-2-3-4", NoPropagateExisting: true},
 		{Action: WindowsACLAllowWrite, Path: hostTemp, Capability: "S-1-5-21-1-2-3-4", NoPropagateExisting: false},

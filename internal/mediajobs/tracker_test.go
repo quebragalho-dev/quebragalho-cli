@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// fakeGateway scripts VideoStatus answers per job id, records CancelVideo
-// calls, and feeds DownloadVideo from a script or error.
 type fakeGateway struct {
 	mu         sync.Mutex
 	statuses   map[string][]statusAnswer
@@ -375,7 +373,6 @@ func TestTrackVideoNeverOverwrites(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tracker.root, "qg-media"), 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	// The exact name the tracker would pick first (same day, same slug).
 	stem := time.Now().Format("2006-01-02") + "-um-farol"
 	occupied := filepath.Join(tracker.root, "qg-media", stem+".mp4")
 	if err := os.WriteFile(occupied, []byte("old-bytes"), 0o600); err != nil {
@@ -419,8 +416,6 @@ func TestTrackerDuplicateJob(t *testing.T) {
 	}
 }
 
-// blockingGateway holds the download open until released, so tests can
-// Cancel mid-download.
 type blockingGateway struct {
 	*fakeGateway
 	started chan string
@@ -441,8 +436,6 @@ func (g *blockingGateway) DownloadVideo(ctx context.Context, id string, w io.Wri
 }
 
 func TestTrackVideoCancelAfterCompletionDownloads(t *testing.T) {
-	// B2: entre o último poll e o Cancel o gateway concluiu. O Cancel não
-	// pode DELETar às cegas: confirma, baixa e reporta "já pronto".
 	gateway := newFakeGateway()
 	gateway.statuses["job-c"] = []statusAnswer{
 		{status: "running", progress: 10},
@@ -594,11 +587,6 @@ func waitForStatusCalls(t *testing.T, gateway *fakeGateway, id string, n int) {
 }
 
 func TestTrackVideoCloseRemovesTempAndPartial(t *testing.T) {
-	// A1: quem abriu o arquivo é quem limpa. O Close cancela o ctx e
-	// espera a goroutine (com teto); a goroutine dona fecha e remove o
-	// próprio temp, e o Close só varre o que sobrou — nunca apaga um
-	// arquivo ainda aberto (Windows). O teste espera o fim da goroutine
-	// em vez de depender de remover arquivo aberto.
 	inner := newFakeGateway()
 	inner.statuses["job-close"] = []statusAnswer{{status: "completed", progress: 100}}
 	gateway := &blockingGateway{fakeGateway: inner, started: make(chan string, 1), release: make(chan struct{})}
@@ -608,8 +596,6 @@ func TestTrackVideoCloseRemovesTempAndPartial(t *testing.T) {
 	if err := tracker.TrackVideo("job-close", "m", "M", "ondas", 5, "720p", "1.00"); err != nil {
 		t.Fatalf("TrackVideo: %v", err)
 	}
-	// O started só dispara dentro do DownloadVideo, depois de o temp ser
-	// criado e registrado: a partir daqui o tempPath existe.
 	select {
 	case <-gateway.started:
 	case <-time.After(5 * time.Second):
@@ -630,14 +616,10 @@ func TestTrackVideoCloseRemovesTempAndPartial(t *testing.T) {
 	if _, err := os.Stat(tempPath); err != nil {
 		t.Fatalf("setup: staged temp missing: %v", err)
 	}
-	// O Close cancela o ctx: o fake respeita (como o cliente real) e o
-	// dono fecha e remove o próprio temp antes de terminar.
 	tracker.Close()
 	if _, err := os.Stat(tempPath); !os.IsNotExist(err) {
 		t.Fatalf("staged temp survived Close: %v", err)
 	}
-	// A goroutine terminou dentro do Close: o download abortado virou
-	// falha, nunca completed.
 	failed := collector.waitKind(t, EventFailed)
 	if failed.JobID != "job-close" {
 		t.Fatalf("failed = %#v, want job-close", failed)
@@ -645,9 +627,6 @@ func TestTrackVideoCloseRemovesTempAndPartial(t *testing.T) {
 }
 
 func TestTrackVideoCloseSweepsStalePaths(t *testing.T) {
-	// A varredura do Close remove o que ficou registrado sem dono em voo
-	// (goroutine travada que ignorou o cancelamento, teto estourado):
-	// arquivos já fechados, removíveis em qualquer plataforma.
 	tracker := New(newFakeGateway(), t.TempDir())
 	tracker.SetNotify(newEventCollector().sink)
 	staged, err := os.CreateTemp("", "qg-video-*.mp4")

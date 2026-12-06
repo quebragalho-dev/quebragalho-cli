@@ -19,8 +19,6 @@ func updateNoticeTestConfig(now time.Time) updatenotice.Config {
 		InstallMethod:  update.InstallMethodStandalone,
 		Env:            func(string) string { return "" },
 		Now:            func() time.Time { return now },
-		// Unroutable: a refresh would fail fast if one ever ran, so any
-		// recorded check proves the code path, never the network.
 		GitHubEndpoint: "http://127.0.0.1:1/",
 		NpmEndpoint:    "http://127.0.0.1:1/",
 	}
@@ -90,9 +88,6 @@ func TestUpdateNoticeFormsByWidth(t *testing.T) {
 }
 
 func TestUpdateNoticeFitsWholeFormOrNone(t *testing.T) {
-	// With no path the notice stands alone: each width below sits exactly
-	// on a form boundary, holding the whole form or nothing — never a cut
-	// version — and never overflowing the width.
 	for _, tc := range []struct {
 		width int
 		want  string
@@ -133,9 +128,6 @@ func TestUpdateNoticeYieldsOnNarrowWidth(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	m.cwd = ""
 	m.updateAvailable = "0.0.11"
-	// Width 32: the right side no longer fits so it drops, and the 11-cell
-	// tiny form still loses to the two-cell gap — while mode and effort stay
-	// whole on the left.
 	got := plainRender(t, m.statusLine(32))
 	assertNotContains(t, got, "nova")
 	for _, want := range []string{"automático", "n/d"} {
@@ -152,8 +144,6 @@ func updateNoticeLongCwdModel(t *testing.T) model {
 }
 
 func TestUpdateNoticeSharesSpaceWithWorkspace(t *testing.T) {
-	// With a long cwd at 100, the notice must still show whole while the
-	// path truncates to make room for it.
 	m := updateNoticeLongCwdModel(t)
 	got := plainRender(t, m.statusLine(100))
 	assertContains(t, got, "nova versão 0.0.12 · reinicie para instalar")
@@ -162,8 +152,6 @@ func TestUpdateNoticeSharesSpaceWithWorkspace(t *testing.T) {
 }
 
 func TestUpdateNoticeDowngradesBeforeDroppingPath(t *testing.T) {
-	// At 66 the full form no longer fits next to the path: the path shrinks
-	// to its floor and the notice steps down, instead of vanishing.
 	m := updateNoticeLongCwdModel(t)
 	got := plainRender(t, m.statusLine(66))
 	assertContains(t, got, "nova 0.0.12 · reinicie")
@@ -176,11 +164,6 @@ func TestUpdateNoticeDowngradesBeforeDroppingPath(t *testing.T) {
 }
 
 func TestUpdateNoticeDropsPathAndNoticeTogether(t *testing.T) {
-	// Narrow enough that path plus notice cannot coexist: both drop
-	// together and stay hidden on narrower widths, so the path never
-	// reappears once displaced and the notice never upgrades alone.
-	// The notice returns only when both fit again (at 50 the tiny form
-	// shows next to the truncated path).
 	m := updateNoticeLongCwdModel(t)
 	for _, width := range []int{33, 41} {
 		got := plainRender(t, m.statusLine(width))
@@ -194,11 +177,6 @@ func TestUpdateNoticeDropsPathAndNoticeTogether(t *testing.T) {
 }
 
 func TestUpdateNoticeKeepsPathHiddenWhenNothingFits(t *testing.T) {
-	// Too narrow for path plus notice: both drop together, so the line
-	// with a pending notice shows only the mode and effort. Without a
-	// notice the same width still shows the truncated path ("/priv…"),
-	// which is why a hidden notice keeps the path hidden instead of
-	// handing it the room back.
 	withNotice := updateNoticeLongCwdModel(t)
 	got := plainRender(t, withNotice.statusLine(32))
 	assertNotContains(t, got, "nova")
@@ -211,8 +189,6 @@ func TestUpdateNoticeKeepsPathHiddenWhenNothingFits(t *testing.T) {
 }
 
 func TestUpdateNoticeAbsentKeepsWorkspaceByteIdentical(t *testing.T) {
-	// No new version: the footer renders exactly as pinned, with the
-	// workspace taking every free cell and the cache segment docked right.
 	m := batchThreeLiveModel(t)
 	m.cwd = "/private/var/folders/dt/xyz/T/opencode/t5/ws-D"
 	got := plainRender(t, m.statusLine(120))

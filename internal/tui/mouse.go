@@ -8,25 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// mouseModeEnv forces a mouse mode: "all", "cell", or "off"/"none". It exists
-// because the failure it guards against is invisible from here and total for the
-// user: a terminal we guessed wrong about delivers no mouse events at all, and
-// there is no in-app way to recover. Anything unrecognised is ignored rather
-// than treated as "off", so a typo cannot silently kill the mouse.
 const mouseModeEnv = "QG_MOUSE_MODE"
 
-// mouseModeFor picks the mouse reporting mode, preferring the widest support
-// over the nicest behaviour.
-//
-// The trade is asymmetric. AllMotion (1003) buys exactly one thing, hover
-// highlighting, because wheel, click and drag all arrive under CellMotion
-// (1002). But when a terminal does not implement 1003, it does not degrade to
-// 1002: no mouse event arrives at all. The app holds the alternate screen, so
-// the terminal's own scrollback and wheel are gone too, and the user is left
-// with no way to scroll by mouse. A long answer then looks like a hang rather
-// than like a missing highlight, which is how #870 was reported.
-//
-// So AllMotion is asked for only where it is known to work.
 func mouseModeFor(goos string, env func(string) string, underPRoot bool) tea.MouseMode {
 	switch strings.ToLower(strings.TrimSpace(env(mouseModeEnv))) {
 	case "all":
@@ -45,39 +28,11 @@ func mouseModeFor(goos string, env func(string) string, underPRoot bool) tea.Mou
 	return tea.MouseModeAllMotion
 }
 
-// windowsTerminalReportsAllMotion reports whether the Windows terminal in use is
-// one that handles 1003.
-//
-// Identified terminals are trusted: Windows Terminal sets WT_SESSION, and hosts
-// like VS Code and mintty set TERM_PROGRAM. The legacy console host sets
-// neither, and it is what a user gets by double-clicking qg.exe or running it
-// from an old cmd window, so an unidentified Windows terminal is assumed to be
-// that one. Guessing wrong in this direction costs a hover highlight; guessing
-// wrong in the other direction costs every mouse event.
-// KNOWN LIMIT: these variables are INHERITED, so they answer for the process
-// that set them rather than for the console host attached right now. A shell
-// launched from Windows Terminal, or from Git Bash, that later runs qg.exe
-// against the legacy console still carries them, and this returns true for a
-// host that may drop every mouse event.
-//
-// Left as is on purpose. Deciding it properly means asking the console host
-// rather than the environment, and erring the other way costs every Windows
-// Terminal user their hover highlighting for a case that needs an unusual
-// launch path to reach. QG_MOUSE_MODE=cell is the recourse in the meantime,
-// which is the main reason that override exists.
-// TestInheritedWindowsTerminalEnvStillAsksForAllMotion pins this, so it is a
-// documented limit rather than a surprise.
 func windowsTerminalReportsAllMotion(env func(string) string) bool {
 	return strings.TrimSpace(env("WT_SESSION")) != "" ||
 		strings.TrimSpace(env("TERM_PROGRAM")) != ""
 }
 
-// parseTracerPid returns true when /proc/self/status contains a non-zero
-// TracerPid. This detects any ptrace tracer (PRoot, gdb, strace, dlv, etc.),
-// not PRoot specifically. That's intentional: under any ptrace tracer the
-// AllMotion (1003) sequence is unreliable, so CellMotion is the safer
-// fallback. The only loss is hover-highlighting, which has no functional
-// impact.
 func parseTracerPid(data []byte) bool {
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, "TracerPid:") {
@@ -108,20 +63,8 @@ type mouseSelectionTarget struct {
 	Index int
 }
 
-// scrollChatExtendingSelection scrolls the chat and, if a drag-selection is in
-// progress, extends its cursor to the mouse's current position against the
-// POST-scroll viewport — mirroring what a mouseMotion event does. Without this, a
-// selection's cursor is only ever updated by actual mouse movement (see
-// handleTranscriptSelectionMouse's mouseMotion case): a wheel-scroll event is a
-// distinct message type that never reaches that code, so scrolling while
-// selecting left the selection frozen at whatever line the mouse last physically
-// moved over — capped at the viewport that was visible before the scroll.
 func (m model) scrollChatExtendingSelection(delta int, msg tea.MouseMsg) model {
 	m = m.scrollChat(delta)
-	// Gate on dragging, not active alone: after release the selection stays
-	// active through the async copy-command grace window, but the drag is
-	// over — a wheel-scroll then must not keep moving the released cursor,
-	// mirroring the mouseMotion gate in handleTranscriptSelectionMouse.
 	if !m.transcriptSelection.dragging {
 		return m
 	}
@@ -132,20 +75,9 @@ func (m model) scrollChatExtendingSelection(delta int, msg tea.MouseMsg) model {
 }
 
 func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	// A click is a deliberate action, same as a keypress — it means the user
-	// moved on to something else, so it disarms a stale Esc cancel-confirmation
-	// rather than leaving it armed for some later, unrelated Esc to act on.
-	// Scoped to actual clicks (not hover/motion/wheel), since motion events fire
-	// continuously while the mouse merely sits over the terminal and would
-	// otherwise defeat the confirmation window on every render tick.
 	if mouseLeftPress(msg) || mouseRightPress(msg) {
 		m = m.disarmCancelConfirmation()
 	}
-	// A right-click pastes the clipboard straight into the focused field — no
-	// menu. pasteFromClipboardCmd reads the clipboard off the Update goroutine; the
-	// clipboardReadMsg result is routed by routePaste to wherever input is focused
-	// (composer, wizard, setup) or swallowed on a surface with no text field.
-	// Keyboard/selection copy-paste keep working unchanged.
 	if mouseRightPress(msg) {
 		return m, pasteFromClipboardCmd()
 	}
@@ -189,8 +121,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	}
-	// A plain click on a composer attachment chip or thumbnail opens that
-	// attachment. Ctrl/Alt clicks keep their file-link meaning.
 	if mouseLeftPress(msg) && !fileLinkClickModifier(mouseEvent(msg).Mod) {
 		if chip, ok := m.attachmentChipAtMouse(msg); ok {
 			return m.openAttachment(chip)
@@ -199,16 +129,10 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if next, cmd, ok := m.handleComposerSelectionMouse(msg); ok {
 		return next, cmd
 	}
-	// A left press on the compact subagents line expands the panel.
 	if mouseLeftPress(msg) && m.subagentsCompactHit(msg) {
 		m.subagents.expanded = true
 		return m, nil
 	}
-	// A modifier+click on an existing file opens it instead of starting a
-	// selection: with the mouse captured the terminal surrenders clicks to the
-	// app, so waiting for the terminal to open OSC 8 links never works. Plain
-	// clicks (and clicks on non-link text) fall through to selection below.
-	// Cmd+click reaches the app as a plain click, so linkClickMod adds it back.
 	linkMod := linkClickMod(msg)
 	if mouseLeftPress(msg) && fileLinkClickModifier(linkMod) {
 		if line, ok := m.transcriptLineAtMouse(msg); ok {
@@ -231,9 +155,6 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if next, cmd, ok := m.handleTranscriptSelectionMouse(msg); ok {
 		return next, cmd
 	}
-	// A plain hover (cursor moved, no button pressed) never matches the
-	// press/drag/release cases above, so it falls through here — resolve what's
-	// under the cursor so it can render with the hover highlight.
 	if mouseHover(msg) {
 		return m.updateHoverTarget(msg), nil
 	}
@@ -308,7 +229,7 @@ func (m *model) clearMouseSelection() {
 
 func (m model) wantsMouseCapture() bool {
 	if m.mouseReleased {
-		return false // user released the mouse for native text selection/copy
+		return false
 	}
 	return m.altScreen && (m.setupWantsMouseCapture() || m.chatWantsMouseCapture() || m.mcpAddWizard != nil || m.mcpManager != nil || m.picker != nil || m.terminalAttach != nil || m.suggestionsActive())
 }
@@ -476,14 +397,14 @@ func (wizard *mcpAddWizardState) mcpAddWizardResultActionStartRow() int {
 	if wizard == nil {
 		return 0
 	}
-	row := 7 // top border + step + separator + title + server + transport + saved/tools line
+	row := 7
 	if wizard.err != "" {
 		row += 2
 	}
 	if wizard.result.Message != "" {
 		row++
 	}
-	row++ // blank line before actions
+	row++
 	return row
 }
 
@@ -497,9 +418,6 @@ func (m *model) selectModelPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarget
 			return mouseSelectionTarget{}, false
 		}
 		visible, start, _ := m.modelPalettePage()
-		// Mirror modelPaletteOverlay: top border, "modelo" header, search
-		// line, optional load-error line, then rows with faint group labels;
-		// the selected row owns an extra line when it shows a detail.
 		y := 3
 		if strings.TrimSpace(m.modelPickerLoadError) != "" {
 			y++
@@ -533,8 +451,6 @@ func (m *model) selectModelPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarget
 	}
 	maxVisible := minInt(pickerOverlayMaxVisible, len(m.picker.items))
 	start := m.picker.scroll.resolve(len(m.picker.items), maxVisible, clampInt(m.picker.selected, 0, len(m.picker.items)-1))
-	// Mirror modelPickerOverlay: search line, optional load-error line,
-	// separator, then one header line per group before its items.
 	y := 3
 	if strings.TrimSpace(m.modelPickerLoadError) != "" {
 		y++
@@ -571,16 +487,12 @@ func (m *model) selectGenericPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarg
 	if !ok {
 		return mouseSelectionTarget{}, false
 	}
-	// The theme picker has a right-hand visual preview on wider terminals. It is
-	// deliberately non-interactive: clicking a color sample must not select a
-	// list item merely because it shares that row's y-coordinate.
 	if m.picker.kind == pickerTheme {
 		overlayWidth := minInt(width, pickerOverlayMaxWidth)
 		if overlayWidth < pickerOverlayMinWidth {
 			overlayWidth = width
 		}
 		listWidth, _, showPreview := themePickerColumnWidths(maxInt(1, overlayWidth-4))
-		// styledBlockFillTitle contributes a left border and one-cell inset.
 		if showPreview && hit.x >= listWidth+2 {
 			return mouseSelectionTarget{}, false
 		}
@@ -592,7 +504,6 @@ func (m *model) selectGenericPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarg
 	upMore := 0
 	downMore := 0
 	if m.picker.kind == pickerConfig {
-		// Mirror pickerOverlay: full window or compact title frame, same plan.
 		var compact bool
 		compact, start, visible, upMore, downMore, details = m.configPickerPlan(width, details)
 		if compact {
@@ -603,8 +514,6 @@ func (m *model) selectGenericPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarg
 		start = m.picker.scroll.resolve(len(m.picker.items), maxVisible, selected)
 		visible = m.picker.items[start : start+maxVisible]
 	}
-	// y=0 titled top border, y=1 search line, y=2 separator; rows begin after
-	// the optional header lines (only the voice first-use panel has any).
 	overlayWidth := minInt(width, pickerOverlayMaxWidth)
 	if overlayWidth < pickerOverlayMinWidth {
 		overlayWidth = width
@@ -622,8 +531,6 @@ func (m *model) selectGenericPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarg
 			line++
 			lastGroup = item.Group
 		}
-		// A rendered detail line belongs to its item: a click anywhere on the
-		// two-line block selects the same row.
 		rowLines := 1
 		if details && item.Detail != "" {
 			rowLines = 2
@@ -639,9 +546,6 @@ func (m *model) selectGenericPickerAtMouse(msg tea.MouseMsg) (mouseSelectionTarg
 	return mouseSelectionTarget{}, false
 }
 
-// selectCompactConfigPickerAtMouse hit-tests the compact /config frame:
-// titled top border, one optional paging line, the selected row. It mirrors
-// the compact branch of pickerOverlay line for line.
 func (m *model) selectCompactConfigPickerAtMouse(hit mouseOverlayHit, visible []pickerItem, start, upMore, downMore int) (mouseSelectionTarget, bool) {
 	line := 1
 	if upMore > 0 || downMore > 0 {

@@ -50,9 +50,6 @@ func (m model) syncPeerIdentity() model {
 	return m
 }
 
-// peerPublishedName avoids advertising the first prompt as a stable identity
-// while the background title generator is still choosing a useful session
-// title. Explicitly named, resumed, and generated titles remain visible.
 func (m model) peerPublishedName() string {
 	sessionID := m.activeSession.SessionID
 	name := strings.TrimSpace(m.activeSession.Title)
@@ -181,8 +178,6 @@ func (m model) handlePeerApprovalExpired(messageID string) (model, tea.Cmd) {
 }
 
 func (m model) handleReleasedPeerMessage(message peermsg.InboundMessage) (model, tea.Cmd) {
-	// Pending and queued releases both go through the transition so the
-	// queue/pending writes have a single owner, in every prompt phase.
 	_ = m.promptTransition(PromptEvReleasePeer, promptArgs{released: &message})
 	return m.deliverPeerMessage(message)
 }

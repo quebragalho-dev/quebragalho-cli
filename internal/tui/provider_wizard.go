@@ -37,8 +37,6 @@ func (model providerWizardModel) displayLabel() string {
 	if id := strings.TrimSpace(model.ID); id != "" {
 		return id
 	}
-	// ID-less sentinel rows built in currentModel ("model name required",
-	// "no matching models") would otherwise render blank.
 	return strings.TrimSpace(model.Description)
 }
 
@@ -87,18 +85,12 @@ func providerWizardProfile(provider providercatalog.Descriptor, model string, ap
 		APIFormat:    providerWizardAPIFormat(provider),
 		Model:        firstProviderDisplayValue(model, provider.DefaultModel),
 	}
-	// Catalog custom headers belong to the catalog endpoint: the resolver only
-	// applies them when the base URL is the default, so a profile built against a
-	// staging/proxy/custom override must not bake them in either — otherwise
-	// attribution leaks to an arbitrary host.
 	if sameProviderBaseURL(resolvedBaseURL, provider.DefaultBaseURL) {
 		profile.CustomHeaders = maps.Clone(provider.CustomHeaders)
 	}
 	if apiKey = strings.TrimSpace(apiKey); apiKey != "" {
 		profile.APIKey = apiKey
 	} else if env := firstProviderDisplayValue(provider.AuthEnvVars...); provider.RequiresAuth && env != "" {
-		// A blank credential step means the profile reads the catalog's env var
-		// at runtime rather than storing a pasted key.
 		profile.APIKeyEnv = env
 	}
 	return profile

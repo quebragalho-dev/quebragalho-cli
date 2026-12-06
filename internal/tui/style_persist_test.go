@@ -87,7 +87,6 @@ func TestBareStyleCommandOpensPicker(t *testing.T) {
 			t.Errorf("option %d (%s) has no Portuguese description", i, item.Value)
 		}
 	}
-	// Default style is concise: the picker must preselect it.
 	if next.picker.selected != 1 {
 		t.Fatalf("picker selected = %d, want 1 (current concise style)", next.picker.selected)
 	}
@@ -126,8 +125,6 @@ func TestStyleCommandAcceptsPortugueseSynonyms(t *testing.T) {
 			if m.responseStyle != tc.want {
 				t.Fatalf("responseStyle = %q, want %q", m.responseStyle, tc.want)
 			}
-			// The stored value feeds agent.Options.ResponseStyle when a run
-			// starts, so it must stay English even for Portuguese input.
 			if m.responseStyle != tc.want {
 				t.Fatalf("agent-bound responseStyle = %q, want %q", m.responseStyle, tc.want)
 			}
@@ -148,7 +145,7 @@ func TestStylePickerSelectionAppliesAndPersists(t *testing.T) {
 	if m.picker == nil || m.picker.kind != pickerStyle {
 		t.Fatalf("expected style picker to open, got %#v", m.picker)
 	}
-	m.picker.selected = 2 // Explicativo.
+	m.picker.selected = 2
 	updated, _ := m.choosePicker()
 	next := updated.(model)
 	if next.responseStyle != "explanatory" {
@@ -185,8 +182,6 @@ func TestStyleCommandUnknownValue(t *testing.T) {
 }
 
 func TestStyleCommandSaveFailureWarns(t *testing.T) {
-	// A directory as config path forces config.SetResponseStyle to fail, both
-	// for the typed command and for the picker selection.
 	checkNotSaved := func(t *testing.T, m model) {
 		t.Helper()
 		if m.responseStyle != "explanatory" {
@@ -212,7 +207,7 @@ func TestStyleCommandSaveFailureWarns(t *testing.T) {
 		if m.picker == nil || m.picker.kind != pickerStyle {
 			t.Fatalf("expected style picker to open, got %#v", m.picker)
 		}
-		m.picker.selected = 2 // Explicativo.
+		m.picker.selected = 2
 		updated, _ := m.choosePicker()
 		next, ok := updated.(model)
 		if !ok {
@@ -228,13 +223,9 @@ func TestStyleCommandWithoutConfigPathIsSessionOnly(t *testing.T) {
 	if m.responseStyle != "review" {
 		t.Fatalf("responseStyle = %q, want review", m.responseStyle)
 	}
-	// A change surfaces the transient notice (no transcript card), so the
-	// session-only scope is reported there.
 	if want := "Estilo: revisão · só nesta sessão"; m.transientNotice.text != want {
 		t.Fatalf("notice = %q, want %q", m.transientNotice.text, want)
 	}
-	// Repeating the same value renders the state card, which carries the
-	// session-only note.
 	m = runStyleCommand(m, "/style review")
 	if !transcriptContains(m.transcript, "Vale só nesta sessão") {
 		t.Fatalf("expected session-only note, got %#v", m.transcript)

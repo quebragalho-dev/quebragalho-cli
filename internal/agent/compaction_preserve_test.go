@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// stateConversation is a long enough conversation that Compact elides a middle
-// containing an update_plan call and a loaded skill (call + result).
 func stateConversation() []qgruntime.Message {
 	return []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "system"},
@@ -39,7 +37,6 @@ func compactStateConversation(t *testing.T, messages []qgruntime.Message) string
 	if err != nil {
 		t.Fatalf("Compact returned error: %v", err)
 	}
-	// [system, summaryUserMsg, ...suffix] — the summary is the message after system.
 	if len(compacted) < 2 || compacted[1].Role != qgruntime.MessageRoleUser {
 		t.Fatalf("unexpected compacted shape: %#v", compacted)
 	}
@@ -301,7 +298,6 @@ func TestCompactWithoutStateHasNoPreserveSections(t *testing.T) {
 }
 
 func TestCompactCarriesPreservedStateAcrossRepeatedCompaction(t *testing.T) {
-	// First compaction: real update_plan + skill load in the elided middle.
 	first, err := Compact(stateConversation(), CompactionOptions{
 		PreserveLast: 2,
 		Summarize:    func([]qgruntime.Message) (string, error) { return "FIRST SUMMARY", nil },
@@ -310,8 +306,6 @@ func TestCompactCarriesPreservedStateAcrossRepeatedCompaction(t *testing.T) {
 		t.Fatalf("first Compact: %v", err)
 	}
 
-	// Grow the history so the first summary (which holds the preserved sections,
-	// but no real tool calls) falls into the SECOND compaction's middle.
 	second := append([]qgruntime.Message{}, first...)
 	second = append(second,
 		qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: "what next"},
@@ -320,7 +314,6 @@ func TestCompactCarriesPreservedStateAcrossRepeatedCompaction(t *testing.T) {
 		qgruntime.Message{Role: qgruntime.MessageRoleAssistant, Content: "done"},
 	)
 
-	// The second summarizer deliberately DROPS the preserved sections.
 	out, err := Compact(second, CompactionOptions{
 		PreserveLast: 2,
 		Summarize:    func([]qgruntime.Message) (string, error) { return "SECOND SUMMARY with no preserved sections", nil },
@@ -332,7 +325,6 @@ func TestCompactCarriesPreservedStateAcrossRepeatedCompaction(t *testing.T) {
 		t.Fatalf("unexpected compacted shape: %#v", out)
 	}
 	newSummary := out[1].Content
-	// Plan and skill must survive even though the summarizer didn't copy them.
 	if !strings.Contains(newSummary, preservedStateLabel) || !strings.Contains(newSummary, "write code") {
 		t.Fatalf("active plan lost on the second compaction: %q", newSummary)
 	}
@@ -386,10 +378,6 @@ func TestCompactCarriesLoadedToolsAndProjectInstructionsAcrossRepeatedCompaction
 	}
 }
 
-// TestCompactPreservesSkillBodyWithMarkdownHeadings is CodeRabbit's regression:
-// a verbatim skill body containing ## / ### headings (and a code fence) must
-// round-trip across TWO compactions without truncation or bogus extra skills —
-// which the old markdown-delimited format could not guarantee.
 func TestCompactPreservesSkillBodyWithMarkdownHeadings(t *testing.T) {
 	body := "## Usage\nrun it\n### Examples\n```\nzero do\n```\n## Notes\ndone"
 	conv := []qgruntime.Message{
@@ -423,7 +411,6 @@ func TestCompactPreservesSkillBodyWithMarkdownHeadings(t *testing.T) {
 	}
 
 	first := mustContainBody("first", conv)
-	// Second compaction with NO fresh tool calls and a summarizer that drops it.
 	second := append(append([]qgruntime.Message{}, first...),
 		qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: "more"},
 		qgruntime.Message{Role: qgruntime.MessageRoleAssistant, Content: "ok"},
@@ -473,7 +460,6 @@ func TestCapBodyShortBodyUnchanged(t *testing.T) {
 }
 
 func TestCapBodyRespectsByteBudgetForMultibyte(t *testing.T) {
-	// Each '世' is 3 bytes; build a body well over the byte budget.
 	body := strings.Repeat("世", maxPreservedSkillBytes)
 	got := capBody(body)
 	if len(got) > maxPreservedSkillBytes {
@@ -488,8 +474,6 @@ func TestCapBodyRespectsByteBudgetForMultibyte(t *testing.T) {
 }
 
 func TestCapBodyNoteOnlyWhenTruncated(t *testing.T) {
-	// A body whose RUNE count is under the cap but BYTE length is over it must
-	// still be byte-capped (the old rune-based check mishandled this case).
 	body := strings.Repeat("世", (maxPreservedSkillBytes/3)+100)
 	if len(body) <= maxPreservedSkillBytes {
 		t.Fatalf("test setup: body should exceed the byte budget, got %d", len(body))

@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// continuationHistory builds the prior-turn messages for the seed tests: a
-// frozen system message followed by a user turn, an assistant tool call with
-// its result, and a closing assistant question.
 func continuationHistory(system string) []qgruntime.Message {
 	return []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: system},
@@ -80,8 +77,6 @@ func TestRunWithContinuationSeedsPriorMessages(t *testing.T) {
 	}
 }
 
-// conciseStyleSection is the product copy responseStyleContext renders for
-// ResponseStyle "concise". Hardcoded so the test pins the wire bytes.
 const conciseStyleSection = "Response style: concise. Lead with the result and keep answers short and direct; omit preamble, restating the question, and any explanation not needed to be correct."
 
 func TestRunWithContinuationAnnouncesChangedSections(t *testing.T) {
@@ -145,8 +140,6 @@ func TestRunWithContinuationNoChangeHasNoNote(t *testing.T) {
 	}
 }
 
-// continuationLoaderTool stands in for tool_search: it reports deferred tool
-// "T" as loaded through the same Meta["load_tools"] signal.
 type continuationLoaderTool struct{}
 
 func (continuationLoaderTool) Name() string { return "tool_search" }
@@ -182,7 +175,6 @@ func TestRunCarriesLoadedDeferredTools(t *testing.T) {
 		{Type: qgruntime.StreamEventDone},
 	}
 
-	// Run 1 loads T via tool_search.
 	firstProvider := &mockProvider{turns: [][]qgruntime.StreamEvent{loadTurn, answerTurn}}
 	first, err := Run(context.Background(), "load T", firstProvider, Options{
 		Cwd: dir, Registry: newRegistry(), DeferThreshold: 1,
@@ -197,7 +189,6 @@ func TestRunCarriesLoadedDeferredTools(t *testing.T) {
 		t.Fatalf("run 1 must not expose T's full schema before it is loaded")
 	}
 
-	// Run 2 seeds the loaded map: T's full schema is exposed on the 1st request.
 	frozen := buildSystemPromptParts(Options{Cwd: dir, DeferThreshold: 1}).prompt
 	secondProvider := textAnswerProvider("done")
 	_, err = Run(context.Background(), "second", secondProvider, Options{
@@ -222,9 +213,6 @@ func TestRunCarriesLoadedDeferredTools(t *testing.T) {
 	}
 }
 
-// orderRecordingSummarizer returns a Summarizer factory that records how many
-// completion requests the main provider had already served when the
-// summarizer ran, and serves a fixed summary through its own stub provider.
 func orderRecordingSummarizer(main *mockProvider, mainRequestsAtSummarize *int) func(context.Context, string) (Provider, error) {
 	return func(context.Context, string) (Provider, error) {
 		*mainRequestsAtSummarize = len(main.requests)
@@ -316,11 +304,9 @@ func TestContinuationFitsContextHonorsWindowAndAutoCompactLimit(t *testing.T) {
 		t.Fatal("small continuation must fit a 100k context window")
 	}
 
-	// Roughly 25k tokens of message payload (~100k non-space bytes).
 	medium := append([]qgruntime.Message(nil), small...)
 	medium = append(medium, qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: strings.Repeat("x", 100_000)})
 
-	// Fits automatic 100k window (threshold 70k), fails explicit 20k autoCompactLimit.
 	if !ContinuationFitsContext("next", Options{Cwd: dir, ContextWindow: 100_000, Continuation: medium}) {
 		t.Fatal("25k continuation must fit 100k automatic window")
 	}
@@ -328,7 +314,6 @@ func TestContinuationFitsContextHonorsWindowAndAutoCompactLimit(t *testing.T) {
 		t.Fatal("25k continuation must not fit explicit 20k autoCompactLimit")
 	}
 
-	// With autoCompactLimit < 0 (off), budget is 95% of window: 80k tokens fits 100k, 110k does not.
 	eightyK := append([]qgruntime.Message(nil), small...)
 	eightyK = append(eightyK, qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: strings.Repeat("y", 300_000)})
 	if !ContinuationFitsContext("next", Options{Cwd: dir, ContextWindow: 100_000, AutoCompactLimit: -1, Continuation: eightyK}) {

@@ -14,8 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usage"
 )
 
-// The run-details token readout is empty before any request, then shows the
-// latest-step tokens against the model window.
 func TestSidebarContextGaugeUsesAPIWindow(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	window := int64(1000000)
@@ -23,7 +21,6 @@ func TestSidebarContextGaugeUsesAPIWindow(t *testing.T) {
 	if got := plainRender(t, m.sidebarTokenText()); got != "" {
 		t.Fatalf("expected no token readout before any request, got %q", got)
 	}
-	// 161k latest-step tokens against the 1M window.
 	if _, err := m.usageTracker.Record(usage.RecordInput{
 		ModelID: "muse-spark-1.3-contributor",
 		Usage:   qgruntime.Usage{InputTokens: 160_000, OutputTokens: 1000},
@@ -41,7 +38,6 @@ func TestStatusLineDoesNotInferContextFromRegistry(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	m, _ = m.recordUsageEvent(m.modelName, qgruntime.Usage{InputTokens: 160000, OutputTokens: 1000}, transcriptRow{})
 	status := plainRender(t, m.statusLine(110))
-	// Used tokens without a window render bare, never the old guess.
 	assertContains(t, status, "160k")
 	assertNotContains(t, status, "ctx")
 	if got := plainRender(t, m.sidebarTokenText()); got == "" {
@@ -97,8 +93,6 @@ func TestSidebarContextAndResumeAfterManualCompactShowRemainingContext(t *testin
 		t.Fatalf("sidebarTokenText after /compact = %q, want %q (must not use summarizer 155.5K or pre-compact 160.5K)", gotLive, wantText)
 	}
 
-	// Resuming onto the same window must not warn that context is full and must
-	// keep showing the remaining compacted context in the sidebar.
 	fresh := batchThreeLiveModel(t)
 	fresh.modelPickerLiveByProvider["qg"][0].APIModel.ContextLength = &window200k
 	fresh.sessionStore = store
@@ -113,8 +107,6 @@ func TestSidebarContextAndResumeAfterManualCompactShowRemainingContext(t *testin
 		t.Fatalf("resumed sidebarTokenText = %q, want %q", gotResumed, wantText)
 	}
 
-	// Resuming onto a model whose window makes even the compacted context >= 70%
-	// must warn with the remaining compacted token count, not 155500.
 	tinyWindow := int64(wantRemaining + 10)
 	tiny := batchThreeLiveModel(t)
 	tiny.modelName = "custom-tiny-window"
@@ -126,7 +118,6 @@ func TestSidebarContextAndResumeAfterManualCompactShowRemainingContext(t *testin
 		APIModel:      &qgaccount.ModelInfo{ID: "custom-tiny-window", ContextLength: &tinyWindow},
 	}}
 	tiny.sessionStore = store
-	// Point snapshot at custom-tiny-window so loadExactSnapshot checks against tinyWindow.
 	if snap, err := store.ReadContinuation(compacted.activeSession.SessionID); err == nil && snap != nil {
 		snap.ModelID = "custom-tiny-window"
 		_ = store.WriteContinuation(*snap)
@@ -144,9 +135,6 @@ func TestSidebarContextAndResumeAfterManualCompactShowRemainingContext(t *testin
 func TestSidebarContextAndResumeAfterAutoCompactShowRemainingContext(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(continuationEchoTool{})
-	// Window 100k (70% = 70k), /autocompact 20k: initial 25k-token user prompt
-	// triggers proactive compaction on step 2, summarizing the 25k prompt into
-	// "RESUMO CURTO" while keeping only the short tool call + result (~30 tokens).
 	first := acceptAttrToolCall("read_it", acceptAttrUsage("", 80_000, 0, 50))
 	postCompactNoUsage := []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "feito após compactar"},
@@ -190,7 +178,6 @@ func TestSidebarContextAndResumeAfterAutoCompactShowRemainingContext(t *testing.
 		t.Fatalf("resumed sidebarTokenText after auto-compact = %q, want %q", got, wantText)
 	}
 
-	// Next normal call updates the sidebar back to the real provider usage.
 	resumed = runTextTurn(t, resumed, "próximo passo")
 	wantAfterTurn := "3.1K tokens"
 	if live.modelContextWindow(live.modelName) > 0 {

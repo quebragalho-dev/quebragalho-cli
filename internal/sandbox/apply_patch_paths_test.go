@@ -34,9 +34,6 @@ func TestApplyPatchPathBlockOnlyRejectsRelativeTraversal(t *testing.T) {
 	}
 }
 
-// Every marker spelling the tool applies must be classified as structured at
-// the sandbox boundary too; otherwise the boundary scans the patch as a unified
-// diff, extracts no targets, and validates nothing (fail-open).
 func TestStructuredPatchClassifierMatchesToolSpellings(t *testing.T) {
 	for _, header := range []string{"*** Begin Patch", "*** Begin Patch ***", "***Begin Patch", "  *** Begin Patch  ", "\ufeff*** Begin Patch"} {
 		patch := header + "\n*** Update File: main.js\n@@\n-a\n+b\n*** End Patch"
@@ -59,8 +56,6 @@ func TestStructuredPatchClassifierMatchesToolSpellings(t *testing.T) {
 
 func TestApplyPatchRequestPathsCarryAbsolutePathsToScopeValidation(t *testing.T) {
 	root := t.TempDir()
-	// NewScope also grants the system temp dir, so a sibling t.TempDir() is
-	// legitimately in scope; pick a path under the filesystem root instead.
 	outside, err := filepath.Abs(filepath.Join(string(filepath.Separator), "qg-outside-workspace-test", "escape.js"))
 	if err != nil {
 		t.Fatal(err)
@@ -74,9 +69,6 @@ func TestApplyPatchRequestPathsCarryAbsolutePathsToScopeValidation(t *testing.T)
 		return strings.Join([]string{header, "*** Update File: " + path, "@@", "-a", "+b", footer}, "\n")
 	}
 	for name, spelling := range map[string][2]string{"canonical": {"*** Begin Patch", "*** End Patch"}, "no-space": {"***Begin Patch", "***End Patch"}} {
-		// Failure path: the exact path the boundary parsed must be denied by the
-		// scope. structuredPatchHeaderPaths normalises separators to "/", so the
-		// parsed form is compared in slash form and then validated as-is.
 		paths := applyPatchRequestPaths(map[string]any{"patch": structured(spelling[0], spelling[1], outside)})
 		if len(paths) != 1 || paths[0] != filepath.ToSlash(outside) {
 			t.Fatalf("%s: absolute patch path must reach scope validation unchanged, got %v", name, paths)
@@ -84,7 +76,6 @@ func TestApplyPatchRequestPathsCarryAbsolutePathsToScopeValidation(t *testing.T)
 		if block := scope.validate(paths[0]); block == nil || block.Code != BlockOutsideWorkspace {
 			t.Fatalf("%s: scope must deny the parsed outside path %q, got %+v", name, paths[0], block)
 		}
-		// Success path: the parsed inside path must be accepted by the scope.
 		paths = applyPatchRequestPaths(map[string]any{"patch": structured(spelling[0], spelling[1], inside)})
 		if len(paths) != 1 || paths[0] != filepath.ToSlash(inside) {
 			t.Fatalf("%s: inside patch path must reach scope validation unchanged, got %v", name, paths)
@@ -92,5 +83,17 @@ func TestApplyPatchRequestPathsCarryAbsolutePathsToScopeValidation(t *testing.T)
 		if block := scope.validate(paths[0]); block != nil {
 			t.Fatalf("%s: scope must accept the parsed inside path %q, got %+v", name, paths[0], block)
 		}
+	}
+}
+
+func TestScopeLeavesSiblingTempDirUnblocked(t *testing.T) {
+	workspace := t.TempDir()
+	sibling := t.TempDir()
+	scope, err := NewScope(workspace, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if block := scope.validate(filepath.Join(sibling, "note.txt")); block != nil {
+		t.Fatalf("sibling temp dir stays in scope via the system temp grant, got %+v", block)
 	}
 }

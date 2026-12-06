@@ -14,7 +14,6 @@ func TestKeyParsesProfileAndTreatsNullModelsAsAll(t *testing.T) {
 		if r.URL.Path != "/key" {
 			t.Fatalf("path = %q, want /key", r.URL.Path)
 		}
-		// Real shape, including the extra limits object the client must ignore.
 		_, _ = w.Write([]byte(`{"id":"e1645173","name":"teste cli","key_prefix":"qg-sk-Rhcii8","created_at":"2026-10-09T03:08:07Z","allowed_models":null,"plan":{"code":"prepaid","type":"prepaid"},"limits":{"rpm":0,"max_concurrency":20}}`))
 	}))
 	defer server.Close()

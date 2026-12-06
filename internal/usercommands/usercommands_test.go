@@ -65,8 +65,8 @@ func TestLoadSkipsNonMarkdownAndInvalidNames(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, ".qg", "commands")
 	writeFile(t, dir, "ok.md", "fine")
-	writeFile(t, dir, "notes.txt", "ignored")   // not .md
-	writeFile(t, dir, "Bad Name.md", "ignored") // space → invalid name
+	writeFile(t, dir, "notes.txt", "ignored")
+	writeFile(t, dir, "Bad Name.md", "ignored")
 
 	cmds := Load(DefaultPaths(root, ""))
 	if len(cmds) != 1 || cmds[0].Name != "ok" {

@@ -16,7 +16,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 )
 
-// pickerKind identifies which command a picker selection feeds back into.
 type pickerKind int
 
 const (
@@ -32,23 +31,13 @@ const (
 	pickerStyle
 )
 
-// pickerItem is one selectable row: Label is shown, Value is passed to the
-// underlying command handler when chosen. Meta is the optional right-aligned
-// readout (ctx window · capabilities) for the generic popup pickers; the dot
-// flags mark provider locality for model rows (accent = remote, blue = local).
-// Detail is an optional faint second line under the row (project · model ·
-// size for sessions), rendered only on medium-and-wider tiers where the extra
-// line reads cleanly. Window/PriceIn/PriceOut/HasTools/HasVision/HasReasoning/
-// HasBonus feed the /model palette's compact readout: context window tokens,
-// preformatted entry/exit prices and the capability flags behind the expanded
-// selected row ("ferramentas · imagens · raciocínio" + "bônus").
 type pickerItem struct {
 	Group         string
 	Label         string
 	Value         string
 	Meta          string
 	Detail        string
-	Provider      string // display tag (catalog id / locality)
+	Provider      string
 	OwnerProvider string
 	Remote        bool
 	Local         bool
@@ -62,50 +51,28 @@ type pickerItem struct {
 	HasBonus      bool
 }
 
-// commandPicker is a generic single-select overlay reused by /model and /effort
-// (invoked with no argument). It owns only list state; the chosen
-// value is applied through the existing command handlers.
 type commandPicker struct {
-	kind     pickerKind
-	title    string
-	items    []pickerItem
-	allItems []pickerItem
-	query    string
-	selected int
-	scroll   listScroll
-	// loading marks a picker still fetching its rows (e.g. the STT model list from
-	// GitHub): the overlay shows a "buscando…" line instead of "nenhum item encontrado".
+	kind           pickerKind
+	title          string
+	items          []pickerItem
+	allItems       []pickerItem
+	query          string
+	selected       int
+	scroll         listScroll
 	loading        bool
 	effort         string
 	usageTab       int
 	account        *usageAccountResult
 	accountLoading bool
 	searching      bool
-	// panel marks the live model-picker panel (persist-on-apply, effort draft,
-	// "/"-gated search, number shortcuts). The registry fallback shares the
-	// pickerModel kind and title but keeps the generic list behavior, so the
-	// title stays display-only and never drives behavior.
-	panel bool
-	// resume links a Tab-opened effort ladder back to the model palette that
-	// spawned it: Esc restores the palette with its query, selection and
-	// effort draft intact. effortModel is the marked model the ladder lists
-	// levels for (empty = the active model, i.e. the standalone /effort view).
-	resume      *commandPicker
-	effortModel string
-	// header is an optional explanatory text the overlay renders above the
-	// rows, wrapped to the overlay width (only the voice first-use panel
-	// sets it; empty everywhere else, where rendering is unchanged).
-	header string
-	// voiceFirstUse marks the /voice first-use panel (same pickerSTTDownload
-	// kind as the model chooser, told apart by this flag), so dismissing it
-	// can cancel the voice-mode auto-enable.
+	panel          bool
+	resume         *commandPicker
+	effortModel    string
+	header         string
 	voiceFirstUse  bool
 	keepsFlagModel bool
 }
 
-// wrappedHeader returns the picker's header lines wrapped for innerWidth
-// (nil when the picker has no header). view.go and mouse.go share it so the
-// click rows always match the rendered rows.
 func (p *commandPicker) wrappedHeader(innerWidth int) []string {
 	if p == nil || strings.TrimSpace(p.header) == "" {
 		return nil
@@ -161,11 +128,6 @@ func (p *commandPicker) applyQuery() {
 		return
 	}
 
-	// Rank matches (exact < prefix < contains < subsequence) instead of a flat
-	// substring filter, so the closest match to "sonnet 4.5" lands at the top
-	// rather than buried behind scrolling. Groups stay contiguous — a group is
-	// ordered by its best-matching item and never split into two header blocks —
-	// so the grouped model picker still renders one header per provider.
 	type entry struct {
 		item  pickerItem
 		score int
@@ -190,14 +152,11 @@ func (p *commandPicker) applyQuery() {
 	sort.SliceStable(entries, func(a, b int) bool {
 		ga, gb := entries[a].item.Group, entries[b].item.Group
 		if ga != gb {
-			// Most-relevant group first; ties keep original group appearance order so
-			// a group is never scattered across the list.
 			if groupBest[ga] != groupBest[gb] {
 				return groupBest[ga] < groupBest[gb]
 			}
 			return groupFirst[ga] < groupFirst[gb]
 		}
-		// Within a group: best match first, then original order.
 		if entries[a].score != entries[b].score {
 			return entries[a].score < entries[b].score
 		}
@@ -211,10 +170,6 @@ func (p *commandPicker) applyQuery() {
 	p.selected = 0
 }
 
-// scorePickerItem ranks an item against a lowercased query; lower is better, and
-// ok is false when it doesn't match at all. Tiers mirror scoreFileSuggestion:
-// exact/prefix/contains on the label (what the user reads) beat matches deeper in
-// the joined haystack, and a fuzzy subsequence is the last-resort match.
 func scorePickerItem(item pickerItem, query string) (int, bool) {
 	label := strings.ToLower(item.Label)
 	hay := strings.ToLower(strings.Join([]string{item.Group, item.Label, item.Value, item.Meta, item.Detail}, " "))
@@ -237,9 +192,6 @@ func scorePickerItem(item pickerItem, query string) (int, bool) {
 	}
 }
 
-// newModelPicker lists active (non-deprecated) models, preselecting the active
-// one. Returns nil when the catalog is unavailable so the caller falls back to
-// the plain status text.
 func (m model) newModelPicker() *commandPicker {
 	if p := m.liveQGModelPicker(); p != nil {
 		return p
@@ -266,11 +218,6 @@ func (m model) newModelPicker() *commandPicker {
 		catalog = append(catalog, m.savedProviderModelPickerItems(profile, activeProvider, activeModel)...)
 	}
 	if len(catalog) == 0 {
-		// No saved providers resolved any models: fall back to the full registry.
-		// Only skip the active model when the entry's own provider also matches the
-		// active provider — a different provider offering the same model id is a
-		// distinct, independently selectable row (same provider-aware de-dup this
-		// PR applies everywhere else), not a duplicate of the pinned "Recent" row.
 		for _, entry := range registry.List(modelregistry.ListOptions{}) {
 			if !entry.ConversationUsable() {
 				continue
@@ -288,13 +235,6 @@ func (m model) newModelPicker() *commandPicker {
 	return &commandPicker{kind: pickerModel, title: "Escolher modelo", items: items, allItems: append([]pickerItem{}, items...), selected: 0}
 }
 
-// newSkillPicker lists the installed skills for browse-and-run: type to filter,
-// arrow keys to select, Enter runs the chosen skill immediately. Selection is by
-// the skill's EXACT name (item.Value), so even skills the slash path cannot
-// reach — names shadowed by a builtin or user command, or names that don't fit
-// a slash token — are runnable here: picking from the Skills picker is
-// unambiguous. Returns nil when no skills are installed (the caller falls back
-// to the install-hint card).
 func (m model) newSkillPicker() *commandPicker {
 	installed := m.installedSkills()
 	items := make([]pickerItem, 0, len(installed))
@@ -305,8 +245,6 @@ func (m model) newSkillPicker() *commandPicker {
 		}
 		label := name
 		if slash := skillSlashName(name); slash != "" {
-			// Show the slash form where one exists — it doubles as documentation
-			// of the direct "/name [args]" invocation.
 			label = "/" + slash
 		}
 		items = append(items, pickerItem{Label: label, Value: name, Meta: strings.TrimSpace(skill.Description)})
@@ -340,9 +278,6 @@ func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, act
 			raw = append(raw, discoveredModelPickerItem(descriptor, model, group))
 		}
 	case hasDescriptor && descriptor.Local:
-		// Local providers (e.g. Ollama) only have the models you've actually pulled.
-		// Never fall back to the static catalog — that would list models you don't
-		// have. Until live discovery returns them, this provider shows no rows.
 	case hasDescriptor:
 		for _, model := range providermodelcatalog.Models(descriptor) {
 			if strings.TrimSpace(model.ID) == "" {
@@ -351,7 +286,6 @@ func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, act
 			raw = append(raw, providerModelPickerItem(descriptor, model, group))
 		}
 	default:
-		// Custom provider without a catalog: surface its single configured model.
 		if mdl := strings.TrimSpace(profile.Model); mdl != "" {
 			raw = append(raw, pickerItem{Label: modelPickerDisplayName(mdl, ""), Value: mdl})
 		}
@@ -359,7 +293,6 @@ func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, act
 
 	out := make([]pickerItem, 0, len(raw))
 	for _, item := range raw {
-		// The active model is already shown under "Recent" for the active provider.
 		if isActive && item.Value == activeModel {
 			continue
 		}
@@ -370,10 +303,6 @@ func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, act
 	return out
 }
 
-// descriptorForProfile resolves a profile's catalog descriptor the same way the
-// active provider is resolved — by CatalogID, then base URL, then a synthesized
-// custom descriptor, then name/kind candidates — so every saved provider (not just
-// the active one) lists its models.
 func (m model) descriptorForProfile(profile config.ProviderProfile) (providercatalog.Descriptor, bool) {
 	if descriptor, ok := providercatalog.Get(profile.CatalogID); ok && !genericProviderCatalogID(descriptor.ID) {
 		return descriptor, true
@@ -431,8 +360,6 @@ func (m model) modelPickerDiscoveryCmds() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// modelPickerProviderDiscoveryCmd discovers one provider's live models, resolving
-// its credential the same way the wizard does: a stored/inline/env key.
 func (m model) modelPickerProviderDiscoveryCmd(descriptor providercatalog.Descriptor, profile config.ProviderProfile) tea.Cmd {
 	authed := profile
 	if store, err := m.providerKeyStore(); err == nil {
@@ -474,11 +401,6 @@ func (m *model) clearModelPickerLoadState() {
 	m.modelPickerLoadError = ""
 }
 
-// pickerItemDedupKey identifies a picker row for cross-group de-duplication.
-// Rows tagged with an owning provider are keyed by provider+model, not model
-// id alone — the same model id can be offered by multiple providers (e.g. a
-// model name available from both a direct provider and an OpenAI-compatible
-// gateway), and those are distinct, independently selectable rows.
 func pickerItemDedupKey(item pickerItem) string {
 	if owner := strings.TrimSpace(item.OwnerProvider); owner != "" {
 		return strings.ToLower(owner) + "\x00" + item.Value
@@ -488,10 +410,6 @@ func pickerItemDedupKey(item pickerItem) string {
 
 func (m model) assembleModelPickerItems(recent []pickerItem, catalog []pickerItem) []pickerItem {
 	result := []pickerItem{}
-	// Favorites keep the pre-provider-aware semantics: one row per favorited
-	// model ID, regardless of how many providers offer it. Track seen favorite
-	// model IDs by Value alone so a model favorited once doesn't surface twice
-	// just because it's in multiple provider catalogs.
 	favoriteSeen := map[string]bool{}
 	addFavorites := func(items []pickerItem) {
 		for _, item := range items {
@@ -506,11 +424,6 @@ func (m model) assembleModelPickerItems(recent []pickerItem, catalog []pickerIte
 	}
 	addFavorites(recent)
 	addFavorites(catalog)
-	// Recent and Catalog use the provider-aware de-dup key so the same model ID
-	// offered by different providers shows as distinct, independently selectable
-	// rows. They still skip any model ID already surfaced under Favorites, so a
-	// favorited model doesn't appear in a second group (preserving the prior
-	// "favorited models are hidden from the rest" behavior).
 	seen := map[string]bool{}
 	for _, item := range recent {
 		if item.Value == "" || favoriteSeen[item.Value] {
@@ -540,11 +453,6 @@ func (m model) assembleModelPickerItems(recent []pickerItem, catalog []pickerIte
 	return result
 }
 
-// recentModelPairsForPicker returns the provider+model pairs to show under
-// "Recent", newest first: the active provider/model is always pinned first
-// (even before it has been recorded to history), followed by persisted
-// history, de-duplicated by provider+model pair and capped to
-// config.MaxRecentModels.
 func (m model) recentModelPairsForPicker() []config.RecentModelEntry {
 	pairs := make([]config.RecentModelEntry, 0, len(m.recentModels)+1)
 	pairs = append(pairs, config.RecentModelEntry{Provider: m.providerName, Model: m.modelName})
@@ -559,10 +467,6 @@ func (m model) recentModelPairsForPicker() []config.RecentModelEntry {
 	return config.NormalizeRecentModels(pairs)
 }
 
-// canonicalRecentModelPair collapses legacy OpenAI-prefixed model IDs for a
-// ChatGPT profile. ChatGPT's Codex endpoint uses bare model IDs, while older
-// hand-entered configuration could retain the equivalent openai/<id> spelling.
-// Keep this picker-only so OpenAI-compatible gateway IDs remain untouched.
 func (m model) canonicalRecentModelPair(pair config.RecentModelEntry) config.RecentModelEntry {
 	pair.Provider = strings.TrimSpace(pair.Provider)
 	pair.Model = strings.TrimSpace(pair.Model)
@@ -619,15 +523,9 @@ func (m model) modelPickerRecentItem(registry modelregistry.Registry, providerNa
 
 func registryModelPickerItem(entry modelregistry.ModelEntry, group string) pickerItem {
 	item := pickerItem{
-		Group: group,
-		Label: firstProviderDisplayValue(entry.DisplayName, entry.ID),
-		Value: entry.ID,
-		// OwnerProvider defaults to the registry entry's canonical provider so
-		// cross-group de-dup (pickerItemDedupKey) can distinguish the same model
-		// id offered by different providers even in the plain-registry fallback
-		// path (no saved providers resolved any models). Callers that resolve a
-		// specific provider profile (e.g. modelPickerRecentItem) overwrite this
-		// with the profile name right after calling this constructor.
+		Group:         group,
+		Label:         firstProviderDisplayValue(entry.DisplayName, entry.ID),
+		Value:         entry.ID,
 		OwnerProvider: string(entry.Provider),
 		Window:        entry.ContextLimits.ContextWindow,
 		HasTools:      entry.Supports(modelregistry.ModelCapabilityToolCalling),
@@ -679,10 +577,6 @@ func applyProviderPickerMeta(item *pickerItem, provider providercatalog.Descript
 	item.Provider = providerPickerTag(provider)
 }
 
-// providerPickerTag is the short, lowercase provider slug shown right-aligned on
-// each model row (e.g. "anthropic", "deepseek", "ollama"). Prefers the catalog
-// ID since it is already the stable lowercase identifier; falls back to a
-// lowercased display name for descriptors that only carry one.
 func providerPickerTag(provider providercatalog.Descriptor) string {
 	if id := strings.TrimSpace(provider.ID); id != "" {
 		return id
@@ -708,12 +602,6 @@ func registryModelPickerMeta(entry modelregistry.ModelEntry) string {
 }
 
 func modelPickerDisplayName(id string, description string) string {
-	// The row title is the model NAME, not its marketing blurb. Catalog/discovery
-	// descriptions are full sentences, and several models share the same one —
-	// using them as titles showed sentence-long rows that looked like exact
-	// duplicates and hid the actual id (which only survived in the meta line).
-	// Prefer the (prettified) id; fall back to a non-generic description only when
-	// there is no id to name the row.
 	id = strings.TrimSpace(id)
 	if id == "" {
 		if description = strings.TrimSpace(description); description != "" && !providerWizardGenericModelDescription(description) {
@@ -790,12 +678,6 @@ func (m model) normalizeProfileForProvider(provider providercatalog.Descriptor) 
 		strings.TrimSpace(profile.Name) == "" ||
 		strings.TrimSpace(profile.CatalogID) == ""
 	if normalizeIdentity {
-		// Only canonicalize an empty or generic placeholder name — never clobber a
-		// real user-provided profile name. The credential store is keyed by
-		// profile.Name (SecureProviderProfile stores under Name), so rewriting it
-		// here made the later profileWithCredential lookup miss the saved key and
-		// rebuild a keyless provider — a 401 on every /model switch for any profile
-		// named differently from its catalog id (e.g. "my-openai").
 		if strings.TrimSpace(profile.Name) == "" || genericProviderCatalogID(profile.Name) {
 			profile.Name = provider.ID
 		}
@@ -834,8 +716,6 @@ func (m model) applyModelPickerModelsDiscovered(msg modelPickerModelsDiscoveredM
 		m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{}
 	}
 	m.modelPickerLiveByProvider[msg.providerID] = append([]providermodeldiscovery.Model{}, msg.models...)
-	// Rebuild the open picker so this provider's section shows its live models,
-	// preserving the current query + selection.
 	if m.picker != nil && m.picker.kind == pickerModel {
 		selectedValue := ""
 		query := m.picker.query
@@ -892,19 +772,6 @@ func (m model) persistFavoriteModels() error {
 	return err
 }
 
-// recordRecentModels prepends the given provider+model pairs (in order, so the
-// last pair ends up frontmost) to the in-memory recent-selection history,
-// de-duplicates by provider+model pair (moving a re-selected pair back to the
-// front rather than leaving a stale older copy), caps the result, and persists
-// it in a single normalize+write regardless of how many pairs are given. Model
-// switches record both the outgoing and incoming pair for one logical switch —
-// otherwise the model a session started on would silently drop out of "Recent"
-// the moment you switch away from it once — and batching avoids two
-// synchronous read-modify-write disk operations for a single user action.
-// Persistence is skipped when there is no user config path, but the in-memory
-// history is still updated so the picker reflects the selection for the rest
-// of the session. Returns the receiver unchanged (no re-normalization, no
-// write) when every pair has a blank model id.
 func (m model) recordRecentModels(pairs ...config.RecentModelEntry) model {
 	m, changed := m.updateRecentModels(pairs...)
 	if !changed {
@@ -918,10 +785,6 @@ func (m model) recordRecentModels(pairs ...config.RecentModelEntry) model {
 	return m
 }
 
-// updateRecentModels performs recordRecentModels' in-memory half. A model
-// switch whose selection transaction failed still belongs in this session's
-// picker history, but must not make another blocking persistence attempt while
-// the same config lock is unavailable.
 func (m model) updateRecentModels(pairs ...config.RecentModelEntry) (model, bool) {
 	entries := append([]config.RecentModelEntry{}, m.recentModels...)
 	changed := false
@@ -940,12 +803,6 @@ func (m model) updateRecentModels(pairs ...config.RecentModelEntry) (model, bool
 	return m, true
 }
 
-// normalizeRecentModelEntries trims, drops entries with no model id,
-// de-duplicates by provider+model pair (keeping the first/newest occurrence),
-// and caps the result to config.MaxRecentModels. Delegates to
-// config.NormalizeRecentModels so options loaded outside of config.Resolve
-// (e.g. tests constructing Options directly) can never drift from the
-// persisted-config normalization rules.
 func normalizeRecentModelEntries(entries []config.RecentModelEntry) []config.RecentModelEntry {
 	return config.NormalizeRecentModels(entries)
 }
@@ -993,12 +850,6 @@ func (m *model) selectPickerValue(value string) {
 	}
 }
 
-// newEffortPicker lists the reasoning efforts the active model supports plus an
-// "auto" option, preselecting the current preference. When the model exposes no
-// effort controls, still returns a single "auto" picker so the user gets the
-// popup affordance on /effort instead of a static status card; handleEffortCommand
-// reports "Active model does not expose reasoning effort controls" if they pick
-// anything other than auto.
 func (m model) newEffortPicker() *commandPicker {
 	efforts := m.panelReasoningEfforts()
 	items := []pickerItem{{Label: "auto", Value: "auto"}}
@@ -1015,12 +866,6 @@ func (m model) newEffortPicker() *commandPicker {
 	return &commandPicker{kind: pickerEffort, title: "selecionar nível de raciocínio", items: items, selected: selected}
 }
 
-// newEffortPickerFor lists auto plus the levels the given model accepts, for
-// the Tab-opened ladder over a marked (not necessarily active) model.
-// effortModel carries the marked id; resume links back to the model palette
-// so Esc restores it. preselect seeds the cursor: the palette draft when it
-// fits the marked model, else the session's current level when it fits, else
-// auto.
 func (m model) newEffortPickerFor(modelID string, preselect string, resume *commandPicker) *commandPicker {
 	efforts := m.panelReasoningEffortsFor(modelID)
 	ordered := orderAcceptedEfforts(efforts)
@@ -1037,9 +882,6 @@ func (m model) newEffortPickerFor(modelID string, preselect string, resume *comm
 	return &commandPicker{kind: pickerEffort, title: "Nível", items: items, allItems: append([]pickerItem{}, items...), selected: selected, resume: resume, effortModel: modelID}
 }
 
-// newStylePicker lists the four reply styles with their Portuguese names and a
-// one-line description each, preselecting the active style. The chosen value is
-// applied through handleStyleCommand, which also persists it to user config.
 func (m model) newStylePicker() *commandPicker {
 	items := []pickerItem{
 		{Label: "Equilibrado", Value: "balanced", Detail: "respostas diretas com o contexto essencial"},
@@ -1054,15 +896,9 @@ func (m model) newStylePicker() *commandPicker {
 			break
 		}
 	}
-	// allItems lets the query filter restore rows on Backspace (one-way narrowing
-	// otherwise, since applyQuery falls back to the current items without it).
 	return &commandPicker{kind: pickerStyle, title: "Escolher estilo", items: items, allItems: append([]pickerItem{}, items...), selected: selected}
 }
 
-// newThemePicker lists the terminal-native system theme followed by named palettes
-// in one flat list. Old dark/light preferences migrate to System rather than
-// appearing as choices: they would imply a terminal-canvas change that QG
-// deliberately does not make.
 func (m model) newThemePicker() *commandPicker {
 	items := make([]pickerItem, 0, len(themeModes))
 	selected := 0
@@ -1078,15 +914,9 @@ func (m model) newThemePicker() *commandPicker {
 			selected = len(items) - 1
 		}
 	}
-	// allItems lets the query filter restore rows on Backspace (one-way narrowing
-	// otherwise, since applyQuery falls back to the current items without it).
 	return &commandPicker{kind: pickerTheme, title: "Escolher tema", items: items, allItems: append([]pickerItem{}, items...), selected: selected}
 }
 
-// pickerMoved advances the open picker's cursor by delta. Theme candidates render
-// only in the picker preview; their active palette is applied only after Enter.
-// Safe to call with no picker open. Callers mutate through m.picker (a pointer),
-// so the value receiver is fine.
 func (m model) pickerMoved(delta int) (model, tea.Cmd) {
 	if m.picker == nil {
 		return m, nil

@@ -14,7 +14,6 @@ func TestVisionCapableByName(t *testing.T) {
 	textOnly := []string{
 		"gpt-oss:120b", "kimi-for-coding", "deepseek-coder", "qwen2.5-coder",
 		"codestral", "llama3.1-8b", "grok-text-only", "mistral-large",
-		// Negated "vision" names must NOT match the bare-"vision" fallback.
 		"my-custom-vision-less-model", "no-vision-model", "grok-vision-less",
 	}
 	for _, m := range vision {
@@ -34,17 +33,14 @@ func TestSupportsVisionFallbackForUnknownModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Catalog model: authoritative vision flag.
 	if !SupportsVision(reg, "gpt-4o") {
 		t.Error("gpt-4o should be vision (catalog)")
 	}
-	// Unknown-to-catalog but real vision models now pass via the name fallback.
 	for _, m := range []string{"gemini-3-flash-preview", "grok-4.3", "MiniMax-M3"} {
 		if !SupportsVision(reg, m) {
 			t.Errorf("%q should be vision via name fallback", m)
 		}
 	}
-	// Unknown text-only models stay refused.
 	for _, m := range []string{"gpt-oss:120b", "kimi-for-coding"} {
 		if SupportsVision(reg, m) {
 			t.Errorf("%q should NOT be vision", m)

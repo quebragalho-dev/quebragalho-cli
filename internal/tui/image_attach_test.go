@@ -108,7 +108,6 @@ func TestImageCommandNonVisionRefuses(t *testing.T) {
 	root := t.TempDir()
 	writeTestPNG(t, root, "photo.png")
 
-	// A custom/unknown model id is treated as non-vision (can't confirm).
 	m := newModel(context.Background(), Options{Cwd: root, ModelName: "totally-unknown-custom"})
 	m.input.SetValue("/image photo.png")
 	updated, _ := m.handleSubmit()
@@ -168,7 +167,6 @@ func TestSubmitThreadsImagesThenClears(t *testing.T) {
 		Registry:     tools.NewRegistry(),
 		SessionStore: testSessionStore(t),
 	})
-	// Capture the Images the agent run is launched with.
 	m.agentOptions.OnText = func(string) {}
 	m.captureRunImages = func(imgs []qgruntime.ImageBlock) { captured <- imgs }
 
@@ -217,11 +215,6 @@ func TestSubmitThreadsImagesThenClears(t *testing.T) {
 	}
 }
 
-// TestSubmitDropsImagesWhenModelSwitchedToNonVision attaches an image on a vision
-// model, then simulates a /model switch to a non-vision id before submit. The
-// submit-time re-check must drop the images (the agent run receives none), append
-// an inline notice mirroring exec's drop+warn wording, and still clear pending
-// state.
 func TestSubmitDropsImagesWhenModelSwitchedToNonVision(t *testing.T) {
 	root := t.TempDir()
 	writeTestPNG(t, root, "photo.png")
@@ -243,7 +236,6 @@ func TestSubmitDropsImagesWhenModelSwitchedToNonVision(t *testing.T) {
 	m.agentOptions.OnText = func(string) {}
 	m.captureRunImages = func(imgs []qgruntime.ImageBlock) { captured <- imgs }
 
-	// Attach on the vision model.
 	m.input.SetValue("/image photo.png")
 	updated, _ := m.handleSubmit()
 	m = updated.(model)
@@ -251,7 +243,6 @@ func TestSubmitDropsImagesWhenModelSwitchedToNonVision(t *testing.T) {
 		t.Fatalf("setup: expected 1 staged image, got %d", len(m.pendingImages))
 	}
 
-	// Simulate a /model switch to a non-vision (catalog-unknown) model.
 	m.modelName = "totally-unknown-custom"
 
 	m.input.SetValue("describe this")
@@ -279,9 +270,6 @@ func TestSubmitDropsImagesWhenModelSwitchedToNonVision(t *testing.T) {
 	}
 }
 
-// writeTestPDF writes a tiny single-page PDF whose text layer is the given
-// string and returns its path. It mirrors the in-package fixture builder so the
-// TUI test exercises the real LoadDocument path on real PDF bytes.
 func writeTestPDF(t *testing.T, dir, name, text string) string {
 	t.Helper()
 	var buf bytes.Buffer
@@ -317,9 +305,6 @@ func writeTestPDF(t *testing.T, dir, name, text string) string {
 	return path
 }
 
-// A PDF carries a text layer every model can read, so /image <file.pdf> stages a
-// pending document even on a non-vision model -- unlike a raw image, which is
-// refused. No page images are staged without a rasterizer.
 func TestImageCommandAttachesPDFTextOnNonVisionModel(t *testing.T) {
 	root := t.TempDir()
 	writeTestPDF(t, root, "spec.pdf", "Design spec body text")
@@ -341,13 +326,8 @@ func TestImageCommandAttachesPDFTextOnNonVisionModel(t *testing.T) {
 	if len(next.pendingImages) != 0 {
 		t.Fatalf("no rasterizer: expected 0 page images, got %d", len(next.pendingImages))
 	}
-	// A successful attach is silent now (the [Doc #N] composer chip is the
-	// confirmation); the pending-document assertions above verify it.
 }
 
-// A real PDF whose path lacks a ".pdf" extension is still routed to the document
-// path by a content sniff (not the extension), so its text layer attaches even on
-// a non-vision model instead of being refused as a non-image.
 func TestImageCommandAttachesExtensionlessPDFByContent(t *testing.T) {
 	root := t.TempDir()
 	writeTestPDF(t, root, "spec", "Extensionless PDF body text")
@@ -368,8 +348,6 @@ func TestImageCommandAttachesExtensionlessPDFByContent(t *testing.T) {
 	}
 }
 
-// A .pdf-named file that is not a real PDF is rejected with the explicit
-// not-a-PDF notice and stages nothing.
 func TestImageCommandRejectsFakePDF(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "fake.pdf"), []byte("definitely not a pdf"), 0o644); err != nil {
@@ -388,7 +366,6 @@ func TestImageCommandRejectsFakePDF(t *testing.T) {
 	}
 }
 
-// /image clear removes staged documents as well as images.
 func TestImageCommandClearAlsoClearsDocuments(t *testing.T) {
 	root := t.TempDir()
 	writeTestPDF(t, root, "spec.pdf", "some text")
@@ -409,7 +386,6 @@ func TestImageCommandClearAlsoClearsDocuments(t *testing.T) {
 	}
 }
 
-// The chip row shows a "[doc: …]" entry for staged documents.
 func TestTranscriptViewShowsDocumentChips(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "muse-spark-1.3-contributor"})
 	m.width = 100
@@ -422,8 +398,6 @@ func TestTranscriptViewShowsDocumentChips(t *testing.T) {
 	}
 }
 
-// On submit, the staged document text is prepended to the prompt the agent
-// receives (so the model can read it), and the pending documents are cleared.
 func TestSubmitPrependsDocumentTextThenClears(t *testing.T) {
 	root := t.TempDir()
 	writeTestPDF(t, root, "spec.pdf", "Top secret design notes")
@@ -465,8 +439,6 @@ func TestSubmitPrependsDocumentTextThenClears(t *testing.T) {
 	if len(provider.requests) != 1 {
 		t.Fatalf("expected one provider request, got %d", len(provider.requests))
 	}
-	// The last message is the user turn; it must carry both the document text and
-	// the user's question.
 	msgs := provider.requests[0].Messages
 	last := msgs[len(msgs)-1]
 	if last.Role != qgruntime.MessageRoleUser {
@@ -494,17 +466,11 @@ func TestRenderAttachmentChips(t *testing.T) {
 	if !strings.Contains(got, "[Doc #1]") {
 		t.Fatalf("chip row %q should include the document", got)
 	}
-	// The long file name must NOT appear — compact numbered chips only.
 	if strings.Contains(got, "a.png") || strings.Contains(got, "spec.pdf") {
 		t.Fatalf("chip row %q should not show file names", got)
 	}
 }
 
-// TestRetryResendsAttachments guards the /retry contract: it must resend the exact
-// request the last prompt carried — including its staged image and PDF document —
-// not a degraded text-only prompt. launchPrompt clears the pending queues once a
-// turn is sent, so without re-staging the remembered snapshot a vision/document-
-// backed turn that failed would silently retry as a different task.
 func TestRetryResendsAttachments(t *testing.T) {
 	root := t.TempDir()
 
@@ -524,8 +490,6 @@ func TestRetryResendsAttachments(t *testing.T) {
 	m.agentOptions.OnText = func(string) {}
 	m.captureRunImages = func(imgs []qgruntime.ImageBlock) { captured <- imgs }
 
-	// State left after a prior vision+PDF prompt was submitted: the pending queues
-	// are cleared, but the remembered snapshot survives so /retry can reproduce it.
 	m.lastPrompt = "describe both"
 	m.lastImages = []qgruntime.ImageBlock{{MediaType: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}}
 	m.lastImageLabels = []string{"photo.png"}
@@ -537,8 +501,6 @@ func TestRetryResendsAttachments(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("/retry with a remembered prompt should launch a run")
 	}
-	// The retried turn re-consumes and then clears the queues, exactly like a fresh
-	// submit; the snapshot must survive so a second /retry stays reproducible.
 	if len(next.pendingImages) != 0 || len(next.pendingImageLabels) != 0 || len(next.pendingDocuments) != 0 {
 		t.Fatalf("retry must clear pending queues after resend, got imgs=%d labels=%d docs=%d",
 			len(next.pendingImages), len(next.pendingImageLabels), len(next.pendingDocuments))
@@ -572,8 +534,6 @@ func TestRetryResendsAttachments(t *testing.T) {
 	}
 }
 
-// Sem suporte a imagem, a recusa do clipboard sai em português e sem inglês:
-// o pedido do Gabriel vale para colar (Ctrl+V, botão direito, paste vazio).
 func TestClipboardImageRefusedInPortuguese(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "deepseek-v4-pro"})
 	updated, _ := m.attachClipboardImage([]byte{0x89, 0x50, 0x4E, 0x47}, "image/png")
@@ -591,8 +551,6 @@ func TestClipboardImageRefusedInPortuguese(t *testing.T) {
 	}
 }
 
-// O mesmo vale para o arrastar/colar caminho: a recusa do /image sai em
-// português, nomeando que imagens (e PDFs com página) exigem visão.
 func TestImageCommandRefusedInPortuguese(t *testing.T) {
 	root := t.TempDir()
 	writeTestPNG(t, root, "photo.png")

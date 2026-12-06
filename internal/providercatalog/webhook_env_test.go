@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// Audit: the user's QG key is not the only bearer secret in the ambient
-// environment. The notify webhook URL typically embeds a token (see
-// internal/notify/webhook_wire.go), so every child-process path that strips
-// QG credentials (agent shell commands, hooks, MCP servers) must strip it
-// too. The summary variable stays: it is a free-text run label
-// ("nightly audit run"), not a credential.
 func TestWithoutQGCredentialsDropsWebhookURLKeepsSummary(t *testing.T) {
 	env := []string{
 		"PATH=/usr/bin",

@@ -12,11 +12,6 @@ type contextPlannerConfig struct {
 	promptParts    systemPromptParts
 }
 
-// contextPlanner is the single seam for constructing model-visible requests.
-// Planning is deterministic and does not retrieve content, execute tools, or
-// change permissions. The initial implementation deliberately preserves every
-// message and tool definition while making composition and cache drift
-// inspectable; later selection policies must continue to cross this seam.
 type contextPlanner struct {
 	config          contextPlannerConfig
 	previousPrefix  prefixFingerprint
@@ -35,15 +30,10 @@ func newContextPlanner(config contextPlannerConfig) *contextPlanner {
 	return &contextPlanner{config: config}
 }
 
-// Plan returns a provider request snapshot plus content-free accounting.
-// It intentionally performs no relevance filtering: preserving current model
-// capability is the baseline contract for future planner policies.
 func (planner *contextPlanner) Plan(messages []qgruntime.Message, toolDefs []qgruntime.ToolDefinition, reasoningEffort string) contextPlan {
 	return planner.plan(messages, toolDefs, reasoningEffort, planner.config.promptParts)
 }
 
-// planWithPromptParts plans a request whose stable system sections differ from
-// the planner's configured main-run prompt, such as a compaction summary call.
 func (planner *contextPlanner) planWithPromptParts(messages []qgruntime.Message, toolDefs []qgruntime.ToolDefinition, reasoningEffort string, parts systemPromptParts) contextPlan {
 	return planner.plan(messages, toolDefs, reasoningEffort, parts)
 }
@@ -52,9 +42,6 @@ func (planner *contextPlanner) plan(messages []qgruntime.Message, toolDefs []qgr
 	requestMessages := copyMessages(messages)
 	requestSystemPrompt := leadingSystemContent(requestMessages)
 	if parts.prompt != requestSystemPrompt {
-		// Component boundaries from a different request would make the detailed
-		// invalidation reason misleading. Retain the exact request prefix and
-		// classify it conservatively as an unstructured system prompt instead.
 		parts = systemPromptParts{prompt: requestSystemPrompt}
 	}
 	fingerprint := computePrefixFingerprint(buildPromptSubstringsFromParts(parts, toolDefs))
@@ -82,9 +69,6 @@ func (planner *contextPlanner) plan(messages []qgruntime.Message, toolDefs []qgr
 	}
 }
 
-// snapshotTools freezes provider-visible tool definitions when their semantic
-// fingerprint changes. Stable turns reuse the frozen schemas instead of
-// recursively cloning every map and slice for every request.
 func (planner *contextPlanner) snapshotTools(toolDefs []qgruntime.ToolDefinition, fingerprint prefixFingerprint) []qgruntime.ToolDefinition {
 	key := fingerprint.ToolsHash + "\x00" + fingerprint.SchemaHash
 	if planner.toolSnapshotKey != key {

@@ -44,11 +44,6 @@ func TestEnsurePrivateDirRejectsSymlinkedParent(t *testing.T) {
 
 func countOpenFDs(t *testing.T) int {
 	t.Helper()
-	// NB: os.ReadDir("/dev/fd") stats every entry, so an fd that closes
-	// between the listing and the stat (including ReadDir's own directory
-	// fd) fails with EBADF on macOS. Readdirnames issues no per-entry
-	// stat, so the snapshot cannot hit that race; subtract one for the
-	// directory fd opened to take the snapshot itself.
 	f, err := os.Open("/dev/fd")
 	if err != nil {
 		t.Fatal(err)
@@ -63,8 +58,6 @@ func countOpenFDs(t *testing.T) int {
 
 func TestEnsurePrivateDirDoesNotLeakFDs(t *testing.T) {
 	root := t.TempDir()
-	// macOS points $TMPDIR through the /var -> /private/var symlink, which
-	// ensurePrivateDir (correctly) refuses to traverse.
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +83,6 @@ func TestEnsurePrivateDirDoesNotLeakFDs(t *testing.T) {
 
 func TestEnsurePrivateDirNeverClosesForeignFDs(t *testing.T) {
 	root := t.TempDir()
-	// See above: resolve the /var symlink so the traversal stays on directories.
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		t.Fatal(err)

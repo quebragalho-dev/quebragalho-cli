@@ -10,11 +10,6 @@ import (
 	"testing"
 )
 
-// Concurrent spawns through the sandboxed runner hit
-// LoadOrCreateWindowsCapabilitySIDs on a fresh home at the same time: every
-// caller reads "no file", mints its own SIDs, and the last save wins, so the
-// processes disagree about the SIDs. Every caller must observe the same
-// ReadOnly and Offline SIDs as the file on disk at the end.
 func TestWindowsCapabilitySIDsConcurrentLoadOrCreateAgrees(t *testing.T) {
 	const trials = 20
 	const callers = 16
@@ -55,9 +50,6 @@ func TestWindowsCapabilitySIDsConcurrentLoadOrCreateAgrees(t *testing.T) {
 	}
 }
 
-// Concurrent per-root adds are load-add-save sequences: every caller reads the
-// same map, adds only its own root, and the last save drops the others. All
-// roots must survive and each caller must get back the stored SID.
 func TestWindowsCapabilitySIDsConcurrentWorkspaceAddsKeepEveryRoot(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "sandbox")
 	const callers = 16
@@ -97,7 +89,6 @@ func TestWindowsCapabilitySIDsConcurrentWorkspaceAddsKeepEveryRoot(t *testing.T)
 	}
 }
 
-// Same lost-update shape for the writable-root map.
 func TestWindowsCapabilitySIDsConcurrentWritableRootAddsKeepEveryRoot(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "sandbox")
 	const callers = 16
@@ -137,10 +128,6 @@ func TestWindowsCapabilitySIDsConcurrentWritableRootAddsKeepEveryRoot(t *testing
 	}
 }
 
-// The production shape: K separate processes (one per sandbox runner spawn)
-// create and add on the same fresh home at once. On Windows the losers fail
-// with a sharing violation while another process replaces the file; on every
-// OS they mint disagreeing SIDs and drop each other's roots.
 func TestWindowsCapabilitySIDsConcurrentAcrossProcessesAgrees(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "sandbox")
 	resultsDir := filepath.Join(t.TempDir(), "results")
@@ -215,9 +202,6 @@ func TestWindowsCapabilitySIDsConcurrentAcrossProcessesAgrees(t *testing.T) {
 	}
 }
 
-// TestWindowsCapabilitySIDConcurrentHelperProcess is the child half of
-// TestWindowsCapabilitySIDsConcurrentAcrossProcessesAgrees. It runs only when
-// the parent selects it through the environment.
 func TestWindowsCapabilitySIDConcurrentHelperProcess(t *testing.T) {
 	if os.Getenv("QG_WINDOWS_CAP_SID_HELPER") == "" {
 		t.Skip("helper process for TestWindowsCapabilitySIDsConcurrentAcrossProcessesAgrees")

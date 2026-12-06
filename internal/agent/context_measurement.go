@@ -6,40 +6,20 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Context budget.
-//
-// MeasureContext breaks a request's estimated token footprint into the
-// categories that actually compete for the window — the system prompt, the
-// advertised tool definitions, and the conversation messages — so the agent can
-// report context utilization (e.g. "62% used: 4k system, 6k tools, 30k history")
-// and reason about what to compact. Counts are estimates (see estimateTokens),
-// not a real tokenizer: good for proportions and budget bars, not billing.
-
-// ContextBreakdown is a per-category estimate of a request's token footprint.
 type ContextBreakdown struct {
-	SystemTokens  int     // leading system messages (prompt + injected context)
-	ToolTokens    int     // advertised tool definitions
-	MessageTokens int     // non-system conversation messages
-	TotalTokens   int     // SystemTokens + ToolTokens + MessageTokens
-	ContextWindow int     // model context window; 0 when unknown
-	UsedFraction  float64 // TotalTokens / ContextWindow; 0 when window unknown
-	// Blocks explain why each model-visible category is present without exposing
-	// its content. The planner currently preserves all three categories.
-	Blocks []ContextBlock
-	// CompletePrefixHash identifies the provider-visible system+tool prefix.
-	CompletePrefixHash string
-	// PrefixInvalidationReason is "initial", "unchanged", or a stable comma-
-	// separated list of changed prefix categories.
+	SystemTokens             int     // leading system messages (prompt + injected context)
+	ToolTokens               int     // advertised tool definitions
+	MessageTokens            int     // non-system conversation messages
+	TotalTokens              int     // SystemTokens + ToolTokens + MessageTokens
+	ContextWindow            int     // model context window; 0 when unknown
+	UsedFraction             float64 // TotalTokens / ContextWindow; 0 when window unknown
+	Blocks                   []ContextBlock
+	CompletePrefixHash       string
 	PrefixInvalidationReason string
-	// PrefixSystemHash fingerprints the system-message half of the prefix and
-	// PrefixToolsHash the tool-definition half (names and schemas). Surfaces
-	// compare them across requests to tell a tool-set change ("ferramentas
-	// mudaram") apart from an otherwise unexplained system drift.
-	PrefixSystemHash string
-	PrefixToolsHash  string
+	PrefixSystemHash         string
+	PrefixToolsHash          string
 }
 
-// ContextBlock is content-free evidence for one model-visible context category.
 type ContextBlock struct {
 	Kind        string
 	Tokens      int
@@ -49,9 +29,6 @@ type ContextBlock struct {
 	Reason      string
 }
 
-// MeasureContext estimates the per-category token footprint of a request: the
-// leading system messages, the advertised tool definitions, and the remaining
-// conversation messages.
 func MeasureContext(messages []qgruntime.Message, tools []qgruntime.ToolDefinition, contextWindow int) ContextBreakdown {
 	systemEnd := 0
 	for systemEnd < len(messages) && messages[systemEnd].Role == qgruntime.MessageRoleSystem {
@@ -89,9 +66,6 @@ func MeasureContext(messages []qgruntime.Message, tools []qgruntime.ToolDefiniti
 	return breakdown
 }
 
-// estimateToolTokens approximates the token footprint of advertised tool
-// definitions (name + description + JSON schema), using the same ApproxTextTokens
-// heuristic as estimateTokens so all categories share one scale.
 func estimateToolTokens(tools []qgruntime.ToolDefinition) int {
 	total := 0
 	for _, tool := range tools {

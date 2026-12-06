@@ -7,8 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestCurrentStepContent: the header/summary name the step actually being
-// worked (in_progress, else first incomplete, else first), not always step 1.
 func TestCurrentStepContent(t *testing.T) {
 	steps := []planStep{
 		{content: "one", status: "completed"},
@@ -18,11 +16,11 @@ func TestCurrentStepContent(t *testing.T) {
 	if got := currentStepContent(steps); got != "two" {
 		t.Errorf("in_progress: want %q, got %q", "two", got)
 	}
-	steps[1].status = "completed" // no in_progress -> first not-yet-terminal
+	steps[1].status = "completed"
 	if got := currentStepContent(steps); got != "three" {
 		t.Errorf("first incomplete: want %q, got %q", "three", got)
 	}
-	steps[2].status = "completed" // all done -> first
+	steps[2].status = "completed"
 	if got := currentStepContent(steps); got != "one" {
 		t.Errorf("all complete: want %q, got %q", "one", got)
 	}
@@ -31,9 +29,6 @@ func TestCurrentStepContent(t *testing.T) {
 	}
 }
 
-// TestPlanReconcileClearsStaleCompletion: a positional carry-over (same step
-// count, no content match) must NOT bleed a prior completed step's completedAt
-// into a new in_progress/pending step — that would show an old finished duration.
 func TestPlanReconcileClearsStaleCompletion(t *testing.T) {
 	var s planPanelState
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -41,17 +36,12 @@ func TestPlanReconcileClearsStaleCompletion(t *testing.T) {
 	if s.steps[0].completedAt.IsZero() {
 		t.Fatal("a completed step should carry a completedAt")
 	}
-	// Reword to a NEW in_progress step (same count -> positional carry-over copies
-	// the old completedAt); it must be cleared so the live step shows a running clock.
 	s.updateFromItems([]tools.PlanItem{{Content: "new step", Status: "in_progress"}}, t0.Add(time.Minute))
 	if !s.steps[0].completedAt.IsZero() {
 		t.Errorf("in_progress step must not inherit a stale completedAt, got %v", s.steps[0].completedAt)
 	}
 }
 
-// TestPlanCompleteRemaining: force-completing a stuck plan flips every
-// non-terminal step to completed, backfills timestamps, preserves a failed step,
-// and is a clean no-op on empty / already-complete plans.
 func TestPlanCompleteRemaining(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -69,11 +59,9 @@ func TestPlanCompleteRemaining(t *testing.T) {
 		if s.completedAt != now {
 			t.Errorf("panel completedAt = %v, want %v", s.completedAt, now)
 		}
-		// in_progress keeps its real startedAt; gets completedAt=now (real duration).
 		if s.steps[1].startedAt != started || s.steps[1].completedAt != now {
 			t.Errorf("in_progress timestamps wrong: %+v", s.steps[1])
 		}
-		// pending gets startedAt=completedAt=now.
 		if s.steps[2].status != "completed" || s.steps[2].startedAt != now || s.steps[2].completedAt != now {
 			t.Errorf("pending step not completed cleanly: %+v", s.steps[2])
 		}
@@ -114,9 +102,6 @@ func TestPlanCompleteRemaining(t *testing.T) {
 	})
 }
 
-// TestPlanRewordKeepsTimer: when the model rewords a step in place (same step
-// count), its elapsed clock must NOT reset — the positional carry-over preserves
-// startedAt that the content-only match used to drop.
 func TestPlanRewordKeepsTimer(t *testing.T) {
 	var s planPanelState
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -131,7 +116,7 @@ func TestPlanRewordKeepsTimer(t *testing.T) {
 
 	t1 := t0.Add(30 * time.Second)
 	s.updateFromItems([]tools.PlanItem{
-		{Content: "build the thing (with caching)", Status: "in_progress"}, // reworded in place
+		{Content: "build the thing (with caching)", Status: "in_progress"},
 		{Content: "test it", Status: "pending"},
 	}, t1)
 	if s.steps[0].startedAt != started {

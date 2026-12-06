@@ -16,9 +16,6 @@ type goalTool struct {
 	action    string
 }
 
-// NewGoalTools returns goal lifecycle tools bound to one captured session. The
-// binding prevents a late tool call from mutating a different session after a
-// resume or session switch.
 func NewGoalTools(store *sessions.Store, sessionID string) []Tool {
 	return []Tool{
 		newGetGoalTool(store, sessionID),

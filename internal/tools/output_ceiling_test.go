@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// ceilingFakeTool is a minimal tool with no output budget of its own — the
-// stand-in for an MCP-served tool or any future builtin that forgets to cap
-// its output.
 type ceilingFakeTool struct {
 	baseTool
 	output string
@@ -20,7 +17,6 @@ func (tool ceilingFakeTool) Run(context.Context, map[string]any) Result {
 	return okResult(tool.output)
 }
 
-// ceilingExemptTool is the same fake but marked self-budgeting.
 type ceilingExemptTool struct{ ceilingFakeTool }
 
 func (ceilingExemptTool) managesOutputBudget() {}
@@ -32,8 +28,6 @@ func newCeilingFakeTool(name, output string) ceilingFakeTool {
 	}
 }
 
-// An unbudgeted tool's oversized output is capped at the universal ceiling,
-// head and tail survive, and the full output is spilled to a re-readable file.
 func TestOutputCeilingCapsUnbudgetedTool(t *testing.T) {
 	setTestTempDir(t)
 	big := "HEAD_MARK\n" + strings.Repeat("z", defaultOutputCeilingTokens*4*3) + "\nTAIL_MARK"
@@ -69,8 +63,6 @@ func TestOutputCeilingCapsUnbudgetedTool(t *testing.T) {
 	}
 }
 
-// A self-budgeting tool's output passes the boundary untouched even when it
-// exceeds the universal ceiling — its own (possibly model-raised) budget wins.
 func TestOutputCeilingSkipsSelfBudgetingTool(t *testing.T) {
 	big := strings.Repeat("z", defaultOutputCeilingTokens*4*2)
 	registry := NewRegistry()
@@ -82,7 +74,6 @@ func TestOutputCeilingSkipsSelfBudgetingTool(t *testing.T) {
 	}
 }
 
-// Under-ceiling output is untouched and gains no budget metadata.
 func TestOutputCeilingSmallOutputUntouched(t *testing.T) {
 	registry := NewRegistry()
 	registry.Register(newCeilingFakeTool("fake_small", "hello"))
@@ -96,7 +87,6 @@ func TestOutputCeilingSmallOutputUntouched(t *testing.T) {
 	}
 }
 
-// QG_TOOL_OUTPUT_CEILING_TOKENS tightens, loosens, or disables the ceiling.
 func TestOutputCeilingEnvOverride(t *testing.T) {
 	setTestTempDir(t)
 	big := strings.Repeat("z", 100*1024)
@@ -116,8 +106,6 @@ func TestOutputCeilingEnvOverride(t *testing.T) {
 	}
 }
 
-// The exemption list matches the tools that really do budget themselves, and
-// the unbudgeted ones (web_fetch, skill, browser) stay under the net.
 func TestSelfBudgetingExemptionList(t *testing.T) {
 	dir := t.TempDir()
 	exempt := []Tool{

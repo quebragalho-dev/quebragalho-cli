@@ -12,8 +12,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// A committed theme is written to user config and reloaded at startup (via
-// Options.SavedTheme -> resolveThemeMode), so a /theme choice survives restart.
 func TestThemeChoicePersistsAcrossRestart(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
@@ -74,9 +72,6 @@ func themePickerRowIndex(t *testing.T, p *commandPicker, name string) int {
 	return -1
 }
 
-// Bare `/theme` opens the popup picker with one row per presented theme mode,
-// preselecting the committed choice. An explicit `/theme <mode>` keeps taking the
-// text path so scripts remain predictable.
 func TestThemePickerOpensOnBareTheme(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	m := newModel(context.Background(), Options{})
@@ -124,8 +119,6 @@ func TestThemeArgSkipsPicker(t *testing.T) {
 	}
 }
 
-// Moving through the picker changes only the small candidate preview. The active
-// palette and committed preference stay exactly as they were until Enter.
 func TestThemePickerPreviewIsContained(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	m := newModel(context.Background(), Options{})
@@ -206,9 +199,6 @@ func TestThemePickerSystemCommitPreservesTerminalCanvas(t *testing.T) {
 	}
 }
 
-// Themes are local styling choices. Even a named palette must not use Bubble
-// Tea's terminal-wide colour controls, which would replace the user's terminal
-// background, transparency, or wallpaper.
 func TestThemeViewLeavesTerminalCanvasUntouched(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	for _, mode := range []themeMode{themeSystem, themeMode("dracula"), themeMode("dune")} {

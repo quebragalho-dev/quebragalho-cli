@@ -72,9 +72,6 @@ func TestPowerShellInstallerScriptMatchesWindowsReleaseContracts(t *testing.T) {
 		`Find-QGOptionalExtractedDirectory -Root $extractDir -DirectoryName "helpers"`,
 		`Copy-Item -Path $helpersPath -Destination $targetHelpersPath -Recurse -Force`,
 	})
-	// The updater treats <base>.*.old as unresolved recovery state and blocks
-	// promotion while such a file exists (internal/update/stage_windows.go), so
-	// the installer must never sideline executables under a .old name.
 	if strings.Contains(script, ".old") {
 		t.Fatalf("install.ps1 must not use .old aside names; use .qg-install-<guid>.trash")
 	}
@@ -109,9 +106,6 @@ func TestUnixInstallerInstallsFromPrefixedReleaseArchiveWithoutNetwork(t *testin
 		t.Fatalf("installed linux sandbox helper missing: %v", err)
 	}
 
-	// Reinstalling over a live install must swap the binary atomically
-	// (rename, never cp over): the installed file must be a new inode and
-	// no .qg.* temp file may be left behind.
 	before, err := os.Stat(filepath.Join(fixture.installDir, "qg"))
 	if err != nil {
 		t.Fatalf("stat installed qg before reinstall: %v", err)
@@ -128,8 +122,6 @@ func TestUnixInstallerInstallsFromPrefixedReleaseArchiveWithoutNetwork(t *testin
 	}
 	assertNoInstallTempFiles(t, fixture.installDir)
 
-	// A failing copy must fail the install, keep the previous binary, clean
-	// the temp file, and say the previous version was kept.
 	failBin := t.TempDir()
 	writeFile(t, filepath.Join(failBin, "cp"), []byte("#!/usr/bin/env sh\nexit 1\n"), 0o755)
 	_, failStderr, err := runUnixInstallerWithPath(t, fixture, failBin)
@@ -316,8 +308,6 @@ func runUnixInstallerWithPath(t *testing.T, fixture unixInstallFixture, pathPref
 	return runUnixInstallerWithEnv(t, fixture, pathPrefix, "0.1.0")
 }
 
-// runUnixInstallerWithEnv runs install.sh for version with extraEnv appended
-// after the defaults, so an entry there overrides the default of the same name.
 func runUnixInstallerWithEnv(t *testing.T, fixture unixInstallFixture, pathPrefix string, version string, extraEnv ...string) (string, string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -436,8 +426,6 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-// loggingCurl puts a curl ahead of the fixture's mock that records every
-// invocation's arguments, one line per call, and then runs the mock.
 func loggingCurl(t *testing.T, fixture unixInstallFixture) (pathPrefix string, logPath string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -447,7 +435,6 @@ func loggingCurl(t *testing.T, fixture unixInstallFixture) (pathPrefix string, l
 	return dir, logPath
 }
 
-// TestUnixInstallerRefusesAPlainHTTPDownloadBase pins that an http download base is refused before curl runs.
 func TestUnixInstallerRefusesAPlainHTTPDownloadBase(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	pathPrefix, logPath := loggingCurl(t, fixture)
@@ -467,7 +454,6 @@ func TestUnixInstallerRefusesAPlainHTTPDownloadBase(t *testing.T) {
 	}
 }
 
-// TestUnixInstallerRefusesAPlainHTTPAPIBase pins that the latest-release lookup refuses an http API base.
 func TestUnixInstallerRefusesAPlainHTTPAPIBase(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	pathPrefix, logPath := loggingCurl(t, fixture)
@@ -484,9 +470,6 @@ func TestUnixInstallerRefusesAPlainHTTPAPIBase(t *testing.T) {
 	}
 }
 
-// TestUnixInstallerOptInIsExactlyOneAndLoopbackIsNotExempt pins the two edges
-// of the rule: only the literal value 1 opens the opt-in, and a loopback base
-// gets no exemption without it.
 func TestUnixInstallerOptInIsExactlyOneAndLoopbackIsNotExempt(t *testing.T) {
 	cases := map[string][]string{
 		"opt-in set to 0":      {"QG_GITHUB_BASE_URL=http://example.test", "QG_ALLOW_INSECURE_DOWNLOAD=0"},
@@ -516,7 +499,6 @@ func TestUnixInstallerOptInIsExactlyOneAndLoopbackIsNotExempt(t *testing.T) {
 	}
 }
 
-// TestUnixInstallerAllowsPlainHTTPOnlyWithTheExplicitOptIn pins that the insecure opt-in restores local http mirrors.
 func TestUnixInstallerAllowsPlainHTTPOnlyWithTheExplicitOptIn(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	pathPrefix, logPath := loggingCurl(t, fixture)
@@ -530,7 +512,6 @@ func TestUnixInstallerAllowsPlainHTTPOnlyWithTheExplicitOptIn(t *testing.T) {
 	}
 }
 
-// TestUnixInstallerPinsCurlToHTTPSAcrossRedirects pins that curl stays on https even across redirects.
 func TestUnixInstallerPinsCurlToHTTPSAcrossRedirects(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	pathPrefix, logPath := loggingCurl(t, fixture)
@@ -550,7 +531,6 @@ func TestUnixInstallerPinsCurlToHTTPSAcrossRedirects(t *testing.T) {
 	}
 }
 
-// TestPowerShellInstallerRefusesPlainHTTPBases pins that install.ps1 guards both URL bases with the same rule.
 func TestPowerShellInstallerRefusesPlainHTTPBases(t *testing.T) {
 	script := readRepoText(t, "scripts/install.ps1")
 
@@ -563,7 +543,6 @@ func TestPowerShellInstallerRefusesPlainHTTPBases(t *testing.T) {
 	})
 }
 
-// TestPowerShellInstallerBindsTheChecksumToTheArchive pins that the checksum line must name the downloaded archive.
 func TestPowerShellInstallerBindsTheChecksumToTheArchive(t *testing.T) {
 	script := readRepoText(t, "scripts/install.ps1")
 
@@ -574,8 +553,6 @@ func TestPowerShellInstallerBindsTheChecksumToTheArchive(t *testing.T) {
 	if strings.Contains(script, `($checksumLine -split "\s+")[0]`) {
 		t.Fatal("install.ps1 still takes the first token of the checksum file whatever it is")
 	}
-	// An empty checksum file yields nothing from Get-Content, and a cast keeps
-	// it null: only the quoted form gives the parser a string to refuse.
 	if !strings.Contains(script, `$checksumLine = "$(Get-Content -Path $checksumPath -TotalCount 1)"`) {
 		t.Fatal("install.ps1 must read the checksum line as text even when the file is empty")
 	}
@@ -590,9 +567,6 @@ func TestPowerShellInstallerStaysASCII(t *testing.T) {
 	}
 }
 
-// wgetOnlyPath builds a PATH directory containing essential POSIX utilities and
-// wgetPath as "wget", with curl omitted so scripts/install.sh takes its wget
-// fallback branch.
 func wgetOnlyPath(t *testing.T, wgetPath string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -955,7 +929,7 @@ func TestUnixInstallerBusyBoxWget(t *testing.T) {
 		checksumData := readFile(t, fixture.checksumPath)
 		checksumName := fixture.archiveName + ".sha256"
 
-		var baseURL atomic.Value // string: publicada antes do instalador rodar, lida pelos handlers HTTP
+		var baseURL atomic.Value
 		redirectBase := func() string { return baseURL.Load().(string) }
 		mux := http.NewServeMux()
 		mux.HandleFunc("/repos/quebragalho-dev/quebragalho-cli/releases/latest", func(w http.ResponseWriter, r *http.Request) {
@@ -1036,8 +1010,6 @@ func TestUnixInstallerBusyBoxWget(t *testing.T) {
 		if !strings.Contains(stderr, "redirecionamento inseguro recusado") || !strings.Contains(stderr, "https://") {
 			t.Fatalf("expected insecure redirect refusal in stderr, got:\n%s", stderr)
 		}
-		// BusyBox wget cannot stop before following the 302, so it hits the
-		// archive URL once and secure_wget must abort before checksum/install.
 		if got := plainHits.Load(); got != 1 {
 			t.Fatalf("plain HTTP server hits = %d, want 1 (aborted right after first download)", got)
 		}

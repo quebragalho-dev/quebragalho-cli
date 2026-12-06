@@ -14,12 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A workspace-owned target (no elevation needed: the current user holds WRITE_DAC
-// on its own temp dir) must apply and roll back through the handle-based path.
-// This exercises the whole open -> GetSecurityInfo -> SetSecurityInfo -> close
-// sequence and the re-open rollback that replaced the pathname-based calls in
-// #728, so a regression that reintroduced GetNamedSecurityInfo/SetNamedSecurityInfo
-// (or broke the handle plumbing) would fail here.
+// See #728.
 func TestApplyWindowsACLPathGroupHandleBasedRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	group := windowsACLPathGroup{
@@ -27,7 +22,7 @@ func TestApplyWindowsACLPathGroupHandleBasedRoundTrip(t *testing.T) {
 		Entries: []WindowsACLEntry{{
 			Action:     WindowsACLAllowWrite,
 			Path:       dir,
-			Capability: "S-1-1-0", // Everyone: a well-known, StringToSid-parseable group SID
+			Capability: "S-1-1-0",
 		}},
 	}
 
@@ -49,9 +44,6 @@ func TestApplyWindowsACLPathGroupHandleBasedRoundTrip(t *testing.T) {
 	}
 }
 
-// dirDeniesReadSID reports whether path's DACL has a DENY ACE for wantSID whose
-// mask covers FILE_GENERIC_READ (DenyRead shape) without the full write-probe
-// mask of experimental DenyWrite.
 func dirDeniesReadSID(t *testing.T, path, wantSID string) bool {
 	t.Helper()
 	want, err := windows.StringToSid(wantSID)
@@ -92,8 +84,6 @@ func dirDeniesReadSID(t *testing.T, path, wantSID string) bool {
 	return false
 }
 
-// A materialized target that does not exist yet is created, ACL'd through the
-// handle, and removed on rollback.
 func TestApplyWindowsACLPathGroupMaterializes(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "created")
 	group := windowsACLPathGroup{
@@ -125,16 +115,10 @@ func TestApplyWindowsACLPathGroupMaterializes(t *testing.T) {
 	}
 }
 
-// The core #728 guard: a target that resolves to a reparse point (symlink /
-// junction) is refused rather than followed, so a swapped-in link during elevated
-// setup cannot redirect the ACL change onto a system object.
+// See #728.
 func TestOpenWindowsACLTargetRejectsReparsePoint(t *testing.T) {
 	realDir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
-	// Prefer a junction: unlike a symlink it needs no admin/Developer Mode, so
-	// this guard actually runs in CI. A junction is a directory reparse point,
-	// exactly the swap vector openWindowsACLTarget must refuse to follow. Fall
-	// back to a symlink and skip only if neither reparse form can be created.
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, realDir).CombinedOutput(); err != nil {
 		if serr := os.Symlink(realDir, link); serr != nil {
 			t.Skipf("cannot create a reparse point (junction: %v %q; symlink: %v)", err, strings.TrimSpace(string(out)), serr)
@@ -150,8 +134,6 @@ func TestOpenWindowsACLTargetRejectsReparsePoint(t *testing.T) {
 	}
 }
 
-// A missing target surfaces as os.ErrNotExist so the caller's materialize path
-// still fires (a real open error, e.g. reparse rejection, must NOT look missing).
 func TestOpenWindowsACLTargetMissingIsNotExist(t *testing.T) {
 	_, _, err := openWindowsACLTarget(filepath.Join(t.TempDir(), "does-not-exist"))
 	if !errors.Is(err, os.ErrNotExist) {
@@ -159,7 +141,6 @@ func TestOpenWindowsACLTargetMissingIsNotExist(t *testing.T) {
 	}
 }
 
-// isDir is read from the same handle used for the ACL ops, not a separate Stat.
 func TestOpenWindowsACLTargetReportsIsDir(t *testing.T) {
 	dir := t.TempDir()
 	handle, isDir, err := openWindowsACLTarget(dir)
@@ -185,10 +166,6 @@ func TestOpenWindowsACLTargetReportsIsDir(t *testing.T) {
 	}
 }
 
-// TestWindowsACLDenyWriteMigratesLegacySynchronizeMask regression tests that an
-// existing legacy DenyWrite ACE containing SYNCHRONIZE (from older PR builds) is
-// replaced in-place with the narrow mask that excludes SYNCHRONIZE, preserving
-// co-resident DenyRead ACEs and operating idempotently.
 func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 	dir := t.TempDir()
 	childDir := filepath.Join(dir, "sub")
@@ -210,7 +187,6 @@ func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 		t.Fatalf("StringToSid: %v", err)
 	}
 
-	// 1. Seed legacy DenyWrite ACE containing SYNCHRONIZE + co-resident DenyRead ACE.
 	legacyWriteMask := (windows.FILE_GENERIC_WRITE | windows.DELETE | windowsFileDeleteChild | windows.WRITE_DAC | windows.WRITE_OWNER | windows.SYNCHRONIZE)
 	_, readMask, err := windowsACLAccess(WindowsACLDenyRead)
 	if err != nil {
@@ -253,7 +229,6 @@ func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 	}
 	_ = windows.CloseHandle(handle)
 
-	// 2. Apply WindowsACLPlan with new narrow DenyWrite action.
 	plan := WindowsACLPlan{
 		Entries: []WindowsACLEntry{{
 			Action:     WindowsACLDenyWrite,
@@ -267,7 +242,6 @@ func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rollback() })
 
-	// 3. Verify effective DACL: SYNCHRONIZE must NOT be denied, write rights denied, DenyRead preserved.
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("GetNamedSecurityInfo: %v", err)
@@ -315,12 +289,10 @@ func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 		t.Fatal("resulting DACL lost co-resident DenyRead ACE during migration")
 	}
 
-	// 4. Assert synchronous directory read works.
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) == 0 {
 		t.Fatalf("os.ReadDir failed on migrated directory: entries=%v, err=%v", entries, err)
 	}
 
-	// 5. Assert second apply is idempotent.
 	if _, err := applyWindowsACLPlan(plan); err != nil {
 		t.Fatalf("second applyWindowsACLPlan failed: %v", err)
 	}
@@ -337,10 +309,6 @@ func TestWindowsACLDenyWriteMigratesLegacySynchronizeMask(t *testing.T) {
 	}
 }
 
-// TestWindowsACLDenyWriteMigratesLegacyNoInherit regression tests that when an
-// existing directory carries a legacy inheritable deny-write ACE, migrating it
-// with NoInherit: true removes any inherit-only ACEs and clears inheritance flags
-// on the direct ACE so child files/directories do not inherit the deny.
 func TestWindowsACLDenyWriteMigratesLegacyNoInherit(t *testing.T) {
 	dir := t.TempDir()
 	childDir := filepath.Join(dir, "sub")
@@ -362,7 +330,6 @@ func TestWindowsACLDenyWriteMigratesLegacyNoInherit(t *testing.T) {
 		t.Fatalf("StringToSid: %v", err)
 	}
 
-	// 1. Seed legacy inheritable DenyWrite ACEs: direct + inherit-only.
 	legacyWriteMask := (windows.FILE_GENERIC_WRITE | windows.DELETE | windowsFileDeleteChild | windows.WRITE_DAC | windows.WRITE_OWNER | windows.SYNCHRONIZE)
 	seedEntries := []windows.EXPLICIT_ACCESS{
 		{
@@ -391,7 +358,6 @@ func TestWindowsACLDenyWriteMigratesLegacyNoInherit(t *testing.T) {
 	}
 	_ = windows.CloseHandle(handle)
 
-	// 2. Apply WindowsACLPlan with NoInherit: true.
 	plan := WindowsACLPlan{
 		Entries: []WindowsACLEntry{{
 			Action:     WindowsACLDenyWrite,
@@ -406,7 +372,6 @@ func TestWindowsACLDenyWriteMigratesLegacyNoInherit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rollback() })
 
-	// 3. Verify effective DACL on dir: must have NO inheritance flags and no inherit-only ACE.
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("GetNamedSecurityInfo: %v", err)
@@ -435,9 +400,6 @@ func TestWindowsACLDenyWriteMigratesLegacyNoInherit(t *testing.T) {
 	}
 }
 
-// TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny regression tests
-// that migrating a pre-existing DACL with a single combined legacy read/write
-// deny ACE preserves the DenyRead bits while narrowing only the write denial bits.
 func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 	dir := t.TempDir()
 	probeFile := filepath.Join(dir, "probe.txt")
@@ -464,7 +426,6 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 		t.Fatalf("windowsACLAccess DenyWrite: %v", err)
 	}
 
-	// 1. Seed a single combined legacy read/write deny ACE.
 	legacyWriteMask := windows.FILE_GENERIC_WRITE | windows.DELETE | windowsFileDeleteChild | windows.WRITE_DAC | windows.WRITE_OWNER | windows.SYNCHRONIZE
 	combinedMask := readMask | legacyWriteMask
 	seedEntries := []windows.EXPLICIT_ACCESS{
@@ -494,7 +455,6 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 	}
 	_ = windows.CloseHandle(handle)
 
-	// 2. Apply WindowsACLPlan with WindowsACLDenyWrite.
 	plan := WindowsACLPlan{
 		Entries: []WindowsACLEntry{{
 			Action:     WindowsACLDenyWrite,
@@ -508,7 +468,6 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rollback() })
 
-	// 3. Inspect DACL on dir.
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("GetNamedSecurityInfo: %v", err)
@@ -531,7 +490,6 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 		if !ok || !aceSID.Equals(sid) {
 			continue
 		}
-		// The migrated ACE must retain read denial bits and have narrowed write denial bits.
 		if ace.Mask&readMask == readMask && ace.Mask&narrowWriteMask == narrowWriteMask {
 			foundCombinedMigrated = true
 		}
@@ -541,12 +499,10 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 		t.Fatal("resulting DACL lost DenyRead bits or failed to narrow DenyWrite in combined ACE")
 	}
 
-	// 4. Verify dirDeniesReadSID recognizes the DenyRead on the migrated combined ACE.
 	if !dirDeniesReadSID(t, dir, sidStr) {
 		t.Fatal("dirDeniesReadSID failed to recognize DenyRead on migrated combined ACE")
 	}
 
-	// 5. Verify idempotency on second apply.
 	if _, err := applyWindowsACLPlan(plan); err != nil {
 		t.Fatalf("second applyWindowsACLPlan failed: %v", err)
 	}
@@ -563,8 +519,6 @@ func TestWindowsACLDenyWriteMigratesCombinedLegacyReadWriteDeny(t *testing.T) {
 	}
 }
 
-// dirDeniesWriteSID reports whether path's DACL has an inheritable DENY ACE for
-// wantSID whose mask covers the DenyWrite shape.
 func dirDeniesWriteSID(t *testing.T, path, wantSID string) bool {
 	t.Helper()
 	want, err := windows.StringToSid(wantSID)
@@ -609,13 +563,6 @@ func dirDeniesWriteSID(t *testing.T, path, wantSID string) bool {
 	return false
 }
 
-// A MISSING .qg OR .agents DIRECTORY MUST COME BACK DENIED, NOT ABSENT.
-//
-// Drives the real plan builder (not a hand-made group): the metadata-derived
-// deny entries carry Materialize, so the apply creates the directory and stamps
-// the inheritable capability deny on it. Before the fix the apply skipped the
-// missing target and the isolated command created the directory itself —
-// inheriting the parent's allow ACE and writing inside it freely.
 func TestWindowsApplyDeniesWriteToMissingProtectedMetadataDirs(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -656,8 +603,6 @@ func TestWindowsApplyDeniesWriteToMissingProtectedMetadataDirs(t *testing.T) {
 	}
 }
 
-// AN EXISTING .qg DIRECTORY KEEPS ITS DENY, AND ROLLBACK REMOVES ONLY WHAT THE
-// APPLY CREATED.
 func TestWindowsApplyKeepsDenyOnExistingProtectedMetadataDir(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -709,11 +654,6 @@ func TestWindowsApplyKeepsDenyOnExistingProtectedMetadataDir(t *testing.T) {
 	}
 }
 
-// NoPropagateExisting writes an inheritable (OI|CI) allow ACE onto the target
-// directory itself without walking pre-existing descendants. New files and
-// subdirectories still inherit the grant via NTFS so sandboxed commands can
-// create and use their own temp files, while pre-existing host files stay
-// untouched and outside the sandbox's write grant.
 func TestApplyWindowsACLPathGroupNoPropagateExistingSkipsPreExistingDescendants(t *testing.T) {
 	dir := t.TempDir()
 	preDir := filepath.Join(dir, "preexisting")
@@ -792,8 +732,6 @@ func TestApplyWindowsACLPathGroupNoPropagateExistingSkipsPreExistingDescendants(
 		t.Fatalf("nested new file grant = %v, err = %v; want true", granted, err)
 	}
 
-	// Verify a real WRITE_RESTRICTED token carrying sid can create/write/delete
-	// new files in dir, while remaining blocked from modifying preFile.
 	token, err := createWindowsRestrictedTokenForCapabilitySIDs([]string{sid}, true)
 	if err != nil {
 		t.Fatalf("create restricted token: %v", err)
@@ -826,7 +764,6 @@ func TestApplyWindowsACLPathGroupNoPropagateExistingSkipsPreExistingDescendants(
 		t.Fatal("restricted token unexpectedly overwrote pre-existing file outside propagation scope")
 	}
 
-	// Rollback restores dir's original DACL cleanly.
 	if err := rollbackWindowsACLSnapshots([]windowsACLSnapshot{snapshot}); err != nil {
 		t.Fatalf("rollbackWindowsACLSnapshots: %v", err)
 	}
@@ -835,8 +772,6 @@ func TestApplyWindowsACLPathGroupNoPropagateExistingSkipsPreExistingDescendants(
 	}
 }
 
-// groupWindowsACLPlanByPath must only set NoPropagateExisting when every entry
-// targeting that path opts in; a mixed group falls back to full propagation.
 func TestGroupWindowsACLPlanByPathMixedNoPropagateFailsSafe(t *testing.T) {
 	plan := WindowsACLPlan{
 		Entries: []WindowsACLEntry{
@@ -853,8 +788,6 @@ func TestGroupWindowsACLPlanByPathMixedNoPropagateFailsSafe(t *testing.T) {
 	}
 }
 
-// Re-applying an identical DACL must be skipped (applied=false) so repeat plan
-// applies do not re-walk existing directories unnecessarily.
 func TestApplyWindowsACLPathGroupSkipsRewriteWhenDACLUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	group := windowsACLPathGroup{

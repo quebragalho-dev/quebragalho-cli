@@ -11,11 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// video_jobs_test.go cobre a metade TUI do rastreador: linha do footer,
-// marcos no transcript com persistência (/resume), legenda de conclusão e as
-// notas ao agente que nunca entram no HumanPrompt (drenadas por
-// ExtraUserMessages/SystemInterleave). Tracker e gateway são falsos.
-
 func videoJobsTestModel(t *testing.T, tracker *mediajobs.Tracker) model {
 	t.Helper()
 	store := testSessionStore(t)
@@ -157,7 +152,6 @@ func TestWireVideoNotesIntoOptions(t *testing.T) {
 	if options.SystemInterleave == nil {
 		t.Fatal("SystemInterleave must be set when a tracker exists")
 	}
-	// Mid-turn path drains whatever arrived after turn start.
 	m.videoNotes.push("O vídeo (job b) falhou: gateway 402. Avise o usuário.")
 	if drained := options.SystemInterleave(); len(drained) != 1 || !strings.Contains(drained[0].Content, "job b") {
 		t.Fatalf("SystemInterleave drained %#v", drained)
@@ -234,7 +228,6 @@ func TestExitConfirmsWithActiveVideo(t *testing.T) {
 	if !strings.Contains(got, "devolve a reserva") || !strings.Contains(got, "/exit de novo") {
 		t.Fatalf("exit warning = %q", got)
 	}
-	// Immediate repeat proceeds.
 	updated, _ = next.dispatchCommand(parseCommand("/exit"))
 	if !updated.(model).exiting {
 		t.Fatal("second /exit must proceed to quit")

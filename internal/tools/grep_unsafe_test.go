@@ -11,9 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// Unsafe runs do not prompt for out-of-workspace reads, so grep must not
-// silently skip them either: the walk is anchored at the requested path and
-// DenyRead exclusions keep applying per file.
 func TestGrepUnsafeFindsOutsideWorkspaceMatches(t *testing.T) {
 	root := t.TempDir()
 	outside := testutil.TempDirOutsideDefaultTemp(t)
@@ -38,7 +35,6 @@ func TestGrepUnsafeFindsOutsideWorkspaceMatches(t *testing.T) {
 	}
 }
 
-// Outside the unsafe mode the boundary still holds.
 func TestGrepOutsideWorkspaceStaysDeniedWithoutUnsafe(t *testing.T) {
 	root := t.TempDir()
 	outside := testutil.TempDirOutsideDefaultTemp(t)
@@ -56,7 +52,6 @@ func TestGrepOutsideWorkspaceStaysDeniedWithoutUnsafe(t *testing.T) {
 	}
 }
 
-// Even in unsafe mode a DenyRead path must not surface.
 func TestGrepUnsafeStillHonorsDenyRead(t *testing.T) {
 	root := t.TempDir()
 	outside := testutil.TempDirOutsideDefaultTemp(t)

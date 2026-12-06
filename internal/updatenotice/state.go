@@ -12,16 +12,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/fsutil"
 )
 
-// State is the persisted update-notice state: when the registry was last
-// checked, the latest version seen, and the version the user declined.
 type State struct {
 	LastCheck      time.Time `json:"lastCheck"`
 	LatestVersion  string    `json:"latestVersion"`
 	SkippedVersion string    `json:"skippedVersion"`
 }
 
-// StatePath returns the state file path: <state>/qg/update.json, where
-// <state> follows the same root rule as the session worktrees.
 func StatePath(env func(string) string) (string, error) {
 	root, err := stateDirRoot(runtime.GOOS, env)
 	if err != nil {
@@ -30,10 +26,6 @@ func StatePath(env func(string) string) (string, error) {
 	return filepath.Join(root, "qg", "update.json"), nil
 }
 
-// stateDirRoot mirrors the state-directory rule internal/worktrees uses for
-// its base dir (XDG_STATE_HOME, else ~/.local/state; on Windows LOCALAPPDATA,
-// else USERPROFILE\AppData\Local). Duplicated here so the notice package does
-// not depend on the worktree domain for a path rule.
 func stateDirRoot(goos string, env func(string) string) (string, error) {
 	get := func(key string) string {
 		if env == nil {
@@ -67,8 +59,6 @@ func stateDirRoot(goos string, env func(string) string) (string, error) {
 	return filepath.Join(home, ".local", "state"), nil
 }
 
-// Load reads the state file. A missing, unreadable, or corrupt file behaves
-// like an empty state: the next check simply runs.
 func Load(path string) State {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -81,11 +71,6 @@ func Load(path string) State {
 	return state
 }
 
-// Save writes the state atomically: the parent directory is created with
-// owner-only permissions, the payload goes to a temp file in the same
-// directory with 0600, fsynced before the rename publishes it (atomic on
-// POSIX; on Windows the rename retries transient sharing violations), and the
-// parent directory is synced so the rename survives a crash.
 func Save(path string, state State) error {
 	payload, err := json.Marshal(state)
 	if err != nil {

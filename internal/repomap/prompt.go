@@ -10,8 +10,6 @@ import (
 
 const clippedMarker = "\n...[clipped]"
 
-// RenderPrompt renders a compact, deterministic repository map without
-// exceeding budget bytes. For very small budgets it returns an empty string.
 func RenderPrompt(snapshot Snapshot, budget int) string {
 	if budget <= 0 {
 		return ""

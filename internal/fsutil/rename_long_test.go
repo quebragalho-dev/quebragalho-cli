@@ -32,7 +32,7 @@ func TestRenameWithLongRetrySucceedsAfterTransientLockFailures(t *testing.T) {
 }
 
 func TestRenameWithLongRetryReturnsImmediatelyOffWindows(t *testing.T) {
-	violation := syscall.Errno(32) // a sharing violation anywhere else is fatal
+	violation := syscall.Errno(32)
 	var attempts int
 	var sleeps int
 	err := renameWithLongRetry("linux", "src", "dst", func(string, string) error {
@@ -80,9 +80,6 @@ func TestRenameWithLongRetryCommittedReplacementNeverRetries(t *testing.T) {
 }
 
 func TestRenameWithLongRetryExhaustsBudgetWithGrowingBackoff(t *testing.T) {
-	// EACCES is a permission error on every platform; on Windows the
-	// racing-reader rename failure (ERROR_ACCESS_DENIED) classifies the same
-	// way through os.IsPermission.
 	denied := syscall.EACCES
 	var attempts int
 	var sleeps []time.Duration

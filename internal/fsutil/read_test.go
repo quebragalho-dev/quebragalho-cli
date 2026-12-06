@@ -10,8 +10,6 @@ import (
 )
 
 func TestIsRetryableReadErrorDecision(t *testing.T) {
-	// Wrap like os.ReadFile does: a *PathError carrying the raw errno, so
-	// os.IsPermission sees exactly what production hands it.
 	sharing := &os.PathError{Op: "open", Path: "marker", Err: syscall.Errno(32)} // ERROR_SHARING_VIOLATION
 	locking := &os.PathError{Op: "open", Path: "marker", Err: syscall.Errno(33)} // ERROR_LOCK_VIOLATION
 	denied := &os.PathError{Op: "open", Path: "marker", Err: syscall.EACCES}
@@ -71,7 +69,7 @@ func TestReadFileWithRetrySucceedsAfterTransientLockFailures(t *testing.T) {
 }
 
 func TestReadFileWithRetryReturnsImmediatelyOffWindows(t *testing.T) {
-	sentinel := syscall.Errno(32) // a sharing violation anywhere else is fatal
+	sentinel := syscall.Errno(32)
 	var attempts int
 	var sleeps int
 	_, err := readFileWithRetry("linux", "marker", func(string) ([]byte, error) {

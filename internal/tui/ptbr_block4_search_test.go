@@ -11,7 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// /search responde em português nos três ramos (uso, vazio, acerto).
 func TestPTBRSearchCommand(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 
@@ -61,7 +60,6 @@ func TestPTBRSearchCommand(t *testing.T) {
 		}
 	}
 
-	// O FormatResult pluraliza em português nos dois ramos.
 	multi := zsearch.FormatResult(zsearch.Result{Query: "x", SearchedSessions: 2})
 	if !strings.Contains(multi, "2 sessões pesquisadas") || strings.Contains(multi, "Searched") {
 		t.Fatalf("empty result plural wrong:\n%s", multi)
@@ -72,7 +70,6 @@ func TestPTBRSearchCommand(t *testing.T) {
 	}
 }
 
-// O erro de leitura da busca usa o prefixo em português; a causa original segue intacta.
 func TestPTBRSearchCommandError(t *testing.T) {
 	blocker := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(blocker, []byte("block session root creation"), 0o600); err != nil {

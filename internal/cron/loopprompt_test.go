@@ -30,7 +30,6 @@ func TestRecipesHaveValidSchedules(t *testing.T) {
 func TestResolveLoopPromptPriority(t *testing.T) {
 	cwd := t.TempDir()
 	home := t.TempDir()
-	// built-in fallback when nothing present
 	got, err := ResolveLoopPrompt(cwd, home)
 	if err != nil {
 		t.Fatal(err)
@@ -38,12 +37,10 @@ func TestResolveLoopPromptPriority(t *testing.T) {
 	if got != builtinLoopPrompt {
 		t.Fatalf("expected built-in fallback, got %q", got)
 	}
-	// home/.qg/loop.md is used when cwd has none
 	mustWrite(t, filepath.Join(home, ".qg", "loop.md"), "HOME PROMPT")
 	if got, _ = ResolveLoopPrompt(cwd, home); got != "HOME PROMPT" {
 		t.Fatalf("home loop.md not used, got %q", got)
 	}
-	// cwd/.qg/loop.md wins over home
 	mustWrite(t, filepath.Join(cwd, ".qg", "loop.md"), "CWD PROMPT")
 	if got, _ = ResolveLoopPrompt(cwd, home); got != "CWD PROMPT" {
 		t.Fatalf("cwd loop.md should win, got %q", got)
@@ -53,13 +50,11 @@ func TestResolveLoopPromptPriority(t *testing.T) {
 func TestResolveLoopPromptRejectsSymlinkAndCap(t *testing.T) {
 	cwd := t.TempDir()
 	home := t.TempDir()
-	// oversize file -> error
 	big := filepath.Join(cwd, ".qg", "loop.md")
 	mustWrite(t, big, strings.Repeat("a", maxLoopPromptBytes+1))
 	if _, err := ResolveLoopPrompt(cwd, home); err == nil {
 		t.Fatal("expected error for oversize loop.md")
 	}
-	// symlink -> rejected (skipped), falls through to built-in
 	cwd2 := t.TempDir()
 	target := filepath.Join(cwd2, "real.md")
 	mustWrite(t, target, "SECRET")

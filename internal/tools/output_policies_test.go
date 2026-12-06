@@ -114,7 +114,6 @@ func TestDiffOutputPolicyKeepsFilesAndCompleteHunks(t *testing.T) {
 	}
 	for _, line := range strings.Split(got.text, "\n") {
 		if strings.HasPrefix(line, "@@ ") {
-			// Each retained hunk is an indivisible three-line unit.
 			if !strings.Contains(got.text, line+"\n-old") {
 				t.Fatalf("hunk header was sliced from its body: %q", line)
 			}

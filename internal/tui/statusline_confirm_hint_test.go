@@ -7,10 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// The custom statusline must surface the same armed-confirmation hint the
-// built-in line shows, replacing its first line in place so the footer
-// height never jumps. Without an armed confirmation the custom output
-// stays exactly as before.
 func customConfirmHintTestModel() model {
 	m := limeTestModel()
 	m.gitBranch = "main"
@@ -37,9 +33,6 @@ func customConfirmHintTestModelWithCommand() model {
 	return m
 }
 
-// Through the production statusLine path with fields only, an armed exit
-// confirmation shows the same hint as the built-in line: first line carries
-// the hint, remaining lines stay untouched, total height unchanged.
 func TestStatusLineCustomShowsExitConfirmHint(t *testing.T) {
 	m := customConfirmHintTestModel()
 	base := strings.Split(plainRender(t, m.statusLine(100)), "\n")
@@ -64,7 +57,6 @@ func TestStatusLineCustomShowsExitConfirmHint(t *testing.T) {
 	}
 }
 
-// Same as above for the Esc cancel confirmation while a turn runs.
 func TestStatusLineCustomShowsCancelConfirmHint(t *testing.T) {
 	m := customConfirmHintTestModel()
 	base := strings.Split(plainRender(t, m.statusLine(100)), "\n")
@@ -84,9 +76,6 @@ func TestStatusLineCustomShowsCancelConfirmHint(t *testing.T) {
 	}
 }
 
-// With an external command holding cached output, the armed exit hint still
-// takes over the first line only: the script lines stay and the height is
-// unchanged, without running anything extra here.
 func TestStatusLineCustomShowsExitConfirmHintWithCommand(t *testing.T) {
 	m := customConfirmHintTestModelWithCommand()
 	base := strings.Split(plainRender(t, m.statusLine(100)), "\n")
@@ -108,7 +97,6 @@ func TestStatusLineCustomShowsExitConfirmHintWithCommand(t *testing.T) {
 	}
 }
 
-// Same command-backed layout for the Esc cancel confirmation.
 func TestStatusLineCustomShowsCancelConfirmHintWithCommand(t *testing.T) {
 	m := customConfirmHintTestModelWithCommand()
 	base := strings.Split(plainRender(t, m.statusLine(100)), "\n")
@@ -130,9 +118,6 @@ func TestStatusLineCustomShowsCancelConfirmHintWithCommand(t *testing.T) {
 	}
 }
 
-// The custom first line must match the built-in line byte-for-byte (styled):
-// for each armed confirmation, BTW state and width, the custom layout's
-// first line equals the built-in line of the same model with a zeroed config.
 func TestStatusLineCustomMatchesBuiltinConfirmHintParity(t *testing.T) {
 	for _, confirm := range []struct {
 		name string
@@ -171,9 +156,6 @@ func TestStatusLineCustomMatchesBuiltinConfirmHintParity(t *testing.T) {
 	}
 }
 
-// Without any armed confirmation the custom layout renders exactly as
-// before: no hint text leaks in and the field plus command lines keep
-// their content.
 func TestStatusLineCustomWithoutConfirmUnchanged(t *testing.T) {
 	m := customConfirmHintTestModel()
 	got := plainRender(t, m.statusLine(100))

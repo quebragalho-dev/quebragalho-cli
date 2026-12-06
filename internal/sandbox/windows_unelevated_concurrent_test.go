@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// Concurrent recorders must not lose each other's plans: without the
-// inter-process marker lock two runners load the same snapshot and the last
-// save silently drops the sibling's plan, forcing a redundant ACL re-apply on
-// the next command. Eight writers record eight unique plans each (64 total,
-// exactly the marker cap so no eviction can hide a loss); the final marker
-// must contain every one of them.
 func TestWindowsUnelevatedMarkerConcurrentRecordsKeepEveryPlan(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "sandbox")
 

@@ -1,14 +1,3 @@
-// keybinding_help.go renders the `?` keyboard-shortcut overlay. QG has a
-// rich set of chord bindings (Ctrl+T effort, drill-in subchat,
-// Shift+Tab permission mode, …) that are otherwise invisible — only learnable
-// by reading the source. A single-key `?` overlay (opened on an empty composer)
-// lists them grouped, so the keymap is discoverable the way the reference TUIs
-// do it. The list is declarative and hand-curated to match the real handlers in
-// model.go's Update switch; keep them in sync when a binding changes.
-//
-// Configurable bindings (toggleDetailed, toggleMouse, cycleReasoning,
-// toggleSidebar) pull their key label from m.keyBindings so a user
-// who remaps them in config.json sees the actual chords, not the defaults.
 package tui
 
 import (
@@ -17,23 +6,16 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// keybinding is one row in the help overlay: the key chord and what it does.
 type keybinding struct {
 	keys string
 	desc string
 }
 
-// keybindingGroup is a titled cluster of related bindings.
 type keybindingGroup struct {
 	title    string
 	bindings []keybinding
 }
 
-// buildKeybindingGroups returns the full, grouped shortcut list shown by the
-// `?` overlay. Configurable bindings use the user's remapped labels (via
-// m.keyBindings) when present; unconfigured bindings get their built-in labels.
-// Sourced from the real key cases in model.go (Update) — not invented. When a
-// binding is added/changed there, update this method too.
 func (m model) buildKeybindingGroups() []keybindingGroup {
 	ctrlCDescription := "cancela a execução e sai"
 	if m.btw.active {
@@ -93,19 +75,12 @@ func (m model) buildKeybindingGroups() []keybindingGroup {
 	}
 }
 
-// keybindingHelpFooter is the dismiss hint shown at the bottom of the overlay.
 const keybindingHelpFooter = "? ou Esc fechar \u00b7 /help para comandos com /"
 
-// renderKeybindingHelpLines builds the overlay body lines (group titles +
-// aligned key/description rows + footer), wrapped to the inner width. Exposed
-// separately from the framed renderer so tests can assert on content without
-// the border chrome.
 func (m model) renderKeybindingHelpLines(innerWidth int) []string {
 	groups := m.buildKeybindingGroups()
 	keyColumn := keybindingKeyColumnWidth(groups)
 	lines := make([]string, 0, 64)
-	// No blank lines between groups: the overlay must fit a 40-line terminal
-	// with the dismiss footer always visible, so every row counts.
 	for _, group := range groups {
 		lines = append(lines, qgTheme.accent.Render(group.title))
 		for _, binding := range group.bindings {
@@ -117,8 +92,6 @@ func (m model) renderKeybindingHelpLines(innerWidth int) []string {
 	return lines
 }
 
-// keybindingKeyColumnWidth returns the width of the key column: the widest key
-// chord across all groups, so the descriptions align in a clean second column.
 func keybindingKeyColumnWidth(groups []keybindingGroup) int {
 	widest := 0
 	for _, group := range groups {
@@ -131,9 +104,6 @@ func keybindingKeyColumnWidth(groups []keybindingGroup) int {
 	return widest
 }
 
-// formatKeybindingLine renders one "  <keys>   <desc>" row: the key chord in
-// the accent color, padded to keyColumn, then the muted description truncated
-// to fit innerWidth.
 func formatKeybindingLine(binding keybinding, keyColumn int, innerWidth int) string {
 	keys := binding.keys
 	pad := keyColumn - len([]rune(keys))
@@ -141,7 +111,6 @@ func formatKeybindingLine(binding keybinding, keyColumn int, innerWidth int) str
 		pad = 0
 	}
 	keyCell := qgTheme.ink.Render(keys) + strings.Repeat(" ", pad)
-	// Indent(2) + keyCell + gap(2) consumed before the description.
 	descBudget := innerWidth - 2 - keyColumn - 2
 	if descBudget < 4 {
 		descBudget = 4
@@ -150,8 +119,6 @@ func formatKeybindingLine(binding keybinding, keyColumn int, innerWidth int) str
 	return "  " + keyCell + "  " + desc
 }
 
-// the given terminal width. Vertical centering is handled by the caller's
-// overlay compositing pipeline (overlayViewportLines in transcriptView).
 func (m model) renderKeybindingHelpOverlay(width int) string {
 	overlayWidth := keybindingHelpOverlayWidth(width)
 	lines := m.renderKeybindingHelpLines(overlayWidth - 4)
@@ -159,9 +126,6 @@ func (m model) renderKeybindingHelpOverlay(width int) string {
 	return centerRenderedBlock(block, width)
 }
 
-// keybindingHelpOverlayWidth picks the overlay width: wide enough that the
-// descriptions don't truncate next to the key column, capped, and never wider
-// than the terminal.
 func keybindingHelpOverlayWidth(terminalWidth int) int {
 	width := 76
 	if terminalWidth-4 < width {

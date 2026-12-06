@@ -78,12 +78,8 @@ func TestConfigSnapshotRedactsProviderWarnings(t *testing.T) {
 	}
 }
 
-// TestConfigSnapshotRedactsOnMetadataResolverError covers the explicit CR request:
-// ensure that even when provider metadata resolution hits an error/unavailable path,
-// raw secrets never appear in the resulting snapshot (BaseURL or Message).
 func TestConfigSnapshotRedactsOnMetadataResolverError(t *testing.T) {
 	secret := "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"
-	// Bad URL pattern that can cause metadata resolution issues.
 	resolved := config.ResolvedConfig{
 		ActiveProvider: "broken",
 		Providers: []config.ProviderProfile{
@@ -316,8 +312,6 @@ func TestProviderSnapshotAPIKeySetCountsAuthHeaderValue(t *testing.T) {
 		{"auth header only", config.ProviderProfile{Name: "p", AuthHeaderValue: "Bearer t"}, true},
 		{"both", config.ProviderProfile{Name: "p", APIKey: "sk-x", AuthHeaderValue: "Bearer t"}, true},
 		{"neither", config.ProviderProfile{Name: "p"}, false},
-		// A key in the encrypted credential store is a configured credential even
-		// though the pure resolver leaves APIKey empty.
 		{"stored key marker", config.ProviderProfile{Name: "p", APIKeyStored: true}, true},
 		{"whitespace api key only", config.ProviderProfile{Name: "p", APIKey: "   "}, false},
 		{"whitespace auth header only", config.ProviderProfile{Name: "p", AuthHeaderValue: "   "}, false},
@@ -333,8 +327,6 @@ func TestProviderSnapshotAPIKeySetCountsAuthHeaderValue(t *testing.T) {
 }
 
 func TestProviderSnapshotRedactsAuthHeaderValueInBaseURL(t *testing.T) {
-	// A raw auth-header value that leaks into the base URL must be redacted too,
-	// not just APIKey.
 	const secret = "authhdr-secret-9f8e7d6c5b"
 	snapshot := ProviderSnapshotFromProfile(config.ProviderProfile{
 		Name:            "p",

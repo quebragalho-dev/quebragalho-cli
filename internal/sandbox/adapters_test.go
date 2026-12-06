@@ -120,9 +120,6 @@ func TestSelectBackendChoosesPlatformAdapterWithFallback(t *testing.T) {
 	})
 
 	t.Run("windows missing helper exes self-dispatch", func(t *testing.T) {
-		// No adjacent or PATH helper .exe (the dev / plain `go build` case): the
-		// backend self-dispatches via the running qg binary, so it is AVAILABLE
-		// rather than failing every command. Pin os.Executable for determinism.
 		restore := osExecutable
 		osExecutable = func() (string, error) { return `C:\qg\qg.exe`, nil }
 		defer func() { osExecutable = restore }()
@@ -145,8 +142,6 @@ func TestSelectBackendChoosesPlatformAdapterWithFallback(t *testing.T) {
 	})
 
 	t.Run("windows unavailable only when running binary is unresolvable", func(t *testing.T) {
-		// Self-dispatch removes every other unavailable path; the sole remaining
-		// one is os.Executable failing, which the resolver degrades cleanly.
 		restore := osExecutable
 		osExecutable = func() (string, error) { return "", errors.New("no exe") }
 		defer func() { osExecutable = restore }()
@@ -257,8 +252,6 @@ func TestBackendBuildPlanDocumentsBestEffortIsolation(t *testing.T) {
 }
 
 func TestBackendCapabilitiesReflectDisabledPolicy(t *testing.T) {
-	// Force the Windows backend genuinely unavailable (no self-dispatch) so
-	// command_wrapping reflects an unavailable backend under a disabled policy.
 	restore := osExecutable
 	osExecutable = func() (string, error) { return "", errors.New("no exe") }
 	defer func() { osExecutable = restore }()

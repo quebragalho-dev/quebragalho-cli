@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-// terminatingSignal returns the signal that killed a process from its cmd.Wait()
-// error, or 0 if it exited normally / for another reason.
 func terminatingSignal(err error) syscall.Signal {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
@@ -31,12 +29,8 @@ func TestTerminateProcessEscalatesToSIGKILL(t *testing.T) {
 	terminationGracePeriod, terminationPollInterval = 300*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { terminationGracePeriod, terminationPollInterval = grace, poll })
 
-	// A process that traps and ignores SIGTERM — only SIGKILL can stop it. The
-	// while-loop keeps the trap-holding shell as the process (a trailing single
-	// command would be exec-optimized, dropping the trap); "ready" is printed
-	// AFTER the trap is installed so we don't signal before it takes effect.
 	cmd := exec.Command("sh", "-c", "trap '' TERM; echo ready; while true; do sleep 0.2; done")
-	ConfigureChildProcessGroup(cmd) // group leader, so the negative-pid kill targets it
+	ConfigureChildProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("stdout pipe: %v", err)
@@ -70,13 +64,11 @@ func TestTerminateProcessEscalatesToSIGKILL(t *testing.T) {
 }
 
 func TestTerminateProcessGracefulSIGTERM(t *testing.T) {
-	// Longer grace so we can prove a well-behaved process dies on SIGTERM,
-	// well before any SIGKILL escalation would fire.
 	grace, poll := terminationGracePeriod, terminationPollInterval
 	terminationGracePeriod, terminationPollInterval = 5*time.Second, 20*time.Millisecond
 	t.Cleanup(func() { terminationGracePeriod, terminationPollInterval = grace, poll })
 
-	cmd := exec.Command("sh", "-c", "sleep 30") // default disposition: SIGTERM kills it
+	cmd := exec.Command("sh", "-c", "sleep 30")
 	ConfigureChildProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
@@ -90,8 +82,6 @@ func TestTerminateProcessGracefulSIGTERM(t *testing.T) {
 	}
 	select {
 	case waitErr := <-done:
-		// Must die from SIGTERM, not SIGKILL — proves we ask politely first and
-		// don't regress to an immediate force-kill.
 		if sig := terminatingSignal(waitErr); sig != syscall.SIGTERM {
 			t.Fatalf("process terminated by %v, want SIGTERM", sig)
 		}
@@ -110,7 +100,7 @@ func TestTerminateProcessAlreadyExited(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	_ = cmd.Wait() // reap; the pid is now gone
+	_ = cmd.Wait()
 
 	if err := terminateProcess(cmd.Process.Pid); err != nil {
 		t.Fatalf("terminateProcess on an exited process should be a no-op, got %v", err)
@@ -122,9 +112,6 @@ func TestTerminateProcessKillsForkedChildren(t *testing.T) {
 	terminationGracePeriod, terminationPollInterval = 2*time.Second, 20*time.Millisecond
 	t.Cleanup(func() { terminationGracePeriod, terminationPollInterval = grace, poll })
 
-	// The parent shell forks a long-lived child and prints its PID. Without
-	// group termination the child would be reparented to init and outlive the
-	// parent; group termination must take it down too.
 	cmd := exec.Command("sh", "-c", "sleep 300 & echo $!; wait")
 	ConfigureChildProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -148,11 +135,7 @@ func TestTerminateProcessKillsForkedChildren(t *testing.T) {
 		t.Fatalf("terminateProcess: %v", err)
 	}
 
-	// The forked child must no longer be running. An orphaned zombie is already
-	// dead but may remain visible briefly until the platform's init reaps it.
 	deadline := time.Now().Add(2 * time.Second)
-	// processStopped treats only ESRCH or an observed zombie state as stopped;
-	// other errors (for example EPERM) remain live and keep polling.
 	for !processStopped(childPID) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(childPID, syscall.SIGKILL)
@@ -186,9 +169,6 @@ func TestTerminateCommandKillsChildAfterLeaderExits(t *testing.T) {
 	terminationGracePeriod, terminationPollInterval = 2*time.Second, 20*time.Millisecond
 	t.Cleanup(func() { terminationGracePeriod, terminationPollInterval = grace, poll })
 
-	// The leader exits immediately after launching the child. TerminateCommand
-	// must capture and signal the process group before Wait reaps the leader and
-	// makes its group identity unavailable.
 	cmd := exec.Command("sh", "-c", "sleep 300 & echo $!; exit 0")
 	ConfigureChildProcessGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
@@ -230,11 +210,7 @@ func TestTerminateCommandZombieLeaderWithoutPS(t *testing.T) {
 	terminationGracePeriod, terminationPollInterval = 150*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(func() { terminationGracePeriod, terminationPollInterval = grace, poll })
 
-	// Issue #862: a zombie group leader with ps unresolvable used to burn both
-	// grace periods (kill(0) succeeds against a zombie) and return
-	// "did not exit after SIGKILL" even though cmd.Wait reaped exit status 0.
-	// The already-exited probe must answer without ps so TerminateCommand can
-	// discard that spurious timeout after a successful reap.
+	// Issue #862: a zombie group leader with unresolvable ps must not burn grace periods.
 	cmd := exec.Command("sh", "-c", "exit 0")
 	ConfigureChildProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {

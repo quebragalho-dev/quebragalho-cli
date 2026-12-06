@@ -222,7 +222,6 @@ func TestServerEndToEnd(t *testing.T) {
 	go func() { serveErr <- srv.Serve() }()
 	testutil.WaitFor(t, "file "+paths.Status, func() bool { _, err := os.Stat(paths.Status); return err == nil })
 
-	// --- run a session and collect its stream-json output ---
 	runClient, err := Dial(paths.Socket)
 	if err != nil {
 		t.Fatalf("Dial(run): %v", err)
@@ -236,7 +235,6 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Fatalf("streamed lines = %v, want %v", got, out)
 	}
 
-	// --- status reflects the session ---
 	statusClient, err := Dial(paths.Socket)
 	if err != nil {
 		t.Fatalf("Dial(status): %v", err)
@@ -262,7 +260,6 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Fatalf("status missing session s1: %+v", report.Sessions)
 	}
 
-	// --- attach to the finished session sees the buffered history ---
 	attachClient, err := Dial(paths.Socket)
 	if err != nil {
 		t.Fatalf("Dial(attach): %v", err)
@@ -276,7 +273,6 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Fatalf("attach lines = %v, want 2 buffered", attached)
 	}
 
-	// --- graceful stop, daemon cleans up ---
 	stopClient, err := Dial(paths.Socket)
 	if err != nil {
 		t.Fatalf("Dial(stop): %v", err)
@@ -294,8 +290,6 @@ func TestServerEndToEnd(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("Serve did not return after shutdown")
 	}
-	// Runtime endpoints are removed on exit. The advisory lock file remains as
-	// a stable inode, but the kernel lock on it has been released.
 	for _, p := range []string{paths.Socket, paths.Status} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("file %s not cleaned up after shutdown: %v", p, err)
@@ -464,7 +458,6 @@ func TestServerSecondInstanceFails(t *testing.T) {
 	go func() { serveErr <- srv1.Serve() }()
 	testutil.WaitFor(t, "file "+paths.Status, func() bool { _, err := os.Stat(paths.Status); return err == nil })
 
-	// A second server on the same paths must refuse to start (single instance).
 	pool2, _ := NewPool(PoolOptions{Size: 1, Launcher: launcher})
 	mgr2, _ := NewSessionManager(SessionManagerOptions{Pool: pool2})
 	srv2, _ := NewServer(ServerOptions{Paths: paths, Manager: mgr2, Pool: pool2})
@@ -490,7 +483,6 @@ func TestServerRejectsUnknownCommand(t *testing.T) {
 		t.Fatalf("Dial: %v", err)
 	}
 	defer client.Close()
-	// Run with an empty session id is rejected with an error frame.
 	err = client.Run("", "", "hi", nil, nil)
 	if err == nil {
 		t.Fatal("run with empty session id must return an error")

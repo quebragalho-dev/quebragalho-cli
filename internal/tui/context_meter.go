@@ -8,9 +8,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// formatContextTokens renders token counts for the context meter: 850,
-// 1k, 300k, 483.9k, 1m, 1.5m. One decimal, ".0" dropped, k promotes to m
-// at 1000 (never "1000k").
 func formatContextTokens(n int) string {
 	if n < 0 {
 		n = 0
@@ -35,8 +32,6 @@ func formatContextTenths(tenths int, suffix string) string {
 	return strconv.Itoa(tenths/10) + "." + strconv.Itoa(tenths%10) + suffix
 }
 
-// contextLevel is the meter's color band: accent below 60%, amber at
-// 60-84%, red at 85% and up.
 type contextLevel int
 
 const (
@@ -67,10 +62,6 @@ func (level contextLevel) style() lipgloss.Style {
 	}
 }
 
-// contextMeterUse returns the last completed call's input tokens for the
-// live context meter. The usage belongs to the session, not to the model:
-// after a model switch the same figure renders against the new window, and
-// the next completed call corrects it.
 func (m model) contextMeterUse() (int, bool) {
 	if m.meterLive && m.lastUsageSeen && m.lastUsage.InputTokens > 0 {
 		return m.lastUsage.InputTokens, true
@@ -78,8 +69,6 @@ func (m model) contextMeterUse() (int, bool) {
 	return 0, false
 }
 
-// contextMeterFill caps the fill percent: rounded, never 100 unless full,
-// never 0 with use above zero.
 func contextMeterFill(used, window int) int {
 	if used >= window {
 		return 100
@@ -94,10 +83,6 @@ func contextMeterFill(used, window int) int {
 	return pct
 }
 
-// composerMeterLine renders the composer's bottom border as a live context
-// meter: k filled cells in the level color, the rest in the border color.
-// ╰ takes the level color when there is fill; ╯ only when full. Without
-// known used tokens and a real window the border stays plain.
 func (m model) composerMeterLine(width int) string {
 	inner := maxInt(1, width-2)
 	used, ok := m.contextMeterUse()
@@ -115,7 +100,6 @@ func (m model) composerMeterLine(width int) string {
 	if k > inner {
 		k = inner
 	}
-	// k >= 1 here: use is known, so ╰ always takes the level color.
 	cornerL := level.Render("╰")
 	cornerR := qgTheme.lineStrong.Render("╯")
 	if full {
@@ -124,16 +108,10 @@ func (m model) composerMeterLine(width int) string {
 	return cornerL + level.Render(strings.Repeat("━", k)) + qgTheme.lineStrong.Render(strings.Repeat("─", inner-k)) + cornerR
 }
 
-// contextStatusText renders the status line's right side for the meter: the
-// fill percent plus used/window, the window alone before the first response,
-// or just the used figure when the window is unknown.
 func (m model) contextStatusText(width int) string {
 	return m.contextStatusTextFull(width < 58)
 }
 
-// contextStatusFull renders the meter without the narrow-width shortening,
-// for width-independent layout budgets: every budget below must be monotonic
-// in width, so it can only use renderings that never change with width.
 func (m model) contextStatusFull() string {
 	return m.contextStatusTextFull(false)
 }

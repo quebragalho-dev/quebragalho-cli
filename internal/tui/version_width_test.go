@@ -8,8 +8,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Narrow terminals must not wrap the pixel wordmark: below its width the
-// version banner falls back to the plain name and tagline.
 func TestWordmarkForWidthFallsBackOnNarrowTerminals(t *testing.T) {
 	for _, width := range []int{40, 60} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// TestModelPickerPopupClickAccountsForGroupHeaders guards the non-panel model
-// picker click mapping: the overlay draws one header line per group, so the
-// click row must be walked against the renderer instead of mapped directly.
 func TestModelPickerPopupClickAccountsForGroupHeaders(t *testing.T) {
 	m := mouseTestModel()
 	m.picker = &commandPicker{
@@ -58,9 +55,6 @@ func TestModelPickerPopupClickAccountsForGroupHeaders(t *testing.T) {
 	}
 }
 
-// TestModelPickerPopupClickFollowsTheRenderedRows pins the two other things
-// the click walk mirrors from the renderer: the load-error line above the
-// list, and the scrolled window, where the clicked row is not the item index.
 func TestModelPickerPopupClickFollowsTheRenderedRows(t *testing.T) {
 	grouped := func(count int) []pickerItem {
 		items := make([]pickerItem, 0, count)
@@ -119,12 +113,6 @@ func TestModelPickerPopupClickFollowsTheRenderedRows(t *testing.T) {
 	}
 }
 
-// TestSelectableUserRowSkipsAttachmentSummaryLine guards the selectable-line
-// geometry of a user row with attachments: the renderer emits a blank
-// delimiter line plus one attachment summary line before the text.
-// TestSubchatScrollReachesTheFirstChildRow pins the frame the scroll metrics
-// use: the nav bar takes a line from the body, so the largest offset must still
-// bring the first child row into view.
 func TestSubchatScrollReachesTheFirstChildRow(t *testing.T) {
 	m := mouseTestModel()
 	m.width = 80
@@ -185,8 +173,6 @@ func TestSelectableUserRowSkipsAttachmentSummaryLine(t *testing.T) {
 	}
 }
 
-// TestBTWBlocksClearLikeNew proves /clear is refused inside a BTW side
-// conversation, exactly like /new: both run startNewSession.
 func TestBTWBlocksClearLikeNew(t *testing.T) {
 	m := newBTWTestModel(t)
 	side, _ := m.handleBTWCommand("")
@@ -200,9 +186,6 @@ func TestBTWBlocksClearLikeNew(t *testing.T) {
 	}
 }
 
-// TestSubchatScrollUsesChildTranscript guards the scroll metrics used while a
-// subchat drill-in is active: they must be measured from the child rows with
-// the same header/footer the renderer uses, not from the parent transcript.
 func TestSubchatScrollUsesChildTranscript(t *testing.T) {
 	newSubchatModel := func() model {
 		m := mouseTestModel()

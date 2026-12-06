@@ -9,10 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 )
 
-// Parity: queued peer expire/release removes the queue entry in EVERY prompt
-// phase, with the same transcript line and receipt as before. These tests use
-// only pre-machine APIs (no PromptPhase/promptTransition) so they compile and
-// pass on untouched dev fee8c5c.
 func modelInPhaseForPeerParity(t *testing.T, phase string, queued peermsg.InboundMessage) model {
 	t.Helper()
 	m := newModel(context.Background(), Options{})
@@ -57,7 +53,6 @@ func TestPeerQueuedExpireParityPerPhase(t *testing.T) {
 		if !strings.Contains(last.text, "expired without approval") {
 			t.Fatalf("phase %s: transcript=%q", phase, last.text)
 		}
-		// Receipt parity: with nil service both old and new return nil cmd.
 		if (cmd == nil) != (m.peerService == nil) {
 			t.Fatalf("phase %s: receipt cmd nil=%v", phase, cmd == nil)
 		}

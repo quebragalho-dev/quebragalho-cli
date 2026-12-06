@@ -46,8 +46,6 @@ func TestComposerModelUsesPaddingBeforeTruncating(t *testing.T) {
 	}
 }
 
-// The pixel wordmark fills whole cells: one row per cell row, every row as
-// wide as the wordmark, and no color in `qg --version`.
 func TestWordmarkRowsFillTheirCells(t *testing.T) {
 	word := brandWordmarkSmall
 	rows := word.rows()
@@ -62,8 +60,6 @@ func TestWordmarkRowsFillTheirCells(t *testing.T) {
 	assertNotContains(t, Wordmark(), "\x1b")
 }
 
-// The status line always carries the workspace; the empty state shows it
-// only inside the welcome card, among the session's details.
 func TestWorkspaceIsInTheStatusAndOnlyTheCard(t *testing.T) {
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA"} {
 		t.Setenv(key, t.TempDir())
@@ -99,9 +95,6 @@ func TestWorkspaceIsInTheStatusAndOnlyTheCard(t *testing.T) {
 
 func TestStatusWorkspaceTruncatesToReserveBudget(t *testing.T) {
 	m := model{permissionMode: agent.PermissionModeAsk, cwd: "/" + strings.Repeat("a", 47)}
-	// Through the production line at 58 the path takes the reserve budget
-	// the caller computes: it truncates with an ellipsis instead of
-	// overflowing, two cells short of the width for the join padding.
 	status := plainRender(t, m.statusLine(58))
 	assertContains(t, status, "/aaa")
 	assertContains(t, status, "…")

@@ -6,11 +6,6 @@ import (
 	"github.com/charmbracelet/colorprofile"
 )
 
-// TestReducedMotionEnabledUnifiesBooleanParsing locks the shared boolean
-// vocabulary for QG_REDUCED_MOTION: the legacy "1" still enables and
-// "0"/"false" still disable, the new true words (yes/on) enable, the new
-// false words (no/off) disable, and unrecognized non-empty values keep the
-// legacy "set means on" behavior. The no-TTY forcing is unchanged.
 func TestReducedMotionEnabledUnifiesBooleanParsing(t *testing.T) {
 	env := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }
@@ -37,11 +32,6 @@ func TestReducedMotionEnabledUnifiesBooleanParsing(t *testing.T) {
 	}
 }
 
-// TestNoStreamClearEnabledUnifiesBooleanParsing locks the shared boolean
-// vocabulary for QG_NO_STREAM_CLEAR: the legacy "1" still disables the fast
-// path and "0"/"false" still leave it on, the new true words (yes/on)
-// disable, the new false words (no/off) leave it on, and unrecognized
-// non-empty values keep the legacy "set means disable" behavior.
 func TestNoStreamClearEnabledUnifiesBooleanParsing(t *testing.T) {
 	cases := []struct {
 		value string

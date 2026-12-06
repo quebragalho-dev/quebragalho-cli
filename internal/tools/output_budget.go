@@ -12,9 +12,6 @@ const (
 	searchOutputBudgetBytes = 64 * 1024
 )
 
-// outputCategory selects the deterministic retention policy used for a tool
-// result. It is deliberately internal: categories are an implementation detail
-// of the tools boundary, not part of QG's public tool protocol.
 type outputCategory string
 
 const (
@@ -27,18 +24,11 @@ const (
 	outputCategoryWorker  outputCategory = "worker"
 )
 
-// outputBudget combines a provider-neutral estimated-token target with the
-// existing byte ceiling. The byte ceiling is always authoritative: semantic
-// retention may use fewer bytes, but can never use more.
 type outputBudget struct {
 	maxEstimatedTokens int
 	hardMaxBytes       int
 }
 
-// budgetedOutput describes the text retained by a semantic output policy. The
-// original size is the output received by this layer; it does not claim to be
-// every byte an underlying subprocess may have produced before its own capture
-// limits were applied.
 type budgetedOutput struct {
 	text                    string
 	originalBytes           int
@@ -51,18 +41,10 @@ type budgetedOutput struct {
 	spillPath               string
 }
 
-// outputPolicyProvider optionally assigns a semantic category to a tool call.
-// Tools that do not implement it use outputCategoryDefault.
 type outputPolicyProvider interface {
 	outputCategory(args map[string]any) outputCategory
 }
 
-// estimateOutputTokens is a deterministic, provider-neutral estimate used only
-// for output budgeting. It is not exact provider tokenization. ASCII non-space
-// text uses the repository's established four-bytes-per-token approximation;
-// each byte of non-ASCII UTF-8 is counted as a token, intentionally
-// overestimating multilingual text and emoji rather than letting them bypass a
-// budget. Existing hard byte ceilings remain the final safety limit.
 func estimateOutputTokens(value string) int {
 	asciiNonSpace, nonASCIIBytes := outputTokenComponents(value)
 	return (asciiNonSpace+3)/4 + nonASCIIBytes
@@ -72,8 +54,6 @@ func outputTokenComponents(value string) (asciiNonSpace int, nonASCIIBytes int) 
 	for index := 0; index < len(value); {
 		r, size := utf8.DecodeRuneInString(value[index:])
 		if r == utf8.RuneError && size == 1 {
-			// Invalid input is charged conservatively one token per byte. Budget
-			// slicing itself remains rune-safe for valid UTF-8 tool output.
 			nonASCIIBytes++
 			index++
 			continue
@@ -94,10 +74,6 @@ func outputTokenComponents(value string) (asciiNonSpace int, nonASCIIBytes int) 
 
 const defaultSemanticTruncationNotice = "\n[qg] output truncated\n"
 
-// budgetDefaultOutput applies the safe fallback policy: retain a rune-safe head
-// and tail around a stable truncation notice. Small output is returned
-// byte-identically. Spill creation is intentionally handled by the shared
-// boundary integration so every semantic policy uses the existing spill path.
 func budgetDefaultOutput(output string, budget outputBudget) budgetedOutput {
 	result := budgetedOutput{
 		text:                    output,
@@ -117,9 +93,6 @@ func budgetDefaultOutput(output string, budget outputBudget) budgetedOutput {
 		maxContentBytes = min(maxContentBytes, max(0, budget.hardMaxBytes-len(defaultSemanticTruncationNotice)))
 	}
 
-	// Find the largest deterministic head+tail window that satisfies both the
-	// estimate and the hard byte ceiling. fitsOutputBudget is monotonic as this
-	// window grows, so binary search avoids repeatedly trimming one rune at a time.
 	low, high := 0, maxContentBytes
 	best := ""
 	if fitsOutputBudget(defaultSemanticTruncationNotice, budget) {
@@ -228,9 +201,6 @@ func newOutputBudgetBuilder(maxBytes int, hint string) *outputBudgetBuilder {
 	return &outputBudgetBuilder{maxBytes: maxBytes, hint: hint}
 }
 
-// newHeadTailOutputBudgetBuilder bounds capture while retaining both ends of
-// an input for a later semantic policy. It is used for registry-driven file
-// reads; direct Tool.Run calls keep the legacy prefix-only builder above.
 func newHeadTailOutputBudgetBuilder(maxBytes int, hint string) *outputBudgetBuilder {
 	headBytes := maxBytes / 2
 	return &outputBudgetBuilder{
@@ -257,9 +227,6 @@ func (builder *outputBudgetBuilder) WriteString(value string) {
 	builder.builder.WriteString(utf8Prefix(value, remaining))
 }
 
-// applyLegacyByteBudgetToResult preserves direct Tool.Run behavior for callers
-// that intentionally bypass Registry.RunWithOptions. Agent/MCP execution uses
-// the registry's post-redaction semantic boundary instead.
 func applyLegacyByteBudgetToResult(result Result, maxBytes int, hint string) Result {
 	budgeted := applyOutputBudget(result.Output, maxBytes, hint)
 	result.Output = budgeted.Output

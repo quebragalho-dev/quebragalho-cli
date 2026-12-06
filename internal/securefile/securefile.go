@@ -1,9 +1,3 @@
-// Package securefile provides AES-256-GCM encryption-at-rest for small on-disk
-// blobs under a per-user random secret persisted (0600) beside the data file. The
-// on-disk blob is nonce || ciphertext; GCM provides confidentiality AND tamper
-// detection, so a corrupted/forged file fails closed on Open. It is a neutral,
-// reusable extraction of the OAuth token store's encrypted-file backend, shared by
-// the credential store (and available to other callers).
 package securefile
 
 import (
@@ -22,7 +16,6 @@ import (
 )
 
 const (
-	// secretBytes is the AES-256 key length kept in the per-user secret file.
 	secretBytes = 32
 
 	secretRetryAttempts  = 500
@@ -35,33 +28,19 @@ var (
 	secureLockSeq      atomic.Uint64
 )
 
-// Crypter encrypts a blob at rest with AES-256-GCM under a per-user random secret
-// persisted (0600) at secretPath.
 type Crypter struct {
 	secretPath string
-	// tempDir, when non-empty, is the directory the secret's random temp file
-	// is created in (same filesystem as secretPath, so the rename stays
-	// atomic). Empty means filepath.Dir(secretPath): the historical behavior
-	// kept by NewCrypter.
-	tempDir string
+	tempDir    string
 }
 
-// NewCrypter returns a Crypter whose key lives at secretPath (created on first
-// Seal). Keep secretPath beside the data file (e.g. data + ".secret").
 func NewCrypter(secretPath string) *Crypter {
 	return &Crypter{secretPath: secretPath}
 }
 
-// NewCrypterWithTempDir is NewCrypter with an explicit publication directory
-// for the secret's temp file. Callers whose threat model needs the temp hidden
-// inside a denied directory (the OAuth token key, published through
-// "<secret>.publish" which sandbox profiles deny by name) pass it here;
-// the temp name stays random and the rename stays atomic.
 func NewCrypterWithTempDir(secretPath, tempDir string) *Crypter {
 	return &Crypter{secretPath: secretPath, tempDir: tempDir}
 }
 
-// secretTempDir resolves where the secret's temp file is created.
 func (c *Crypter) secretTempDir() string {
 	if c.tempDir != "" {
 		return c.tempDir
@@ -69,9 +48,6 @@ func (c *Crypter) secretTempDir() string {
 	return filepath.Dir(c.secretPath)
 }
 
-// aead loads (or, when create is set, generates) the secret and returns the GCM
-// AEAD. Open passes create=false so a missing secret is a hard error rather than
-// silently minting a new key that could never decrypt the existing file.
 func (c *Crypter) aead(create bool) (cipher.AEAD, error) {
 	secret, err := loadOrCreateSecret(c.secretPath, create, c.secretTempDir())
 	if err != nil {
@@ -84,8 +60,6 @@ func (c *Crypter) aead(create bool) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// Seal encrypts plaintext, prefixing a fresh random nonce. It creates the secret
-// on first use.
 func (c *Crypter) Seal(plaintext []byte) ([]byte, error) {
 	gcm, err := c.aead(true)
 	if err != nil {
@@ -98,8 +72,6 @@ func (c *Crypter) Seal(plaintext []byte) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, plaintext, nil), nil
 }
 
-// Open decrypts a nonce||ciphertext blob, failing closed on a missing secret, a
-// short blob, or a failed authentication tag (tampering / wrong key).
 func (c *Crypter) Open(blob []byte) ([]byte, error) {
 	gcm, err := c.aead(false)
 	if err != nil {
@@ -116,10 +88,6 @@ func (c *Crypter) Open(blob []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
-// loadOrCreateSecret reads the 32-byte secret at path. When create is set and the
-// file is absent, it generates a random secret and creates the file atomically
-// (0600). A wrong-sized existing secret fails closed (corruption). tempDir is
-// where the secret's temp file is published from (see NewCrypterWithTempDir).
 func loadOrCreateSecret(path string, create bool, tempDir string) ([]byte, error) {
 	if data, err := readSecretFileRetry(path); err == nil {
 		return data, nil
@@ -163,21 +131,12 @@ func createSecretFile(path, tempDir string) ([]byte, error) {
 			}
 			return writeNewSecretFile(path, tempDir)
 		}
-		// On Windows a concurrent holder's os.Remove leaves the lock file in a
-		// "delete pending" state, so an O_EXCL create races it with
-		// ERROR_ACCESS_DENIED (os.ErrPermission) rather than ErrExist. Treat that
-		// as contention and retry too -- mirroring oauth's createSecretFile --
-		// otherwise concurrent secret creation spuriously fails on Windows.
+		// On Windows, os.Remove by a concurrent holder leaves delete-pending state, so O_EXCL create races with ERROR_ACCESS_DENIED rather than ErrExist.
 		if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrPermission) {
 			return nil, fmt.Errorf("securefile: create secret lock: %w", err)
 		}
-		// Remember the lock-creation error itself rather than a subsequent
-		// "secret file doesn't exist yet" read error -- otherwise a real
-		// contention/ACL problem is masked by the expected-while-waiting
-		// ErrNotExist once the retries are exhausted.
 		lastErr = err
 
-		// Reclaim a stale lock left by a crashed holder
 		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > secureLockStaleAfter {
 			if reclaimStaleLock(lockPath, token, secureLockStaleAfter) {
 				continue
@@ -256,8 +215,6 @@ func readSecretFileRetry(path string) ([]byte, error) {
 	return nil, fmt.Errorf("securefile: timed out waiting for secret %s: %w", path, lastErr)
 }
 
-// readSecretFile reads and validates the secret at path, returning a wrapped
-// os.ErrNotExist when it is absent so callers can branch on creation.
 func readSecretFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

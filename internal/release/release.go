@@ -50,10 +50,7 @@ type PackageOptions struct {
 	Version     string
 	GOOS        string
 	GOARCH      string
-	// AllowCross packages a target that differs from the host. The packaged
-	// binary cannot be smoke-run then, so `make release` cross-builds are the
-	// only consumers; the default (false) keeps the host-match requirement.
-	AllowCross bool
+	AllowCross  bool
 }
 
 type BuildOptions struct {
@@ -341,8 +338,6 @@ func ReleaseArchiveExtension(goos string) string {
 	return "tar.gz"
 }
 
-// validatePackageTarget gates cross packaging behind AllowCross: by default the
-// target must match the host so the packaged binary can be smoke-run.
 func validatePackageTarget(goos string, goarch string, allowCross bool) error {
 	if (goos != runtime.GOOS || goarch != runtime.GOARCH) && !allowCross {
 		return fmt.Errorf("release packaging target must match host platform for smoke verification: host %s/%s, target %s/%s", runtime.GOOS, runtime.GOARCH, goos, goarch)
@@ -350,15 +345,10 @@ func validatePackageTarget(goos string, goarch string, allowCross bool) error {
 	return nil
 }
 
-// packageShouldSmoke reports whether the packaged binary can execute here:
-// only a host-matching target is smoke-run. Cross targets skip it.
 func packageShouldSmoke(goos string, goarch string) bool {
 	return goos == runtime.GOOS && goarch == runtime.GOARCH
 }
 
-// cleanPackageOutputs removes only this target's previous outputs (archive,
-// checksum, staging) so sibling archives from other targets survive — the
-// release target loops several platforms into one release directory.
 func cleanPackageOutputs(releaseDir string, stagingDir string, archivePath string) error {
 	for _, path := range []string{archivePath, archivePath + ".sha256", SignatureBundleName(archivePath)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -499,16 +489,10 @@ func VerifySHA256Checksum(checksumPath string) (VerifiedChecksum, error) {
 	}, nil
 }
 
-// SignatureBundleName returns the Sigstore bundle file name published next
-// to a release archive: <archive>.sigstore.json.
 func SignatureBundleName(archiveName string) string {
 	return archiveName + ".sigstore.json"
 }
 
-// VerifySignatureBundle checks that bundlePath holds a non-empty JSON
-// Sigstore bundle. Signature validity itself is checked where the bundle is
-// consumed (cosign in CI, the updater at install time); the release gate
-// only guarantees every archive ships its bundle intact.
 func VerifySignatureBundle(bundlePath string) error {
 	data, err := os.ReadFile(bundlePath)
 	if err != nil {
@@ -1002,10 +986,6 @@ func createZipArchive(stagingDir string, archivePath string) error {
 		if path == stagingDir || entry.IsDir() {
 			return nil
 		}
-		// Stat, not Lstat: the entry's bytes are read through the link, so the
-		// header must describe the file it points to. A symlink-flagged header
-		// carrying file contents extracts on Linux as a symlink whose target is
-		// the script text, which breaks the vendored .bin shims.
 		info, err := os.Stat(path)
 		if err != nil {
 			return err

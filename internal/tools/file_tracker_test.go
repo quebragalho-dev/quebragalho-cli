@@ -49,7 +49,6 @@ func TestFileTrackerRecordHashMatchesRecord(t *testing.T) {
 
 func TestCheckConflictAllowsUntrackedPath(t *testing.T) {
 	tracker := NewFileTracker()
-	// No Record call: a first-touch write has no baseline to conflict against.
 	if err := tracker.CheckConflict("/nowhere/x.txt", []byte("anything")); err != nil {
 		t.Fatalf("untracked path should not conflict, got %v", err)
 	}
@@ -88,7 +87,6 @@ func TestRecordOverwritesBaselineWithNewContent(t *testing.T) {
 	tracker := NewFileTracker()
 	tracker.Record("/repo/x.txt", []byte("old"), nil)
 	tracker.Record("/repo/x.txt", []byte("new"), nil)
-	// After re-recording, the new content is the baseline and matches.
 	if err := tracker.CheckConflict("/repo/x.txt", []byte("new")); err != nil {
 		t.Fatalf("re-recorded content should be the new baseline, got %v", err)
 	}
@@ -110,8 +108,6 @@ func TestNilFileTrackerIsANoop(t *testing.T) {
 }
 
 func TestHashContentIsStableAndDistinguishing(t *testing.T) {
-	// Store results of separate calls before comparing so the stability check is
-	// not a same-expression comparison (staticcheck SA4000).
 	first := HashContent([]byte("a"))
 	second := HashContent([]byte("a"))
 	if first != second {
@@ -155,20 +151,6 @@ func TestNilFileTrackerCreatedFilesIsANoop(t *testing.T) {
 	}
 }
 
-// THE SPAN IS DERIVED IN BOUNDED MEMORY, whatever the file size.
-//
-// changedLineSpan used to split both versions into []string, so it allocated one
-// string header per line for each — work scaling with the SIZE OF THE FILE rather
-// than the size of the edit, and it ran before RecordEdit had even checked whether
-// there was an observation to update. @jatmn measured 32,036,640 bytes for two
-// 2 MB versions of a million short lines.
-//
-// The cost was not only memory. edit_file writes the updated bytes BEFORE calling
-// RecordEdit, so an out-of-memory kill lands after the user's file has changed and
-// before the tracker baseline catches up — file and record disagree, silently.
-//
-// This asserts an absolute ceiling rather than a ratio, so a future rewrite that
-// reintroduces per-line slices fails here rather than merely getting slower.
 func TestTheChangedSpanDoesNotAllocatePerLine(t *testing.T) {
 	before := strings.Repeat("x\n", 200_000)
 	after := before[:len(before)-2] + "y\n"
@@ -195,11 +177,6 @@ func TestTheChangedSpanDoesNotAllocatePerLine(t *testing.T) {
 	}
 }
 
-// AND IT GIVES THE SAME ANSWERS THE LINE-ARRAY VERSION DID. The rewrite is only
-// safe if it is behaviour-preserving, so the replaced implementation is kept here
-// as an oracle and both are asked the same questions. This caught 206 mismatches
-// in the first attempt at the byte scan — empty versions and partially shared
-// trailing lines, neither of which the hand-written cases below would have found.
 func TestTheByteScanAgreesWithTheLineSplit(t *testing.T) {
 	oracle := func(before, after string) (int, int, int) {
 		split := func(text string) []string {

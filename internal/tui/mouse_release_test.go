@@ -3,7 +3,7 @@ package tui
 import "testing"
 
 func TestMouseReleaseDisablesCapture(t *testing.T) {
-	m := model{altScreen: true} // chat surface (setup not visible) wants capture
+	m := model{altScreen: true}
 	if !m.wantsMouseCapture() {
 		t.Fatal("chat should want mouse capture by default")
 	}

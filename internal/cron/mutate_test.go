@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// Mutate must serialize the read-modify-write across concurrent callers via the
-// cross-process lock: N concurrent FireCount++ must all land (final == N). Without
-// the lock, racing read-modify-writes would lose updates (final < N).
 func TestMutateIsAtomicUnderConcurrency(t *testing.T) {
 	store := NewStore(StoreOptions{RootDir: t.TempDir()})
 	job, err := store.Add(Job{Expr: "* * * * *", Prompt: "x"})
@@ -48,7 +45,6 @@ func TestMutateIsAtomicUnderConcurrency(t *testing.T) {
 	}
 }
 
-// A job removed between fire and persist must abort Mutate (no resurrection).
 func TestMutateRemovedJobReturnsNotFound(t *testing.T) {
 	store := NewStore(StoreOptions{RootDir: t.TempDir()})
 	job, err := store.Add(Job{Expr: "* * * * *", Prompt: "x"})
@@ -64,7 +60,6 @@ func TestMutateRemovedJobReturnsNotFound(t *testing.T) {
 	if !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("Mutate on removed job = %v, want ErrJobNotFound", err)
 	}
-	// The stable advisory-lock file does not resurrect the removed job dir.
 	if _, gerr := store.Get(job.ID); !errors.Is(gerr, ErrJobNotFound) {
 		t.Fatalf("job should remain removed, Get = %v", gerr)
 	}

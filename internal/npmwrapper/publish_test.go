@@ -12,11 +12,6 @@ import (
 	"time"
 )
 
-// fakeRegistryNpm is an npm stand-in for scripts/npm/publish-packages.sh. It
-// keeps the registry in a JSON file: `npm view <name>@<v> version` answers
-// from the published versions, `npm view <name> dist-tags.latest` from the
-// tags, and `npm publish` (run in a payload directory) records the version
-// under its --tag, `latest` by default. Every call is logged.
 const fakeRegistryNpm = `
 const fs = require('fs');
 const path = require('path');
@@ -120,9 +115,6 @@ func (f publishFixture) publishes(t *testing.T) []string {
 	return got
 }
 
-// TestPublishPackagesOrderAndTags pins the publishing rules for whatever name
-// the payloads carry: platform payloads first under the platform tag, the
-// wrapper last under latest, and latest ends on the wrapper version.
 func TestPublishPackagesOrderAndTags(t *testing.T) {
 	f := newPublishFixture(t, "@quebragalho-dev/cli", "0.0.16", []string{"linux-x64", "darwin-arm64"})
 	output, err := f.run(t)
@@ -153,8 +145,6 @@ func TestPublishPackagesOrderAndTags(t *testing.T) {
 	}
 }
 
-// TestPublishPackagesRerunSkipsWhatWentOut: a job re-run after a failure in
-// the middle publishes only what is missing.
 func TestPublishPackagesRerunSkipsWhatWentOut(t *testing.T) {
 	f := newPublishFixture(t, "@quebragalho/cli", "0.0.16", []string{"linux-x64", "darwin-arm64"})
 	writeFixtureFile(t, f.registry, `{"versions":["0.0.16-linux-x64"],"tags":{"platform":"0.0.16-linux-x64","latest":"0.0.15"}}`, 0o644)
@@ -171,9 +161,6 @@ func TestPublishPackagesRerunSkipsWhatWentOut(t *testing.T) {
 	}
 }
 
-// TestPublishPackagesRefusesMismatchedPayloads: a wrapper whose aliases do
-// not match the payloads beside it would install aliases that 404, so the
-// script stops before publishing anything.
 func TestPublishPackagesRefusesMismatchedPayloads(t *testing.T) {
 	f := newPublishFixture(t, "@quebragalho/cli", "0.0.16", []string{"linux-x64"})
 	writeFixtureFile(t, filepath.Join(f.npmDir, "platforms", "qg-linux-x64", "package.json"), `{"name":"@quebragalho-dev/cli","version":"0.0.16-linux-x64"}`, 0o644)
@@ -199,16 +186,11 @@ func installSleepRecorder(t *testing.T) string {
 	return sleepLog
 }
 
-// TestPublishPackagesWaitsUpToTenMinutesForLatestPropagation covers npm
-// registry lag where dist-tags.latest takes several minutes (>150 s) to move
-// onto the newly published wrapper version.
 func TestPublishPackagesWaitsUpToTenMinutesForLatestPropagation(t *testing.T) {
 	t.Run("succeeds when latest catches up after several minutes", func(t *testing.T) {
 		f := newPublishFixture(t, "@quebragalho/cli", "0.0.21", []string{"linux-x64"})
 		sleepLog := installSleepRecorder(t)
 		t.Setenv("QG_NPM_PUBLISH_RETRY_DELAY", "")
-		// 18 lagging lookups at the default 20 s interval = 360 s (6 min), well
-		// past the ~150 s lag seen on 0.0.21 and the old 12-lookup cap.
 		writeFixtureFile(t, f.registry,
 			`{"versions":[],"tags":{"latest":"0.0.20"},"staleLatest":"0.0.20","lagLatestReads":18}`, 0o644)
 
@@ -245,7 +227,6 @@ func TestPublishPackagesWaitsUpToTenMinutesForLatestPropagation(t *testing.T) {
 			t.Fatalf("output = %s, want expected-version failure", output)
 		}
 		sleeps := readLines(t, sleepLog)
-		// 30 sleeps of 20 s between 31 lookups = 600 s (10 minutes).
 		if len(sleeps) != 30 {
 			t.Fatalf("sleep count = %d (%v), want 30 intervals of 20s (600s total)", len(sleeps), sleeps)
 		}

@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Characterization for M2: event sequences for well-formed streams. Must pass
-// before and after the fix without edits.
 func TestStreamWellFormedSequencesUnchanged(t *testing.T) {
 	eventTypes := func(events []qgruntime.StreamEvent) []qgruntime.StreamEventType {
 		types := make([]qgruntime.StreamEventType, 0, len(events))

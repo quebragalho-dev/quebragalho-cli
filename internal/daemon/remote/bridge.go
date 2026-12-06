@@ -16,13 +16,9 @@ const (
 	defaultMaxConnections   = 32
 	defaultHandshakeTimeout = 10 * time.Second
 	defaultAuthFailDelay    = 250 * time.Millisecond
-	// defaultMaxBundleBytes caps a single uploaded git bundle (256 MiB) so a
-	// remote peer cannot exhaust the host's disk.
-	defaultMaxBundleBytes = 256 << 20
+	defaultMaxBundleBytes   = 256 << 20
 )
 
-// Bridge serves authenticated remote connections and drives the local daemon's
-// control dispatch for each one.
 type Bridge struct {
 	server           *daemon.Server
 	auth             Authenticator
@@ -39,33 +35,19 @@ type Bridge struct {
 	listener net.Listener
 }
 
-// BridgeOptions configures a Bridge.
 type BridgeOptions struct {
-	// Server is the local daemon to drive (required).
-	Server *daemon.Server
-	// Authenticator verifies bearer tokens (required).
-	Authenticator Authenticator
-	// Attestation is an optional post-token hook; nil => no-op.
-	Attestation Attestation
-	// MinVersion is the lowest control-protocol version accepted; 0 =>
-	// daemon.ProtoVersion.
-	MinVersion int
-	// MaxConnections bounds concurrent remote connections; 0 => default.
-	MaxConnections int
-	// HandshakeTimeout bounds the auth handshake; 0 => default.
+	Server           *daemon.Server
+	Authenticator    Authenticator
+	Attestation      Attestation
+	MinVersion       int
+	MaxConnections   int
 	HandshakeTimeout time.Duration
-	// AuthFailDelay slows brute-force attempts; <0 => none, 0 => default.
-	AuthFailDelay time.Duration
-	// BundleDir is the directory under which uploaded git bundles are extracted
-	// into per-link working trees. Empty disables bundle uploads entirely (a
-	// bundle-mode connection is then refused — opt-in, fail closed).
-	BundleDir string
-	// MaxBundleBytes caps a single uploaded bundle; 0 => default.
-	MaxBundleBytes int64
-	Log            func(string)
+	AuthFailDelay    time.Duration
+	BundleDir        string
+	MaxBundleBytes   int64
+	Log              func(string)
 }
 
-// NewBridge validates options and builds a Bridge.
 func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	if opts.Server == nil {
 		return nil, errors.New("remote: a ponte exige um servidor do daemon")
@@ -120,9 +102,6 @@ func (b *Bridge) logf(format string, args ...any) {
 	}
 }
 
-// ListenAndServeTLS binds a TLS listener on addr and serves until the listener
-// is closed (via Close). It refuses to serve without a TLS config (no plaintext
-// remote bridge).
 func (b *Bridge) ListenAndServeTLS(addr string, tlsConfig *tls.Config) error {
 	if tlsConfig == nil {
 		return errors.New("remote: a config de TLS é obrigatória; recusando servir uma ponte remota sem criptografia")
@@ -137,12 +116,10 @@ func (b *Bridge) ListenAndServeTLS(addr string, tlsConfig *tls.Config) error {
 	return b.Serve(listener)
 }
 
-// Close stops the listener started by ListenAndServeTLS, causing Serve to
-// return. Safe to call before serving or more than once.
 func (b *Bridge) Close() error {
 	b.mu.Lock()
 	listener := b.listener
-	b.listener = nil // clear so a repeat Close is a no-op, not a closed-listener error
+	b.listener = nil
 	b.mu.Unlock()
 	if listener != nil {
 		return listener.Close()
@@ -150,9 +127,6 @@ func (b *Bridge) Close() error {
 	return nil
 }
 
-// Serve accepts connections from listener until it returns an error (e.g. it is
-// closed). Each connection is authenticated, then handed to the daemon's control
-// dispatch. Connections beyond MaxConnections are refused immediately.
 func (b *Bridge) Serve(listener net.Listener) error {
 	for {
 		conn, err := listener.Accept()
@@ -162,7 +136,6 @@ func (b *Bridge) Serve(listener net.Listener) error {
 		select {
 		case b.sem <- struct{}{}:
 		default:
-			// At capacity: refuse fast (fail closed) rather than queueing.
 			b.logf("remote: refused connection (at capacity)")
 			_ = conn.Close()
 			continue
@@ -174,10 +147,7 @@ func (b *Bridge) Serve(listener net.Listener) error {
 	}
 }
 
-// handle authenticates conn then drives the daemon dispatch. It always closes
-// conn (directly on a failed handshake, or via ServeConn on success).
 func (b *Bridge) handle(conn net.Conn) {
-	// Bound the auth handshake so a stalled peer cannot hold a connection slot.
 	_ = conn.SetDeadline(time.Now().Add(b.handshakeTimeout))
 	req, err := readAuthRequest(conn)
 	if err != nil {
@@ -196,9 +166,6 @@ func (b *Bridge) handle(conn net.Conn) {
 		b.deny(conn, "attestation failed")
 		return
 	}
-	// Resolve the connection mode before accepting it. Validating here (before the
-	// success response) lets the bridge fail closed: an unknown mode, or a bundle
-	// upload when bundle transfer is disabled, is denied without side effects.
 	mode := req.Mode
 	if mode == "" {
 		mode = ModeSession
@@ -218,19 +185,15 @@ func (b *Bridge) handle(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	// Clear the handshake deadline: a session may stream, and a bundle upload may
-	// transfer many megabytes, for a long time.
 	_ = conn.SetDeadline(time.Time{})
 	switch mode {
 	case ModeBundle:
-		b.handleBundle(conn) // receives + extracts the bundle, then closes conn
+		b.handleBundle(conn)
 	default:
-		b.server.ServeConn(conn) // performs the daemon handshake + one command, then closes conn
+		b.server.ServeConn(conn)
 	}
 }
 
-// deny rejects an unauthenticated connection after a small backoff (to slow
-// brute force). The reason is generic and never includes any token material.
 func (b *Bridge) deny(conn net.Conn, message string) {
 	if b.authFailDelay > 0 {
 		time.Sleep(b.authFailDelay)
@@ -239,8 +202,6 @@ func (b *Bridge) deny(conn net.Conn, message string) {
 	_ = conn.Close()
 }
 
-// ServerTLSConfig builds a server TLS config from a cert/key pair, refusing if
-// either is missing (TLS is mandatory for the remote bridge).
 func ServerTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	certFile = strings.TrimSpace(certFile)
 	keyFile = strings.TrimSpace(keyFile)

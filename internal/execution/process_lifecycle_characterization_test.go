@@ -48,14 +48,10 @@ func waitForDone(t *testing.T, manager *ProcessManager, id int) *managedProcess 
 	return proc
 }
 
-// Snapshot/List/Len per phase, including the reaped-but-not-done window.
-// Len and List share one active-process source of truth (!doneClosed), so
-// manager.Len() == len(manager.List()) holds in every phase.
 func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	root := testRoot(t)
 	manager := NewProcessManager(ProcessManagerOptions{CompletedRetention: time.Hour})
 
-	// Running phase.
 	running := startSleeping(t, manager, root)
 	snap, ok := manager.Snapshot(running.ProcessID)
 	if !ok || snap.Status != "running" || snap.ExitCode != nil {
@@ -73,7 +69,6 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	manager.Stop(running.ProcessID)
 	manager.Remove(running.ProcessID)
 
-	// Reaped-but-not-done window via deterministic AfterWait.
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once int32
@@ -103,7 +98,6 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("AfterWait nunca entrou (janela reaped nao alcancada)")
 	}
-	// Find the retained id (only one).
 	list := manager2.List()
 	if len(list) != 1 {
 		t.Fatalf("List na janela reaped = %d, want 1 (inclui)", len(list))
@@ -132,7 +126,6 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	if got := manager2.Len(); got != 1 {
 		t.Fatalf("Len na janela reaped = %d, want 1", got)
 	}
-	// Stop in the window must not signal (reaped already closed) but returns true.
 	var kills int32
 	proc.kill = func(int) error { atomic.AddInt32(&kills, 1); return nil }
 	if !manager2.Stop(id) {
@@ -141,8 +134,6 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	if got := atomic.LoadInt32(&kills); got != 0 {
 		t.Fatalf("Stop na janela reaped sinalizou %d vezes, want 0", got)
 	}
-	// Start is still inside collect (50ms) with AfterWait blocked: it must
-	// return running BEFORE release, or markDone would taint the result.
 	var out startOut
 	select {
 	case out = <-doneCh:
@@ -161,7 +152,6 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	if !ok || snap.Status != "exited" || snap.ExitCode == nil {
 		t.Fatalf("snapshot done = %#v ok=%v, want exited com exit", snap, ok)
 	}
-	// Single source of truth: both List and Len exclude retained done entries.
 	if got := len(manager2.List()); got != 0 {
 		t.Fatalf("List em done retido = %d, want 0 (filtra)", got)
 	}
@@ -174,12 +164,10 @@ func TestProcessSnapshotListLenPerPhase(t *testing.T) {
 	}
 }
 
-// Stop per phase: 1 kill while running, 0 after reaped and when done.
 func TestStopSignalsOnlyWhileRunning(t *testing.T) {
 	root := testRoot(t)
 	manager := NewProcessManager(ProcessManagerOptions{CompletedRetention: time.Hour})
 
-	// Running: 1 call.
 	running := startSleeping(t, manager, root)
 	proc, _ := manager.get(running.ProcessID)
 	var killsRun int32
@@ -192,7 +180,6 @@ func TestStopSignalsOnlyWhileRunning(t *testing.T) {
 	}
 	manager.Remove(running.ProcessID)
 
-	// Reaped (AfterWait blocked): 0 calls.
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once int32
@@ -235,7 +222,6 @@ func TestStopSignalsOnlyWhileRunning(t *testing.T) {
 	close(release)
 	waitForDone(t, manager, id)
 
-	// Retained done: 0 calls.
 	proc, _ = manager.get(id)
 	var killsDone int32
 	proc.kill = func(int) error { atomic.AddInt32(&killsDone, 1); return nil }
@@ -251,7 +237,6 @@ func TestStopSignalsOnlyWhileRunning(t *testing.T) {
 	}
 }
 
-// Continue/WriteInput/ResizeInput on a completed process (pipe, no PTY).
 func TestInputOpsOnCompletedProcess(t *testing.T) {
 	root := testRoot(t)
 	manager := NewProcessManager(ProcessManagerOptions{CompletedRetention: time.Hour})
@@ -264,9 +249,6 @@ func TestInputOpsOnCompletedProcess(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	id := started.ProcessID
-	// Se o Start rapido ja colheu o exit, ele remove na hora; nesse caso
-	// o comportamento atual e ErrProcessNotFound nas ops seguintes.
-	// Se ainda estava rodando, espera o done retido e fixa o comportamento retido.
 	if started.Exited {
 		if _, err := manager.Continue(context.Background(), ProcessContinue{ProcessID: id}); !errors.Is(err, ErrProcessNotFound) {
 			t.Fatalf("Continue apos Start exited imediato = %v, want ErrProcessNotFound (Remove imediato)", err)
@@ -284,7 +266,6 @@ func TestInputOpsOnCompletedProcess(t *testing.T) {
 	if !ok || snap.Status != "exited" {
 		t.Fatalf("snapshot done = %#v ok=%v, want exited", snap, ok)
 	}
-	// Continue on done returns Exited and removes.
 	cont, err := manager.Continue(context.Background(), ProcessContinue{ProcessID: id, Wait: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("Continue em concluido: %v", err)
@@ -295,7 +276,6 @@ func TestInputOpsOnCompletedProcess(t *testing.T) {
 	if _, ok := manager.Snapshot(id); ok {
 		t.Fatalf("processo deveria ter sido removido apos Continue com Exited")
 	}
-	// Build a second retained done for Write/Resize (non-TTY pipe).
 	cmd2 := exec.Command("/bin/sh", "-c", "sleep 0.05")
 	r2, err := manager.Start(context.Background(), ProcessStart{
 		Prepared: PreparedCommand{Command: cmd2},
@@ -322,7 +302,6 @@ func TestInputOpsOnCompletedProcess(t *testing.T) {
 	}
 }
 
-// Remove per phase.
 func TestRemovePerPhase(t *testing.T) {
 	root := testRoot(t)
 	manager := NewProcessManager(ProcessManagerOptions{CompletedRetention: time.Hour})
@@ -335,7 +314,7 @@ func TestRemovePerPhase(t *testing.T) {
 	if got := manager.Len(); got != 0 {
 		t.Fatalf("Len apos Remove em running = %d, want 0", got)
 	}
-	manager.Stop(running.ProcessID) // must neither panic nor signal anything visible
+	manager.Stop(running.ProcessID)
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -370,7 +349,7 @@ func TestRemovePerPhase(t *testing.T) {
 		t.Fatalf("Len apos Remove em reaped = %d, want 0", got)
 	}
 	close(release)
-	<-finished // goroutine finishes markDone off-map without panic
+	<-finished
 
 	cmd3 := exec.Command("/bin/sh", "-c", "sleep 0.05")
 	r3, err := manager.Start(context.Background(), ProcessStart{
@@ -389,8 +368,6 @@ func TestRemovePerPhase(t *testing.T) {
 	}
 }
 
-// Full capacity with retained done: map capacity prunes the oldest done entry,
-// while Len and List both report only active processes.
 func TestCapacityCountsRetainedCompleted(t *testing.T) {
 	root := testRoot(t)
 	manager := NewProcessManager(ProcessManagerOptions{CompletedRetention: time.Hour, MaxProcesses: 2})
@@ -419,7 +396,6 @@ func TestCapacityCountsRetainedCompleted(t *testing.T) {
 	if got := manager.Len(); got != 0 {
 		t.Fatalf("Len com 2 retidos = %d, want 0 (igual a len(List))", got)
 	}
-	// Third Start must prune the oldest done (id1) from the map and report 1 active process.
 	cmd := exec.Command("/bin/sh", "-c", "sleep 30")
 	r3, err := manager.Start(context.Background(), ProcessStart{
 		Prepared: PreparedCommand{Command: cmd},
@@ -435,7 +411,6 @@ func TestCapacityCountsRetainedCompleted(t *testing.T) {
 		t.Fatalf("id1 (%d) deveria ter sido podado (mais antigo)", id1)
 	}
 	if _, ok := manager.Snapshot(id2); !ok {
-		// id2 is retained done: Snapshot still finds it (map), even though List filters it.
 		t.Fatalf("id2 (%d) deveria permanecer retido", id2)
 	}
 	manager.Stop(r3.ProcessID)

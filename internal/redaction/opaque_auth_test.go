@@ -6,8 +6,6 @@ import (
 )
 
 func TestRedactStringRedactsOpaqueAuthorization(t *testing.T) {
-	// Opaque tokens and custom (non-standard) schemes must still be redacted in
-	// free text — not just the recognized bearer/basic/digest/etc. schemes (M12).
 	cases := []struct{ in, secret string }{
 		{"Authorization: Bearer sk-secret-123", "sk-secret-123"},
 		{"Authorization: sk-opaque-no-scheme-456", "sk-opaque-no-scheme-456"},
@@ -20,7 +18,6 @@ func TestRedactStringRedactsOpaqueAuthorization(t *testing.T) {
 			t.Errorf("secret leaked for %q -> %q", c.in, out)
 		}
 	}
-	// A recognized scheme keeps its name for readability.
 	out := RedactString("Authorization: Bearer sk-x", Options{})
 	if !strings.Contains(strings.ToLower(out), "bearer") {
 		t.Errorf("known scheme name should be preserved: %q", out)

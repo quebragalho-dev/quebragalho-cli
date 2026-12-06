@@ -12,10 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodelcatalog"
 )
 
-// LocalRuntime describes a local, OpenAI-compatible model server that QG can
-// adopt with no API key. These are the runtimes the launch audience is most
-// likely to already be running (Ollama, LM Studio), so the first-run wizard
-// auto-detects them on their default ports and offers them with no key step.
 type LocalRuntime struct {
 	CatalogID    string
 	Name         string
@@ -24,19 +20,12 @@ type LocalRuntime struct {
 	RequiresKey  bool
 }
 
-// DetectedLocalRuntime is a LocalRuntime that has been probed. Reachable reports
-// whether its default endpoint answered the probe; Models is the list of model
-// ids the runtime advertised (best-effort, empty when the probe could not parse
-// a model list).
 type DetectedLocalRuntime struct {
 	LocalRuntime
 	Reachable bool
 	Models    []string
 }
 
-// LocalDetectOptions configures DetectLocalRuntimes. All fields are optional;
-// the zero value probes the built-in candidates with a short default timeout
-// using http.DefaultClient. Tests inject HTTPClient and Candidates.
 type LocalDetectOptions struct {
 	HTTPClient *http.Client
 	Timeout    time.Duration
@@ -45,9 +34,6 @@ type LocalDetectOptions struct {
 
 const defaultLocalProbeTimeout = 400 * time.Millisecond
 
-// LocalRuntimeCandidates returns the built-in local-runtime candidates derived
-// from the provider catalog. Only catalog entries flagged Local are returned, so
-// the default ports stay the single source of truth (catalog.go).
 func LocalRuntimeCandidates() []LocalRuntime {
 	candidates := make([]LocalRuntime, 0, 2)
 	for _, descriptor := range providercatalog.All() {
@@ -65,12 +51,6 @@ func LocalRuntimeCandidates() []LocalRuntime {
 	return candidates
 }
 
-// DetectLocalRuntimes probes each candidate's default endpoint and returns only
-// the runtimes that answered successfully. A runtime is "reachable" when its
-// OpenAI-compatible models endpoint returns a 2xx; transport errors (closed
-// port), timeouts, and non-2xx responses are treated as "not running" and the
-// candidate is dropped. Detection never errors — a machine with nothing running
-// locally simply yields an empty slice.
 func DetectLocalRuntimes(ctx context.Context, options LocalDetectOptions) []DetectedLocalRuntime {
 	candidates := options.Candidates
 	if len(candidates) == 0 {
@@ -100,7 +80,6 @@ func DetectLocalRuntimes(ctx context.Context, options LocalDetectOptions) []Dete
 	return detected
 }
 
-// SetupAction returns the no-key onboarding action for a detected local runtime.
 func (runtime DetectedLocalRuntime) SetupAction() Action {
 	descriptor := providercatalog.Descriptor{ID: runtime.CatalogID, RequiresAuth: false}
 	model := runtime.AdoptModel()
@@ -108,8 +87,6 @@ func (runtime DetectedLocalRuntime) SetupAction() Action {
 	if name == "" {
 		name = runtime.CatalogID
 	}
-	// Do not fall back to an unserved/default model when all advertised IDs
-	// were rejected. Preserve other runtimes' existing empty-response behavior.
 	if model == "" && len(runtime.Models) > 0 {
 		return Action{
 			Label:  "Load a chat model",
@@ -134,9 +111,6 @@ func (runtime DetectedLocalRuntime) SetupAction() Action {
 	}
 }
 
-// AdoptModel returns an advertised model eligible for automatic chat adoption,
-// preferring the catalog default when served. Shell syntax is handled when
-// rendering the command, so eligible IDs are not silently replaced for quoting.
 func (runtime DetectedLocalRuntime) AdoptModel() string {
 	want := strings.TrimSpace(runtime.DefaultModel)
 	first := ""
@@ -149,8 +123,6 @@ func (runtime DetectedLocalRuntime) AdoptModel() string {
 		if id == want {
 			return id
 		}
-		// Ollama's untagged default is equivalent to its :latest spelling.
-		// Retain the advertised ID and prefer an exact match if one follows.
 		if runtime.CatalogID == "ollama" && want != "" && !strings.Contains(want, ":") && id == want+":latest" {
 			defaultAlias = id
 		}
@@ -188,10 +160,6 @@ func probeLocalRuntime(ctx context.Context, client *http.Client, timeout time.Du
 	return decodeLocalModelIDs(response.Body), true
 }
 
-// decodeLocalModelIDs best-effort parses the OpenAI-compatible models list
-// ({"data":[{"id":"..."}]}). The body is bounded so a misbehaving local server
-// cannot stream unbounded data into the wizard. A parse failure is not fatal:
-// the runtime is still reachable, we just return no model ids.
 func decodeLocalModelIDs(body io.Reader) []string {
 	data, err := io.ReadAll(io.LimitReader(body, 256*1024))
 	if err != nil {
@@ -221,9 +189,6 @@ func decodeLocalModelIDs(body io.Reader) []string {
 	return ids
 }
 
-// localModelsEndpoint resolves the OpenAI-compatible "list models" path for a
-// base URL. Local base URLs in the catalog already end in /v1, so the endpoint
-// is baseURL + "/models"; a trailing slash is trimmed so we never emit "//".
 func localModelsEndpoint(baseURL string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {

@@ -55,8 +55,6 @@ func TestFormatFactsOmitsEmpty(t *testing.T) {
 }
 
 func TestBuildPromptEmbedsFactsAndInstructions(t *testing.T) {
-	// BuildPrompt runs repoinfo.Collect on a real dir; t.TempDir() is not a git
-	// repo, so collection fails soft and the prompt explains it will investigate.
 	prompt := BuildPrompt(context.Background(), t.TempDir(), time.Now())
 	if !strings.Contains(prompt, "Generate an AGENTS.md") {
 		t.Fatal("prompt should state the goal")
@@ -64,7 +62,6 @@ func TestBuildPromptEmbedsFactsAndInstructions(t *testing.T) {
 	if !strings.Contains(prompt, "write a concise") && !strings.Contains(prompt, "AGENTS.md at the repo root") {
 		t.Fatalf("prompt should include the write instructions, got:\n%s", prompt)
 	}
-	// Non-git temp dir → facts unavailable branch.
 	if !strings.Contains(prompt, "unavailable") && !strings.Contains(prompt, "Pre-computed repository facts") {
 		t.Fatalf("prompt should include a facts block (or its unavailable fallback), got:\n%s", prompt)
 	}

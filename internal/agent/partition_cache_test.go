@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// countingSchemaTool records how many times its Parameters() schema is read, so a
-// test can prove the definition cache avoids re-rendering across turns.
 type countingSchemaTool struct {
 	name  string
 	calls *int
@@ -44,8 +42,6 @@ func TestRuntimeToolDefinitionMarksOnlyBuiltInApplyPatchFreeform(t *testing.T) {
 	}
 }
 
-// The cache renders a tool's schema once and reuses it across calls, and its
-// output is identical to the uncached path.
 func TestPartitionToolsCacheRendersOnceAndMatchesUncached(t *testing.T) {
 	calls := 0
 	registry := tools.NewRegistry()

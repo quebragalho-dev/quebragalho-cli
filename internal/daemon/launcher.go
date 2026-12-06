@@ -14,19 +14,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// reentrancyMarkers are the env vars qg sets on a command it has ALREADY
-// wrapped in a sandbox. The daemon MUST strip them from every worker's
-// environment: a worker that inherited them would trip qg's re-entrancy guard
-// (sandbox.IsAlreadySandboxed needs BOTH) and run with a pass-through plan —
-// i.e. UNSANDBOXED — silently defeating the sandbox. Stripping them forces each
-// worker to (re)establish its own sandbox. This is the daemon's #1 security
-// invariant: it must NOT bypass the sandbox.
 var reentrancyMarkers = []string{sandbox.EnvSandboxed, sandbox.EnvSandboxBackend}
 
-// scrubWorkerEnv returns env with the sandbox re-entrancy markers removed. Every
-// other variable is preserved — including the QG_SANDBOX_* policy config the
-// worker reads to rebuild its own policy — so the sandbox policy is PROPAGATED,
-// not bypassed. The caller's slice is never mutated.
 func scrubWorkerEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -44,8 +33,6 @@ func scrubWorkerEnv(env []string) []string {
 	return out
 }
 
-// execWorker is a WorkerHandle backed by a `qg exec` child process speaking
-// stream-json on stdout.
 type execWorker struct {
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
@@ -72,16 +59,9 @@ func (w *execWorker) Kill() error {
 	if w.cmd.Process == nil {
 		return nil
 	}
-	// background.TerminateProcess is the cross-platform terminate (kills the
-	// process group on POSIX, taskkill /T on Windows).
 	return background.TerminateProcess(w.cmd.Process.Pid)
 }
 
-// readerLines adapts a bufio.Reader to the Lines interface. Unlike a capped
-// bufio.Scanner it imposes NO per-line size limit, so a legitimately large
-// stream-json line from our own trusted worker (a big final answer or tool
-// result) is never dropped. io.EOF ends the stream; a trailing line without a
-// newline is still yielded.
 type readerLines struct {
 	r *bufio.Reader
 }
@@ -92,7 +72,7 @@ func (rl *readerLines) Next() (string, bool, error) {
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			if line != "" {
-				return line, true, nil // final line with no trailing newline
+				return line, true, nil
 			}
 			return "", false, nil
 		}
@@ -101,28 +81,12 @@ func (rl *readerLines) Next() (string, bool, error) {
 	return line, true, nil
 }
 
-// ExecLauncherConfig configures the production worker launcher.
 type ExecLauncherConfig struct {
-	// Executable is the qg binary to spawn (defaults to os.Executable()).
 	Executable string
-	// BaseArgs are prepended before the per-session args (defaults to the headless
-	// stream-json exec invocation `exec --output-format stream-json`).
-	BaseArgs []string
-	// Env is the base environment for workers (defaults to os.Environ()). The
-	// re-entrancy markers are always scrubbed from it.
-	Env []string
+	BaseArgs   []string
+	Env        []string
 }
 
-// NewExecLauncher builds a Launcher that spawns `qg exec` workers which speak
-// stream-json on stdout. Each worker:
-//   - runs with the re-entrancy markers SCRUBBED from its env (so it establishes
-//     its own sandbox; the daemon never bypasses the sandbox), while the rest of
-//     the policy config/env is propagated;
-//   - is placed in its own process group (background.ConfigureChildProcessGroup)
-//     so Kill / drain can terminate it and any children cleanly;
-//   - has its per-session working directory (spec.Cwd) and flags (spec.Args)
-//     applied. The pool does the os/exec itself and uses internal/background only
-//     for process-group setup + cross-platform terminate.
 func NewExecLauncher(cfg ExecLauncherConfig) (Launcher, error) {
 	exe := cfg.Executable
 	if exe == "" {
@@ -150,12 +114,8 @@ func NewExecLauncher(cfg ExecLauncherConfig) (Launcher, error) {
 		cmd := exec.CommandContext(ctx, exe, args...)
 		cmd.Dir = spec.Cwd
 		cmd.Env = env
-		cmd.Stdin = nil // the prompt is passed via flags; no streamed stdin input
+		cmd.Stdin = nil
 		background.ConfigureChildProcessGroup(cmd)
-		// CommandContext's default cancel sends os.Process.Kill to the LEADER only,
-		// orphaning the process group we just configured (a stuck worker's children
-		// would survive ctx cancellation). Terminate the whole group instead — the
-		// same cross-platform group terminate Kill() uses (D11).
 		cmd.Cancel = func() error {
 			if cmd.Process == nil {
 				return nil
@@ -174,11 +134,8 @@ func NewExecLauncher(cfg ExecLauncherConfig) (Launcher, error) {
 		return &execWorker{
 			cmd:    cmd,
 			stdout: stdout,
-			// A bufio.Reader (not a capped Scanner) so a legitimately large stream-json
-			// line from our own trusted worker is never dropped — the 1 MiB cap is only
-			// correct for untrusted network frames (protocol.go), not this pipe (D1).
-			lines: &readerLines{r: bufio.NewReaderSize(stdout, 64*1024)},
-			pid:   cmd.Process.Pid,
+			lines:  &readerLines{r: bufio.NewReaderSize(stdout, 64*1024)},
+			pid:    cmd.Process.Pid,
 		}, nil
 	}, nil
 }

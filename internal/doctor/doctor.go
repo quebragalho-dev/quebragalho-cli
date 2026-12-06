@@ -44,26 +44,17 @@ type Report struct {
 }
 
 type Options struct {
-	Now            func() time.Time
-	Runtime        string
-	UserConfig     string
-	ProjectConfig  string
-	Provider       config.ProviderProfile
-	WorkspaceRoot  string
-	Sandbox        config.SandboxConfig
-	Connectivity   bool
-	ProviderHealth *providerhealth.Result
-	// GOOS overrides the platform used to resolve the sandbox backend. Empty
-	// means runtime.GOOS. Tests set it to assert platform-specific remedies.
-	GOOS string
-	// Orchestrators lists installed skills detected as ambient (see
-	// agent.DetectOrchestrators), computed by the caller from the run's skills
-	// and environment. Reported as informational only: names and detection
-	// signals, never variable values.
-	Orchestrators []agent.DetectedOrchestrator
-	// LookupExecutable resolves a binary on PATH for the sandbox-backend and
-	// LSP-server checks. Nil means exec.LookPath; tests inject a stub so the
-	// checks are deterministic regardless of the host's installed tooling.
+	Now              func() time.Time
+	Runtime          string
+	UserConfig       string
+	ProjectConfig    string
+	Provider         config.ProviderProfile
+	WorkspaceRoot    string
+	Sandbox          config.SandboxConfig
+	Connectivity     bool
+	ProviderHealth   *providerhealth.Result
+	GOOS             string
+	Orchestrators    []agent.DetectedOrchestrator
 	LookupExecutable func(string) (string, error)
 }
 
@@ -169,17 +160,6 @@ func providerConfigCheck(profile config.ProviderProfile) Check {
 	if emptyProviderProfile(profile) {
 		return check("provider.config", "Provider config", StatusFail, "No LLM provider is configured.", map[string]any{"help": "Set a provider in config or environment."})
 	}
-	// Report credential PRESENCE, never the value. Reported under a non-sensitive
-	// key ("authConfigured"): "apiKey" and "credentialConfigured" are themselves
-	// sensitive after camelCase normalization, so check()'s redaction would scrub
-	// the indicator to [REDACTED] — making "set"/"not set" invisible.
-	// HasConfiguredCredential is the shared definition of
-	// "key-authed" (inline key, raw auth header, or a key in the encrypted
-	// credential store), matching ProviderSnapshot.APIKeySet — checking only the
-	// inline fields made doctor and `qg providers list` disagree about the
-	// same stored-key profile. A stored OAuth login counts too: a keyless
-	// token-login provider (e.g. ChatGPT) is fully able to make requests and
-	// must not fail the one tool meant to verify setup.
 	credential := "not set"
 	switch {
 	case profile.HasConfiguredCredential():
@@ -194,10 +174,6 @@ func providerConfigCheck(profile config.ProviderProfile) Check {
 		"model":          profile.Model,
 		"authConfigured": credential,
 	}
-	// A remote provider with no credential cannot make a request, so doctor must NOT
-	// report it as healthy — otherwise "Resultado: ok" gives a false all-clear for the
-	// one tool meant to verify keys. Keyless local providers (loopback base_url, e.g.
-	// Ollama/LM Studio) legitimately need no key, so they stay a pass. (AUDIT-H9)
 	if credential == "not set" && !localProviderBaseURL(profile.BaseURL) {
 		return check("provider.config", "Provider config", StatusFail,
 			fmt.Sprintf("No API key configured for %s. Set %s in your environment or run `qg login`, then run `qg setup qg` (see `qg setup --help`).", providerName(profile), providercatalog.KeyEnvHint),
@@ -206,9 +182,6 @@ func providerConfigCheck(profile config.ProviderProfile) Check {
 	return check("provider.config", "Provider config", StatusPass, fmt.Sprintf("Provider config loaded for %s.", providerName(profile)), details)
 }
 
-// providerHasStoredOAuthLogin reports whether the token store holds a login for
-// any of the profile's candidates — the same candidate set and normalized-key
-// matching the runtime resolver uses. Errors degrade to false.
 func providerHasStoredOAuthLogin(profile config.ProviderProfile) bool {
 	candidates := profile.OAuthLoginCandidates()
 	if len(candidates) == 0 {
@@ -222,8 +195,6 @@ func providerHasStoredOAuthLogin(profile config.ProviderProfile) bool {
 	return ok
 }
 
-// localProviderBaseURL reports whether the configured base_url is a loopback host
-// (a keyless local provider like Ollama/LM Studio), which needs no API key.
 func localProviderBaseURL(baseURL string) bool {
 	u := strings.TrimSpace(baseURL)
 	if u == "" {
@@ -364,10 +335,6 @@ func formatDetails(details map[string]any) string {
 	return strings.Join(parts, " | ")
 }
 
-// formatDetailValue renders a detail value for human reading. A nested map (e.g. the
-// lsp.servers missing-tools list or config.validation results) was previously printed
-// with %v, leaking Go's `map[k:v ...]` syntax into user output; render maps as sorted
-// "k: v" entries and slices as a comma list instead. (AUDIT-H8)
 func formatDetailValue(value any) string {
 	if value == nil {
 		return ""
@@ -382,7 +349,7 @@ func formatDetailValue(value any) string {
 		sort.Strings(entries)
 		return strings.Join(entries, "; ")
 	case reflect.Slice, reflect.Array:
-		if rv.Type().Elem().Kind() == reflect.Uint8 { // []byte
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			return fmt.Sprintf("%v", value)
 		}
 		parts := make([]string, 0, rv.Len())
@@ -414,11 +381,6 @@ func configValidationCheck(userPath string, projectPath string) Check {
 	for _, path := range paths {
 		data, readErr := os.ReadFile(path)
 		if readErr != nil {
-			// A genuinely-missing path is configFilesCheck's job to report, and a
-			// "missing" path must stay a skip — so a not-exist read error is ignored
-			// here. Any OTHER read error (permissions, is-a-directory) means a
-			// present-but-unreadable config that would otherwise silently pass
-			// validation, so surface it as a failing per-path detail.
 			if os.IsNotExist(readErr) {
 				continue
 			}
@@ -457,15 +419,6 @@ func configValidationCheck(userPath string, projectPath string) Check {
 	return check("config.validation", "Config validation", StatusFail, fmt.Sprintf("QG config validation found %d issue(s).", issueCount), details)
 }
 
-// jsonParsePosition reports whether data fails to parse as JSON and, if so, the
-// 1-based line/col of the failure using the concrete json error offset.
-//
-// The probe is a config.FileConfig (not `any`) so that a structurally-valid
-// document with a wrong field type (e.g. {"maxTurns":"twelve"}) surfaces a
-// *json.UnmarshalTypeError carrying the offset. FileConfig.UnmarshalJSON returns
-// the underlying json error unchanged, preserving that offset. Documents that
-// are structurally valid AND type-correct unmarshal cleanly (ok=false) and fall
-// through to the semantic ValidateBytes branch.
 func jsonParsePosition(data []byte) (int, int, bool) {
 	var probe config.FileConfig
 	err := json.Unmarshal(data, &probe)
@@ -482,9 +435,6 @@ func jsonParsePosition(data []byte) (int, int, bool) {
 		line, col := offsetToLineCol(data, typeErr.Offset)
 		return line, col, true
 	}
-	// Non-positional JSON error (e.g. unexpected EOF without offset): do not
-	// fabricate a (1,1) position. Returning ok=false routes the error through the
-	// no-position ValidateBytes path so it is reported without a fake line/col.
 	return 0, 0, false
 }
 
@@ -495,9 +445,6 @@ func passFail(ok bool) string {
 	return "com falhas"
 }
 
-// offsetToLineCol converts a byte offset (as reported by *json.SyntaxError /
-// *json.UnmarshalTypeError) into a 1-based line and column. Offsets out of range
-// are clamped into [0, len(data)].
 func offsetToLineCol(data []byte, offset int64) (int, int) {
 	if offset < 0 {
 		offset = 0

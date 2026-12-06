@@ -43,8 +43,6 @@ func driveUpdatePromptKeys(t *testing.T, model updatePromptModel, keys []tea.Key
 	return model
 }
 
-// finishUpdateInstall runs the install command the prompt returned and feeds
-// the completion back, like Bubble Tea would.
 func finishUpdateInstall(t *testing.T, model updatePromptModel, cmd tea.Cmd) updatePromptModel {
 	t.Helper()
 	if cmd == nil {
@@ -103,7 +101,6 @@ func TestUpdatePromptInstallRunsAndChooses(t *testing.T) {
 	if view := strippedUpdatePromptView(model, 120, 0); !strings.Contains(view, "Instalando a versão 0.0.11") {
 		t.Fatalf("installing state must announce the install, got:\n%s", view)
 	}
-	// Extra keys while installing are swallowed: no duplicate installs.
 	updated, _ := model.Update(testKey(tea.KeyEnter))
 	model = updated.(updatePromptModel)
 	updated, _ = model.Update(testKey(tea.KeyEsc))
@@ -313,7 +310,6 @@ func TestUpdatePromptBrowserFailView80(t *testing.T) {
 	model = updated.(updatePromptModel)
 	view := ansi.Strip(model.View().Content)
 	lines := strings.Split(view, "\n")
-	// Eighteen card lines plus a blank line and the bare link outside the frame.
 	if len(lines) != 20 {
 		t.Fatalf("fail view has %d lines, want 20 (18 card + blank + link):\n%s", len(lines), view)
 	}
@@ -323,7 +319,6 @@ func TestUpdatePromptBrowserFailView80(t *testing.T) {
 	if got := lines[19]; got != "https://example.com/CHANGELOG.md" {
 		t.Fatalf("link line = %q, want the bare URL with no indent", got)
 	}
-	// The frame itself ends at line 18; the link must not be inside a bordered line.
 	for _, line := range lines[:18] {
 		if strings.Contains(line, "https://") {
 			t.Fatalf("link must sit outside the frame, got:\n%s", view)
@@ -363,7 +358,6 @@ func TestUpdatePromptCentersVertically(t *testing.T) {
 		}
 		break
 	}
-	// 15-line card in a 31-line viewport: 8 blank lines on top.
 	if leading != 8 {
 		t.Fatalf("leading blank lines = %d, want 8", leading)
 	}
@@ -372,9 +366,6 @@ func TestUpdatePromptCentersVertically(t *testing.T) {
 func TestApplyUpdatePromptThemeLightUsesLightAccent(t *testing.T) {
 	previousTheme, previousMode := qgTheme, updatePromptThemeMode
 	t.Cleanup(func() { qgTheme, updatePromptThemeMode = previousTheme, previousMode })
-	// "light" is a retired saved preference: it migrates to system. The first
-	// frame assumes a dark terminal (like the main TUI), then the background
-	// probe corrects it to the #54700a light accent.
 	ApplyUpdatePromptTheme("", "", "light")
 	model := updatePromptModelForTest("0.0.10", "0.0.11", "https://example.com/CHANGELOG.md", nil)
 	if model.Init() == nil {

@@ -68,9 +68,6 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 	if err != nil {
 		return errorResult("Error reading " + relativePath + ": " + err.Error())
 	}
-	// Refuse to edit a file that changed on disk outside QG since it was last
-	// read: the model's old_string was formed against a stale view, so applying it
-	// now could silently corrupt the newer content.
 	if cerr := options.FileTracker.CheckConflict(absolutePath, contentBytes); cerr != nil {
 		return errorResult(fileConflictMessage(relativePath))
 	}
@@ -86,13 +83,6 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 	}
 	occurrences := strings.Count(content, oldString)
 
-	// CRLF fallback: read_file normalizes \r\n → \n before presenting content to
-	// the model, so the model's old_string will use \n line endings. When the raw
-	// file uses \r\n (common on Windows), the \n-based old_string won't match.
-	// Detect this and transparently normalize: if the direct match fails, translate
-	// old_string's line endings to \r\n and search again. If found, use the CRLF-translated
-	// old_string and new_string for the replacement to preserve the file's existing EOL style
-	// without rewriting EOLs in unrelated parts of the file.
 	if occurrences == 0 && strings.Contains(content, "\r\n") && !strings.Contains(oldString, "\r\n") {
 		crlfOldString := strings.ReplaceAll(oldString, "\n", "\r\n")
 		normalizedOccurrences := strings.Count(content, crlfOldString)
@@ -105,11 +95,6 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 		}
 	}
 
-	// Fuzzy fallback: when the exact string (and its CRLF translation) is absent,
-	// run a cascade of tolerant matchers (trimmed lines, collapsed whitespace,
-	// indentation drift, escape normalization) to locate the span the model
-	// intended. These transformations must preserve non-whitespace content; a
-	// merely similar interior is not safe to replace.
 	if occurrences == 0 {
 		findOld, findNew := oldString, newString
 		if strings.Contains(content, "\r\n") && !strings.Contains(findOld, "\r\n") {
@@ -120,15 +105,11 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 		switch {
 		case ferr == nil:
 			oldString = search
-			// The model's new_string was written at old_string's (mismatched)
-			// indentation; re-shape it to the span actually being replaced so a
-			// tolerant match never strips indentation or a trailing CR.
 			newString = adaptReplacementToSpan(search, findOld, findNew)
 			occurrences = strings.Count(content, search)
 		case errors.Is(ferr, errEditFuzzyAmbiguous):
 			return errorResult("Error: old_string matches multiple locations in " + relativePath + " even after fuzzy matching. Provide more surrounding context to make the match unique, or pass replace_all: true.")
 		case errors.Is(ferr, errEditFuzzyNotFound):
-			// Fall through to the exact-match error below.
 		default:
 			return errorResult("Error editing " + relativePath + ": " + ferr.Error())
 		}
@@ -161,14 +142,9 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 		return errorResult("Error writing " + relativePath + ": " + err.Error())
 	}
 	modelKnownContent := updated
-	// Optional format-on-write (QG_FORMAT_ON_WRITE). Must run BEFORE the
-	// FileTracker re-baseline: recording pre-format content would make the very
-	// next edit look like an external modification and trip the conflict guard.
 	formatting := maybeFormatWrittenFileScoped(ctx, tool.workspaceRoot, tool.scope, absolutePath, updated, priorInfo.Mode().Perm())
 	updated = formatting.Content
 	finalContentKnown := formatting.ContentKnown
-	// Re-baseline to the content we just wrote so subsequent edits in this session
-	// compare against the current on-disk state, not the pre-edit version.
 	newInfo := formatting.Info
 	if newInfo == nil {
 		newInfo, _ = os.Stat(absolutePath)
@@ -176,26 +152,11 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 	if !finalContentKnown {
 		options.FileTracker.Forget(absolutePath)
 	} else if updated == modelKnownContent {
-		// OUR edit, so we know precisely which lines moved: RecordEdit carries
-		// across the reads this edit did not disturb instead of dropping them.
-		//
-		// Record would drop all of them, and did — a file read in three pieces
-		// lost every piece to a single two-line edit, and the next six edits into
-		// regions that had been read were refused as unseen. See RecordEdit.
-		//
-		// This SUBSUMES the previouslySeenWhole special-case #956 added here.
-		// That branch re-recorded 1..total when the file had been read whole;
-		// RecordEdit does the same thing one level down (its seenWhole arm
-		// re-baselines as a single covering observation) and additionally keeps
-		// the partial reads the old else-branch discarded. Two copies of the
-		// rule would drift, and only one of them sees the pre-edit observation.
 		options.FileTracker.RecordEdit(absolutePath, []byte(content), []byte(updated), newInfo)
 		for _, span := range editedSpans {
 			options.FileTracker.RecordSeenBytes(absolutePath, span.start, span.end, len(updated))
 		}
 	} else {
-		// A formatter rewrote the file after us. We no longer know which line
-		// holds what was read, so the conservative drop is the right answer here.
 		options.FileTracker.Record(absolutePath, []byte(updated), newInfo)
 	}
 
@@ -217,8 +178,6 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 			result.Redacted = true
 		}
 	}
-	// Card-only preview (Display.Preview): the model's Output stays the one-line
-	// summary, so the red/green diff costs qg model tokens.
 	preview := ""
 	if finalContentKnown {
 		preview = boundedUnifiedDiff(relativePath, content, updated)
@@ -227,9 +186,6 @@ func (tool editFileTool) RunWithOptions(ctx context.Context, args map[string]any
 	return result
 }
 
-// replacementByteSpans returns every half-open post-edit byte range whose exact
-// contents came from newString. Offsets are translated from the original with a
-// cumulative delta so replace_all remains correct after earlier replacements.
 func replacementByteSpans(content, oldString, newString string, replaceAll bool) []lineRange {
 	spans := make([]lineRange, 0, 1)
 	offset := 0

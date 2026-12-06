@@ -10,10 +10,6 @@ import (
 	"time"
 )
 
-// TestLocalRuntimeCandidatesEmptyForSingleProviderCatalog: the candidates are
-// derived from catalog descriptors marked Local, and the single-provider
-// catalog has none — so `providers detect` reports nothing by default (explicit
-// candidates remain testable through LocalDetectOptions).
 func TestLocalRuntimeCandidatesEmptyForSingleProviderCatalog(t *testing.T) {
 	if candidates := LocalRuntimeCandidates(); len(candidates) != 0 {
 		t.Fatalf("LocalRuntimeCandidates() = %#v, want none for the single-provider catalog", candidates)
@@ -46,8 +42,6 @@ func TestDetectLocalRuntimesReportsReachableRuntime(t *testing.T) {
 	}
 }
 
-// A local runtime serves whichever model the user loaded, so the adopt command
-// must pin the id the probe saw — never a catalog placeholder DefaultModel.
 func TestSetupActionPinsProbedModel(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -156,7 +150,6 @@ func TestSetupActionOmitsKnownNonChatOnlyModels(t *testing.T) {
 }
 
 func TestDetectLocalRuntimesSkipsUnreachableRuntime(t *testing.T) {
-	// A client whose transport always fails simulates a closed local port.
 	failing := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	})}
@@ -213,8 +206,6 @@ func TestLocalRuntimeActionOffersNoKeySetup(t *testing.T) {
 }
 
 func TestDetectLocalRuntimesAppliesDefaultTimeout(t *testing.T) {
-	// A handler that blocks past the configured timeout must be treated as
-	// unreachable rather than hanging the wizard.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(200 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)

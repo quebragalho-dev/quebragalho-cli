@@ -14,10 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// TestCredentialPublicationDirSuffixMatchesStore keeps the duplicated suffix in
-// step with the store that creates the directory: if they ever diverge, the
-// profile denies a directory the store does not publish through, and the
-// plaintext token passes through an unprotected path instead.
 func TestCredentialPublicationDirSuffixMatchesStore(t *testing.T) {
 	if credentialPublicationDirSuffix != oauth.PublicationDirSuffix {
 		t.Fatalf("publication dir suffix = %q, want oauth.PublicationDirSuffix %q", credentialPublicationDirSuffix, oauth.PublicationDirSuffix)
@@ -68,9 +64,7 @@ func TestPermissionProfileFromPolicyBuildsWorkspaceWriteProfile(t *testing.T) {
 			t.Fatalf("read-only subpaths = %#v, want git metadata carveout %q", profile.FileSystem.WriteRoots[0].ReadOnlySubpaths, want)
 		}
 	}
-	// DenyRead may also carry default credential-store entries when the host
-	// has them, so assert containment rather than an exact count. Compare the
-	// normalized (symlink-resolved) form the profile stores.
+
 	if !stringSliceContains(profile.FileSystem.DenyRead, normalizeProfilePaths([]string{denyRead})[0]) || len(profile.FileSystem.DenyWrite) != 1 {
 		t.Fatalf("deny paths = %#v / %#v, want configured entries present", profile.FileSystem.DenyRead, profile.FileSystem.DenyWrite)
 	}
@@ -99,9 +93,7 @@ func TestPermissionProfileFromPolicyIncludesDefaultTempWriteRoots(t *testing.T) 
 	if !writeRootsContain(profile.FileSystem.WriteRoots, tmpdir) {
 		t.Fatalf("write roots = %#v, want temp root %q", profile.FileSystem.WriteRoots, tmpdir)
 	}
-	// /tmp is a default temp write root on POSIX only (see
-	// defaultTempWriteRootCandidatesForGOOS); on Windows the bare path resolves
-	// against the current drive, so a stray C:\tmp must not turn this on.
+
 	if runtime.GOOS != "windows" && pathExists("/tmp") && !writeRootsContain(profile.FileSystem.WriteRoots, "/tmp") {
 		t.Fatalf("write roots = %#v, want /tmp", profile.FileSystem.WriteRoots)
 	}
@@ -200,18 +192,13 @@ func TestSandboxManagerBuildsCommandPlanThroughLinuxHelper(t *testing.T) {
 }
 
 func TestSandboxManagerBuildsCommandPlanThroughWindowsRunner(t *testing.T) {
-	// This exercises the native wrapped path, which requires the workspace to be
-	// sandbox-initialized; stub the marker present (otherwise it degrades).
+
 	restore := windowsSandboxInitialized
 	t.Cleanup(func() { windowsSandboxInitialized = restore })
 	windowsSandboxInitialized = func() bool { return true }
 	backend := Backend{Name: BackendWindowsRestrictedToken, Available: true, Executable: `C:\qg\qg-windows-command-runner.exe`, Platform: "windows"}
 	policy := DefaultPolicy()
-	// Build the usual restricted FS profile, then clear DenyRead. On non-Windows
-	// hosts PermissionProfileFromPolicy injects credential-store DenyRead paths,
-	// and the Windows plan path rejects any non-empty DenyRead (PR #640). This
-	// happy-path plan must exercise a valid restricted profile without DenyRead;
-	// rejection coverage lives in TestSandboxManagerRejectsWindowsDenyReadOnBothRestrictedTokenTiers.
+	// See PR #640.
 	profile := PermissionProfileFromPolicy(`C:\workspace`, policy, nil)
 	profile.FileSystem.DenyRead = nil
 	manager := NewSandboxManager(SandboxManagerOptions{GOOS: "windows", Backend: backend})
@@ -253,8 +240,6 @@ func TestSandboxManagerBuildsCommandPlanThroughWindowsRunner(t *testing.T) {
 	}
 }
 
-// either the elevated restricted-token path or the unelevated auto fallback.
-// Both build the same fully restricted narrow-SID token.
 func TestSandboxManagerRejectsWindowsDenyReadOnBothRestrictedTokenTiers(t *testing.T) {
 	backend := Backend{Name: BackendWindowsRestrictedToken, Available: true, Executable: `C:\qg\qg-windows-command-runner.exe`, Platform: "windows"}
 	manager := NewSandboxManager(SandboxManagerOptions{GOOS: "windows", Backend: backend})
@@ -532,9 +517,6 @@ func TestCredentialDenyReadPathsIn(t *testing.T) {
 		mcpOverride,
 		mcpOverride + ".migrated",
 	}
-	// The migrated legacy MCP token backup and the atomic-write temp siblings
-	// every store publishes before its rename; none of these are itemized by
-	// name, so they only stay protected if the whole zeroDir is denied.
 	zeroFiles := []string{
 		filepath.Join(zeroDir, "config.json"),
 		filepath.Join(zeroDir, "credentials.json"),
@@ -590,16 +572,11 @@ func TestCredentialDenyReadPathsIn(t *testing.T) {
 			t.Errorf("credential deny paths = %#v, want %q included", paths, want)
 		}
 	}
-	// The store publishes through a per-store directory whose name is derived
-	// from the store path, so it can be denied even though the random file name
-	// inside it cannot be.
 	for _, want := range normalizeProfilePaths([]string{oauthOverride + ".publish"}) {
 		if !stringSliceContains(paths, want) {
 			t.Errorf("credential deny paths = %#v, want publication directory %q included", paths, want)
 		}
 	}
-	// QG owns its config directory and the publication directories, so the
-	// mount-based backend may create them to guarantee a mask exists.
 	for _, want := range normalizeProfilePaths([]string{zeroDir, oauthOverride + ".publish"}) {
 		if !stringSliceContains(credentials.EnsureDirs, want) {
 			t.Errorf("credential ensure dirs = %#v, want %q", credentials.EnsureDirs, want)
@@ -611,32 +588,23 @@ func TestCredentialDenyReadPathsIn(t *testing.T) {
 	if stringSliceContains(credentials.EnsureDirs, normalizeProfilePaths([]string{awsDir})[0]) {
 		t.Errorf("credential ensure dirs = %#v, must not create third-party stores", credentials.EnsureDirs)
 	}
-	// The user plugin/specialist/command roots live in the denied config
-	// directory and are executed through the sandbox, so they stay readable.
+
 	for _, name := range []string{"plugins", "specialists", "commands"} {
 		want := filepath.Join(zeroDir, name)
 		if !stringSliceContains(credentials.Carveouts, normalizeProfilePaths([]string{want})[0]) {
 			t.Errorf("credential carveouts = %#v, want %q", credentials.Carveouts, want)
 		}
 	}
-	// zeroFiles is covered by the zeroDir subpath deny above, not by an
-	// itemized entry — including the never-enumerated migrated backup and
-	// temp-write siblings.
 	for _, zeroFile := range zeroFiles {
 		if stringSliceContains(paths, normalizeProfilePaths([]string{zeroFile})[0]) {
 			t.Errorf("credential deny paths = %#v, want itemized %q dropped in favor of the zeroDir subpath rule", paths, zeroFile)
 		}
 	}
 
-	// A default candidate absent from disk at profile-build time is still
-	// emitted so pathname-policy backends can reserve it. Mount-based Linux
-	// retains the same profile baseline but can mask only paths that exist when
-	// Bubblewrap assembles the namespace.
 	if !stringSliceContains(paths, normalizeProfilePath(filepath.Join(home, ".azure"))) {
 		t.Errorf("credential deny paths = %#v, want the not-yet-existing ~/.azure included", paths)
 	}
 
-	// An explicit AllowRead entry covering a store is an opt-out.
 	optedOut := credentialDenyReadPathsIn(options, []string{awsDir, zeroDir})
 	if stringSliceContains(optedOut.Paths, normalizeProfilePaths([]string{awsDir})[0]) {
 		t.Errorf("credential deny paths = %#v, want AllowRead opt-out to drop ~/.aws", optedOut.Paths)
@@ -647,7 +615,6 @@ func TestCredentialDenyReadPathsIn(t *testing.T) {
 	if !stringSliceContains(optedOut.Paths, normalizeProfilePaths([]string{keyFile})[0]) {
 		t.Errorf("credential deny paths = %#v, want unrelated entries kept after opt-out", optedOut.Paths)
 	}
-	// Nothing is created or carved out for a directory that is no longer denied.
 	if stringSliceContains(optedOut.EnsureDirs, normalizeProfilePaths([]string{zeroDir})[0]) {
 		t.Errorf("credential ensure dirs = %#v, want the opted-out config dir dropped", optedOut.EnsureDirs)
 	}
@@ -659,21 +626,12 @@ func TestCredentialDenyReadPathsIn(t *testing.T) {
 		t.Errorf("credential deny paths for blank home = %#v, want none", got.Paths)
 	}
 
-	// The GOOGLE_APPLICATION_CREDENTIALS target stays protected even when no
-	// home directory is resolvable.
 	homeless := credentialDenyReadPathsIn(credentialPathOptions{GoogleCredentials: []string{keyFile}}, nil)
 	if !stringSliceContains(homeless.Paths, normalizeProfilePaths([]string{keyFile})[0]) {
 		t.Errorf("credential deny paths without home = %#v, want key file included", homeless.Paths)
 	}
 }
 
-// TestCredentialDenyReadPathsInOverrideMatchesStoreResolution reproduces the
-// audit finding that a relative-and-tilde QG_OAUTH_TOKENS_PATH /
-// QG_MCP_OAUTH_TOKENS_PATH override produced a deny rule for a DIFFERENT
-// path than the one the token stores actually resolve (oauth.ResolveStorePath
-// / mcp.ResolveTokenStorePath never expand "~"; they resolve a relative
-// override literally against the working directory), leaving the real file
-// unprotected.
 func TestCredentialPathOptionsResolveAgainstCommandDirectory(t *testing.T) {
 	commandDir := t.TempDir()
 	override := "~/relative-tilde-tokens.json"
@@ -761,12 +719,6 @@ func TestBuildCommandPlanUsesCommandCredentialContext(t *testing.T) {
 	}
 }
 
-// TestBuildCommandPlanDeniesRelativeOverrideAtProcessAndCommandDir covers the
-// bypass a command-directory-only resolution left open: oauth.ResolveStorePath
-// and mcp.ResolveTokenStorePath call filepath.Abs, so a relative override names
-// a file under the QG PROCESS working directory, while a sandboxed command
-// runs with its own cwd. Denying only the command-relative path left the real
-// store readable under the read-all posture.
 func TestBuildCommandPlanDeniesRelativeOverrideAtProcessAndCommandDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows credential deny-read is tracked separately")
@@ -785,8 +737,6 @@ func TestBuildCommandPlanDeniesRelativeOverrideAtProcessAndCommandDir(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(originalDir) })
-	// The process base dir is pinned at startup rather than re-read per plan, so
-	// a test that moves the process has to move the pin with it.
 	PinProcessCredentialBaseDir(t, processDir)
 	t.Setenv("QG_OAUTH_TOKENS_PATH", "tokens.json")
 
@@ -803,9 +753,7 @@ func TestBuildCommandPlanDeniesRelativeOverrideAtProcessAndCommandDir(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The store the QG process actually writes.
 	processStore := filepath.Join(processDir, "tokens.json")
-	// The path a sandboxed child (e.g. a nested QG) would resolve instead.
 	commandStore := filepath.Join(commandDir, "tokens.json")
 	if !stringSliceContains(plan.PermissionProfile.FileSystem.DenyReadIfExists, normalizeProfilePath(processStore)) {
 		t.Fatalf("DenyReadIfExists = %#v, want process override resolved to %q", plan.PermissionProfile.FileSystem.DenyReadIfExists, processStore)
@@ -813,8 +761,6 @@ func TestBuildCommandPlanDeniesRelativeOverrideAtProcessAndCommandDir(t *testing
 	if stringSliceContains(plan.PermissionProfile.FileSystem.DenyReadIfExists, normalizeProfilePath(commandStore)) {
 		t.Fatalf("DenyReadIfExists = %#v, command-relative override must not mask allowed workspace path %q", plan.PermissionProfile.FileSystem.DenyReadIfExists, commandStore)
 	}
-	// Neither resolution may mask the parent directory itself: that would hide the
-	// workspace or a temp root from every sandboxed command.
 	for _, unwanted := range []string{processDir, commandDir} {
 		if stringSliceContains(plan.PermissionProfile.FileSystem.DenyReadIfExists, normalizeProfilePath(unwanted)) {
 			t.Fatalf("DenyReadIfExists = %#v, must not mask override parent %q", plan.PermissionProfile.FileSystem.DenyReadIfExists, unwanted)
@@ -979,24 +925,14 @@ func TestPermissionProfileUnionsProcessAndCommandCredentialRootsWithoutCreatingC
 	}
 }
 
-// TestCommandSuppliedTokenOverrideFailsClosedOnBubblewrap covers jatmn's #681
-// P1 finding on command-controlled overrides. A token store named only by the
-// command's environment used to get the weakest possible treatment on Linux: an
-// absent path was skipped outright, and an existing one got a /dev/null bind
-// that the store's next atomic rename detaches. Neither is a deny. The path
-// still earns none of the process-trusted privileges — no EnsureDenyReadDir, so
-// a command cannot steer QG into creating host directories — but bubblewrap
-// now refuses the command instead of running it behind a mask that does not
-// hold.
+// See #681.
 func TestCommandSuppliedTokenOverrideFailsClosedOnBubblewrap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows credential deny-read is tracked separately")
 	}
 	home := t.TempDir()
 	config := filepath.Join(home, "config")
-	// Deliberately no process-level override: without one the process-trusted
-	// list is empty and bubblewrap planning succeeds, so a failure below can only
-	// come from the command-supplied path.
+
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", config)
@@ -1042,7 +978,6 @@ func TestCommandSuppliedTokenOverrideFailsClosedOnBubblewrap(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "atomic replacement") {
 		t.Fatalf("buildLinuxSandboxBwrapPlan error = %v, want fail-closed atomic replacement error", err)
 	}
-	// Refusing must not have touched the host on the command's behalf.
 	for _, unwanted := range []string{commandToken, filepath.Dir(commandToken), commandToken + credentialPublicationDirSuffix} {
 		if _, statErr := os.Stat(unwanted); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("failed bwrap planning created command-controlled path %q: %v", unwanted, statErr)
@@ -1372,12 +1307,7 @@ func TestOAuthOverridesInsideCredentialCarveoutsRemainFailClosedOnBubblewrap(t *
 	}
 }
 
-// TestProcessCredentialBaseDirDoesNotFollowWorkingDirectoryChanges covers
-// jatmn's #681 finding on rolling Getwd: the token stores resolve a relative
-// override once, when the store is opened, and write to that fixed path
-// thereafter. Re-resolving it against the CURRENT working directory on every
-// BuildCommandPlan would deny a path nothing writes while the real store stayed
-// readable.
+// See #681.
 func TestProcessCredentialBaseDirDoesNotFollowWorkingDirectoryChanges(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows credential deny-read is tracked separately")
@@ -1636,17 +1566,11 @@ func TestPermissionProfileIncludesZeroCredentialPaths(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows credential deny-read is tracked separately")
 	}
-	// Resolve the temp base up front so macOS /var -> /private/var does not
-	// diverge between the pre-mkdir Clean fallback and the post-mkdir
-	// EvalSymlinks success path inside normalizeProfilePath.
+
 	configHome := resolvedTempDir(t)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	zeroDir := filepath.Join(configHome, "qg")
 
-	// Build the profile before the store directory exists to verify that profile
-	// derivation retains the baseline candidate. Pathname-policy backends can
-	// reserve it immediately; mount-based Linux applies it only if the path
-	// exists when Bubblewrap assembles the namespace.
 	profile := PermissionProfileFromPolicy(t.TempDir(), DefaultPolicy(), nil)
 	want := normalizeProfilePaths([]string{zeroDir})[0]
 	if !stringSliceContains(profile.FileSystem.DenyReadIfExists, want) {
@@ -1665,11 +1589,6 @@ func TestPermissionProfileIncludesZeroCredentialPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Re-derive after the files exist: the same directory rule covers both
-	// the known store filename and the never-itemized migrated backup.
-	// Recompute want once the directory exists so EvalSymlinks can resolve
-	// the full path (macOS would otherwise compare a pre-mkdir Clean path
-	// against a post-mkdir /private/var form).
 	profile = PermissionProfileFromPolicy(t.TempDir(), DefaultPolicy(), nil)
 	want = normalizeProfilePaths([]string{zeroDir})[0]
 	if !stringSliceContains(profile.FileSystem.DenyReadIfExists, want) {

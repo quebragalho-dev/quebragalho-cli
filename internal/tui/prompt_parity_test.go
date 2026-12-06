@@ -7,10 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// A second permission or ask_user prompt arriving while one is already open
-// must explicitly resolve the superseded callback (fail-closed Deny for
-// permission, nil answers for ask_user) and restore any typing draft so the
-// first caller never parks forever and the composer draft is never lost.
 func TestPromptReplaceResolvesSupersededPrompt(t *testing.T) {
 	m := permissionModel(t)
 	m.input.SetValue("rascunho salvo")
@@ -32,7 +28,6 @@ func TestPromptReplaceResolvesSupersededPrompt(t *testing.T) {
 	})
 	m = updated.(model)
 
-	// Enter inline feedback typing to verify savedDraft is also preserved across replace.
 	chosen, _ := m.choosePermissionOption(permissionDecisionCancel)
 	m = chosen.(model)
 	m.input.SetValue("feedback parcial")
@@ -72,8 +67,6 @@ func TestPromptReplaceResolvesSupersededPrompt(t *testing.T) {
 		t.Fatalf("composer draft after replace = %q, want %q", m.input.Value(), "rascunho salvo")
 	}
 
-	// Replacing a live ask_user prompt (with another ask_user or a permission)
-	// must also unblock the superseded ask callback.
 	oldAnswers := 0
 	m2 := permissionModel(t)
 	areq := agent.AskUserRequest{Questions: []agent.AskUserQuestion{{Question: "q1"}}}
@@ -91,9 +84,7 @@ func TestPromptReplaceResolvesSupersededPrompt(t *testing.T) {
 	}
 }
 
-// Parity: cancelRun drops ask WITHOUT answering; settleEnd answers nil.
 func TestPromptCancelRunVsSettleEndAnswerParity(t *testing.T) {
-	// cancelRun path: no answer call (pre-machine parity).
 	answers := -1
 	m := newModel(context.Background(), Options{})
 	areq := agent.AskUserRequest{Questions: []agent.AskUserQuestion{{Question: "q"}}}
@@ -110,7 +101,6 @@ func TestPromptCancelRunVsSettleEndAnswerParity(t *testing.T) {
 		t.Fatalf("cancelRun must not answer (got len %d)", answers)
 	}
 
-	// settleEnd path (agentResponseMsg): answers nil once.
 	answers2 := -2
 	m2 := newModel(context.Background(), Options{})
 	if err := m2.promptTransition(PromptEvOpenAskUser, promptArgs{askReq: &areq, askAnswer: func(a []string, _ bool) { answers2 = len(a) }}); err != nil {
@@ -123,7 +113,6 @@ func TestPromptCancelRunVsSettleEndAnswerParity(t *testing.T) {
 		t.Fatalf("settleEnd must answer nil (len 0), got %d", answers2)
 	}
 
-	// cancelRun via the model method also preserves parity (no answer).
 	answers3 := -1
 	m3 := newModel(context.Background(), Options{})
 	m3.pending = true

@@ -94,8 +94,6 @@ func TestAgoraDuringTurnWithoutArgKeepsQueue(t *testing.T) {
 	updated, _ := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 
-	// Send-now leads only common messages; with none pending, /agora has
-	// nothing to send and says so. The FIFO waits for the turn to end.
 	if !transcriptContains(next.transcript, "Nada na fila para intercalar.") {
 		t.Fatalf("expected the short notice, got transcript %#v", next.transcript)
 	}

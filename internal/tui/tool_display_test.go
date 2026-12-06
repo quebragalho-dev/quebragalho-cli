@@ -19,7 +19,7 @@ func TestToolDisplayNameCleansMCPNames(t *testing.T) {
 		"browser_open":           "Abrir navegador",
 		"browser_snapshot":       "Captura do navegador",
 		"capture_artifact":       "Capturar",
-		"web_search":             "web_search", // built-in, unchanged
+		"web_search":             "web_search",
 	}
 	for in, want := range cases {
 		if got := toolDisplayName(in); got != want {

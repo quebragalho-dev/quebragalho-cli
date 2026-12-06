@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// Sem wl-clipboard/xclip o aviso saía duplicado:
-// "não foi possível ler a área de transferência: instale wl-clipboard ...",
-// e a TUI ainda prefixava "Falha ao ler a imagem...". Uma frase só basta.
 func TestClipboardToolMissingMessageIsSingleSentence(t *testing.T) {
 	got := ErrClipboardToolMissing.Error()
 	want := "Para colar imagens no Linux, instale wl-clipboard (Wayland) ou xclip (X11)."
@@ -20,8 +17,6 @@ func TestClipboardToolMissingMessageIsSingleSentence(t *testing.T) {
 	}
 }
 
-// A ferramenta ausente não pode ser confundida com prazo estourado nem com
-// clipboard vazio: são três respostas diferentes para o usuário.
 func TestClipboardToolMissingIsDistinctFromTimeout(t *testing.T) {
 	if IsClipboardTimeout(ErrClipboardToolMissing) {
 		t.Fatal("ferramenta ausente não é erro de prazo")

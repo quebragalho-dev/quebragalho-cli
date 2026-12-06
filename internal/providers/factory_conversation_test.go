@@ -41,9 +41,6 @@ func requestConversationID(t *testing.T, provider qgruntime.Provider, transport 
 	return transport.request.Header.Get(testConversationHeader), transport.requestBody
 }
 
-// The QG gateway gets the session id on every request: same session, same
-// value across turns, plus a prompt_cache_key body field for prefix-cache
-// routing.
 func TestFactorySendsConversationIDForQGEndpoint(t *testing.T) {
 	for _, baseURL := range []string{"", "https://api.quebragalho.dev/v1", "https://api.quebragalho.dev/v1/", "HTTPS://API.QUEBRAGALHO.DEV/V1"} {
 		profile := qgProfile()
@@ -67,7 +64,6 @@ func TestFactorySendsConversationIDForQGEndpoint(t *testing.T) {
 	}
 }
 
-// Two sessions never share a conversation id.
 func TestFactorySendsDistinctConversationIDsPerSession(t *testing.T) {
 	transport := qgConversationTransport()
 	provider, err := New(qgProfile(), Options{HTTPClient: &http.Client{Transport: transport}})
@@ -85,7 +81,6 @@ func TestFactorySendsDistinctConversationIDsPerSession(t *testing.T) {
 	}
 }
 
-// Any other endpoint gets no conversation header, however close it looks.
 func TestFactoryOmitsConversationIDForOtherEndpoints(t *testing.T) {
 	for _, baseURL := range []string{
 		"https://gateway.example.com/v1/",
@@ -107,7 +102,6 @@ func TestFactoryOmitsConversationIDForOtherEndpoints(t *testing.T) {
 	}
 }
 
-// A session id the contract rejects never reaches the wire either.
 func TestFactoryOmitsInvalidConversationID(t *testing.T) {
 	transport := qgConversationTransport()
 	provider, err := New(qgProfile(), Options{HTTPClient: &http.Client{Transport: transport}})

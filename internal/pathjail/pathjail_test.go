@@ -34,10 +34,6 @@ func linkDir(t *testing.T, target, link string) {
 	}
 }
 
-// The reported defect: a link in an ANCESTOR of the target, not at the target
-// itself. Every guard that checked only the final directory and file passed
-// this, because the components it checked were genuinely not links; the ones
-// the syscall then traversed were.
 func TestAnAncestorLinkCannotRedirectAWrite(t *testing.T) {
 	base := t.TempDir()
 	outside := filepath.Join(base, "outside")
@@ -89,9 +85,6 @@ func TestRefuseReparseCatchesAJunctionNotJustASymlink(t *testing.T) {
 	}
 }
 
-// A name that does not exist yet is what a create is for, so it must not be
-// refused. Without this the guard above would be satisfied by refusing
-// everything.
 func TestRefuseReparseAllowsAnAbsentName(t *testing.T) {
 	base := t.TempDir()
 	handle, relative, err := Open(base, base)
@@ -107,8 +100,6 @@ func TestRefuseReparseAllowsAnAbsentName(t *testing.T) {
 	}
 }
 
-// Open refuses a target outside its root before opening anything, so a caller
-// cannot act on the path first.
 func TestOpenRefusesATargetOutsideTheRoot(t *testing.T) {
 	base := t.TempDir()
 	inside := filepath.Join(base, "inside")
@@ -128,8 +119,6 @@ func TestOpenRefusesATargetOutsideTheRoot(t *testing.T) {
 	}
 }
 
-// CreateTemp must use O_EXCL and an unpredictable name, so a link planted at a
-// guessable temp path is refused by the kernel rather than followed.
 func TestCreateTempIsExclusiveAndUnpredictable(t *testing.T) {
 	base := t.TempDir()
 	handle, relative, err := Open(base, base)
@@ -169,7 +158,7 @@ func TestCreateTempIsExclusiveAndUnpredictable(t *testing.T) {
 func TestOpenPreservesSpaceInPaths(t *testing.T) {
 	base := t.TempDir()
 	t.Chdir(base)
-	const spaced = " root" // the leading space is part of the name
+	const spaced = " root"
 
 	handle, relative, err := Open(spaced, spaced)
 	if err != nil {
@@ -177,9 +166,6 @@ func TestOpenPreservesSpaceInPaths(t *testing.T) {
 	}
 	defer handle.Close()
 
-	// Write through the handle, then confirm the bytes landed under the spelling
-	// the caller asked for — the property that actually matters, and one
-	// handle.Name() alone would not prove.
 	file, _, err := CreateTemp(handle, relative, "probe", ".tmp")
 	if err != nil {
 		t.Fatal(err)
@@ -196,15 +182,10 @@ func TestOpenPreservesSpaceInPaths(t *testing.T) {
 	}
 }
 
-// A whitespace-only name is a legal directory on unix, so it must be confined as
-// given rather than treated as "no root" or silently swapped for the root.
 func TestOpenAcceptsAWhitespaceOnlyComponent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Win32 normalizes a whitespace-only component away; the name is not expressible there")
 	}
-	// The path must be whitespace-only IN FULL for this to bite, so it has to be
-	// relative: an absolute path ending in " " still has a non-empty TrimSpace and
-	// would sail past the old guard, making the test prove nothing.
 	t.Chdir(t.TempDir())
 	handle, _, err := Open(" ", " ")
 	if err != nil {
@@ -239,13 +220,14 @@ func TestCreateTempRejectsPathFragmentsThatEscapeTheDir(t *testing.T) {
 		{"note", ".tmp/../evil"},
 		{"note", ".."},
 		{"..", ".tmp"},
+		{".", ".tmp"},
+		{"note", "."},
 	}
 	for _, c := range cases {
 		if _, _, err := CreateTemp(handle, relative, c.prefix, c.suffix); !errors.Is(err, ErrEscapes) {
 			t.Errorf("CreateTemp(prefix=%q, suffix=%q) = %v, want ErrEscapes", c.prefix, c.suffix, err)
 		}
 	}
-	// Nothing may have leaked into base above the promised dir.
 	entries, _ := os.ReadDir(base)
 	for _, entry := range entries {
 		if entry.Name() != "inside" {
@@ -279,10 +261,6 @@ func TestRefuseReparseCatchesALinkNamedWithATrailingSeparator(t *testing.T) {
 	}
 }
 
-// The O_EXCL retry is the branch that protects an existing file, and a real
-// random source will not collide on demand — so force it. The first two draws
-// return the same bytes: the name is pre-created, CreateTemp must refuse to
-// reuse it, leave its contents alone, and come back with a different name.
 func TestCreateTempRetriesWithoutClobberingAnExistingName(t *testing.T) {
 	base := t.TempDir()
 	handle, relative, err := Open(base, base)
@@ -292,9 +270,9 @@ func TestCreateTempRetriesWithoutClobberingAnExistingName(t *testing.T) {
 	defer handle.Close()
 
 	draws := [][]byte{
-		{1, 1, 1, 1, 1, 1, 1, 1}, // collides with the pre-created file
-		{1, 1, 1, 1, 1, 1, 1, 1}, // and again, so the retry must keep trying
-		{2, 2, 2, 2, 2, 2, 2, 2}, // finally a free name
+		{1, 1, 1, 1, 1, 1, 1, 1},
+		{1, 1, 1, 1, 1, 1, 1, 1},
+		{2, 2, 2, 2, 2, 2, 2, 2},
 	}
 	previous := randomBytes
 	t.Cleanup(func() { randomBytes = previous })
@@ -331,10 +309,6 @@ func TestCreateTempRetriesWithoutClobberingAnExistingName(t *testing.T) {
 	}
 }
 
-// CreateFileExclusive saves a streaming write inside the workspace: it
-// creates missing parents via the handle and opens the file O_EXCL, so the
-// caller (an image tool writing qg-media/<date>-<model>.png, say) never
-// truncates an existing file and never leaves the root.
 func TestCreateFileExclusiveHappyPathNested(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
@@ -369,9 +343,6 @@ func TestCreateFileExclusiveHappyPathNested(t *testing.T) {
 		t.Errorf("streamed content = %q, want %q", got, want)
 	}
 	if runtime.GOOS != "windows" {
-		// Deliverable, not temp: 0644 file under 0755 dirs, like the other
-		// files qg creates in the workspace. Mode bits do not exist on
-		// Windows (ACLs do not surface through FileMode).
 		if info, err := os.Stat(filepath.Join(workspace, "qg-media", "2026", "12", "img.png")); err != nil || info.Mode().Perm() != 0o644 {
 			t.Errorf("file mode = %v (err=%v), want 0644", info, err)
 		}
@@ -381,9 +352,6 @@ func TestCreateFileExclusiveHappyPathNested(t *testing.T) {
 	}
 }
 
-// An existing name is never truncated: without O_EXCL the same open would
-// silently replace the file, so prove the clobber first on a scratch copy,
-// then demand the refusal on the real name with its contents intact.
 func TestCreateFileExclusiveRefusesExisting(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
@@ -400,7 +368,6 @@ func TestCreateFileExclusiveRefusesExisting(t *testing.T) {
 	if err := os.WriteFile(scratch, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The unguarded open this replaces: a plain create truncates.
 	if f, err := os.Create(scratch); err == nil {
 		_, _ = f.WriteString("clobbered")
 		_ = f.Close()
@@ -424,10 +391,6 @@ func TestCreateFileExclusiveRefusesExisting(t *testing.T) {
 	}
 }
 
-// An absolute name is outside every root by definition. Used directly — the
-// way an unguarded caller would pass an agent-supplied path through — the
-// write lands at the absolute path itself, so prove that danger first, then
-// demand the refusal with nothing created there.
 func TestCreateFileExclusiveRefusesAbsolute(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
@@ -460,19 +423,16 @@ func TestCreateFileExclusiveRefusesAbsolute(t *testing.T) {
 	if _, err := os.Stat(abs); !os.IsNotExist(err) {
 		t.Errorf("the refused absolute path exists outside the workspace: %v", err)
 	}
-	// A volume (drive letter, UNC, drive-relative) escapes on Windows and is
-	// meaningless elsewhere; only expressible (and only dangerous) there, so
-	// only the refusal is asserted, with no direct write.
 	if runtime.GOOS == "windows" {
+		// A volume (drive letter, UNC, drive-relative) escapes on Windows and is
+		// meaningless elsewhere; only expressible (and only dangerous) there, so
+		// only the refusal is asserted, with no direct write.
 		if _, _, err := CreateFileExclusive(handle, `C:qg-abs-test.png`); !errors.Is(err, ErrEscapes) {
 			t.Errorf("CreateFileExclusive(drive-relative) = %v, want ErrEscapes", err)
 		}
 	}
 }
 
-// ".." that climbs out must be refused lexically, before the handle is
-// involved: show the naive resolution escapes, then demand the refusal with
-// nothing created outside.
 func TestCreateFileExclusiveRefusesDotDot(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
@@ -486,19 +446,17 @@ func TestCreateFileExclusiveRefusesDotDot(t *testing.T) {
 	defer handle.Close()
 
 	escape := filepath.Join("..", "escape.png")
-	// The naive resolution really leaves the workspace.
 	resolved := filepath.Join(workspace, escape)
 	if rel, _ := filepath.Rel(workspace, resolved); rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		// danger confirmed: keep going and demand the refusal.
 	} else {
 		t.Fatalf("naive join %q stayed inside the workspace: the refusal below would prove nothing", resolved)
 	}
 	if _, _, err := CreateFileExclusive(handle, escape); !errors.Is(err, ErrEscapes) {
 		t.Errorf("CreateFileExclusive(..) = %v, want ErrEscapes", err)
 	}
-	// Backslash is a separator only on Windows: there "..\\escape" climbs
-	// out too, while on unix it is one confined (if odd) filename.
 	if runtime.GOOS == "windows" {
+		// Backslash is a separator only on Windows: there "..\\escape" climbs
+		// out too, while on unix it is one confined (if odd) filename.
 		if _, _, err := CreateFileExclusive(handle, `..\escape.png`); !errors.Is(err, ErrEscapes) {
 			t.Errorf("CreateFileExclusive(..\\..) = %v, want ErrEscapes", err)
 		}
@@ -508,10 +466,6 @@ func TestCreateFileExclusiveRefusesDotDot(t *testing.T) {
 	}
 }
 
-// A link at an intermediate directory redirects everything below it. The
-// naive write lands outside (prove it), then the guarded create must refuse
-// with ErrReparse and leave the outside file exactly as the naive write left
-// it — i.e. the guard itself wrote nothing.
 func TestCreateFileExclusiveRefusesLinkedIntermediateDir(t *testing.T) {
 	base := t.TempDir()
 	outside := filepath.Join(base, "outside")
@@ -523,7 +477,6 @@ func TestCreateFileExclusiveRefusesLinkedIntermediateDir(t *testing.T) {
 	}
 	linkDir(t, outside, filepath.Join(workspace, "linked"))
 
-	// Without the guard, the write follows the link out of the workspace.
 	if err := os.WriteFile(filepath.Join(workspace, "linked", "naive.png"), []byte("escaped"), 0o600); err != nil {
 		t.Fatalf("naive write through the link failed (%v): the refusal below would prove nothing", err)
 	}
@@ -546,10 +499,6 @@ func TestCreateFileExclusiveRefusesLinkedIntermediateDir(t *testing.T) {
 	}
 }
 
-// A link AT the target name must be refused as a link, not merely as
-// "exists": without the terminal check, a plain create would follow it and
-// write outside. Prove the follow with a read (no write needed), then demand
-// ErrReparse with the victim untouched.
 func TestCreateFileExclusiveRefusesTerminalLink(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
@@ -571,8 +520,6 @@ func TestCreateFileExclusiveRefusesTerminalLink(t *testing.T) {
 		t.Skipf("cannot create a symlink: %v", err)
 	}
 
-	// Ordinary opens follow the link: the danger is real on every platform
-	// where the link above could be planted.
 	if got, err := os.ReadFile(linked); err != nil || string(got) != "victim bytes" {
 		t.Fatalf("naive read through the link did not reach the victim (%q, %v): the refusal below would prove nothing", got, err)
 	}

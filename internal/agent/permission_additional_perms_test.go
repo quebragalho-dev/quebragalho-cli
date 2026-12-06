@@ -8,8 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// promptShellTool is a minimal shell-style tool whose Safety requires a prompt,
-// standing in for bash so buildPermissionEvent can be exercised directly.
 type promptShellTool struct{}
 
 func (promptShellTool) Name() string        { return "bash" }
@@ -24,19 +22,12 @@ func (promptShellTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK}
 }
 
-// A command whose sandbox decision is Allow but that explicitly requests
-// additional sandbox permissions is an ELEVATION: it must be surfaced as a
-// prompt, never Action=allow. Previously it carried allow while the loop still
-// blocked on OnPermissionRequest, and the TUI (which renders only prompts)
-// dropped it → the run deadlocked forever. This is the exact gpt-5.5
-// folder-creation shape captured in the reported hang.
 func TestBuildPermissionEventPromptsForAdditionalPermissions(t *testing.T) {
 	call := ToolCall{ID: "call_1", Name: "bash", Arguments: `{}`}
 	args := map[string]any{
 		"command":             "mkdir foo && cd foo && go mod init foo",
 		"sandbox_permissions": string(tools.SandboxPermissionsWithAdditionalPermissions),
 	}
-	// Base command allowed by the sandbox…
 	decision := &sandbox.Decision{Action: sandbox.ActionAllow}
 
 	event, ok := buildPermissionEvent(call, promptShellTool{}, args, false, PermissionModeAsk, Options{}, decision)
@@ -46,15 +37,11 @@ func TestBuildPermissionEventPromptsForAdditionalPermissions(t *testing.T) {
 	if event.Action != PermissionActionPrompt {
 		t.Fatalf("Action = %q, want prompt — an additional-permissions elevation must ask the user, not auto-allow", event.Action)
 	}
-	// Sanity: shouldRequestPermission agrees the loop blocks on this.
 	if !shouldRequestPermission(promptShellTool{}, args, false, decision) {
 		t.Fatal("shouldRequestPermission must be true for an additional-permissions request")
 	}
 }
 
-// Without the additional-permissions flag, a sandbox-allowed command is NOT a
-// prompt (shouldRequestPermission is false; it just runs) — the override must
-// not over-reach and prompt for ordinary allowed commands.
 func TestBuildPermissionEventKeepsAllowForOrdinaryAllowedCommand(t *testing.T) {
 	call := ToolCall{ID: "call_2", Name: "bash", Arguments: `{}`}
 	args := map[string]any{"command": "ls"}

@@ -80,9 +80,6 @@ func TestCleanupWorkspacePreservesRetainedPreviousInstall(t *testing.T) {
 	}
 }
 
-// A retained backup is only recoverable if something can tell which install it
-// came from, so CommitDir records the target before it moves anything. publish
-// runs while the workspace is still in place, which is where that is visible.
 func TestCommitDirRecordsItsTargetForRecovery(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "demo")
@@ -117,9 +114,6 @@ func TestCommitDirRecordsItsTargetForRecovery(t *testing.T) {
 	}
 }
 
-// writeMarker plants a workspace ownership marker verbatim, so the tests pin the
-// exact bytes recovery has to see rather than whatever the writer happens to
-// produce.
 func writeMarker(t *testing.T, workspace string, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(workspace, markerFileName), []byte(content), 0o600); err != nil {
@@ -127,9 +121,6 @@ func writeMarker(t *testing.T, workspace string, content string) {
 	}
 }
 
-// plantInterruptedCommit builds what a process killed between CommitDir's two
-// renames leaves in dir: a workspace naming its target, the live tree moved into
-// the backup beside it, and nothing at the target.
 func plantInterruptedCommit(t *testing.T, dir, name, recorded, content string) string {
 	t.Helper()
 	target := filepath.Join(dir, name)
@@ -168,16 +159,6 @@ func TestRecoverPutsBackAnInterruptedCommit(t *testing.T) {
 	}
 }
 
-// A caller with no metadata beside its tree passes no reconciler, and then a
-// tree at the target is the committed one: the backup beside it holds what that
-// install replaced and is retired rather than kept, empty target or not.
-// Keeping it let a later removal of the live tree hand the stale copy to the
-// next recovery. Go's os.Rename refuses an existing directory on the platforms
-// tested, but POSIX allows replacing an empty one, so the empty case pins the
-// decision rather than one syscall's take on it. What recovery never does is
-// destroy a tree without a complete copy in hand, or touch a target the
-// metadata records: replacing a live target happens only on the reconciled
-// PhasePrePublish path, which restores through a move aside.
 func TestRecoverTreatsALiveInstallAsCommittedWithoutAReconciler(t *testing.T) {
 	for _, tc := range []struct{ name, live string }{
 		{"empty install", ""},
@@ -215,8 +196,6 @@ func TestRecoverTreatsALiveInstallAsCommittedWithoutAReconciler(t *testing.T) {
 	}
 }
 
-// The recorded target names a directory inside the install root and nothing
-// else. A name that could resolve anywhere is refused, not restored over.
 func TestRecoverRefusesATargetOutsideTheInstallRoot(t *testing.T) {
 	for _, recorded := range []string{"..", ".", "", "  ", "../escape", "a/b", string(filepath.Separator) + "etc"} {
 		t.Run(recorded, func(t *testing.T) {
@@ -242,9 +221,6 @@ func TestRecoverRefusesATargetOutsideTheInstallRoot(t *testing.T) {
 	}
 }
 
-// A workspace mid-transaction has no backup yet, and one whose marker never got
-// written cannot be attributed. Neither is something to act on, and neither is
-// something to delete.
 func TestRecoverSkipsWorkspacesItCannotActOn(t *testing.T) {
 	dir := t.TempDir()
 	noBackup, _, err := StageDir(dir)
@@ -274,11 +250,6 @@ func TestRecoverSkipsWorkspacesItCannotActOn(t *testing.T) {
 	}
 }
 
-// The workspace prefix is a public dot prefixed name, and the skill loader
-// enumerates dot prefixed directories, so a user authored skill can legitimately
-// be named with it and hold the same two entries a workspace does. Ownership is
-// proven by the marker's magic line, which ordinary content never carries, so
-// this directory is left untouched and unreported.
 func TestRecoverIgnoresAnInstallThatLooksLikeAWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	lookalike := filepath.Join(dir, workspacePrefix+"notes")
@@ -304,9 +275,6 @@ func TestRecoverIgnoresAnInstallThatLooksLikeAWorkspace(t *testing.T) {
 	}
 }
 
-// plantPublishedCommit builds what a process killed after CommitDir's second
-// rename leaves in dir: the replacement live at the target, and the tree it
-// replaced still sitting in the workspace beside it.
 func plantPublishedCommit(t *testing.T, dir, name, recorded, published, superseded string) string {
 	t.Helper()
 	workspace := plantInterruptedCommit(t, dir, name, recorded, superseded)
@@ -320,10 +288,6 @@ func plantPublishedCommit(t *testing.T, dir, name, recorded, published, supersed
 	return workspace
 }
 
-// A backup left beside a target that the publish rename already replaced is
-// superseded, not pending. Keeping it made a removal reversible by accident:
-// the removal deleted the live target, and the next recovery then read the
-// absent target as an interrupted swap and published the stale tree again.
 func TestRecoverRetiresABackupASuccessfulPublishSuperseded(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -353,12 +317,6 @@ func TestRecoverRetiresABackupASuccessfulPublishSuperseded(t *testing.T) {
 	}
 }
 
-// A rollback must never leave a partial tree at the target, because recovery
-// reads a present target as proof the publish committed and retires the backup
-// beside it. Deleting the failed install in place opened exactly that window:
-// a kill partway through the delete left a husk at the target while the backup
-// was still the only complete copy. Moving the failed tree aside first closes
-// it. The permission trick makes the in-place delete fail partway on demand.
 func TestCommitDirRollbackNeverLeavesAPartialTargetTree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block removal on windows")
@@ -412,10 +370,6 @@ func TestCommitDirRollbackNeverLeavesAPartialTargetTree(t *testing.T) {
 	}
 }
 
-// The window between rollback's two renames leaves the target absent, the
-// backup intact, and the failed install set aside beside it. That is the same
-// pre-publish shape recovery already restores, and the set-aside tree must not
-// change its reading of it.
 func TestRecoverPutsBackAnInterruptedRollback(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantInterruptedCommit(t, dir, "demo", "demo", "old")
@@ -437,13 +391,6 @@ func TestRecoverPutsBackAnInterruptedRollback(t *testing.T) {
 	}
 }
 
-// The move aside can itself fail, and then the failed install is still live at
-// the target with the backup still the only copy of what the user had. Recovery
-// reads a target that is there as a committed publish, so a workspace left
-// attributable here would have its backup retired: the one state where the new
-// retire branch would destroy a tree that was never superseded. Dropping the
-// marker hands it to the guard that already leaves unattributable workspaces
-// alone. The parent permissions make the move aside fail on demand.
 func TestRollbackKeepsABackupItCouldNotRestore(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block renames on windows")
@@ -474,8 +421,6 @@ func TestRollbackKeepsABackupItCouldNotRestore(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
 	publishErr := errors.New("publish failed")
-	// The install root goes read only after the publish rename, so rollback
-	// cannot move the failed install off the target.
 	err = CommitDir(target, staged, func() error {
 		if err := os.Chmod(root, 0o555); err != nil {
 			t.Fatal(err)
@@ -503,9 +448,6 @@ func TestRollbackKeepsABackupItCouldNotRestore(t *testing.T) {
 	}
 }
 
-// Everything short of the exact magic and version line, and a marker that is not
-// a regular file, leaves the workspace alone and unreported: a workspace we
-// cannot prove is ours may be somebody's content.
 func TestRecoverSkipsAWorkspaceWithoutAValidMarker(t *testing.T) {
 	for _, tc := range []struct{ name, marker string }{
 		{"wrong magic", "install-txn v1\ntarget demo\n"},
@@ -535,9 +477,6 @@ func TestRecoverSkipsAWorkspaceWithoutAValidMarker(t *testing.T) {
 	}
 }
 
-// A directory in the marker's place is not a marker. os.ReadFile fails on one
-// anyway, but the check is on the file mode so that stays true of any future
-// reader.
 func TestRecoverSkipsAWorkspaceWhoseMarkerIsNotARegularFile(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantInterruptedCommit(t, dir, "demo", "demo", "old")
@@ -558,9 +497,6 @@ func TestRecoverSkipsAWorkspaceWhoseMarkerIsNotARegularFile(t *testing.T) {
 	}
 }
 
-// A recorded name is a target, never another transaction. A marker naming a
-// second in-flight workspace would have recovery rename a backup over it or
-// publish into it, destroying a transaction that is still running.
 func TestRecoverRefusesATargetThatNamesAnotherWorkspace(t *testing.T) {
 	dir := t.TempDir()
 	inflight, _, err := StageDir(dir)
@@ -589,8 +525,6 @@ func TestRecoverRefusesATargetThatNamesAnotherWorkspace(t *testing.T) {
 	}
 }
 
-// recordingReconciler answers with a fixed phase and remembers what it was
-// asked, so the tests can pin both the decision and the question.
 type recordingReconciler struct {
 	phase  Phase
 	err    error
@@ -606,11 +540,6 @@ func (r *recordingReconciler) reconcile(name string, target string, backup strin
 	return r.phase, r.err
 }
 
-// Which tree the publish recorded cannot be read off the filesystem: a kill
-// between the tree swap and the lockfile write leaves exactly what a kill after
-// both leaves. Only the caller knows what its metadata says, so recovery asks,
-// and a metadata record still naming the backup means the backup is the
-// truthful tree and goes back over the live one.
 func TestRecoverRestoresTheBackupTheMetadataStillRecords(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -636,8 +565,6 @@ func TestRecoverRestoresTheBackupTheMetadataStillRecords(t *testing.T) {
 	}
 }
 
-// The mirror case: the metadata records the live tree, so the publish committed
-// and the backup beside it is superseded rather than owed a restore.
 func TestRecoverRetiresTheBackupWhenTheMetadataRecordsTheTarget(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -656,9 +583,6 @@ func TestRecoverRetiresTheBackupWhenTheMetadataRecordsTheTarget(t *testing.T) {
 	}
 }
 
-// Metadata matching neither tree means recovery has no idea which one the user
-// is owed. Guessing either way risks destroying the other, so it moves nothing
-// and reports the workspace as unresolved.
 func TestRecoverReportsAWorkspaceItCannotClassify(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -679,8 +603,6 @@ func TestRecoverReportsAWorkspaceItCannotClassify(t *testing.T) {
 	}
 }
 
-// A reconciler that cannot answer (its lockfile is unreadable, a hash fails) is
-// not permission to fall back on filesystem shape.
 func TestRecoverReportsAReconcilerFailure(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -697,9 +619,6 @@ func TestRecoverReportsAReconcilerFailure(t *testing.T) {
 	}
 }
 
-// With nothing at the target there is no second tree to choose between, and the
-// backup is the only copy in existence. Asking the caller could only produce an
-// answer that throws it away.
 func TestRecoverDoesNotConsultTheReconcilerWithNothingAtTheTarget(t *testing.T) {
 	dir := t.TempDir()
 	plantInterruptedCommit(t, dir, "demo", "demo", "old")
@@ -718,17 +637,12 @@ func TestRecoverDoesNotConsultTheReconcilerWithNothingAtTheTarget(t *testing.T) 
 	}
 }
 
-// A recovery set that was never enumerated is not an empty recovery set. Callers
-// abort on this rather than installing over, or reporting the removal of, a tree
-// that may still be owed a restore.
 func TestRecoverReportsAnInstallRootItCannotRead(t *testing.T) {
 	if err := Recover(filepath.Join(t.TempDir(), "missing"), nil); err == nil {
 		t.Fatal("an unreadable install root must be reported, not read as nothing to do")
 	}
 }
 
-// The restore is the whole point of the transaction, so a rename it cannot
-// complete is the loudest failure recovery has.
 func TestRecoverReportsAFailedRestore(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block renames on windows")
@@ -758,8 +672,6 @@ func TestRecoverReportsAFailedRestore(t *testing.T) {
 	}
 }
 
-// Retiring a superseded workspace is bookkeeping, but a failure still leaves a
-// backup on disk that the next pass will read again, so it is reported too.
 func TestRecoverReportsAFailedRetirement(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block removal on windows")
@@ -786,8 +698,6 @@ func TestRecoverReportsAFailedRetirement(t *testing.T) {
 	}
 }
 
-// A backup we cannot even stat is not a missing backup. Reading it as one would
-// have the workspace skipped as mid-transaction while a tree sits in it.
 func TestRecoverReportsABackupItCannotStat(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation needs privileges on windows")
@@ -808,8 +718,6 @@ func TestRecoverReportsABackupItCannotStat(t *testing.T) {
 	}
 }
 
-// One unresolved workspace must not strand the others: the recovery set is
-// processed to the end and every failure is reported together.
 func TestRecoverProcessesEveryWorkspaceAndReportsThemTogether(t *testing.T) {
 	dir := t.TempDir()
 	unresolved := plantPublishedCommit(t, dir, "unknown", "unknown", "new", "old")
@@ -830,9 +738,6 @@ func TestRecoverProcessesEveryWorkspaceAndReportsThemTogether(t *testing.T) {
 	}
 }
 
-// A workspace killed before the first rename holds a staged tree and no backup.
-// There is nothing to put back, the live install never moved, and the workspace
-// is somebody else's to clean up.
 func TestRecoverSkipsAWorkspaceInterruptedBeforeTheFirstRename(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "demo")
@@ -869,9 +774,6 @@ func TestRecoverSkipsAWorkspaceInterruptedBeforeTheFirstRename(t *testing.T) {
 	}
 }
 
-// Recovery runs on every lock acquisition, so it has to be a no-op on a state it
-// already resolved. Nothing it leaves behind may read as another interrupted
-// transaction.
 func TestRecoverIsANoOpOnAResolvedState(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -920,13 +822,6 @@ func TestRecoverIsANoOpOnAResolvedState(t *testing.T) {
 	}
 }
 
-// A retirement that fails partway must not cost the workspace its attribution.
-// os.RemoveAll unlinks the marker before it reaches the backup, so a retirement
-// that dies inside the backup used to leave a workspace holding a tree that
-// nothing could attribute: the next pass read it as somebody else's content,
-// stayed silent, and every later caller went on as though the transaction had
-// resolved. The backup goes first, so anything left behind is still ours and is
-// still reported.
 func TestRecoverKeepsAttributionWhenRetirementFailsPartway(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block removal on windows")
@@ -955,12 +850,6 @@ func TestRecoverKeepsAttributionWhenRetirementFailsPartway(t *testing.T) {
 	}
 }
 
-// The recorded name resolves the path after normalization, so it must be the
-// same name the reconciler is asked about. Handing the reconciler the raw line
-// while resolving the path from the trimmed one splits the decision across two
-// values: the lookup misses, the miss reads as a publish that never ran, and the
-// committed target is replaced with the tree it superseded. The reconciler here
-// answers the way a lockfile does, by name.
 func TestRecoverAsksTheReconcilerAboutTheNormalizedName(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -990,10 +879,6 @@ func TestRecoverAsksTheReconcilerAboutTheNormalizedName(t *testing.T) {
 	}
 }
 
-// A marker we could not read is not a marker that is absent. Skipping silently
-// on a read error tells the caller there was nothing to do while the only copy
-// of the install stays stranded in the workspace, which is the fail-open half of
-// the distinction the target probe already draws.
 func TestRecoverReportsAMarkerItCannotRead(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file permissions do not block reads on windows")
@@ -1019,10 +904,6 @@ func TestRecoverReportsAMarkerItCannotRead(t *testing.T) {
 	}
 }
 
-// The retained backup is a directory this package created. A symlink or a file
-// standing in its place is not something recovery may publish: renaming a
-// symlink into the install root installs whatever it points at, from anywhere on
-// the filesystem.
 func TestRecoverRefusesABackupThatIsNotADirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation needs privileges on windows")
@@ -1066,9 +947,6 @@ func TestRecoverRefusesABackupThatIsNotADirectory(t *testing.T) {
 	}
 }
 
-// An entry at the target is not the same as an install at the target. A dangling
-// symlink satisfies Lstat, and reading it as a live install retires the backup
-// beside it, which is the only real copy there is.
 func TestRecoverRefusesATargetThatIsNotADirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation needs privileges on windows")
@@ -1093,10 +971,6 @@ func TestRecoverRefusesATargetThatIsNotADirectory(t *testing.T) {
 	}
 }
 
-// A workspace of ours can hold a failed tree from an earlier rollback. Renaming
-// the live target onto it fails for as long as it is there, and because every
-// caller aborts on a recovery error, that wedges every install and removal in
-// the root. The workspace is proven ours, so the stale tree is cleared.
 func TestRecoverClearsAStaleFailedTreeBeforeRestoring(t *testing.T) {
 	dir := t.TempDir()
 	workspace := plantPublishedCommit(t, dir, "demo", "demo", "new", "old")
@@ -1122,9 +996,6 @@ func TestRecoverClearsAStaleFailedTreeBeforeRestoring(t *testing.T) {
 	}
 }
 
-// A recorded name that cannot be a sane path element is not ours to act on. It
-// used to reach Lstat, which answers with an error that is not not-exist, so the
-// workspace reported an error no caller could ever clear.
 func TestRecoverSkipsAMarkerNamingAnImpossibleTarget(t *testing.T) {
 	for _, name := range []string{"de\x00mo", strings.Repeat("a", 300)} {
 		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
@@ -1141,9 +1012,6 @@ func TestRecoverSkipsAMarkerNamingAnImpossibleTarget(t *testing.T) {
 	}
 }
 
-// Two workspaces claiming one install cannot both be right, and acting on them
-// in turn publishes one over the other and deletes the rest. Recovery has no way
-// to rank them, so it reports and touches nothing.
 func TestRecoverRefusesTwoWorkspacesNamingOneTarget(t *testing.T) {
 	dir := t.TempDir()
 	first := plantInterruptedCommit(t, dir, "demo", "demo", "first")
@@ -1164,8 +1032,6 @@ func TestRecoverRefusesTwoWorkspacesNamingOneTarget(t *testing.T) {
 	}
 }
 
-// killedRemoval runs RemoveDir with a publish that dies, which leaves on disk
-// what a process killed between the rename and the publish leaves.
 func killedRemoval(t *testing.T, target string) {
 	t.Helper()
 	defer func() {
@@ -1176,9 +1042,6 @@ func killedRemoval(t *testing.T, target string) {
 	_ = RemoveDir(target, func() error { panic("killed mid-removal") })
 }
 
-// A removal killed after its rename holds the only copy in the workspace, so
-// recovery must put it back at the target: without the marker nothing can tell
-// which install the retained tree is.
 func TestRecoverPutsBackARemovalKilledBeforeItsPublish(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "demo")
@@ -1204,10 +1067,6 @@ func TestRecoverPutsBackARemovalKilledBeforeItsPublish(t *testing.T) {
 	}
 }
 
-// A published removal owes no restore, so the marker must be disowned before
-// the retained tree is deleted: a delete that stops partway would otherwise
-// leave a marked backup with nothing at the target, and recovery would publish
-// the half tree as the install.
 func TestRemoveDirDisownsTheBackupBeforeDeletingIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block removal on windows")
@@ -1249,11 +1108,6 @@ func TestRemoveDirDisownsTheBackupBeforeDeletingIt(t *testing.T) {
 	}
 }
 
-// The backup is deleted only after the marker that attributes it is gone. With
-// the marker still in place and nothing at the target, recovery puts the backup
-// back without asking anyone, so a tree deleted first would come back emptied.
-// The publish seals the workspace here so the marker cannot be unlinked: the
-// removal must then stop and report, leaving the tree whole for recovery.
 func TestRemoveDirKeepsTheBackupWholeWhileItIsStillAttributed(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not block unlinking on windows")

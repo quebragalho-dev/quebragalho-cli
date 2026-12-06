@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// slPumpTicks pumps for d (or until done reports true) and counts the idle
-// statusline ticks delivered meanwhile.
 func slPumpTicks(p *slPump, d time.Duration, done func() bool) int {
 	ticks := 0
 	deadline := time.Now().Add(d)
@@ -32,8 +30,6 @@ func slPumpTicks(p *slPump, d time.Duration, done func() bool) int {
 	return ticks
 }
 
-// A run longer than refreshMs must not drive a tick storm: the re-arm delay
-// never drops to zero or below while the run is in flight.
 func TestStatusLineAcceptance_SlowScriptKeepsTicksBounded(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -45,8 +41,6 @@ func TestStatusLineAcceptance_SlowScriptKeepsTicksBounded(t *testing.T) {
 	}
 }
 
-// Finished turns never arm extra tick chains: the idle tick rate after many
-// turns matches the rate before them.
 func TestStatusLineAcceptance_TurnsDoNotMultiplyTickChains(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -68,8 +62,6 @@ func TestStatusLineAcceptance_TurnsDoNotMultiplyTickChains(t *testing.T) {
 	}
 }
 
-// The idle re-arm reads the injected clock: 300ms after the last run start
-// on m.now, the next tick comes 700ms later, not a full refreshMs.
 func TestStatuslineTickRearmUsesInjectedClock(t *testing.T) {
 	m := limeTestModel()
 	m.width, m.height = 100, 30
@@ -93,10 +85,6 @@ func TestStatuslineTickRearmUsesInjectedClock(t *testing.T) {
 	}
 }
 
-// A tick armed before a turn-forced run is not discarded and starts no
-// extra run: the forced run already refreshed, so the stale tick only
-// re-arms the chain for the time left in refreshMs since the forced run
-// started — and the next tick then runs on that phase.
 func TestStatuslineStaleTickRearmsFromForcedRun(t *testing.T) {
 	m := limeTestModel()
 	m.width, m.height = 100, 30
@@ -109,13 +97,11 @@ func TestStatuslineStaleTickRearmsFromForcedRun(t *testing.T) {
 	m.now = func() time.Time { return fake }
 	gen := m.statuslineTickGen
 
-	// Startup tick starts run 1.
 	started, _ := m.Update(statuslineTickMsg{gen: gen})
 	m = started.(model)
 	if !m.statuslineCmdInFlight || m.statuslineCmdSeq != 1 {
 		t.Fatalf("startup tick started no run: inFlight=%v seq=%d", m.statuslineCmdInFlight, m.statuslineCmdSeq)
 	}
-	// Turn lands 250ms later and forces run 2 right away.
 	m.now = func() time.Time { return fake.Add(250 * time.Millisecond) }
 	completed, _ := m.applyStatuslineCmdMsg(statuslineCmdMsg{seq: 1})
 	m = completed
@@ -130,9 +116,6 @@ func TestStatuslineStaleTickRearmsFromForcedRun(t *testing.T) {
 	done, _ := m.applyStatuslineCmdMsg(statuslineCmdMsg{seq: 2})
 	m = done
 
-	// The tick armed before the forced run arrives at t0+1000. It must start
-	// no run (750ms < refreshMs since the forced start) and re-arm for the
-	// remaining 250ms — not a full refreshMs, never an early run.
 	m.now = func() time.Time { return fake.Add(1000 * time.Millisecond) }
 	staled, staleCmd := m.Update(statuslineTickMsg{gen: gen})
 	m = staled.(model)
@@ -155,7 +138,6 @@ func TestStatuslineStaleTickRearmsFromForcedRun(t *testing.T) {
 		t.Errorf("stale tick re-armed after %v, want the ~250ms left in refreshMs since the forced run", took.Round(10*time.Millisecond))
 	}
 
-	// The re-armed tick fires on the forced phase and runs.
 	m.now = func() time.Time { return fake.Add(1250 * time.Millisecond) }
 	ticked, _ := m.Update(msg)
 	if !ticked.(model).statuslineCmdInFlight {
@@ -163,10 +145,6 @@ func TestStatuslineStaleTickRearmsFromForcedRun(t *testing.T) {
 	}
 }
 
-// A1 in /statusline: a three-line fields-only proposal keeps the live
-// command, so the footer after Enter gives the last field line to the
-// script. The preview must not promise that line silently: it either shows
-// the script line or warns that the field line is hidden.
 func TestStatusLineAcceptance_FieldsOnlyPreviewMatchesFooterWithLiveCommand(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)

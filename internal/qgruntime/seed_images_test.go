@@ -32,9 +32,6 @@ func TestSeedMessagesWithImagesThreadsImagesOntoUserTurn(t *testing.T) {
 	}
 }
 
-// TestSeedMessagesWithImagesDeepCopiesData locks the anti-aliasing guarantee:
-// after seeding, mutating the caller's original Data bytes must NOT change the
-// bytes carried on the seeded user turn (the message owns an independent copy).
 func TestSeedMessagesWithImagesDeepCopiesData(t *testing.T) {
 	original := []byte{0x89, 0x50, 0x4e, 0x47}
 	images := []ImageBlock{{MediaType: "image/png", Data: original}}
@@ -44,8 +41,6 @@ func TestSeedMessagesWithImagesDeepCopiesData(t *testing.T) {
 		t.Fatalf("unexpected seeded shape: %#v", messages)
 	}
 
-	// Mutate the caller's original bytes (and the caller's slice element) after
-	// seeding. An aliased buffer would leak this mutation into the message.
 	original[0] = 0x00
 	images[0].Data[1] = 0x00
 
@@ -56,8 +51,6 @@ func TestSeedMessagesWithImagesDeepCopiesData(t *testing.T) {
 	}
 }
 
-// TestCloneImageBlocksIsIndependent verifies CloneImageBlocks returns nil for
-// nil/empty input and otherwise deep-copies both the slice and each Data buffer.
 func TestCloneImageBlocksIsIndependent(t *testing.T) {
 	if got := CloneImageBlocks(nil); got != nil {
 		t.Fatalf("CloneImageBlocks(nil) = %#v, want nil", got)
@@ -71,19 +64,16 @@ func TestCloneImageBlocksIsIndependent(t *testing.T) {
 	if len(out) != 1 || out[0].MediaType != "image/png" || !bytes.Equal(out[0].Data, []byte{1, 2, 3}) {
 		t.Fatalf("CloneImageBlocks copy = %#v", out)
 	}
-	// Mutating the input must not touch the clone.
 	in[0].Data[0] = 9
 	if out[0].Data[0] != 1 {
 		t.Fatalf("clone Data aliases input: got %d, want 1", out[0].Data[0])
 	}
-	// And the clone's backing array is distinct from the input's.
 	if &in[0].Data[0] == &out[0].Data[0] {
 		t.Fatal("clone Data shares backing array with input")
 	}
 }
 
 func TestSeedMessagesWithImagesNilLeavesImagesNil(t *testing.T) {
-	// The text-only path passes nil images and must leave Images nil.
 	messages := SeedMessagesWithImages("sys", "usr", nil)
 
 	if len(messages) != 2 {

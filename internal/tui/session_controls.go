@@ -53,10 +53,6 @@ type compactResultMsg struct {
 	sessionEvents      []sessions.Event
 	transcript         []transcriptRow
 	hasSessionSnapshot bool
-	// compactionUsage carries the summarizer provider call's usage back to
-	// the Update loop (runCompact runs async and must not touch model
-	// state). Empty when the provider reported no usage: then no usage
-	// event is recorded.
 	compactionUsage    qgruntime.Usage
 	compactionModel    string
 	hasCompactionUsage bool
@@ -103,11 +99,6 @@ func (m model) discoveredModelsForActiveProvider() []providermodeldiscovery.Mode
 	return nil
 }
 
-// effortStatusCard renders the small inline confirmation card shown after a
-// /effort <value> mutation (set, auto, unknown, unsupported). The body is a
-// lime-bordered card so the transition from "picker open" -> "card collapsed"
-// reads as the same surface the picker came from, instead of a separate grey
-// status block.
 func (m model) effortStatusCard(value string, detail string) string {
 	active := strings.TrimSpace(value)
 	if active == "" {
@@ -159,8 +150,6 @@ func (m model) effortText() string {
 	})
 }
 
-// joinReasoningEffortLabels renders supported effort values as a Portuguese
-// display list; the raw values stay untouched for config and protocol.
 func joinReasoningEffortLabels(efforts []modelregistry.ReasoningEffort) string {
 	values := make([]string, 0, len(efforts))
 	for _, effort := range efforts {
@@ -169,18 +158,6 @@ func joinReasoningEffortLabels(efforts []modelregistry.ReasoningEffort) string {
 	return strings.Join(values, ", ")
 }
 
-// reconcileEffortForModelSwitch applies the effort rules for a model switch.
-// efforts is the destination's supported ring and ringKnown whether that ring
-// is authoritative (a catalog entry, whose ring may be legitimately empty) or
-// missing knowledge (a live-discovered/custom model the catalog cannot vouch
-// for either way).
-//
-// A KNOWN-unsupported preference is dropped — the TUI run path forwards the
-// effort to the provider unfiltered, so it must not survive the switch. An
-// UNKNOWN ring never drops an explicit preference: the model may well support
-// it, matching the cross-provider picker's behavior for custom models. The
-// second return reports whether an unsupported preference was dropped (the
-// caller's "(unsupported preference reset)" display case).
 func (m model) reconcileEffortForModelSwitch(efforts []modelregistry.ReasoningEffort, ringKnown bool) (model, bool) {
 	dropped := false
 	if ringKnown && m.reasoningEffort != "" && !reasoningEffortAllowed(efforts, m.reasoningEffort) {
@@ -235,27 +212,18 @@ func (m model) effortDisplay() string {
 	return string(m.reasoningEffort)
 }
 
-// cycleReasoningEffort advances the reasoning-effort ring:
-// auto ("") -> first supported -> ... -> last supported -> auto. No-op (model
-// unchanged) when the active model exposes no effort controls, so Ctrl+T stays
-// quiet on non-reasoning models. Called from the Ctrl+T key case — a rare
-// keypress — so the DefaultRegistry() lookup inside availableReasoningEfforts
-// is fine here, but MUST NOT be called from the render path (the registry is
-// rebuilt on every call).
 func (m model) cycleReasoningEffort() (model, tea.Cmd) {
 	efforts := m.availableReasoningEfforts()
 	if len(efforts) == 0 {
 		return m, nil
 	}
-	// Every branch below changes the effort; a cycle is an explicit user
-	// choice for this session.
 	if m.reasoningEffort == "" {
 		m.reasoningEffort = efforts[0]
 		return m, nil
 	}
 	idx := reasoningEffortIndex(efforts, m.reasoningEffort)
 	if idx == -1 || idx == len(efforts)-1 {
-		m.reasoningEffort = "" // wrap to auto
+		m.reasoningEffort = ""
 		return m, nil
 	}
 	m.reasoningEffort = efforts[idx+1]
@@ -271,9 +239,6 @@ func reasoningEffortAllowed(efforts []modelregistry.ReasoningEffort, want modelr
 	return false
 }
 
-// reasoningEffortIndex returns the position of want in efforts, or -1. Sibling
-// to reasoningEffortAllowed; used by cycleReasoningEffort to find the current
-// slot in the model's supported ring.
 func reasoningEffortIndex(efforts []modelregistry.ReasoningEffort, want modelregistry.ReasoningEffort) int {
 	for index, effort := range efforts {
 		if effort == want {
@@ -283,9 +248,6 @@ func reasoningEffortIndex(efforts []modelregistry.ReasoningEffort, want modelreg
 	return -1
 }
 
-// canonicalResponseStyleInput maps a /style argument to its stored English
-// value, accepting the Portuguese display names as synonyms. Unknown values
-// pass through unchanged so the caller can report them.
 func canonicalResponseStyleInput(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "equilibrado":
@@ -301,7 +263,6 @@ func canonicalResponseStyleInput(raw string) string {
 	}
 }
 
-// responseStyleLabel renders a stored style value with its Portuguese name.
 func responseStyleLabel(value string) string {
 	switch value {
 	case "balanced":
@@ -320,8 +281,6 @@ func responseStyleLabel(value string) string {
 func (m model) handleStyleCommand(args string) (model, string, error) {
 	raw := strings.TrimSpace(args)
 	arg := canonicalResponseStyleInput(raw)
-	// Bare `/style` opens the picker at the dispatch layer, so it never
-	// reaches here empty; keep the card as the fallback.
 	if arg == "" || arg == "list" {
 		return m, m.styleText(), nil
 	}
@@ -345,8 +304,6 @@ func (m model) handleStyleCommand(args string) (model, string, error) {
 	return m, strings.Join(lines, "\n"), saveErr
 }
 
-// styleAppliedNotice returns the compact confirmation used after a successful
-// style switch. The full state card remains available through /style list.
 func (m model) styleAppliedNotice() string {
 	if strings.TrimSpace(m.userConfigPath) == "" {
 		return "Estilo: " + responseStyleLabel(m.responseStyle) + " · só nesta sessão"
@@ -354,9 +311,6 @@ func (m model) styleAppliedNotice() string {
 	return "Estilo: " + responseStyleLabel(m.responseStyle) + " · salvo"
 }
 
-// saveResponseStyle writes the active style to user config so it is applied
-// again at startup (via Options.SavedResponseStyle). Best-effort: nil means
-// saved, or session-only when there is no config path (not a failure).
 func (m model) saveResponseStyle() error {
 	if strings.TrimSpace(m.userConfigPath) == "" {
 		return nil
@@ -365,9 +319,6 @@ func (m model) saveResponseStyle() error {
 	return err
 }
 
-// styleResultNotice builds the transient confirmation for an applied style
-// from the real persist outcome: a clean save (or session-only scope) keeps
-// the success tone, while a failed write reports it with the warning tone.
 func (m model) styleResultNotice(saveErr error) (string, transientNoticeTone) {
 	if saveErr != nil {
 		return "Estilo: " + responseStyleLabel(m.responseStyle) + " · não salvo (" + shortErrorText(saveErr) + ")", transientNoticeWarning
@@ -375,7 +326,6 @@ func (m model) styleResultNotice(saveErr error) (string, transientNoticeTone) {
 	return m.styleAppliedNotice(), transientNoticeSuccess
 }
 
-// shortErrorText keeps only the first line of an error for inline notices.
 func shortErrorText(err error) string {
 	msg := strings.TrimSpace(err.Error())
 	if i := strings.Index(msg, "\n"); i >= 0 {
@@ -455,8 +405,6 @@ func (m model) handleCompactCommand(args string) (model, string, tea.Cmd) {
 	if args == "status" {
 		return m, m.compactText(false), nil
 	}
-	// Bare "/compact" already triggers compaction; accept "now" too since that is
-	// what users reach for when they see the context gauge climbing.
 	if args != "" && args != "now" {
 		return m, "Compact\nusage: /compact [status|now]", nil
 	}
@@ -496,11 +444,6 @@ func (m model) runCompact() tea.Cmd {
 			transcript:         append([]transcriptRow{}, next.transcript...),
 			hasSessionSnapshot: true,
 		}
-		// The summarizer request is a real provider call: carry its usage
-		// back to the Update loop, which records it through the same
-		// tracker and provider_usage path as agent turns. The goroutine
-		// must not touch model state itself. A provider that reports no
-		// usage leaves no trace (no empty event).
 		if summaryUsage.TotalTokens() > 0 {
 			msg.compactionUsage = summaryUsage
 			msg.compactionModel = request.ModelName
@@ -510,9 +453,6 @@ func (m model) runCompact() tea.Cmd {
 	}
 }
 
-// handleRewindCommand restores workspace files to a checkpoint and truncates the
-// session log. "/rewind" or "/rewind latest" undoes the most recent checkpoint;
-// "/rewind <n>" rewinds to a specific event sequence.
 func (m model) handleRewindCommand(args string) (model, string) {
 	if m.sessionStore == nil || m.activeSession.SessionID == "" {
 		return m, "Rewind\nno active session to rewind."
@@ -520,15 +460,9 @@ func (m model) handleRewindCommand(args string) (model, string) {
 	if m.pending {
 		return m, "Rewind\ncannot rewind while a run is in progress."
 	}
-	// The compaction result rewrites the session log and the in-memory
-	// transcript; a rewind in between would be undone or applied to a log the
-	// compaction is about to replace.
 	if m.compactInFlight {
 		return m, "Rewind\nCompactação em andamento. Tente de novo quando ela terminar."
 	}
-	// A cancelled run's late flush hasn't appended its checkpoint events yet:
-	// ApplyRewind would prune those checkpoint blobs as unreferenced, then the
-	// flush would re-append pre-rewind events after the rewind marker.
 	if len(m.flushRunIDs) > 0 {
 		return m, "Rewind\ncannot rewind while a cancelled run is still flushing — retry in a moment."
 	}
@@ -541,43 +475,25 @@ func (m model) handleRewindCommand(args string) (model, string) {
 	if err != nil {
 		return m, "Rewind\n" + err.Error()
 	}
-	// The persisted log was truncated above the rewind point; stored real
-	// history may reference events that no longer exist. Cleared here, before
-	// the reload, so even a reload failure cannot leave the stale continuation
-	// behind.
 	m.continuation = turnContinuation{}
 	if m.sessionStore != nil && m.activeSession.SessionID != "" {
 		_ = m.sessionStore.InvalidateContinuation(m.activeSession.SessionID)
 	}
 
-	// ApplyRewind truncated the persisted event log, restored files, and appended a
-	// rewind marker — so reload the in-memory session state. Otherwise the dropped
-	// events would still (a) be re-sent to the agent as ContextEvents on the next
-	// prompt (sessionPrompt sends m.sessionEvents) and (b) linger in the transcript.
-	// A reload FAILURE must be surfaced (and the stale in-memory context dropped),
-	// not ignored — silently keeping m.sessionEvents would re-send rewound-away
-	// events on the next prompt, defeating the rewind.
 	if meta, getErr := m.sessionStore.Get(m.activeSession.SessionID); getErr == nil {
 		m.activeSession = *meta
 	}
 	events, readErr := m.sessionStore.ReadEvents(m.activeSession.SessionID)
 	if readErr != nil {
-		m.sessionEvents = nil // drop stale context so it can't reach the next prompt
+		m.sessionEvents = nil
 		return m, fmt.Sprintf("Rewind\nrewound to sequence %d, but reloading the session failed (in-memory context cleared): %s", target, readErr.Error())
 	}
 	m.sessionEvents = append([]sessions.Event{}, events...)
-	// The snapshot is rewritten from the post-rewind log (not deleted): a
-	// resume right after still continues exact. Recovered checkpoints stay
-	// valid — ApplyRewind prunes only blobs unreferenced by the surviving
-	// events, and the rewrite covers the truncated head, so a later /rewind
-	// to an earlier checkpoint still finds its blobs.
 	m = m.rewriteSnapshotFromEvents()
 	rows := initialTranscript()
 	rows = appendTranscriptRowsDedup(rows, transcriptRowsFromSessionEvents(events))
 	rows = withMediaImageRows(rows, m.cwd)
 	m.transcript = rows
-	// The rebuilt (post-rewind) transcript flushes fresh below a divider; the
-	// pre-rewind scrollback above it stays, as scrollback cannot be un-printed.
 	m.resetFlushFrontier("· rewound ·")
 
 	summary := fmt.Sprintf("Rewound to sequence %d\n%d file(s) restored, %d deleted, %d skipped.",
@@ -588,7 +504,6 @@ func (m model) handleRewindCommand(args string) (model, string) {
 	return m, summary
 }
 
-// resolveRewindTarget maps a /rewind argument to a keep-through event sequence.
 func (m model) resolveRewindTarget(arg string) (int, error) {
 	events, err := m.sessionStore.ReadEvents(m.activeSession.SessionID)
 	if err != nil {
@@ -604,7 +519,7 @@ func (m model) resolveRewindTarget(arg string) (int, error) {
 		if lastCheckpoint == 0 {
 			return 0, fmt.Errorf("no checkpoints to rewind")
 		}
-		return lastCheckpoint - 1, nil // undo the most recent checkpoint
+		return lastCheckpoint - 1, nil
 	}
 	seq, err := strconv.Atoi(arg)
 	if err != nil || seq < 0 {
@@ -781,9 +696,6 @@ func (m model) compactActiveSession() (model, CompactResult, qgruntime.Usage, er
 	if err != nil {
 		return m, CompactResult{}, qgruntime.Usage{}, err
 	}
-	// PromptChars counts the text content sent to the provider: the shared
-	// system instruction plus projected message/tool payloads. Provider protocol
-	// framing is intentionally excluded.
 	plan.PromptChars = len(agent.CompactionSummaryInstructions) + summaryResult.ProjectedChars
 	plan.Truncated = summaryResult.Truncated
 	if _, err := m.sessionStore.RecordCompaction(m.activeSession.SessionID, sessions.RecordCompactionInput{
@@ -838,11 +750,6 @@ func (m model) summarizeCompactionPlan(plan sessions.CompactionPlan, messages []
 		if m.provider == nil {
 			return deterministicCompactionSummary(plan), nil
 		}
-		// Build the summarizer request exactly like the agent's automatic
-		// compaction: [system, user] with the conversation rendered to plain
-		// text. Forwarding the projected wire messages can end the request
-		// on an assistant tool call or a tool result; with no tools declared
-		// the provider then answers with empty text.
 		requestMessages := agent.CompactionSummaryRequestMessages(projected)
 		promptChars = compactionRequestChars(requestMessages)
 		stream, streamErr := m.provider.StreamCompletion(m.ctx, qgruntime.CompletionRequest{
@@ -855,9 +762,6 @@ func (m model) summarizeCompactionPlan(plan sessions.CompactionPlan, messages []
 		if collected.Error != "" {
 			return "", fmt.Errorf("summarize compacted session: %s", collected.Error)
 		}
-		// The summary request is a compaction-summarizer call like the
-		// agent's automatic compaction: tag it so its cost still counts
-		// while the session-cache stats skip it.
 		summaryUsage = collected.Usage
 		summaryUsage.Summarizer = true
 		result := strings.TrimSpace(collected.Text)
@@ -870,16 +774,11 @@ func (m model) summarizeCompactionPlan(plan sessions.CompactionPlan, messages []
 		return result, qgruntime.Usage{}, err
 	}
 	if promptChars > 0 {
-		// ProjectedChars feeds plan.PromptChars below: count what was actually
-		// sent (system instruction plus rendered user message), not the
-		// projected wire messages.
 		result.ProjectedChars = promptChars - len(agent.CompactionSummaryInstructions)
 	}
 	return result, summaryUsage, nil
 }
 
-// compactionRequestChars counts the text content of a provider request,
-// excluding protocol framing.
 func compactionRequestChars(messages []qgruntime.Message) int {
 	total := 0
 	for _, message := range messages {
@@ -954,9 +853,6 @@ func (m model) setCompactStatusRow(text string) model {
 	for i := len(m.transcript) - 1; i >= 0; i-- {
 		if m.transcript[i].id == compactStatusRowID {
 			m.transcript[i] = row
-			// Settled alt-screen rows are cached across frames; force a rebuild
-			// so an in-place update (e.g. the compact spinner tick) is reflected
-			// immediately instead of serving the stale cached snapshot.
 			if i < m.flushed {
 				m.altScreenSettledWidth = 0
 			}
@@ -967,15 +863,6 @@ func (m model) setCompactStatusRow(text string) model {
 	return m
 }
 
-// recordCompactionUsage records the compaction summarizer's provider call
-// through the same path as agent turns: the usage tracker (so the call's
-// cost counts) plus a provider_usage session event in the agent's format,
-// labeled with the model id like every other call. The summarizer tag is
-// what identifies the compaction; it keeps the call out of the
-// session-cache stats, exactly like the agent's automatic compaction. The
-// receipt row goes to the live transcript too, so the live view matches
-// the resumed one. Must run on the Update loop, never in runCompact's
-// goroutine.
 func (m model) recordCompactionUsage(modelID string, event qgruntime.Usage) (model, bool) {
 	callModelID := strings.TrimSpace(event.ModelID)
 	if callModelID == "" {
@@ -1048,8 +935,6 @@ func (m model) recordUsageEvent(modelID string, event qgruntime.Usage, receipt t
 	callsBefore := len(m.cacheCalls)
 	boundary := m.cacheClearBoundary
 	m.cacheClearBoundary = false
-	// Summarizer calls keep their cost accounting below but never enter the
-	// cache statistics: no drop, no hit/economy share, no last-call memory.
 	if !event.Summarizer {
 		m = m.trackCacheUsage(normalized, receipt, callsBefore, boundary)
 	}
@@ -1065,10 +950,6 @@ func (m model) recordUsageEvent(modelID string, event qgruntime.Usage, receipt t
 		}
 		return m, []transcriptRow{{kind: rowError, text: "usage: " + err.Error()}}
 	} else if record.Cost.Currency == "" {
-		// The tracker records gateway models missing from the curated catalog
-		// with an explicitly unknown cost instead of failing. Count their
-		// tokens through the unpriced path so the summary reads "cost
-		// unavailable" rather than a fabricated $0.00.
 		m.unpricedRequests++
 		m.unpricedTokens += normalized.TotalTokens
 		return m, nil
@@ -1156,10 +1037,6 @@ func (m model) usageSummaryText() string {
 	return usage.FormatSummary(summary) + "; " + formatUnpricedUsage(m.unpricedRequests, m.unpricedTokens)
 }
 
-// cacheEfficiencyText reports the session's prompt-cache hit rate for /context so a
-// user can see whether cache reads are actually saving work. A low rate across
-// several turns usually means the cacheable prefix is churning (e.g. a tool list
-// that shifts mid-session), so it flags that case to make slowness diagnosable.
 func (m model) cacheEfficiencyText() string {
 	if m.usageTracker == nil {
 		return "uso indisponível"

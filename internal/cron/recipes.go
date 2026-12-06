@@ -1,6 +1,5 @@
 package cron
 
-// RecipeDef is a named preset job (cron expression + prompt).
 type RecipeDef struct {
 	ID     string
 	Expr   string
@@ -14,10 +13,8 @@ var recipes = []RecipeDef{
 	{ID: "daily-summary", Expr: "0 9 * * *", Prompt: "Write a short progress summary of what changed in this repo over the last day."},
 }
 
-// Recipes returns the built-in preset recipes.
 func Recipes() []RecipeDef { return append([]RecipeDef(nil), recipes...) }
 
-// Recipe returns the preset with the given id.
 func Recipe(id string) (RecipeDef, bool) {
 	for _, r := range recipes {
 		if r.ID == id {

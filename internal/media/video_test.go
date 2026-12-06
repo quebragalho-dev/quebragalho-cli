@@ -16,12 +16,6 @@ import (
 	"time"
 )
 
-// fakeFFmpegEnv marca o binário de teste reexecutado como falso ffmpeg/
-// ffprobe. Scripts sh não executam no Windows, então o falso é o próprio
-// binário de teste (padrão TestXxxHelperProcess), com o comportamento
-// chaveado pelo argv igual ao do script antigo: -show_entries responde o
-// JSON do probe, "-i arquivo" responde o stderr do fallback do ffmpeg, e o
-// resto materializa N quadros mínimos no padrão frame%03d.jpg.
 const fakeFFmpegEnv = "QG_MEDIA_FAKE_FFMPEG"
 
 func TestMain(m *testing.M) {
@@ -31,9 +25,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeFFmpegPath devolve o binário de teste como falso ffmpeg e ffprobe. O
-// modo helper viaja no ambiente (herdado pelo filho), então o mesmo caminho
-// serve para os dois binários: o comportamento depende só do argv.
 func fakeFFmpegPath(t *testing.T) string {
 	t.Helper()
 	t.Setenv(fakeFFmpegEnv, "1")
@@ -53,8 +44,6 @@ func runFakeFFmpeg(argv []string) int {
 			_ = f.Close()
 		}
 	}
-	// Processo único (sem filhos): dormir com os pipes do pai é seguro —
-	// não há herdeiros para segurar o EOF após o kill do contexto.
 	if secs, _ := strconv.Atoi(os.Getenv("FAKE_FFMPEG_SLEEP")); secs > 0 {
 		time.Sleep(time.Duration(secs) * time.Second)
 	}
@@ -138,7 +127,6 @@ func TestExtractFramesSpacesFramesEvenly(t *testing.T) {
 	ffprobe := fakeFFmpegPath(t)
 	clip := touchClip(t, dir)
 
-	// Probe finge 7,3 s; 4 quadros em 1024 px: fps=0,5479, t=0 / 1,825 / 3,65 / 5,475.
 	frames, duration, err := ExtractFrames(context.Background(), ffmpeg, ffprobe, clip,
 		ExtractOptions{MaxFrames: 4, MaxSide: 1024})
 	if err != nil {

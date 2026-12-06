@@ -20,13 +20,8 @@ type MCPStateOptions struct {
 	PermissionMode  string
 	PromptCount     int
 	DeniedCount     int
-	// Skipped maps server name to the startup failure reason, so the manager
-	// shows why a configured server has no tools instead of looking healthy.
-	Skipped map[string]string
-	// Status carries explicit per-server connection states (glyph, state
-	// word, inline reason). When present it drives the panel rendering;
-	// otherwise the legacy skipped/store-based states apply.
-	Status []mcp.ServerStatus
+	Skipped         map[string]string
+	Status          []mcp.ServerStatus
 }
 
 type mcpServerNamedTool interface {
@@ -53,8 +48,6 @@ func BuildMCPViewState(options MCPStateOptions) MCPViewState {
 	}
 }
 
-// mcpNeedsAuthSet reports which OAuth servers have no stored token, so the
-// panel can flag "precisa autenticar" instead of a bare failure.
 func mcpNeedsAuthSet(cfg config.MCPConfig, tokenStore *mcp.TokenStore) map[string]bool {
 	needs := make(map[string]bool)
 	statuses := make(map[string]mcp.TokenStatus)
@@ -77,8 +70,6 @@ func mcpNeedsAuthSet(cfg config.MCPConfig, tokenStore *mcp.TokenStore) map[strin
 	return needs
 }
 
-// mcpServerOrigin names where a server is configured: the built-in default,
-// the project layer, or the user's own config.
 func mcpServerOrigin(name string, server config.MCPServerConfig) string {
 	if config.IsUnconfiguredDefault(name, server) {
 		return "padrão"
@@ -131,8 +122,6 @@ func buildMCPServerViews(cfg config.MCPConfig, toolCounts map[string]int, skippe
 	return servers
 }
 
-// explicitServerView renders one server from an explicit connection status
-// instead of the legacy config-derived states.
 func explicitServerView(name string, raw config.MCPServerConfig, status mcp.ServerStatus) MCPServerView {
 	count := status.ToolCount
 	if count < 0 {

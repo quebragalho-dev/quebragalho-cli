@@ -20,10 +20,6 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 3 && os.Args[1] == "--qg-bash-helper" {
 		if os.Args[2] == "echo-arg" {
-			// Echoes back exactly the one argument it received, to verify a
-			// quoted, space-and-slash-containing argument (the same shape as
-			// `python -c "print(15 / 3)"`) survives the shell invocation
-			// intact instead of being truncated/corrupted.
 			if len(os.Args) < 4 {
 				fmt.Fprintln(os.Stderr, "echo-arg requires exactly one argument")
 				os.Exit(1)
@@ -181,7 +177,6 @@ func TestDetectShellCommandIssueFlagsWindowsBadCommands(t *testing.T) {
 		}
 	}
 
-	// Common Unix filters used for truncation (e.g. gh output) must be caught.
 	for _, command := range []string{
 		`gh pr view 465 | head -200`,
 		`some-cmd | tail -n 10`,
@@ -226,7 +221,6 @@ func TestDetectShellCommandIssueIgnoresQuotedPipeText(t *testing.T) {
 		}
 	}
 
-	// The same utility names, actually piped (unquoted), must still be flagged.
 	for _, command := range []string{
 		`echo test | cat`,
 		`echo test | grep TODO`,
@@ -248,7 +242,6 @@ func TestDetectShellCommandIssueIgnoresCaretEscapedMetachars(t *testing.T) {
 		}
 	}
 
-	// The same shape, unescaped, must still be flagged.
 	if issue := detectShellCommandIssue(`foo|cat`, "windows"); issue == nil {
 		t.Fatal("expected unescaped pipe into cat to still be flagged")
 	}
@@ -280,10 +273,6 @@ func TestDetectShellCommandIssueAllowsUnrelatedCommands(t *testing.T) {
 	}
 }
 
-// Operator/utility-name text that only appears inside a quoted argument must
-// not be mistaken for real shell syntax — e.g. `echo "foo; ls -la"` is a
-// harmless echo, not a bash-style `ls` invocation, and quoted `head`/`grep`
-// text isn't a piped POSIX utility.
 func TestDetectShellCommandIssueIgnoresQuotedContent(t *testing.T) {
 	for _, command := range []string{
 		`echo "foo; ls -la"`,
@@ -296,10 +285,6 @@ func TestDetectShellCommandIssueIgnoresQuotedContent(t *testing.T) {
 		}
 	}
 
-	// Sanity: the same utility names still get flagged when they're NOT quoted.
-	// cmd.exe (unlike bash) does not treat ; as a statement separator, so
-	// `echo "foo" ; ls -la` is a single echo invocation with literal
-	// arguments, not a real ls invocation, and must not be flagged.
 	if issue := detectShellCommandIssue(`git log | head`, "windows"); issue == nil {
 		t.Fatalf("expected unquoted shell syntax to still be flagged for %q", `git log | head`)
 	}
@@ -374,9 +359,6 @@ func TestBashToolReportsWorkspaceChangesAfterFailure(t *testing.T) {
 	}
 }
 
-// A command with runaway output must not be buffered whole in memory: the capture
-// is bounded to head+tail, yet raw_bytes still reports the true (much larger) size.
-// If capture were unbounded this would balloon QG's memory before truncation.
 func TestBashToolBoundsRunawayOutputCapture(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell pipeline (yes | head)")
@@ -396,12 +378,9 @@ func TestBashToolBoundsRunawayOutputCapture(t *testing.T) {
 	if !strings.Contains(result.Output, "output truncated") {
 		t.Fatalf("expected a truncation marker in output")
 	}
-	// The emitted (model-visible) text is capped near the budget...
 	if len(result.Output) > bashOutputBudgetBytes+1024 {
 		t.Fatalf("emitted %d bytes far exceeds budget %d", len(result.Output), bashOutputBudgetBytes)
 	}
-	// ...but raw_bytes reflects the full stream, proving the total was counted while
-	// only a bounded slice was ever held (raw >> the ~2×budget retention cap).
 	raw, err := strconv.Atoi(result.Meta["raw_bytes"])
 	if err != nil {
 		t.Fatalf("raw_bytes not an int: %q", result.Meta["raw_bytes"])
@@ -497,18 +476,11 @@ func TestBashToolTimeoutKillsBackgroundChildren(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("process-group kill is POSIX-only")
 	}
-	// Shorten the post-kill I/O drain so this regression doesn't bake several
-	// seconds into every run; the child sleep below is correspondingly short.
 	defer func(prev time.Duration) { bashWaitDelay = prev }(bashWaitDelay)
 	bashWaitDelay = 200 * time.Millisecond
 
 	root := t.TempDir()
 	sentinel := filepath.Join(root, "leaked")
-	// A backgrounded child sleeps past the timeout, then drops a sentinel. `wait`
-	// keeps the foreground shell alive so the deadline fires while the child is
-	// still running. Without process-group kill the child is orphaned: it
-	// survives, eventually writes the sentinel, and (because it inherited the
-	// stdout pipe) blocks Run() until it exits.
 	const childSleep = time.Second
 	command := fmt.Sprintf("(sleep 1; touch %s) & wait", shellQuote(sentinel))
 
@@ -526,7 +498,6 @@ func TestBashToolTimeoutKillsBackgroundChildren(t *testing.T) {
 		t.Fatalf("Run blocked %s past the 300ms timeout; background child held the pipes", elapsed)
 	}
 
-	// Give the child more than its sleep to fire if it survived the timeout.
 	time.Sleep(childSleep + 500*time.Millisecond)
 	if _, err := os.Stat(sentinel); err == nil {
 		t.Fatalf("background child survived the timeout and wrote %s", sentinel)
@@ -562,13 +533,6 @@ func TestRegistryRunsWithDegradedUnavailableNativeSandbox(t *testing.T) {
 	}
 }
 
-// TestBashToolRequireEscalatedMsysGuard covers the boundary of the fix for an
-// escalation-vs-preflight ordering bug: the MSYS sandbox guard exists only
-// because MSYS/Cygwin coreutils fail under the write-restricted sandbox, so
-// once sandbox_permissions: require_escalated is actually approved (running
-// the command unsandboxed), the guard must get out of the way, but an
-// unrelated windows_shell_syntax issue (a real cmd.exe syntax problem, not a
-// sandbox interaction) must still block regardless of escalation.
 func TestBashToolRequireEscalatedMsysGuard(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only MSYS sandbox guard")
@@ -585,8 +549,6 @@ func TestBashToolRequireEscalatedMsysGuard(t *testing.T) {
 	registry.Register(NewScopedBashTool(root, nil))
 	msysCommand := "cat somefile.txt"
 	if detectShellRuntime(runtime.GOOS).Kind == shellKindPowerShell {
-		// cat is a native Get-Content alias in PowerShell. Use a name that
-		// still resolves to an incompatible Git-for-Windows MSYS executable.
 		msysCommand = "grep pattern somefile.txt"
 	}
 
@@ -612,12 +574,6 @@ func TestBashToolRequireEscalatedMsysGuard(t *testing.T) {
 			Sandbox:           newEngine(),
 			PermissionMode:    string(sandbox.PermissionModeAsk),
 		})
-		// Assert on the preflight block sentinel (exit_code "-1", set only by
-		// shellIssueBlockResult) rather than shell_issue: once the guard is
-		// bypassed, "cat somefile.txt" actually runs, and its real,
-		// PATH-dependent output could otherwise trip the unrelated
-		// post-execution detectShellOutputIssue heuristic and make this
-		// assertion flaky for reasons unrelated to the guard under test.
 		if result.Meta["exit_code"] == "-1" {
 			t.Fatalf("expected approved require_escalated to bypass the MSYS guard, got blocked: %#v", result)
 		}
@@ -625,13 +581,6 @@ func TestBashToolRequireEscalatedMsysGuard(t *testing.T) {
 
 	t.Run("approved require_escalated still blocks an unrelated syntax issue", func(t *testing.T) {
 		result := registry.RunWithOptions(context.Background(), "bash", map[string]any{
-			// No `&&` here on purpose. The POSIX-style path is what this case is
-			// about, and on Windows PowerShell 5.1 a chained command trips the
-			// separate windows_powershell_version preflight first, which shadows
-			// the block being asserted. That only shows up on 5.1: the runners
-			// have PowerShell 7, where && is valid and the version check does not
-			// fire, so the substitution kept this green in CI while failing on the
-			// shell a stock Windows box actually gets.
 			"command":             `cd /d/tmp/qg-pr-158`,
 			"sandbox_permissions": string(SandboxPermissionsRequireEscalated),
 		}, RunOptions{
@@ -645,21 +594,11 @@ func TestBashToolRequireEscalatedMsysGuard(t *testing.T) {
 	})
 }
 
-// TestBashToolIgnoresMsysMarkersInCommandArgumentsAfterFailure guards the
-// post-execution MSYS heuristic against treating the command line itself as
-// evidence. The helper command below fails for a reason unrelated to MSYS
-// (a plain non-zero exit), but its own argument text quotes an MSYS crash
-// marker the way a PR-comment or commit-message argument might. Before the
-// fix, detectShellOutputIssue scanned command+output together and would have
-// misdiagnosed this as an MSYS sandbox failure even though the real
-// stdout/stderr never mentions MSYS at all.
 func TestBashToolIgnoresMsysMarkersInCommandArgumentsAfterFailure(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only MSYS output guard")
 	}
 	root := t.TempDir()
-	// The helper only reads argv[2] ("fail"); this trailing quoted argument is
-	// otherwise unused by the helper but still part of the command line text.
 	command := helperCommand("fail") + ` "fatal error - CreateFileMapping S-1-5-21, Win32 error 5. Terminating. cygheap_user::init"`
 
 	result := NewScopedBashTool(root, nil).Run(context.Background(), map[string]any{
@@ -777,7 +716,6 @@ func TestBashToolBlocksInteractiveCommandBeforeExecution(t *testing.T) {
 	if !strings.Contains(result.Output, "edit_file") && !strings.Contains(result.Output, "sed") {
 		t.Fatalf("expected actionable suggestion, got %q", result.Output)
 	}
-	// The command must NOT have run: exit_code metadata should mark a pre-exec block.
 	if result.Meta["exit_code"] != "-1" {
 		t.Fatalf("expected exit_code -1 (not executed), got %q", result.Meta["exit_code"])
 	}
@@ -806,9 +744,6 @@ func TestBashToolBlocksInteractiveCommandThroughSandbox(t *testing.T) {
 	if result.Status != StatusError {
 		t.Fatalf("expected error status, got %s: %s", result.Status, result.Output)
 	}
-	// The suggested non-interactive alternative is platform-specific: cat
-	// doesn't exist on Windows cmd.exe, so the guard suggests `type` there
-	// instead (see safe_command.go's windowsSuggestion).
 	wantSuggestion := "cat"
 	if runtime.GOOS == "windows" {
 		wantSuggestion = "type"
@@ -833,25 +768,12 @@ func TestBashToolAllowsNonInteractiveCommand(t *testing.T) {
 	}
 }
 
-// TestBashToolPreservesEmbeddedQuotesOnWindows pins a real, previously-broken
-// case: passing commandText as a normal exec.Cmd argument makes Go wrap it in
-// an outer pair of quotes (it contains spaces) with its own quotes escaped as
-// \", and cmd.exe's /C remainder parsing strips the first and last literal
-// quote character in that remainder without undoing the backslash-escaping -
-// corrupting a command whose own text contains embedded double quotes,
-// exactly the shape of `python -c "print(15 / 3)"`, `git commit -m
-// "message"`, `node -e "..."`. Before the fix, the helper below received a
-// truncated, mis-quoted argument (starting with a stray literal `"`) instead
-// of the text between the quotes.
 func TestBashToolPreservesEmbeddedQuotesOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("cmd.exe /S/C quote-remainder parsing is Windows-specific")
 	}
 	root := t.TempDir()
 	executable := shellQuote(os.Args[0])
-	// Space and a slash: the two characters whose position in the original
-	// bug report's SyntaxError ("print(15, truncated right before the /")
-	// showed exactly where the corruption happened.
 	commandText := executable + ` --qg-bash-helper echo-arg "hello / world"`
 
 	result := NewScopedBashTool(root, nil).Run(context.Background(), map[string]any{
@@ -866,15 +788,6 @@ func TestBashToolPreservesEmbeddedQuotesOnWindows(t *testing.T) {
 	}
 }
 
-// TestBashToolRunsCommandLineForLoopSyntax pins cmd.exe command-line syntax,
-// not batch-file syntax: a `for %i in (...) do ...` loop with a single
-// percent sign is valid typed directly at a cmd.exe prompt (or via
-// `cmd /C "..."`), but requires %%i inside an actual .bat/.cmd FILE, because
-// batch files perform an extra pass of percent-substitution before FOR ever
-// runs, consuming the single percent so the loop variable never binds. An
-// earlier version of this fix ran commandText from a temporary .cmd file
-// instead of passing it straight through to cmd.exe's /C remainder, which
-// silently broke single-percent syntax like this.
 func TestBashToolRunsCommandLineForLoopSyntax(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("cmd.exe command-line vs batch-file parsing is Windows-specific")

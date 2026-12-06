@@ -6,7 +6,6 @@ import (
 )
 
 func TestDecodeStreamingJSONString(t *testing.T) {
-	// Complete path + unterminated streaming content with escapes.
 	args := `{"path":"ecommerce/frontend/index.html","content":"<!DOCTYPE html>\n<html>\n  <body class=\"x\">`
 	if got := streamingFilePath(args); got != "ecommerce/frontend/index.html" {
 		t.Errorf("path = %q", got)
@@ -19,18 +18,15 @@ func TestDecodeStreamingJSONString(t *testing.T) {
 	if content != want {
 		t.Errorf("content = %q, want %q", content, want)
 	}
-	// A dangling backslash at the stream edge is dropped, not panicked on.
 	if c, _ := decodeStreamingJSONString(`{"content":"abc\`, "content"); c != "abc" {
 		t.Errorf("dangling escape: %q", c)
 	}
-	// Missing key.
 	if _, ok := decodeStreamingJSONString(`{"path":"x"}`, "content"); ok {
 		t.Error("no content key should be (false)")
 	}
 }
 
 func TestDecodeStreamingTolerantOfWhitespace(t *testing.T) {
-	// kimi-style spacing after the colon (and around it) must parse like compact JSON.
 	for _, args := range []string{
 		`{"path":"a.go","content":"line1\nline2"}`,
 		`{"path": "a.go", "content": "line1\nline2"}`,
@@ -54,16 +50,12 @@ func viewModel(name, args string) model {
 }
 
 func TestStreamingToolCallView(t *testing.T) {
-	// No active call → empty.
 	if (model{}).streamingToolCallView(80) != "" {
 		t.Error("inactive should render nothing")
 	}
-	// Non-file tool → empty.
 	if viewModel("bash", `{"command":"ls"}`).streamingToolCallView(80) != "" {
 		t.Error("non-file tool should render nothing")
 	}
-	// Active write_file → shows path and live count, but buffers the code body
-	// until the final tool result lands.
 	out := viewModel("write_file", `{"path":"a/b.go","content":"package main\n\nfunc main() {}\n"}`).streamingToolCallView(80)
 	for _, want := range []string{qgTheme.diffAdd.Render("+3"), qgTheme.diffDel.Render("-0")} {
 		if !strings.Contains(out, want) {
@@ -97,8 +89,6 @@ func TestStreamingToolCallViewShowsLatePath(t *testing.T) {
 }
 
 func TestStreamingViewShowsProgressBeforeContent(t *testing.T) {
-	// Path known but the content field hasn't arrived yet → show the path + a live
-	// byte count, never blank.
 	out := viewModel("write_file", `{"path": "website/css/styles.css"`).streamingToolCallView(80)
 	if !strings.Contains(out, "website/css/styles.css") {
 		t.Errorf("path should show with kimi-style spacing: %q", out)

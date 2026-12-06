@@ -25,8 +25,6 @@ func TestAsyncDiagnosticsNilCollectorNoOps(t *testing.T) {
 }
 
 func TestAsyncDiagnosticsCollectsAndDrainsOnce(t *testing.T) {
-	// A real absolute root: a literal "/ws" is not filepath.IsAbs on Windows
-	// (no drive letter), which is exactly what the assertions below check.
 	root := t.TempDir()
 	var mu sync.Mutex
 	var checked []string
@@ -61,8 +59,6 @@ func TestAsyncDiagnosticsCollectsAndDrainsOnce(t *testing.T) {
 	}
 }
 
-// A check still running at drain time defers delivery to the next drain
-// instead of blocking the turn.
 func TestAsyncDiagnosticsSlowCheckDefersToNextDrain(t *testing.T) {
 	previous := asyncDiagnosticsDrainTimeout
 	asyncDiagnosticsDrainTimeout = 20 * time.Millisecond
@@ -100,7 +96,6 @@ func TestAsyncDiagnosticsSlowCheckDefersToNextDrain(t *testing.T) {
 	}
 }
 
-// Re-enqueueing a file after its check completed replaces the stale result.
 func TestAsyncDiagnosticsReEditReplacesResult(t *testing.T) {
 	var mu sync.Mutex
 	response := "ERR old"
@@ -128,8 +123,6 @@ func TestAsyncDiagnosticsReEditReplacesResult(t *testing.T) {
 	}
 }
 
-// changedFilesTool is a fake mutating tool reporting a changed file without
-// touching the filesystem.
 type changedFilesTool struct{}
 
 func (changedFilesTool) Name() string        { return "fake_edit" }
@@ -144,9 +137,6 @@ func (changedFilesTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK, Output: "edited", ChangedFiles: []string{"main.go"}}
 }
 
-// End-to-end through Run: an edit turn does NOT carry diagnostics in the tool
-// result (the old inline path), but the next request contains the background
-// diagnostics nudge, before the model finalizes.
 func TestRunDeliversAsyncDiagnosticsNudgeNextTurn(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(changedFilesTool{})
@@ -188,13 +178,11 @@ func TestRunDeliversAsyncDiagnosticsNudgeNextTurn(t *testing.T) {
 		t.Fatalf("expected 2 provider turns, got %d", len(provider.requests))
 	}
 
-	// The tool result itself must NOT block on / embed diagnostics.
 	for _, message := range provider.requests[1].Messages {
 		if message.Role == qgruntime.MessageRoleTool && strings.Contains(message.Content, "boom") {
 			t.Fatalf("diagnostics leaked into the tool result: %q", message.Content)
 		}
 	}
-	// The nudge must be present in the second request as a user message.
 	found := false
 	for _, message := range provider.requests[1].Messages {
 		if message.Role == qgruntime.MessageRoleUser && strings.HasPrefix(message.Content, asyncDiagnosticsNudge) {
@@ -214,9 +202,6 @@ func TestRunDeliversAsyncDiagnosticsNudgeNextTurn(t *testing.T) {
 	}
 }
 
-// When the run hits the maxTurns ceiling right after an edit turn, the
-// final-answer request must still carry the diagnostics nudge — otherwise an
-// error introduced by the last edit would go unreported in the summary.
 func TestRunDrainsAsyncDiagnosticsBeforeMaxTurnsFinalAnswer(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(changedFilesTool{})
@@ -263,9 +248,6 @@ func TestRunDrainsAsyncDiagnosticsBeforeMaxTurnsFinalAnswer(t *testing.T) {
 	}
 }
 
-// When the model finalizes while a slow check is still in flight (the
-// per-turn drain missed it), the finalization gate must wait it out and give
-// the model one more turn with the nudge instead of dropping the errors.
 func TestRunFinalizationGateDeliversLateDiagnostics(t *testing.T) {
 	previous := asyncDiagnosticsDrainTimeout
 	asyncDiagnosticsDrainTimeout = time.Millisecond
@@ -296,8 +278,6 @@ func TestRunFinalizationGateDeliversLateDiagnostics(t *testing.T) {
 		Registry: registry,
 		Cwd:      t.TempDir(),
 		FileDiagnostics: func(context.Context, string) string {
-			// Slower than the (shortened) per-turn drain, well under the
-			// finalization budget.
 			time.Sleep(100 * time.Millisecond)
 			return "main.go:1:1 error: boom"
 		},

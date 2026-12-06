@@ -11,15 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// stallProvider connects successfully (HTTP 200) but the stream emits a stall/idle
-// timeout error for the first stallBefore calls, then succeeds with "done". The
-// pre-stall emission simulates different partial-output shapes:
-//   - partialText: forwarded PROSE (StreamEventText) — must NOT be retried
-//     (re-issuing would duplicate visible answer text).
-//   - reasoningText: transient reasoning preview — IS retried.
-//   - partialToolCall: a tool call started (+ arg delta) but never ended, the
-//     "froze mid-write_file" case — IS retried (the incomplete call is never
-//     executed or committed).
 type stallProvider struct {
 	calls           int32
 	stallBefore     int32
@@ -39,9 +30,6 @@ func (p *stallProvider) StreamCompletion(_ context.Context, _ qgruntime.Completi
 			ch <- qgruntime.StreamEvent{Type: qgruntime.StreamEventReasoning, Content: p.reasoningText}
 		}
 		if p.partialToolCall != "" {
-			// A tool call that starts and streams a partial argument fragment but
-			// never gets StreamEventToolCallEnd, then the stream errors — exactly
-			// the gpt-5.x "began the big write_file then froze" shape.
 			ch <- qgruntime.StreamEvent{Type: qgruntime.StreamEventToolCallStart, ToolCallID: "tc_1", ToolName: p.partialToolCall}
 			ch <- qgruntime.StreamEvent{Type: qgruntime.StreamEventToolCallDelta, ToolCallID: "tc_1", ArgumentsFragment: `{"path":"x.html","content":"<!doctype`}
 		}
@@ -58,8 +46,6 @@ func (p *stallProvider) StreamCompletion(_ context.Context, _ qgruntime.Completi
 	return ch, nil
 }
 
-// A no-output stall is re-issued on a fresh connection and recovers — this is the
-// macOS stale-pooled-connection hang turned into an automatic recovery.
 func TestRunRetriesStreamStallWithNoOutput(t *testing.T) {
 	p := &stallProvider{stallBefore: 1}
 	result, err := Run(context.Background(), "go", p, Options{
@@ -77,9 +63,6 @@ func TestRunRetriesStreamStallWithNoOutput(t *testing.T) {
 	}
 }
 
-// A stall AFTER partial output IS retried under the unified auto-retry policy:
-// the attempt is re-issued and the partial text is discarded — it never reaches
-// the history sent to the model.
 func TestRunRetriesStallAfterPartialOutputDiscardingIt(t *testing.T) {
 	p := &stallProvider{stallBefore: 1, partialText: "partial"}
 	var waits []time.Duration
@@ -103,12 +86,6 @@ func TestRunRetriesStallAfterPartialOutputDiscardingIt(t *testing.T) {
 	}
 }
 
-// A stall after only transient REASONING was forwarded (no prose text, no
-// completed tool call) IS retried: reasoning is a "thinking" preview, not
-// committed answer text, so re-streaming it on a clearly-signalled retry is
-// acceptable and recovers the common "reasoned then froze" stall. Only
-// forwarded final prose (OnText) blocks the retry (collected.Text is empty
-// here, so this exercises the transient-vs-prose gate specifically).
 func TestRunRetriesStallAfterOnlyReasoning(t *testing.T) {
 	p := &stallProvider{stallBefore: 1, reasoningText: "thinking hard"}
 	var waits []time.Duration
@@ -128,11 +105,6 @@ func TestRunRetriesStallAfterOnlyReasoning(t *testing.T) {
 	}
 }
 
-// A stall mid-way through an INCOMPLETE tool call (started + partial args, never
-// ended) IS retried — the exact gpt-5.x / ollama "began the big write_file then
-// froze" case. The incomplete call is never executed (a turn returns on the
-// stall error before dispatch) and never committed to history, so re-issuing is
-// safe and recovers to success. This is the primary scenario this change fixes.
 func TestRunRetriesStallAfterIncompleteToolCall(t *testing.T) {
 	starts := 0
 	p := &stallProvider{stallBefore: 1, reasoningText: "planning", partialToolCall: "write_file"}
@@ -158,7 +130,6 @@ func TestRunRetriesStallAfterIncompleteToolCall(t *testing.T) {
 	}
 }
 
-// A persistent stall surfaces an error after exhausting the single retry budget.
 func TestRunGivesUpAfterMaxStallRetries(t *testing.T) {
 	p := &stallProvider{stallBefore: 99}
 	var waits []time.Duration

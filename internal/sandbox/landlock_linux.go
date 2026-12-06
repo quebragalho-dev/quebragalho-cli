@@ -13,9 +13,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ApplyLandlockFilesystemProfile applies the helper's fallback Linux filesystem
-// sandbox to the current process. The caller must exec the final command after
-// this returns.
 func ApplyLandlockFilesystemProfile(profile PermissionProfile, cwd string) error {
 	if err := validateLandlockProfile(profile); err != nil {
 		return err

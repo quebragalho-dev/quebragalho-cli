@@ -10,7 +10,6 @@ func (m model) moveModalSelection(delta int) (model, tea.Cmd, bool) {
 		return m.movePermissionCursor(delta), nil, true
 	}
 	if m.pendingAskUser != nil {
-		// moveAskUserCursor is a no-op in free-text mode (parity with arrows).
 		return m.moveAskUserCursor(delta), nil, true
 	}
 	if m.mcpAddWizard != nil {
@@ -37,9 +36,6 @@ func (m model) moveModalSelection(delta int) (model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// syntheticArrowKey builds a KeyUp (delta < 0) or KeyDown (delta > 0) message so
-// wizard/manager handlers that only match arrow keys can share one code path
-// with Ctrl+P / Ctrl+N.
 func syntheticArrowKey(delta int) tea.KeyPressMsg {
 	code := tea.KeyDown
 	if delta < 0 {

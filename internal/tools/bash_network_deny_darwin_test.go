@@ -13,18 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// TestBashNetworkDenialPromptsRetry runs an unclassified network command
-// (a python socket connect, not curl/npm) through the real seatbelt sandbox
-// with a deny-network policy and requires the structured external-network
-// denial the agent loop uses to offer a permission retry.
-// Policy.MonitorDenials is deliberately NOT set: the deny-network profile
-// must tag the run itself.
-//
-// The command connects to a literal IP on purpose: it reaches the tagged
-// TCP socket denial directly and deterministically. The hostname variant
-// below covers the DNS path (network-outbound /private/var/run/mDNSResponder),
-// where after minutes without system violations the tag is never emitted and
-// only the output signature remains to offer the same prompt.
 func TestBashNetworkDenialPromptsRetry(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -62,13 +50,6 @@ func TestBashNetworkDenialPromptsRetry(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialPromptsRetryOverHostname covers the reported bug: a
-// network denial reached through hostname resolution (the DNS path), not a
-// literal IP. The sandbox denies the resolver itself
-// (network-outbound /private/var/run/mDNSResponder), so urllib fails with a
-// raw gaierror instead of reaching TCP. After minutes without system
-// violations the tag for that denial is never emitted, so the output
-// signature is what offers the same structured denial.
 func TestBashNetworkDenialPromptsRetryOverHostname(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -109,10 +90,6 @@ func TestBashNetworkDenialPromptsRetryOverHostname(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialNodeFetch covers node, which the pre-classifier also
-// leaves unclassified (like python -c): a fetch through hostname resolution
-// must carry the same structured denial via the monitor, not a raw
-// TypeError.
 func TestBashNetworkDenialNodeFetch(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -153,9 +130,6 @@ func TestBashNetworkDenialNodeFetch(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialSystemPython covers /usr/bin/python3, the Xcode shim
-// (xcrun) that re-execs the real interpreter: it stays inside the sandbox,
-// so a hostname denial must carry the same structured denial.
 func TestBashNetworkDenialSystemPython(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -196,17 +170,6 @@ func TestBashNetworkDenialSystemPython(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialShellNc covers a shell wrapper around /usr/bin/nc to
-// a literal IP: even when the shell exits zero (echo after nc), the monitor
-// blocks must still surface the structured denial for the agent loop. It is
-// the only owner of the tag path: its output carries no network signature,
-// so the fallback stays silent here, while the other tests also exercise it.
-//
-// The shell exits zero, so bash.go skips AwaitTag: the tagged-log wait runs
-// only for failed commands, and a zero-exit tag arrival is best-effort in the
-// product. The trailing sleep holds the process open so the already-emitted
-// seatbelt lines arrive before monitor.Stop(); without it the assertion
-// flakes when the machine is loaded.
 func TestBashNetworkDenialShellNc(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -241,11 +204,6 @@ func TestBashNetworkDenialShellNc(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialFallbackOutputSignature covers the output fallback
-// wiring: with no tag hit, a failed deny-network run whose output carries an
-// unequivocal blocked-network signature must still offer the network retry.
-// Deterministic and offline: echo prints the signature, no network is
-// attempted, so no tag can land.
 func TestBashNetworkDenialFallbackOutputSignature(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)
@@ -280,10 +238,6 @@ func TestBashNetworkDenialFallbackOutputSignature(t *testing.T) {
 	}
 }
 
-// TestBashNetworkDenialFallbackTagSeen pins that an observed tag outcome is
-// never overridden by the output fallback: with the explicit opt-in feed, a
-// file denial carries the tag, so a coincidental network signature in output
-// must stay a raw failure with no network denial.
 func TestBashNetworkDenialFallbackTagSeen(t *testing.T) {
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skipf("sandbox-exec unavailable: %v", err)

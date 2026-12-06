@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// Uma colagem vazia (o terminal não tem texto quando o clipboard só tem imagem)
-// sonda o clipboard e anexa a imagem com a prévia existente.
 func TestEmptyBracketedPasteAttachesClipboardImage(t *testing.T) {
 	dir := t.TempDir()
 	writeTestPNG(t, dir, "photo.png")
@@ -27,7 +25,6 @@ func TestEmptyBracketedPasteAttachesClipboardImage(t *testing.T) {
 	}
 }
 
-// Paste vazio com arquivos copiados anexa como o arrastar faz.
 func TestEmptyBracketedPasteAttachesClipboardFiles(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "print.png")
@@ -46,8 +43,6 @@ func TestEmptyBracketedPasteAttachesClipboardFiles(t *testing.T) {
 	}
 }
 
-// Colar um caminho file:// (Ghostty e navegadores entregam assim) anexa como o
-// arrastar faz, inclusive com %20 no nome. Texto comum continua sendo texto.
 func TestFileURLPasteAttachesLikeDragDrop(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "foto nova.png")
@@ -65,16 +60,12 @@ func TestFileURLPasteAttachesLikeDragDrop(t *testing.T) {
 	}
 }
 
-// file:// com host localhost também resolve; URI não-arquivo continua texto.
 func TestFileURLPasteVariants(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "a.png")
 	stubClipboardContent(t, clipboardStub{})
 
 	m := newModel(context.Background(), Options{Cwd: dir, ModelName: "muse-spark-1.3-contributor"})
-	// Autoridade exige separador: "file://localhost" + caminho nativo vira
-	// file://localhostC:\... no Windows, que o conversor rejeita (correto).
-	// A forma canônica mantém o "/" e usa barras da URI.
 	updated, _ := m.Update(testPaste("file://localhost/" + strings.TrimPrefix(filepath.ToSlash(img), "/")))
 	if got := updated.(model); len(got.pendingImages) != 1 {
 		t.Fatalf("file://localhost não anexou: %d pendentes", len(got.pendingImages))

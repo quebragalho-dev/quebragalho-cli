@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// On Unix the replacement primitive is rename(2), which already publishes
-// atomically within one filesystem and neither creates nor consults an ACL. These
-// cover both shapes so the shared helper is exercised on every platform.
 func TestReplaceWithRetryPublishesOverExistingAndMissingDestinations(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

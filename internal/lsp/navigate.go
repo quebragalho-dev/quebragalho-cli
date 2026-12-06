@@ -6,7 +6,6 @@ import (
 	"fmt"
 )
 
-// NavOp is a supported LSP navigation operation.
 type NavOp string
 
 const (
@@ -16,32 +15,22 @@ const (
 	NavWorkspaceSymbol NavOp = "workspace_symbol"
 )
 
-// SymbolResult is one workspace-symbol match (name + where it lives).
 type SymbolResult struct {
 	Name     string
 	Kind     string
 	Location Location
 }
 
-// NavRequest describes a navigation query. For the position-based ops
-// (definition/references/implementation) Path + Line + Character are required
-// (1-based, as the agent sees file:line:col). For workspace_symbol only Query
-// is used. IncludeDeclaration applies to references.
 type NavRequest struct {
 	Op                 NavOp
 	Path               string
-	Line               int // 1-based
-	Character          int // 1-based
+	Line               int
+	Character          int
 	Query              string
-	Text               string // current file content, for didOpen sync
+	Text               string
 	IncludeDeclaration bool
 }
 
-// Navigate runs an LSP navigation request and returns the resulting locations
-// (for the position ops) or symbols (for workspace_symbol). A file whose
-// extension has no available server, or a server lacking the capability,
-// degrades to an empty result with ok=false rather than an error — LSP is an
-// opportunistic layer. A genuine protocol/transport failure returns an error.
 func (m *Manager) Navigate(ctx context.Context, req NavRequest) (locations []Location, symbols []SymbolResult, ok bool, err error) {
 	switch req.Op {
 	case NavWorkspaceSymbol:
@@ -73,7 +62,6 @@ func (m *Manager) positionNav(ctx context.Context, req NavRequest) ([]Location, 
 		return nil, nil, false, err
 	}
 
-	// LSP positions are 0-based; the tool's API is 1-based (file:line:col).
 	pos := Position{Line: maxZero(req.Line - 1), Character: maxZero(req.Character - 1)}
 	method, params := positionRequest(req.Op, uri, pos, req.IncludeDeclaration)
 
@@ -89,8 +77,6 @@ func (m *Manager) positionNav(ctx context.Context, req NavRequest) ([]Location, 
 }
 
 func (m *Manager) workspaceSymbol(ctx context.Context, req NavRequest) ([]Location, []SymbolResult, bool, error) {
-	// workspace/symbol needs a running server; pick one by the request path if
-	// given, else there is nothing to query against.
 	command, served := ServerFor(req.Path)
 	if !served {
 		return nil, nil, false, nil
@@ -102,7 +88,6 @@ func (m *Manager) workspaceSymbol(ctx context.Context, req NavRequest) ([]Locati
 		}
 		return nil, nil, false, err
 	}
-	// Open the anchor file so the server has the workspace loaded.
 	if req.Text != "" {
 		languageID, _ := LanguageID(req.Path)
 		_ = sess.sync(ctx, m.absPath(req.Path), languageID, req.Text)
@@ -136,15 +121,12 @@ func positionRequest(op NavOp, uri string, pos Position, includeDecl bool) (stri
 	}
 }
 
-// decodeLocations handles the three shapes definition/references can return: a
-// single Location, an array of Location, or an array of LocationLink.
 func decodeLocations(raw json.RawMessage) ([]Location, error) {
 	trimmed := trimJSON(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return nil, nil
 	}
 	if trimmed[0] == '[' {
-		// Try []Location first, then []LocationLink (targetUri/targetRange).
 		var locs []Location
 		if err := json.Unmarshal(trimmed, &locs); err == nil && allHaveURI(locs) {
 			return locs, nil
@@ -220,7 +202,6 @@ func trimJSON(raw json.RawMessage) json.RawMessage {
 	return raw[s:]
 }
 
-// symbolKindName maps the LSP SymbolKind enum to a short label.
 func symbolKindName(kind int) string {
 	switch kind {
 	case 5:

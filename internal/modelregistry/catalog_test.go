@@ -22,7 +22,6 @@ func TestDefaultRegistryCoversM1ModelCatalog(t *testing.T) {
 		if model.ID == "" || model.DisplayName == "" || model.APIModel == "" {
 			t.Fatalf("model should expose complete identity metadata: %#v", model)
 		}
-		// MaxOutputTokens may be 0 ("no cap advertised"); the window must be positive.
 		if model.ContextLimits.ContextWindow <= 0 {
 			t.Fatalf("model should expose a positive context window: %#v", model)
 		}
@@ -115,8 +114,6 @@ func TestDefaultRegistryReasoningAndProviderAssertions(t *testing.T) {
 		t.Fatalf("DefaultRegistry returned error: %v", err)
 	}
 
-	// Catalog entries declare no fixed effort list, so /effort falls back to the
-	// name-based heuristic: DeepSeek V4 exposes low/high/max on the API.
 	efforts := registry.ReasoningEfforts("deepseek-v4-pro")
 	wantEfforts := []ReasoningEffort{ReasoningEffortLow, ReasoningEffortHigh, ReasoningEffortMax}
 	if len(efforts) != len(wantEfforts) {
@@ -127,8 +124,6 @@ func TestDefaultRegistryReasoningAndProviderAssertions(t *testing.T) {
 			t.Fatalf("ReasoningEfforts[%d] = %q, want %q", index, efforts[index], effort)
 		}
 	}
-	// qwen3.8-omni-flash ships no effort ring: pin the entry first so a future
-	// removal fails here instead of passing vacuously on the name fallback.
 	if _, err := registry.Require("qwen3.8-omni-flash"); err != nil {
 		t.Fatalf("Require(qwen3.8-omni-flash) returned error: %v", err)
 	}
@@ -172,8 +167,6 @@ func TestDefaultRegistryResolvesFuzzyMatchPatterns(t *testing.T) {
 	}
 }
 
-// The deprecation machinery must keep working even though the QG catalog ships
-// no deprecated rows: a deprecated entry redirects to its fallback with a notice.
 func TestRegistryDeprecatedModelsRedirect(t *testing.T) {
 	deprecated := syntheticEntry("old-model")
 	deprecated.Status = ModelStatusDeprecated
@@ -199,8 +192,6 @@ func TestRegistryDeprecatedModelsRedirect(t *testing.T) {
 	}
 }
 
-// A default effort must be one of the model's supported efforts; Validate
-// enforces it so EffectiveReasoningEffort can never hand back an unsupported tier.
 func TestRegistryDefaultReasoningEffortMustBeSupported(t *testing.T) {
 	valid := syntheticEntry("valid-effort")
 	valid.ReasoningEfforts = []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh}
@@ -246,7 +237,6 @@ func TestRegistryUpgradeTargets(t *testing.T) {
 		t.Fatalf("top-tier model should have no upgrade target, got %q", target.ID)
 	}
 
-	// The seeded field is present on the decorated entry, not only via the method.
 	entry, err := registry.Require("base-model")
 	if err != nil {
 		t.Fatalf("Require(base-model) returned error: %v", err)
@@ -256,8 +246,6 @@ func TestRegistryUpgradeTargets(t *testing.T) {
 	}
 }
 
-// syntheticEntry builds a valid single-provider entry for machinery tests that
-// must not depend on the shipped QG catalog contents.
 func syntheticEntry(id string) ModelEntry {
 	entry := validModelEntry()
 	entry.ID = id

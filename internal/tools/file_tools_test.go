@@ -153,8 +153,6 @@ func TestReadFileToolMarksTruncation(t *testing.T) {
 	if result.Status != StatusOK || !result.Truncated {
 		t.Fatalf("expected ok+truncated, got status=%s truncated=%v", result.Status, result.Truncated)
 	}
-	// The cut must be visible in the rendered output, not just the Truncated flag,
-	// and must tell the model where to continue.
 	if !strings.Contains(result.Output, "[truncated:") || !strings.Contains(result.Output, "offset=3") {
 		t.Fatalf("expected truncation marker pointing to the next line, got %q", result.Output)
 	}
@@ -415,10 +413,6 @@ func TestGrepContentScanStopsAfterHeadLimitPlusOne(t *testing.T) {
 	}
 }
 
-// A glob is matched relative to the search directory, not the workspace root, so
-// `path=subdir glob=*.go` finds subdir/a.go (as "a.go"). Previously the glob was
-// matched against the workspace-relative "subdir/a.go", so a non-recursive "*.go"
-// found nothing.
 func TestGrepGlobMatchesRelativeToSearchDir(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "subdir", "a.go"), "package sub\nfunc target() {}\n")
@@ -481,9 +475,6 @@ func TestGrepCountModeCountsMultipleHitsPerLine(t *testing.T) {
 	}
 }
 
-// Finding 1: grep must not follow an in-workspace symlink that points to a file
-// OUTSIDE the workspace (confinement bypass). The symlinked secret must not be
-// searched or returned, mirroring read_file's EvalSymlinks confinement.
 func TestGrepDoesNotFollowSymlinkOutsideWorkspace(t *testing.T) {
 	root := t.TempDir()
 	outsideDir := t.TempDir()
@@ -511,10 +502,6 @@ func TestGrepDoesNotFollowSymlinkOutsideWorkspace(t *testing.T) {
 	}
 }
 
-// Finding 2: when the workspace root itself lives under a symlink (e.g. macOS
-// /tmp -> /private/tmp), match paths must be clean workspace-relative paths with
-// NO leading "../" — because the walked paths are EvalSymlinks-resolved while the
-// root was previously only Abs-normalized.
 func TestGrepReturnsCleanRelativePathsUnderSymlinkedRoot(t *testing.T) {
 	realDir := t.TempDir()
 	writeTestFile(t, filepath.Join(realDir, "pkg", "main.go"), "func main() {}\n")
@@ -538,7 +525,6 @@ func TestGrepReturnsCleanRelativePathsUnderSymlinkedRoot(t *testing.T) {
 		t.Fatalf("expected pkg/main.go match, got:\n%s", res.Output)
 	}
 
-	// files_with_matches mode must likewise be clean-relative.
 	res = NewScopedGrepTool(linkRoot, nil).Run(context.Background(), map[string]any{
 		"pattern":     "func main",
 		"output_mode": "files_with_matches",
@@ -625,14 +611,11 @@ func TestScopedGlobReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewScope: %v", err)
 	}
-	// Same relative name in both roots: a bare "report.go" match from the extra
-	// root would resolve back into the workspace and hit the wrong file.
 	writeTestFile(t, filepath.Join(workspace, "report.go"), "package ws")
 	writeTestFile(t, filepath.Join(extra, "report.go"), "package extra")
 
 	tool := NewScopedGlobTool(workspace, scope)
 
-	// Globbing the extra root (absolute cwd) must emit absolute matches.
 	extraRes := tool.Run(context.Background(), map[string]any{
 		"pattern": "**/*.go",
 		"cwd":     extra,
@@ -640,7 +623,6 @@ func TestScopedGlobReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 	if extraRes.Status != StatusOK {
 		t.Fatalf("extra-root glob status=%s output=%s", extraRes.Status, extraRes.Output)
 	}
-	// Matches report the symlink-resolved root (macOS /var -> /private/var).
 	resolvedExtra, err := filepath.EvalSymlinks(extra)
 	if err != nil {
 		t.Fatalf("EvalSymlinks(extra): %v", err)
@@ -650,7 +632,6 @@ func TestScopedGlobReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 		t.Fatalf("extra-root glob output=%q, want absolute %q", extraRes.Output, wantAbs)
 	}
 
-	// Globbing the workspace (default cwd) keeps matches workspace-relative.
 	wsRes := tool.Run(context.Background(), map[string]any{"pattern": "**/*.go"})
 	if wsRes.Status != StatusOK {
 		t.Fatalf("workspace glob status=%s output=%s", wsRes.Status, wsRes.Output)
@@ -667,14 +648,11 @@ func TestScopedGrepReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewScope: %v", err)
 	}
-	// Same relative name in both roots: a bare "report.go" match from the extra
-	// root would resolve back into the workspace and hit the wrong file.
 	writeTestFile(t, filepath.Join(workspace, "report.go"), "needle in workspace")
 	writeTestFile(t, filepath.Join(extra, "report.go"), "needle in extra")
 
 	tool := NewScopedGrepTool(workspace, scope)
 
-	// Grepping the extra root (absolute path) must emit absolute file paths.
 	extraRes := tool.Run(context.Background(), map[string]any{
 		"pattern": "needle",
 		"path":    extra,
@@ -682,7 +660,6 @@ func TestScopedGrepReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 	if extraRes.Status != StatusOK {
 		t.Fatalf("extra-root grep status=%s output=%s", extraRes.Status, extraRes.Output)
 	}
-	// Matches report the symlink-resolved root (macOS /var -> /private/var).
 	resolvedExtra, err := filepath.EvalSymlinks(extra)
 	if err != nil {
 		t.Fatalf("EvalSymlinks(extra): %v", err)
@@ -692,7 +669,6 @@ func TestScopedGrepReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 		t.Fatalf("extra-root grep output=%q, want absolute path %q", extraRes.Output, wantAbs)
 	}
 
-	// files_with_matches mode must also report the absolute path.
 	filesRes := tool.Run(context.Background(), map[string]any{
 		"pattern":     "needle",
 		"path":        extra,
@@ -702,7 +678,6 @@ func TestScopedGrepReturnsAbsoluteMatchesForExtraRoot(t *testing.T) {
 		t.Fatalf("extra-root files_with_matches output=%q, want absolute %q", filesRes.Output, wantAbs)
 	}
 
-	// Grepping the workspace (default path) keeps matches workspace-relative.
 	wsRes := tool.Run(context.Background(), map[string]any{"pattern": "needle"})
 	if wsRes.Status != StatusOK {
 		t.Fatalf("workspace grep status=%s output=%s", wsRes.Status, wsRes.Output)
@@ -744,8 +719,6 @@ func TestScopedWriteThroughSymlinkIntoGrantedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewScope: %v", err)
 	}
-	// Final target inside a granted root: allowed (matches sandbox.Scope's
-	// documented widening — the true write location is granted).
 	res := NewScopedWriteFileTool(workspace, scope).Run(context.Background(), map[string]any{
 		"path":    filepath.Join(link, "ok.txt"),
 		"content": "granted",
@@ -753,7 +726,6 @@ func TestScopedWriteThroughSymlinkIntoGrantedRoot(t *testing.T) {
 	if res.Status != StatusOK {
 		t.Fatalf("write through symlink into granted root: status=%s output=%s", res.Status, res.Output)
 	}
-	// A symlink escaping a granted root to ungated territory stays denied.
 	escape := filepath.Join(extra, "out")
 	if err := os.Symlink(filepath.Join(testutil.TempDirOutsideDefaultTemp(t), "target"), escape); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
@@ -933,10 +905,6 @@ func TestGlobSkipsWorkspaceExcludedDirectoriesAndBinaryFiles(t *testing.T) {
 	}
 }
 
-// A backwards range (end_line < start_line) is a caller-arithmetic slip, not a
-// fatal error: read_file recovers by reading just start_line and surfaces a note
-// explaining the adjustment, matching how an end_line past EOF is auto-clamped.
-// It must never hard-error the way it used to.
 func TestReadFileToolRecoversBackwardsRange(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "notes.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon")
@@ -962,14 +930,11 @@ func TestReadFileToolRecoversBackwardsRange(t *testing.T) {
 			t.Fatalf("expected %q in output, got %q", want, result.Output)
 		}
 	}
-	// It read exactly start_line, nothing adjacent.
 	if strings.Contains(result.Output, "beta") || strings.Contains(result.Output, "delta") {
 		t.Fatalf("recovery read the wrong lines: %q", result.Output)
 	}
 }
 
-// A valid range with end_line >= start_line is byte-for-byte unchanged: the
-// recovery path must not touch normal reads (no stray note, exact same window).
 func TestReadFileToolValidRangeUnchangedByRecovery(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "notes.txt"), "alpha\nbeta\ngamma\ndelta\nepsilon")
@@ -982,9 +947,6 @@ func TestReadFileToolValidRangeUnchangedByRecovery(t *testing.T) {
 	if result.Status != StatusOK {
 		t.Fatalf("valid range failed: %s: %s", result.Status, result.Output)
 	}
-	// Byte-for-byte: header, blank separator, the exact selected lines, and no
-	// recovery note or trailing content. An altered header/separator or a stray
-	// out-of-range line would fail this where a substring check would not.
 	const want = "File: notes.txt (lines 2-4 of 5)\n\n2→beta\n3→gamma\n4→delta"
 	if result.Output != want {
 		t.Fatalf("valid-range output changed by the recovery path:\n got: %q\nwant: %q", result.Output, want)

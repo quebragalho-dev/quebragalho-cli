@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// acceptDriftWorkspace monta um repo com diretriz na raiz e no subdiretório
-// de trabalho. O store de grants fica fora do workspace.
 func acceptDriftWorkspace(t *testing.T) (string, *sandbox.Engine) {
 	t.Helper()
 	acceptCacheHermetic(t)
@@ -33,7 +31,6 @@ func acceptDriftWorkspace(t *testing.T) (string, *sandbox.Engine) {
 	return root, sandbox.NewEngine(sandbox.EngineOptions{WorkspaceRoot: root, Store: store})
 }
 
-// acceptDriftTurn roda um turno da mesma conversa, encadeado como o TUI faz.
 func acceptDriftTurn(t *testing.T, opts Options, prompt string, history []qgruntime.Message) Result {
 	t.Helper()
 	p := &mockProvider{turns: [][]qgruntime.StreamEvent{{
@@ -67,9 +64,6 @@ func acceptDriftGrant(t *testing.T, engine *sandbox.Engine, prefix ...string) {
 	}
 }
 
-// Uma diretriz que some no meio da conversa (arquivo apagado ou ausente no
-// branch novo) continua no system congelado. A nota do sufixo precisa dizer
-// que ela não vale mais, ou o modelo segue uma regra removida.
 func TestAcceptCacheDriftNoteReportsRemovedGuideline(t *testing.T) {
 	root, engine := acceptDriftWorkspace(t)
 	opts := acceptCacheOptions(filepath.Join(root, "sub"))
@@ -95,9 +89,6 @@ func TestAcceptCacheDriftNoteReportsRemovedGuideline(t *testing.T) {
 	}
 }
 
-// Uma diretriz num diretório com parênteses (como os route groups do
-// Next.js) que não mudou não pode ser anunciada como removida. Se o arquivo
-// some, a nota cita o caminho inteiro.
 func TestAcceptCacheDriftNoteParenthesizedGuideline(t *testing.T) {
 	for _, removed := range []bool{false, true} {
 		acceptCacheHermetic(t)
@@ -131,8 +122,6 @@ func TestAcceptCacheDriftNoteParenthesizedGuideline(t *testing.T) {
 	}
 }
 
-// Uma aprovação nova mais ampla ("go test") cujo texto está contido numa
-// aprovação congelada ("go test -race") precisa chegar inteira à nota.
 func TestAcceptCacheDriftNoteKeepsBroaderApproval(t *testing.T) {
 	root, engine := acceptDriftWorkspace(t)
 	acceptDriftGrant(t, engine, "go", "test", "-race")
@@ -160,9 +149,6 @@ func TestAcceptCacheDriftNoteKeepsBroaderApproval(t *testing.T) {
 	}
 }
 
-// Fixa os bytes das diretrizes na 1ª chamada: uma seção por arquivo, no mesmo
-// formato de antes do fatiamento. Qualquer mudança aqui desloca o prefixo
-// cacheado de toda conversa nova.
 func TestAcceptCacheFirstCallGuidelineBytes(t *testing.T) {
 	root, _ := acceptDriftWorkspace(t)
 	first := acceptDriftTurn(t, acceptCacheOptions(filepath.Join(root, "sub")), "oi", nil)

@@ -10,7 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// /context rende execução, sessão e ferramentas em português, sem vazar o texto antigo.
 func TestPTBRContextCommand(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(".", nil))
@@ -62,7 +61,6 @@ func TestPTBRContextCommand(t *testing.T) {
 		}
 	}
 
-	// Latência com TTFT e resumo de uso vazio também falam português.
 	m.turnTTFTSum = 3 * time.Second
 	m.turnTTFTCount = 2
 	if got := m.avgTurnLatencyText(); got != "4.5s de média (1.5s até o primeiro token, 2 turnos)" {
@@ -75,7 +73,6 @@ func TestPTBRContextCommand(t *testing.T) {
 		t.Fatalf("cache without tracker = %q, want uso indisponível", got)
 	}
 
-	// Os estados de compactação conhecidos têm rótulo em português.
 	for status, want := range map[string]string{
 		"not compacted":            "ociosa",
 		"compacting context":       "compactando contexto",

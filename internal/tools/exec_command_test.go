@@ -177,12 +177,6 @@ func TestExecCommandRequireEscalatedBypassesNativeSandboxAfterApproval(t *testin
 	}
 }
 
-// TestExecCommandRequireEscalatedBypassesMsysGuardAfterApproval mirrors
-// TestBashToolRequireEscalatedMsysGuard for exec_command: the MSYS sandbox
-// guard exists only because MSYS/Cygwin coreutils fail under the
-// write-restricted sandbox, so once require_escalated is actually approved
-// (unsandboxed execution), the guard must not block the same command it was
-// meant to let escalate past.
 func TestExecCommandRequireEscalatedBypassesMsysGuardAfterApproval(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("windows-only MSYS sandbox guard")
@@ -198,8 +192,6 @@ func TestExecCommandRequireEscalatedBypassesMsysGuardAfterApproval(t *testing.T)
 	})
 	msysCommand := "cat somefile.txt"
 	if detectShellRuntime(runtime.GOOS).Kind == shellKindPowerShell {
-		// cat is a native Get-Content alias in PowerShell, so use an executable
-		// name that still exercises the MSYS guard.
 		msysCommand = "grep pattern somefile.txt"
 	}
 
@@ -212,12 +204,6 @@ func TestExecCommandRequireEscalatedBypassesMsysGuardAfterApproval(t *testing.T)
 		PermissionMode:    string(sandbox.PermissionModeAsk),
 	})
 
-	// Assert on the preflight block sentinel (exit_code "-1", set only by
-	// shellIssueBlockResult) rather than shell_issue: once the guard is
-	// bypassed, the command actually runs, and its real, PATH-dependent output
-	// could otherwise trip the unrelated
-	// post-execution detectShellOutputIssue heuristic and make this
-	// assertion flaky for reasons unrelated to the guard under test.
 	if result.Meta["exit_code"] == "-1" {
 		t.Fatalf("expected approved require_escalated to bypass the MSYS guard, got blocked: %#v", result)
 	}
@@ -373,15 +359,12 @@ func TestExecCommandForegroundServerReturnsSessionAndServesHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreground server should return session_id, meta=%#v output=%q", start.Meta, start.Output)
 	}
-	// Stop the server even when a check below fails: a leaked helper keeps
-	// the test binary open, and Windows cannot delete an open file.
 	t.Cleanup(func() {
 		writeTool.Run(context.Background(), map[string]any{
 			"session_id": sessionID,
 			"chars":      "\u0003",
 		})
 	})
-	// A slow machine can need more than the first yield to start the helper.
 	output := start.Output
 	for deadline := time.Now().Add(30 * time.Second); parseListeningAddress(output) == "" && time.Now().Before(deadline); {
 		poll := writeTool.Run(context.Background(), map[string]any{
@@ -476,16 +459,6 @@ func TestExecToolResultSurfacesBufferTruncationOutsideByteBudget(t *testing.T) {
 	}
 }
 
-// TestCollectRespectsDeadlineUnderContinuousOutput asserts collect() returns
-// close to its requested deadline even while output keeps arriving. Before
-// the corresponding fix, the deadline was only checked in the branch reached
-// when drainString returns empty — a background process producing output
-// fast/continuously enough to keep the buffer perpetually non-empty could
-// theoretically starve that check indefinitely. This synthetic writer
-// (8 goroutines, tight loop) did not reliably reproduce that starvation under
-// Go's scheduler in practice — the reader still won the race often enough —
-// so this test doesn't prove the old code could hang; it just pins down the
-// intended behavior (bounded by wait) going forward.
 func resilientTempDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "qg-exec-interrupt-")
@@ -499,7 +472,6 @@ func resilientTempDir(t *testing.T) string {
 				return
 			}
 			if time.Now().After(deadline) {
-				// Best-effort: a leaked temp dir is not worth failing the test.
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -526,10 +498,6 @@ func TestWriteStdinInterruptTerminatesSession(t *testing.T) {
 		t.Fatalf("session_id is not numeric: %v", err)
 	}
 
-	// The operation under test: write_stdin "\x03" must itself terminate the
-	// session (exec_command.go's Ctrl-C branch). This is what the regression
-	// guards — terminating the session here directly would let the test pass even
-	// if that branch were deleted.
 	interrupted := writeTool.Run(context.Background(), map[string]any{
 		"session_id":    sessionID,
 		"chars":         "\x03",
@@ -582,14 +550,6 @@ func TestWriteStdinRejectsInputForNonTTYSession(t *testing.T) {
 	manager.Stop(sessionID)
 }
 
-// execTestRoot is t.TempDir with a cleanup that tolerates Windows still holding
-// the directory.
-//
-// A terminated process does not release its handles the instant the session
-// reports it exited, and Windows refuses to remove a directory with an open
-// handle where POSIX does not. t.TempDir's own cleanup removes once and fails
-// the test on a sharing violation, which turns ordinary teardown timing into a
-// test failure with nothing actually wrong underneath it.
 func execTestRoot(t *testing.T) string {
 	t.Helper()
 
@@ -604,9 +564,6 @@ func execTestRoot(t *testing.T) string {
 				return
 			}
 			if time.Now().After(deadline) {
-				// Deliberately not a failure. The directory is under the OS temp
-				// root and the process holding it has already been terminated, so
-				// the worst case is a stale directory, not a broken test.
 				t.Logf("test root %s still held after the cleanup deadline; leaving it", root)
 				return
 			}
@@ -635,28 +592,7 @@ func TestWriteStdinStopIntentTerminatesNonTTYSession(t *testing.T) {
 			t.Fatalf("session_id is not numeric: %v", err)
 		}
 
-		// Re-send the stop until the session reports it has exited, rather than
-		// waiting a fixed slice and asserting on whatever is true by then.
-		//
-		// A single 1s yield used to be enough because the session ran under
-		// cmd.exe. Under PowerShell the tree is slower to stand up and tear down,
-		// and the FIRST stop in a fresh process pays the interpreter's cold start,
-		// so it routinely returns with termination already under way but not
-		// finished. The old assertion read that as "the stop did not work" and
-		// failed, intermittently, on whichever of the two inputs happened to run
-		// first. CI never saw it because the runners have PowerShell 7 while a
-		// stock Windows box only has 5.1.
-		//
-		// Repeating the same input rather than polling with empty chars is
-		// deliberate: Terminate is a no-op against an already-dead tree, so it is
-		// safe to repeat, and it keeps the interrupt flag that an empty-chars poll
-		// would drop, which is what the interrupted assertion below needs.
 		var result Result
-		// Every poll's output is kept, not just the last one. Each Continue
-		// returns only what the session produced since the previous collection,
-		// so a marker printed just before the poll that observes the exit lands
-		// in the earlier result and would be invisible to a check against the
-		// final one alone.
 		var collected strings.Builder
 		deadline := time.Now().Add(30 * time.Second)
 		for {
@@ -682,14 +618,6 @@ func TestWriteStdinStopIntentTerminatesNonTTYSession(t *testing.T) {
 		if result.Meta["interrupted"] != "true" {
 			t.Fatalf("stop input %q should report interrupted metadata, meta=%#v output=%q", chars, result.Meta, result.Output)
 		}
-		// The session has to have been killed rather than allowed to finish.
-		// Without this the retry loop makes the test unfalsifiable: the helper
-		// sleeps 5s, well inside the deadline, so a terminate that did nothing at
-		// all would let the sleep end on its own and every assertion above would
-		// still hold. The interrupted flag does not close the hole either, since
-		// it echoes the request rather than the outcome. The helper prints this
-		// line only on the way out of a completed sleep, so its absence is what
-		// separates the two, and it says nothing about how long the loop took.
 		if strings.Contains(collected.String(), "long sleep finished") {
 			t.Fatalf("stop input %q let the session run to completion instead of terminating it, output=%q", chars, collected.String())
 		}
@@ -841,7 +769,6 @@ func TestWriteStdinReportsUnknownSession(t *testing.T) {
 	if result.Status != StatusError {
 		t.Fatalf("status = %s, want error", result.Status)
 	}
-	// The message must lead with recovery guidance and still identify the id.
 	if !strings.Contains(result.Output, "still-running exec_command") {
 		t.Fatalf("unknown-session error must carry recovery guidance, got: %q", result.Output)
 	}
@@ -850,8 +777,6 @@ func TestWriteStdinReportsUnknownSession(t *testing.T) {
 	}
 }
 
-// The runtime rejects session_id < 1 (intArg min 1); the advertised schema must
-// say the same so a model sees the constraint before it probes id 0.
 func TestWriteStdinSchemaPinsSessionIDMinimum(t *testing.T) {
 	schema := NewWriteStdinTool(nil).(writeStdinTool).parameters
 	prop, ok := schema.Properties["session_id"]
@@ -863,13 +788,6 @@ func TestWriteStdinSchemaPinsSessionIDMinimum(t *testing.T) {
 	}
 }
 
-// A missing, qg, negative, or non-integer session_id all mean the model has no
-// live session, so write_stdin returns the SAME recovery guidance the no-live-
-// session case uses (start a session with exec_command, or edit files directly),
-// not a terse "session_id must be at least 1" that gives no way forward and names
-// a minimum that nudges the model to probe ids 1, 2, 3... Sharing one id-invariant
-// message also keeps a single repeated-failure signature, so any mix of these
-// mistakes accumulates toward the halt instead of resetting the streak (#749).
 func TestWriteStdinRequiresPositiveSessionID(t *testing.T) {
 	tool := NewWriteStdinTool(newExecSessionManager())
 	want := UnknownExecSessionError(0)
@@ -937,8 +855,6 @@ func TestExecCommandInteractiveBlockSuggestsTTY(t *testing.T) {
 
 func TestExecCommandTTYSkipsInteractiveBlock(t *testing.T) {
 	tool := NewScopedExecCommandTool(t.TempDir(), nil, newExecSessionManager())
-	// ssh to a bogus host fails fast on its own; the point is that the
-	// interactive guard must not fire ahead of the tty path.
 	result := tool.Run(context.Background(), map[string]any{
 		"cmd": "ssh host.example.com", "tty": true, "yield_time_ms": 250,
 	})

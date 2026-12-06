@@ -81,7 +81,6 @@ func TestPermissionOptionsExposeApprovalCancelWhenSupplied(t *testing.T) {
 			t.Fatalf("permission card = %q, missing %q", got, want)
 		}
 	}
-	// The short cancel label must keep its hotkey at 50 columns.
 	narrow, _ := renderFocusedPermissionPrompt(request, 3, false, "", 50)
 	if narrowGot := plainRender(t, narrow); !strings.Contains(narrowGot, "[n]") {
 		t.Fatalf("permission card at 50 = %q, missing [n]", narrowGot)
@@ -248,7 +247,6 @@ func TestPermissionCursorMovesAndEnterConfirms(t *testing.T) {
 	m := pendingPermissionModel(t, func(d agent.PermissionDecision) {
 		decisions = append(decisions, permissionDecision(d.Action))
 	})
-	// 0 -> down 1 -> down 2 -> up 1 (session).
 	for _, key := range []rune{tea.KeyDown, tea.KeyDown, tea.KeyUp} {
 		updated, _ := m.Update(testKey(key))
 		m = updated.(model)
@@ -268,7 +266,7 @@ func TestPermissionCursorMovesAndEnterConfirms(t *testing.T) {
 
 func TestPermissionCursorWrapsWithUp(t *testing.T) {
 	m := pendingPermissionModel(t, func(agent.PermissionDecision) {})
-	updated, _ := m.Update(testKey(tea.KeyUp)) // 0 wraps to last (deny)
+	updated, _ := m.Update(testKey(tea.KeyUp))
 	m = updated.(model)
 	if want := len(permissionOptions(m.pendingPermission.request)) - 1; m.pendingPermission.cursor != want {
 		t.Fatalf("Up from 0 should wrap to %d, got %d", want, m.pendingPermission.cursor)
@@ -280,7 +278,7 @@ func TestPermissionHotkeysStillResolveDirectly(t *testing.T) {
 	m := pendingPermissionModel(t, func(d agent.PermissionDecision) {
 		got = append(got, permissionDecision(d.Action))
 	})
-	if _, cmd := m.Update(testKeyText("d")); cmd != nil { // hotkey ignores the cursor
+	if _, cmd := m.Update(testKeyText("d")); cmd != nil {
 		t.Fatal("'d' should resolve synchronously")
 	}
 	if len(got) != 1 || got[0] != permissionDecisionDeny {
@@ -288,8 +286,6 @@ func TestPermissionHotkeysStillResolveDirectly(t *testing.T) {
 	}
 }
 
-// feedbackRequest is a bash prompt whose decision set includes Cancel, so the
-// "tell QG what to do differently" row (and its [n] hotkey) is present.
 func feedbackRequest() agent.PermissionRequest {
 	request := testPromptPermissionRequest()
 	request.ToolName = "bash"
@@ -301,8 +297,6 @@ func feedbackRequest() agent.PermissionRequest {
 	return request
 }
 
-// The [n] "tell QG what to do differently" hotkey no longer resolves cancel
-// immediately: it opens the inline feedback field and sends nothing yet.
 func TestPermissionTellDifferentlyOpensFeedbackField(t *testing.T) {
 	var got []agent.PermissionDecision
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(d agent.PermissionDecision) {
@@ -318,8 +312,6 @@ func TestPermissionTellDifferentlyOpensFeedbackField(t *testing.T) {
 	}
 }
 
-// Typing an instruction and pressing Enter sends a Deny whose Reason is the
-// text, so the agent surfaces it to the model as the tool result.
 func TestPermissionFeedbackSubmitSendsDenyWithText(t *testing.T) {
 	var got []agent.PermissionDecision
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(d agent.PermissionDecision) {
@@ -344,8 +336,6 @@ func TestPermissionFeedbackSubmitSendsDenyWithText(t *testing.T) {
 	}
 }
 
-// Enter with an empty field falls back to a plain cancel (the option's prior
-// meaning), so opening the field and changing your mind is safe.
 func TestPermissionFeedbackEmptySubmitCancels(t *testing.T) {
 	var got []agent.PermissionDecision
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(d agent.PermissionDecision) {
@@ -359,7 +349,6 @@ func TestPermissionFeedbackEmptySubmitCancels(t *testing.T) {
 	}
 }
 
-// Esc in the feedback field returns to the option list without resolving.
 func TestPermissionFeedbackEscReturnsToOptions(t *testing.T) {
 	var got []agent.PermissionDecision
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(d agent.PermissionDecision) {
@@ -378,7 +367,7 @@ func TestPermissionFeedbackEscReturnsToOptions(t *testing.T) {
 
 func TestPermissionRenderEmitsHighlightedClickableOffsets(t *testing.T) {
 	request := agent.PermissionRequest{ToolName: "write_file", AvailableDecisions: testAllPermissionDecisions()}
-	card, offsets := renderFocusedPermissionPrompt(request, 2, false, "", 60) // cursor on future approval
+	card, offsets := renderFocusedPermissionPrompt(request, 2, false, "", 60)
 	if len(offsets) != len(permissionOptions(request)) {
 		t.Fatalf("offsets = %d, want %d", len(offsets), len(permissionOptions(request)))
 	}
@@ -411,12 +400,9 @@ func TestPermissionRenderShowsNetworkTargetAndHostScopedAlways(t *testing.T) {
 	}
 }
 
-// TestPermissionCursorCtrlU ensures Ctrl+U moves the permission cursor UP
-// (toward the first option). Regression: the original implementation moved
-// the cursor DOWN on Ctrl+U and UP on Ctrl+D.
 func TestPermissionCursorCtrlU(t *testing.T) {
 	m := pendingPermissionModel(t, func(agent.PermissionDecision) {})
-	m.pendingPermission.cursor = 2 // middle option
+	m.pendingPermission.cursor = 2
 
 	updated, _ := m.Update(testKeyCtrl('u'))
 	next := updated.(model)
@@ -425,12 +411,9 @@ func TestPermissionCursorCtrlU(t *testing.T) {
 	}
 }
 
-// TestPermissionCursorCtrlD ensures Ctrl+D moves the permission cursor DOWN
-// (toward the last option). Regression: the original implementation moved
-// the cursor UP on Ctrl+D and DOWN on Ctrl+U.
 func TestPermissionCursorCtrlD(t *testing.T) {
 	m := pendingPermissionModel(t, func(agent.PermissionDecision) {})
-	m.pendingPermission.cursor = 0 // first option
+	m.pendingPermission.cursor = 0
 
 	updated, _ := m.Update(testKeyCtrl('d'))
 	next := updated.(model)
@@ -439,12 +422,8 @@ func TestPermissionCursorCtrlD(t *testing.T) {
 	}
 }
 
-// TestShiftUpComposerGuard ensures Shift+Up does NOT scroll the transcript
-// when the composer has text, so it falls through to the input's own line
-// navigation.
 func TestShiftUpComposerGuard(t *testing.T) {
 	m := mouseTestModel()
-	// Add enough transcript rows so scrolling is valid.
 	for i := 0; i < 20; i++ {
 		m.transcript = appendRow(m.transcript, rowAssistant, "line")
 	}
@@ -459,11 +438,8 @@ func TestShiftUpComposerGuard(t *testing.T) {
 	}
 }
 
-// TestShiftDownComposerGuard ensures Shift+Down does NOT scroll the transcript
-// when the composer has text, falling through to the input's navigation.
 func TestShiftDownComposerGuard(t *testing.T) {
 	m := mouseTestModel()
-	// Add enough transcript rows so scrolling is valid.
 	for i := 0; i < 20; i++ {
 		m.transcript = appendRow(m.transcript, rowAssistant, "line")
 	}
@@ -478,13 +454,6 @@ func TestShiftDownComposerGuard(t *testing.T) {
 	}
 }
 
-// The highlighted permission option must use the selected-row tint, not the
-// brand chip. qgTheme.badge is the accent-filled chip for short labels
-// (" 0 ", " ASK ", " SPEC REVIEW "); using it for a whole row painted a
-// full-brightness accent slab across a card whose palette is deliberately amber
-// (warning), and skipped the card tint every other line composes onto. selBg is
-// the tint tuned for a highlighted row against a panel, and onSel is what every
-// other selectable list in the TUI uses.
 func TestFocusedPermissionSelectedRowUsesSelectionTintNotBrandChip(t *testing.T) {
 	request := agent.PermissionRequest{ToolName: "exec_command", SideEffect: "shell"}
 	card, _ := renderFocusedPermissionPrompt(request, 0, false, "", 70)
@@ -509,33 +478,21 @@ func TestFocusedPermissionSelectedRowUsesSelectionTintNotBrandChip(t *testing.T)
 		t.Errorf("selected row should carry the selection tint %s:\n%q", darkPalette.selBg, selected)
 	}
 
-	// The PERMISSION chip keeps its amber fill — the card must still read as a
-	// warning surface, so this fix must not flatten it.
 	if !strings.Contains(card, backgroundCode(darkPalette.amber)) {
 		t.Errorf("PERMISSION badge lost its amber fill:\n%q", card)
 	}
 
-	// The card BODY carries no warm permBg wash any more: it matches the other
-	// prompt cards (ask_user, spec) whose bodies are transparent. Warning identity
-	// comes from the amber badge + border, not a full-body tint that clashes on
-	// cool themes.
 	if strings.Contains(card, backgroundCode(darkPalette.permBg)) {
 		t.Errorf("permission card body still tinted with permBg %s; want a transparent body:\n%q", darkPalette.permBg, card)
 	}
 }
 
-// backgroundCode renders the SGR truecolor background sequence for a #rrggbb
-// palette entry, so assertions compare against the palette rather than
-// hardcoded numbers that drift when a theme is retuned.
 func backgroundCode(hex string) string {
 	var r, g, b int
 	fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b)
 	return fmt.Sprintf("48;2;%d;%d;%d", r, g, b)
 }
 
-// A focused permission prompt suppresses the composer: keys drive the card, so a
-// "descreva uma tarefa para o qg…" box below it is inert and misleading — and once the
-// feedback field is open, the shared input must not echo in both places.
 func TestComposerSuppressedDuringPermissionPrompt(t *testing.T) {
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(agent.PermissionDecision) {})
 	m.width, m.height = 96, 30
@@ -545,7 +502,6 @@ func TestComposerSuppressedDuringPermissionPrompt(t *testing.T) {
 		t.Errorf("composer must be hidden while a permission prompt is focused:\n%s", view)
 	}
 
-	// While typing feedback, the text lives on the card, not in a second box.
 	next, _ := m.Update(testKeyText("n"))
 	typed := typeRunes(t, next.(model), "use apply_patch")
 	tv := plainRender(t, typed.View())
@@ -557,10 +513,6 @@ func TestComposerSuppressedDuringPermissionPrompt(t *testing.T) {
 	}
 }
 
-// Entering feedback mode must not lose a composer draft (a half-typed or queued
-// next-turn message). The draft is restored whether feedback is submitted or
-// cancelled; only the feedback text (delivered via the decision Reason) is
-// consumed.
 func TestPermissionFeedbackPreservesComposerDraftOnSubmit(t *testing.T) {
 	var got []agent.PermissionDecision
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(d agent.PermissionDecision) {
@@ -605,16 +557,12 @@ func TestPermissionFeedbackPreservesComposerDraftOnCancel(t *testing.T) {
 	}
 }
 
-// Backspace on an empty permission feedback field must edit the feedback text,
-// never drop a staged attachment. The keyBackspace case runs before the typing
-// branch and, on an empty composer, would otherwise remove the last staged
-// image/doc — which savedDraft does not restore.
 func TestPermissionFeedbackBackspaceKeepsStagedAttachment(t *testing.T) {
 	m := pendingPermissionModelWithRequest(t, feedbackRequest(), func(agent.PermissionDecision) {})
 	m.pendingImages = []qgruntime.ImageBlock{{MediaType: "image/png"}}
 	m.pendingImageLabels = []string{"diagram.png"}
 
-	next, _ := m.Update(testKeyText("n")) // open feedback field (clears composer text)
+	next, _ := m.Update(testKeyText("n"))
 	after, _ := next.(model).Update(testKey(tea.KeyBackspace))
 	am := after.(model)
 
@@ -626,30 +574,19 @@ func TestPermissionFeedbackBackspaceKeepsStagedAttachment(t *testing.T) {
 	}
 }
 
-// No permission option row is clickable while the feedback field is open: the
-// renderer registers qg clickable offsets in typing mode, so a stray click
-// (Allow included) has no row to land on. This is the primary safety; the
-// !typing guard on the click resolver in handleTranscriptSelectionMouse is the
-// explicit second layer for if this early-return is ever refactored away.
 func TestPermissionFeedbackRendersNoClickableOptionsWhileTyping(t *testing.T) {
 	request := feedbackRequest()
 
-	// Option mode: rows are clickable.
 	_, optOffsets := renderFocusedPermissionPrompt(request, 0, false, "", 80)
 	if len(optOffsets) == 0 {
 		t.Fatal("precondition: option rows should be clickable in option mode")
 	}
-	// Feedback mode: no clickable rows.
 	_, typingOffsets := renderFocusedPermissionPrompt(request, 0, true, "some feedback", 80)
 	if typingOffsets != nil {
 		t.Fatalf("feedback mode must register no clickable option offsets, got %#v", typingOffsets)
 	}
 }
 
-// TestPendingPermissionRowWrapsScopeInsteadOfTruncating pins the no-cut
-// contract for the pending transcript line: at 50 columns the scope value no
-// longer fits beside the disclosure, so it wraps onto its own line instead
-// of losing its tail to an ellipsis.
 func TestPendingPermissionRowWrapsScopeInsteadOfTruncating(t *testing.T) {
 	event := &agent.PermissionEvent{
 		ToolName:   "web_fetch",

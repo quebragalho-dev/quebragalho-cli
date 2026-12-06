@@ -14,7 +14,6 @@ import (
 
 const readFileByteChunkMax = 64 * 1024
 
-// readFileLinePrefixSeparator follows the line number on every read_file line.
 const readFileLinePrefixSeparator = "→"
 
 type readFileTool struct {
@@ -46,10 +45,7 @@ func NewScopedReadFileTool(workspaceRoot string, scope PathScope) Tool {
 				Required:             []string{"path"},
 				AdditionalProperties: false,
 			},
-			safety: readOnlySafety("Reads file contents without modifying files."),
-			// ThreadSafe: FileTracker is mutex-guarded; concurrent reads of
-			// distinct paths are safe. Same-path calls still serialize via
-			// resource-key conflict detection in the agent parallel planner.
+			safety:       readOnlySafety("Reads file contents without modifying files."),
 			capabilities: ToolCapabilities{Effect: EffectReadOnly, ThreadSafe: true, ResourceKeys: fileResourceKeys},
 		},
 		workspaceRoot: normalizeWorkspaceRoot(workspaceRoot),
@@ -132,10 +128,6 @@ func (tool readFileTool) run(args map[string]any, options RunOptions, directBudg
 	if err != nil {
 		return errorResult("Error reading file " + relativePath + ": " + err.Error())
 	}
-	// Record the whole-file baseline (the raw bytes, matching what edit_file and
-	// write_file read) so a later write can detect an out-of-QG modification.
-	// Stat is best-effort: a missing FileInfo only drops the diagnostic size/mtime,
-	// not the authoritative content hash.
 	options.FileTracker.RecordHash(absolutePath, stats.hash, stats.info)
 	if byteMode {
 		result, seenStart, seenEnd := renderReadFileBytes(absolutePath, relativePath, stats.bytes, byteOffset, byteLimit)
@@ -201,14 +193,6 @@ func renderReadFileRange(absolutePath string, relativePath string, total int, st
 	if endLine == 0 || endLine > total {
 		endLine = total
 	}
-	// A backwards range (end_line < start_line) is a caller slip, not a fatal
-	// error. Recover the way an end_line past EOF is already recovered a few lines
-	// up (clamped down to the last line): clamp end_line UP to start_line and read
-	// just that one line. Erroring here instead cost the caller a whole retry for
-	// an off-by-arithmetic mistake, and it was inconsistent — start_line past EOF
-	// and end_line past EOF both recover gracefully; only this case hard-failed.
-	// The recovery is surfaced in the output (rangeNote) so it is never silent: the
-	// caller sees it read a different range than it asked for and why.
 	rangeNote := ""
 	if endLine < startLine {
 		rangeNote = fmt.Sprintf("(note: end_line %d was before start_line %d, so only line %d was read — pass end_line >= start_line to read a wider range)", endLine, startLine, startLine)
@@ -228,10 +212,6 @@ func renderReadFileRange(absolutePath string, relativePath string, total int, st
 		header = fmt.Sprintf("File: %s (lines %d-%d of %d)", relativePath, startLine, lastLine, total)
 	}
 
-	// The shared registry boundary applies the file policy after redaction. Its
-	// input still needs a bounded capture: retain the requested range's head and
-	// tail instead of materializing an arbitrarily large file in memory. Direct
-	// Tool.Run calls preserve the legacy prefix-only byte budget.
 	var budgetedOutput *outputBudgetBuilder
 	if maxBytes > 0 {
 		budgetedOutput = newOutputBudgetBuilder(maxBytes, "use offset/limit to request a smaller line range")
@@ -249,9 +229,6 @@ func renderReadFileRange(absolutePath string, relativePath string, total int, st
 		return errorResult("Error reading file " + relativePath + ": " + err.Error())
 	}
 	if truncated {
-		// The Truncated flag alone is invisible to the model in the rendered
-		// output, so it cannot tell a limit cut from a complete read. Make the
-		// cut explicit and tell it how to continue.
 		budgetedOutput.WriteString(fmt.Sprintf("\n\n[truncated: %d more line(s) in the requested range not shown; set offset=%d to continue]", endLine-lastLine, lastLine+1))
 	}
 
@@ -381,9 +358,6 @@ func appendReadFileRange(output *outputBudgetBuilder, path string, startLine int
 			if emitted > 0 {
 				output.WriteString("\n")
 			}
-			// Compact "N→" prefix: the padded "  N | " form cost ~19% of every
-			// read (about 1.5k tokens per 800-line file) and was re-sent on each
-			// later call; no consumer parses it, and models read "N→" natively.
 			output.WriteString(strconv.Itoa(lineNumber))
 			output.WriteString(readFileLinePrefixSeparator)
 			output.WriteString(string(trimLineBreak(raw, ended)))

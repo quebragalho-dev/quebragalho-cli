@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/skills"
 )
 
-// newSkillTestModel builds a model with an injected skills loader (and the
-// matching palette metadata), no filesystem involved.
 func newSkillTestModel(t *testing.T, installed ...skills.Skill) model {
 	t.Helper()
 	infos := make([]agent.SkillInfo, 0, len(installed))
@@ -62,15 +60,11 @@ func TestSkillCommandWithoutArgs(t *testing.T) {
 	if !transcriptContains(next.transcript, "Review the diff for correctness.") {
 		t.Fatalf("bare skill invocation should submit the body, got %#v", next.transcript)
 	}
-	// A bare invocation carries the ask-first note: instructions with no target
-	// must make the model ask ("which PR?") instead of improvising one.
 	if !transcriptContains(next.transcript, "ask for them first") {
 		t.Fatalf("bare invocation should carry the clarify-first note, got %#v", next.transcript)
 	}
 }
 
-// An invocation WITH a request must not carry the ask-first note — the user
-// already said what to apply the skill to.
 func TestSkillCommandWithArgsHasNoClarifyNote(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "reviewer", Content: "Review the diff."})
 
@@ -81,8 +75,6 @@ func TestSkillCommandWithArgsHasNoClarifyNote(t *testing.T) {
 	}
 }
 
-// A skill's frontmatter name is free-form; invocation matches its lowercased
-// slash form.
 func TestSkillCommandNameIsCaseInsensitive(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "Deploy-Checks", Content: "Check things."})
 
@@ -93,7 +85,6 @@ func TestSkillCommandNameIsCaseInsensitive(t *testing.T) {
 	}
 }
 
-// Precedence: a user command (.qg/commands) shadows a same-named skill.
 func TestUserCommandShadowsSkill(t *testing.T) {
 	root := t.TempDir()
 	writeUserCommand(t, root, "greet.md", "Say hello from the user command.")
@@ -112,8 +103,6 @@ func TestUserCommandShadowsSkill(t *testing.T) {
 	}
 }
 
-// An empty skill body is a real, named match — surface the problem instead of
-// falling through to a misleading "unknown command".
 func TestSkillCommandEmptyBody(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "hollow", Path: "/skills/hollow/SKILL.md"})
 
@@ -174,15 +163,13 @@ func TestSkillAppearsInAutocomplete(t *testing.T) {
 	}
 }
 
-// A skill shadowed by a builtin (or its alias) or a user command would be dead
-// at dispatch time, so the palette must not advertise it.
 func TestShadowedSkillNotSuggested(t *testing.T) {
 	root := t.TempDir()
 	writeUserCommand(t, root, "deploy.md", "User deploy.")
 	installed := []skills.Skill{
-		{Name: "help", Content: "x"},     // builtin collision
-		{Name: "sessions", Content: "x"}, // builtin ALIAS collision (/resume alias)
-		{Name: "deploy", Content: "x"},   // user-command collision
+		{Name: "help", Content: "x"},
+		{Name: "sessions", Content: "x"},
+		{Name: "deploy", Content: "x"},
 	}
 	infos := make([]agent.SkillInfo, 0, len(installed))
 	for _, s := range installed {
@@ -194,9 +181,6 @@ func TestShadowedSkillNotSuggested(t *testing.T) {
 		AgentOptions: agent.Options{Skills: infos},
 	})
 
-	// Assert on the advertised NAME with a skill-marked Desc, not on the exact
-	// fallback Desc format — the invariant is that no skill row carries a
-	// builtin/user-command name, regardless of description wording.
 	for _, token := range []string{"/hel", "/ses", "/dep"} {
 		for _, s := range m.matchSkillSuggestions(token) {
 			if s.Name == "/help" || s.Name == "/sessions" || s.Name == "/deploy" {
@@ -206,7 +190,6 @@ func TestShadowedSkillNotSuggested(t *testing.T) {
 	}
 }
 
-// Invalid slash shapes (spaces etc.) and a bare "/" must not surface skills.
 func TestSkillSuggestionEdgeCases(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "has space", Description: "not invocable", Content: "x"})
 
@@ -225,7 +208,6 @@ func TestSkillsCommandResolves(t *testing.T) {
 	}
 }
 
-// With skills installed, /skills opens a searchable picker (like /model).
 func TestSkillsCommandOpensPicker(t *testing.T) {
 	m := newSkillTestModel(t,
 		skills.Skill{Name: "deploy-checks", Description: "Run the pre-deploy suite.", Content: "x"},
@@ -244,15 +226,11 @@ func TestSkillsCommandOpensPicker(t *testing.T) {
 	if labels["/deploy-checks"] != "deploy-checks" {
 		t.Fatalf("slash-invocable skill should show its slash form, got %#v", labels)
 	}
-	// A non-slash-shaped name is still selectable (bare label, exact-name value).
 	if labels["has space"] != "has space" {
 		t.Fatalf("non-slash skill should be listed bare but selectable, got %#v", labels)
 	}
 }
 
-// Enter on a picker row fills the composer with "/name " so the user can add
-// their request (which PR? which file?) before submitting — it must NOT fire
-// the skill with no request attached.
 func TestSkillPickerEnterFillsComposer(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "reviewer", Content: "Review the diff for correctness."})
 
@@ -273,7 +251,6 @@ func TestSkillPickerEnterFillsComposer(t *testing.T) {
 		t.Fatalf("skill must not run before the user submits, got %#v", after.transcript)
 	}
 
-	// A second Enter submits the (bare) invocation and runs the skill.
 	final, _ := after.Update(testKey(tea.KeyEnter))
 	done := final.(model)
 	if !transcriptContains(done.transcript, "Review the diff for correctness.") {
@@ -281,8 +258,6 @@ func TestSkillPickerEnterFillsComposer(t *testing.T) {
 	}
 }
 
-// Picker selection is by exact name, so a skill shadowed by a builtin (dead on
-// the slash path) is still runnable from the picker.
 func TestSkillPickerRunsBuiltinShadowedSkill(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "help", Description: "shadowed", Content: "Shadowed skill body."})
 
@@ -308,9 +283,6 @@ func TestSkillsCommandEmptyState(t *testing.T) {
 	}
 }
 
-// Run-state guards: a skill message must not race an active run — it queues
-// RAW. The FIFO re-expands on drain (spec bullet 7/8), so the body is not on
-// the queue; /retry and ↑ both see the typed line.
 func TestSkillInvocationQueuedWhileRunPending(t *testing.T) {
 	m := newSkillTestModel(t, skills.Skill{Name: "reviewer", Content: "Review the diff."})
 	m.pending = true
@@ -352,15 +324,11 @@ func TestSkillInvocationWarnsDuringCompaction(t *testing.T) {
 	if !transcriptContains(next.transcript, "Compaction is running") {
 		t.Fatalf("compaction warning expected, got %#v", next.transcript)
 	}
-	// The typed invocation is restored for an easy re-submit (the dispatch path
-	// cleared the composer before the guard could fire).
 	if got := next.input.Value(); got != "/reviewer" {
 		t.Fatalf("typed invocation should be restored into the composer, got %q", got)
 	}
 }
 
-// The same guard now protects user commands (previously they could start a
-// second concurrent run).
 func TestUserCommandQueuedWhileRunPending(t *testing.T) {
 	root := t.TempDir()
 	writeUserCommand(t, root, "greet.md", "Say hello to $1.")
@@ -376,10 +344,6 @@ func TestUserCommandQueuedWhileRunPending(t *testing.T) {
 	}
 }
 
-// A user command queued mid-turn with skill tokens inside its args must not
-// expand them when the FIFO drains: the args belong to the command (spec
-// bullet 5). Raw queuing makes the drain re-resolve the command exactly like
-// the immediate path.
 func TestUserCommandQueuedArgsNeverExpandSkillsOnDrain(t *testing.T) {
 	root := t.TempDir()
 	writeUserCommand(t, root, "greet.md", "Say hello to $1.")
@@ -408,8 +372,6 @@ func TestUserCommandQueuedArgsNeverExpandSkillsOnDrain(t *testing.T) {
 	}
 }
 
-// Two skills whose names collide after lowercasing map to one slash name; only
-// the one dispatch will run may be advertised.
 func TestCaseCollidingSkillsAdvertisedOnce(t *testing.T) {
 	m := newSkillTestModel(t,
 		skills.Skill{Name: "Deploy", Description: "wins", Content: "a"},
@@ -430,8 +392,6 @@ func TestCaseCollidingSkillsAdvertisedOnce(t *testing.T) {
 	}
 }
 
-// The palette reads through the loader, so a skill installed mid-session (the
-// loader's next result) appears without a restart.
 func TestSkillPaletteReadsThroughLoader(t *testing.T) {
 	installed := []skills.Skill{}
 	m := newModel(context.Background(), Options{

@@ -28,8 +28,6 @@ func TestRecorderSpanAccumulates(t *testing.T) {
 	if got < 3*time.Millisecond {
 		t.Fatalf("generation span did not accumulate across stamps; got %v", got)
 	}
-	// Spans are stored as occurrences (one entry per stamp), not merged by name,
-	// so the recorder can derive parent/child nesting by interval containment.
 	if len(tr.Spans) != 2 {
 		t.Fatalf("expected two generation span occurrences, got %d", len(tr.Spans))
 	}
@@ -55,7 +53,7 @@ func TestRecorderFirstTokenOnce(t *testing.T) {
 	r.Start()
 	r.StampFirstToken()
 	first := r.Finish().FirstTokenAt
-	r.StampFirstToken() // no-op after Finish; should not panic
+	r.StampFirstToken()
 	if r.Finish().FirstTokenAt != first {
 		t.Fatal("StampFirstToken should not move the timestamp after the first stamp")
 	}
@@ -72,8 +70,6 @@ func TestFinishSnapshotIsCopy(t *testing.T) {
 }
 
 func TestFinishFreezesState(t *testing.T) {
-	// Once Finish returns a snapshot, the recorder is frozen: later stamps must
-	// not mutate its state, so a second Finish yields the same trace.
 	r := NewRecorder("s", "r", "")
 	r.Start()
 	r.Counter(CounterToolCalls, 2)
@@ -81,7 +77,6 @@ func TestFinishFreezesState(t *testing.T) {
 	r.StampFirstToken()
 	first := r.Finish()
 
-	// Post-finish stamps of every kind must be dropped.
 	r.Counter(CounterToolCalls, 100)
 	r.RecordSpan(SpanGeneration, 100*time.Millisecond)
 	r.StampFirstToken()
@@ -214,7 +209,6 @@ func TestWriteNDJSONMatchesAgentevalContract(t *testing.T) {
 		}
 	}
 
-	// Each line must be valid JSON.
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -262,22 +256,14 @@ func (errWriter) Write(p []byte) (int, error) { return 0, errors.New("write fail
 func TestAttributionRatio(t *testing.T) {
 	r := NewRecorder("s", "r", "")
 	r.Start()
-	// Two sequential, non-overlapping spans (RecordSpan synthesizes them
-	// back-to-back from the cursor) so neither contains the other: both are
-	// top-level and AttributedDuration is their sum with no double-counting.
 	r.RecordSpan(SpanGeneration, 10*time.Millisecond)
 	r.RecordSpan(SpanToolExecution, 10*time.Millisecond)
 	tr := r.Finish()
 
-	// Attributed time is the deterministic sum of top-level span durations; it
-	// does not depend on wall-clock timing.
 	if want := 20 * time.Millisecond; tr.AttributedDuration() != want {
 		t.Fatalf("attributed = %v, want %v", tr.AttributedDuration(), want)
 	}
 
-	// AttributionRatio is Coverage — the fraction of wall covered by the union
-	// of span intervals, capped at 1.0. It never exceeds 1 (no double-counting
-	// of overlapping/nested spans), and equals Coverage by definition.
 	if got := tr.AttributionRatio(); got > 1 {
 		t.Fatalf("attribution ratio = %v, must never exceed 1", got)
 	}
@@ -287,16 +273,10 @@ func TestAttributionRatio(t *testing.T) {
 }
 
 func TestCoverageExcludesDoubleCountAndCaps(t *testing.T) {
-	// A nested span (provider_connect inside generation) must NOT push coverage
-	// above 1, and the parent's exclusive time must subtract the child's interval.
 	r := NewRecorder("s", "r", "")
 	r.Start()
-	// Synthesize a containing generation interval of 100ms, then a provider_connect
-	// recorded after it so its interval sits fully inside generation's.
 	gen := r.Span(SpanGeneration)
 	time.Sleep(2 * time.Millisecond)
-	// Record a provider_connect that starts after generation started and ends
-	// before generation ends: nested, so it is the child of generation.
 	pc := r.Span(SpanProviderConnect)
 	time.Sleep(1 * time.Millisecond)
 	pc.End()
@@ -315,8 +295,6 @@ func TestCoverageExcludesDoubleCountAndCaps(t *testing.T) {
 			pcParent = s.Parent
 		}
 	}
-	// provider_connect has no children, so its exclusive time equals its own
-	// duration and is positive.
 	if pcExclusive <= 0 {
 		t.Fatalf("provider_connect exclusive = %v, want > 0", pcExclusive)
 	}
@@ -326,8 +304,6 @@ func TestCoverageExcludesDoubleCountAndCaps(t *testing.T) {
 	if genParent != "" {
 		t.Fatalf("generation should be top-level, got parent %q", genParent)
 	}
-	// generation's exclusive time must be its duration minus provider_connect's
-	// interval, not its full duration.
 	if genExclusive >= tr.Span(SpanGeneration) {
 		t.Fatalf("generation exclusive = %v should be less than its inclusive %v (child subtracted)",
 			genExclusive, tr.Span(SpanGeneration))
@@ -338,8 +314,6 @@ func TestCoverageExcludesDoubleCountAndCaps(t *testing.T) {
 }
 
 func TestAttributionRatioZeroWall(t *testing.T) {
-	// A trace with no completed run has qg wall and a defined-qg ratio
-	// (covers the divide-by-qg guard).
 	tr := &TurnTrace{}
 	if got := tr.AttributionRatio(); got != 0 {
 		t.Fatalf("qg-wall ratio = %v, want 0", got)
@@ -366,13 +340,10 @@ func TestReadNDJSONRoundTrip(t *testing.T) {
 	r.Start()
 	r.RecordSpan(SpanToolPartition, 10*time.Millisecond)
 	r.RecordSpan(SpanGeneration, 50*time.Millisecond)
-	r.RecordSpan(SpanGeneration, 5*time.Millisecond) // accumulates to 55ms
+	r.RecordSpan(SpanGeneration, 5*time.Millisecond)
 	r.Counter(CounterModelRequests, 3)
 	r.Counter(CounterToolCalls, 7)
 	r.StampFirstToken()
-	// Two prefix_hash events so the round-trip test covers the third
-	// event type. Insertion order is preserved by the parser (no sort
-	// is applied on read or write).
 	r.EmitPrefixHash(PrefixHash{
 		SystemPromptHash:       "system1",
 		BaseInstructionsHash:   "b1",
@@ -423,8 +394,6 @@ func TestReadNDJSONRoundTrip(t *testing.T) {
 	if parsed.FirstTokenAt.IsZero() {
 		t.Fatal("first_token_at lost in round-trip")
 	}
-	// prefix_hash round-trip: two events, in insertion order, with all hash
-	// fields and the invalidation reason preserved exactly.
 	if len(parsed.PrefixHashes) != 2 {
 		t.Fatalf("expected 2 prefix_hash events after round-trip, got %d", len(parsed.PrefixHashes))
 	}
@@ -472,7 +441,6 @@ func TestWriteNDJSONOmitsEmptyPrefixInvalidationReason(t *testing.T) {
 }
 
 func TestReadNDJSONRejectsNonTrace(t *testing.T) {
-	// A file with content but no type:trace header is never a valid empty trace.
 	if _, err := ReadNDJSON(strings.NewReader("not json at all\n")); err == nil {
 		t.Fatal("expected error for non-JSON input with no trace header")
 	}
@@ -482,9 +450,6 @@ func TestReadNDJSONRejectsNonTrace(t *testing.T) {
 }
 
 func TestReadNDJSONRejectsHeaderOnly(t *testing.T) {
-	// A header with no recoverable spans, counters, or prefix hashes is
-	// corrupt/truncated, not empty. prefix_hash is now a third valid
-	// event type, so a header with only prefix_hash events is accepted.
 	header := `{"type":"trace","name":"run","session_id":"s","run_id":"r"}` + "\n"
 	if _, err := ReadNDJSON(strings.NewReader(header)); err == nil {
 		t.Fatal("expected error for a trace header with no spans, counters, or prefix hashes")
@@ -492,10 +457,6 @@ func TestReadNDJSONRejectsHeaderOnly(t *testing.T) {
 }
 
 func TestReadNDJSONRejectsEmpty(t *testing.T) {
-	// Empty or blank-only input means emission never produced a trace line
-	// (e.g. the agent crashed before writing the header, or --trace was not
-	// honored). That must surface as an error so the harness records a
-	// TraceIssue rather than treating a crashed run as clean qg-attribution.
 	if _, err := ReadNDJSON(strings.NewReader("")); err == nil {
 		t.Fatal("expected error for empty input")
 	}
@@ -505,10 +466,6 @@ func TestReadNDJSONRejectsEmpty(t *testing.T) {
 }
 
 func TestExclusiveZeroRoundTrips(t *testing.T) {
-	// A parent whose children exactly tile its interval has exclusive time 0.
-	// That 0 must survive a write-then-read round-trip — overwriting it with the
-	// inclusive Duration on re-parse re-introduces the double-counting the
-	// exclusive-time model exists to prevent.
 	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	spans := []Span{
 		{Name: SpanGeneration, Start: base, End: base.Add(100 * time.Millisecond), Duration: 100 * time.Millisecond},
@@ -544,9 +501,6 @@ func TestExclusiveZeroRoundTrips(t *testing.T) {
 	if parsedGenExclusive != 0 {
 		t.Fatalf("generation exclusive after round-trip = %v, want 0 (a written exclusive_ms:0 must be preserved, not overwritten with Duration)", parsedGenExclusive)
 	}
-	// The harness ranks by exclusive; the sum of exclusive across the run must
-	// equal the wall (children carry the time, the parent contributes 0), with
-	// no double-count.
 	var exclusiveSum time.Duration
 	for _, s := range parsed.Spans {
 		exclusiveSum += s.Exclusive
@@ -557,11 +511,6 @@ func TestExclusiveZeroRoundTrips(t *testing.T) {
 }
 
 func TestIdenticalIntervalsNoCycle(t *testing.T) {
-	// Two spans stamped at the exact same [start, end] would, under a symmetric
-	// containment check, pick each other as parent and form a 2-cycle, dropping
-	// both from top-level and zeroing AttributedDuration. The tie-break must
-	// keep one top-level so AttributedDuration stays correct (no cycle, no
-	// double-count).
 	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	spans := []Span{
 		{Name: SpanGeneration, Start: base, End: base.Add(100 * time.Millisecond), Duration: 100 * time.Millisecond},
@@ -584,8 +533,6 @@ func TestIdenticalIntervalsNoCycle(t *testing.T) {
 	if topLevel != 1 {
 		t.Fatalf("expected exactly one top-level span for co-extensive pair, got %d (parents=%v)", topLevel, parents)
 	}
-	// AttributedDuration is the single top-level span's duration — not 0 (cycle)
-	// and not 2x (siblings double-count).
 	tr := &TurnTrace{StartedAt: base, CompletedAt: base.Add(100 * time.Millisecond), Spans: spans}
 	if got := tr.AttributedDuration(); got != 100*time.Millisecond {
 		t.Fatalf("AttributedDuration = %v, want 100ms (one top-level span, no cycle)", got)
@@ -593,11 +540,9 @@ func TestIdenticalIntervalsNoCycle(t *testing.T) {
 }
 
 func TestCounterPrecisionRoundTrip(t *testing.T) {
-	// Counter values decode through json.Number so an int64 above 2^53
-	// round-trips exactly instead of losing precision via float64.
 	r := NewRecorder("s", "r", "")
 	r.Start()
-	const big = int64(1<<53 + 1) // 9007199254740993 — not representable exactly as float64
+	const big = int64(1<<53 + 1)
 	r.Counter(CounterInputTokens, big)
 	tr := r.Finish()
 

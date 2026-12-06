@@ -6,14 +6,10 @@ import (
 	"time"
 )
 
-// MessageRole identifies the origin of a conversation message.
 type MessageRole string
 
-// StreamEventType identifies one event in a provider completion stream.
 type StreamEventType string
 
-// AgentEventType is the stable PRD-level event stream shared by TUI,
-// headless output, sessions, and future editor integrations.
 type AgentEventType string
 
 const (
@@ -35,79 +31,49 @@ const (
 )
 
 const (
-	StreamEventText StreamEventType = "text"
-	// StreamEventReasoning carries live reasoning deltas that must never be
-	// folded into answer text or persisted as assistant content.
-	StreamEventReasoning     StreamEventType = "reasoning"
-	StreamEventToolCallStart StreamEventType = "tool-call-start"
-	StreamEventToolCallDelta StreamEventType = "tool-call-delta"
-	StreamEventToolCallEnd   StreamEventType = "tool-call-end"
-	// StreamEventToolCallDropped signals the model attempted a tool call that
-	// was malformed (no usable name/id) and could not be dispatched. The agent
-	// uses this to ask the model to retry instead of silently ending the turn.
+	StreamEventText            StreamEventType = "text"
+	StreamEventReasoning       StreamEventType = "reasoning"
+	StreamEventToolCallStart   StreamEventType = "tool-call-start"
+	StreamEventToolCallDelta   StreamEventType = "tool-call-delta"
+	StreamEventToolCallEnd     StreamEventType = "tool-call-end"
 	StreamEventToolCallDropped StreamEventType = "tool-call-dropped"
 	StreamEventUsage           StreamEventType = "usage"
 	StreamEventDone            StreamEventType = "done"
 	StreamEventError           StreamEventType = "error"
 )
 
-// Normalized terminal finish reasons for responses that did not end normally.
-// Providers map their native stop reasons onto these so consumers can detect a
-// truncated or filtered response regardless of which provider produced it. A
-// normal completion leaves the finish reason empty.
 const (
-	// FinishReasonLength means the response was truncated at the output token
-	// cap (OpenAI finish_reason=="length", Anthropic stop_reason=="max_tokens",
-	// Gemini finishReason=="MAX_TOKENS").
-	FinishReasonLength = "length"
-	// FinishReasonContentFilter means the response was withheld or cut off by a
-	// content/safety filter (OpenAI finish_reason=="content_filter",
-	// Gemini finishReason=="SAFETY").
+	FinishReasonLength        = "length"
 	FinishReasonContentFilter = "content_filter"
 )
 
-// ToolCall is a normalized assistant request to run a tool.
 type ToolCall struct {
 	ID             string
 	ProviderCallID string
 	Name           string
 	Arguments      string
-	// Freeform reports that Arguments is raw tool input rather than a JSON
-	// object. Only providers that advertise a matching freeform definition set
-	// it; ordinary function calls remain unchanged.
-	Freeform bool
-	// Signature carries a provider's opaque reasoning signature bound to this call
-	// (Gemini attaches a thoughtSignature to a functionCall part). It must be
-	// echoed back with the call on later turns or the provider may reject the
-	// multi-turn function-calling conversation. Empty for providers that do not
-	// use it. Only the originating adapter interprets it.
-	Signature string
+	Freeform       bool
+	Signature      string
 }
 
-// ReasoningBlock is a provider-emitted reasoning artifact that must be replayed
-// verbatim on later turns or the provider rejects the (tool-using) conversation:
-// Anthropic requires thinking / redacted_thinking blocks be passed back with
-// their signatures. Only the adapter named by Provider interprets a block; other
-// adapters ignore foreign blocks, so a mid-run provider switch is safe.
 type ReasoningBlock struct {
-	Provider  string // adapter that produced and can replay this block ("anthropic", "gemini")
-	Type      string // provider block type ("thinking", "redacted_thinking")
-	Text      string // human-readable reasoning text (empty for redacted/opaque blocks)
-	Signature string // cryptographic signature the provider requires on replay
-	Data      string // opaque provider payload (e.g. Anthropic redacted_thinking data)
+	Provider  string
+	Type      string
+	Text      string
+	Signature string
+	Data      string
 }
 
-// Message is a normalized conversation turn passed to providers.
 type Message struct {
 	Role               MessageRole
 	Content            string
 	ToolCalls          []ToolCall
 	ToolCallID         string
 	ToolCallProviderID string
-	IsError            bool             // tool-result status; ignored for non-tool messages
-	ChangedFiles       []string         // durable tool-result mutation targets; ignored by providers
-	Images             []ImageBlock     // optional; nil for text-only messages
-	Reasoning          []ReasoningBlock // optional; preserved thinking blocks to replay
+	IsError            bool
+	ChangedFiles       []string
+	Images             []ImageBlock
+	Reasoning          []ReasoningBlock
 }
 
 type ToolDefinitionType string
@@ -123,8 +89,6 @@ type ToolDefinitionFormat struct {
 	Definition string `json:"definition"`
 }
 
-// ToolDefinition describes a model-visible function or freeform tool. Type is
-// empty for the legacy function shape; Format is used only by freeform tools.
 type ToolDefinition struct {
 	Name        string
 	Description string
@@ -133,29 +97,16 @@ type ToolDefinition struct {
 	Format      *ToolDefinitionFormat
 }
 
-// TokenUsage accepts provider-specific token aliases before normalization.
 type TokenUsage struct {
 	InputTokens       int
 	PromptTokens      int
 	CachedInputTokens int
-	// CacheWriteTokens is the cache-creation (cache-write) portion of the input,
-	// billed at a premium rate by providers that support it (e.g. Anthropic).
-	// Like CachedInputTokens it is a SUBSET of InputTokens, not additive.
-	CacheWriteTokens int
-	OutputTokens     int
-	CompletionTokens int
-	ReasoningTokens  int
+	CacheWriteTokens  int
+	OutputTokens      int
+	CompletionTokens  int
+	ReasoningTokens   int
 }
 
-// Usage records normalized token accounting reported by a provider.
-//
-// Token accounting is consistent across providers: InputTokens is the TOTAL
-// prompt size (uncached + cache-read + cache-write); CachedInputTokens (cache
-// read, discounted) and CacheWriteTokens (cache creation, premium) are subsets
-// of it, so uncached input = InputTokens - CachedInputTokens - CacheWriteTokens.
-// OutputTokens is the TOTAL output size, including hidden reasoning tokens when
-// a provider reports them separately; ReasoningTokens is a subset of OutputTokens,
-// not an additive count.
 type Usage struct {
 	ModelID           string
 	Elapsed           time.Duration
@@ -166,14 +117,9 @@ type Usage struct {
 	CachedInputTokens int
 	CacheWriteTokens  int
 	ReasoningTokens   int
-	// Summarizer marks usage from the compaction summarizer's own provider
-	// calls. It rides the normal OnUsage accounting (its cost still counts)
-	// but surfaces skip it for cache-prefix attribution: a summary request
-	// has its own prefix and must never explain the next main call's hit.
-	Summarizer bool
+	Summarizer        bool
 }
 
-// TotalTokens returns prompt plus completion tokens.
 func (usage Usage) TotalTokens() int {
 	return usage.EffectiveInputTokens() + usage.EffectiveOutputTokens()
 }
@@ -204,84 +150,44 @@ func (usage Usage) VisibleOutputTokens() int {
 	return visible
 }
 
-// StreamEvent is one normalized event emitted by a streaming provider.
 type StreamEvent struct {
 	Type               StreamEventType
 	Content            string
 	ToolCallID         string
 	ToolCallProviderID string
 	ToolName           string
-	ToolCallSignature  string // opaque reasoning signature bound to this call (Gemini thoughtSignature)
+	ToolCallSignature  string
 	ToolCallFreeform   bool
 	ArgumentsFragment  string
 	Usage              Usage
 	Error              string
-	// Err carries the provider's typed failure (see providerio.StatusError)
-	// alongside the human-readable Error string. The agent recovers it with
-	// errors.As so the retry wait honors the server's Retry-After instead of
-	// re-parsing text. Nil for transport failures and successes.
-	Err error
-	// ResponseID is the provider's completed response identifier when one is
-	// available. Stateful turn sessions use it to chain a later compatible
-	// request; ordinary providers and consumers leave it empty.
-	ResponseID string
-	// FinishReason carries the provider's normalized terminal stop reason when a
-	// response did not end normally (e.g. FinishReasonLength when the output hit
-	// the token cap, or FinishReasonContentFilter when it was filtered). It is
-	// empty for a normal completion. Providers set it on the terminal/done event.
-	FinishReason string
-	// ReasoningBlocks carries completed reasoning artifacts (Anthropic thinking /
-	// redacted_thinking blocks) that must be preserved for replay. Providers attach
-	// them to the terminal/done event; the collector accumulates them.
-	ReasoningBlocks []ReasoningBlock
+	Err                error
+	ResponseID         string
+	FinishReason       string
+	ReasoningBlocks    []ReasoningBlock
 }
 
-// CompletionRequest groups provider input messages and available tools.
 type CompletionRequest struct {
-	Messages []Message
-	Tools    []ToolDefinition
-	// ReasoningEffort, when non-empty, asks a reasoning-capable model to spend the
-	// given level of thinking effort ("minimal"/"low"/"medium"/"high"). Each
-	// provider adapter maps it to its own API shape (OpenAI reasoning_effort,
-	// Anthropic/Gemini thinking budgets) and ignores it for models that do not
-	// support reasoning. Empty means "let the provider decide".
+	Messages        []Message
+	Tools           []ToolDefinition
 	ReasoningEffort string
-	// PromptCacheKey, when non-empty, is an opaque stable identifier for the
-	// conversation (the session ID). Providers with server-side prefix-cache
-	// routing forward it — OpenAI `prompt_cache_key` — so consecutive requests
-	// land on a replica that already holds the cached prompt prefix instead of
-	// re-billing the full prefix each turn. Providers without an equivalent
-	// ignore it.
-	PromptCacheKey string
+	PromptCacheKey  string
 }
 
-// Provider streams normalized completion events for one request.
 type Provider interface {
 	StreamCompletion(ctx context.Context, request CompletionRequest) (<-chan StreamEvent, error)
 }
 
-// ImageBlock is a normalized image attachment carried on a Message. Data is the
-// RAW decoded image bytes (no base64, no data: prefix); each provider encodes it
-// into its own wire format. MediaType is a normalized MIME, e.g. "image/png".
 type ImageBlock struct {
 	MediaType string
 	Data      []byte
 }
 
-// NormalizeImageMediaType canonicalizes a caller-supplied image type to one of
-// the allow-listed MIME strings (image/png, image/jpeg, image/gif, image/webp)
-// or "" when the input is outside the allow-list (the caller then rejects it).
-//
-// It lowercases and trims the input, strips a leading "data:<m>;base64," prefix
-// (using <m>), maps a bare png|jpeg|jpg|gif|webp to image/<x> (jpg->jpeg), and
-// passes through an already-image/<x> value in the allow-list (image/jpg is
-// also folded to image/jpeg). It is pure and has no dependencies.
 func NormalizeImageMediaType(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if s == "" {
 		return ""
 	}
-	// Strip a data: URI wrapper, keeping the media type between "data:" and ";".
 	if rest, ok := strings.CutPrefix(s, "data:"); ok {
 		if i := strings.IndexByte(rest, ';'); i >= 0 {
 			s = rest[:i]

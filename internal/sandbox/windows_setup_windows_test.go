@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// A SETUP DONE ELSEWHERE MUST NOT BRICK THIS FOLDER: THE RUNNER HEALS IT.
-//
-// The marker holds another workspace's plan only. ensureWindowsSandboxSetup
-// applies this workspace's plan on demand (user-owned paths need no
-// elevation), records it, and from then on the command validates.
 func TestWindowsEnsureSandboxSetupHealsAnotherWorkspace(t *testing.T) {
 	home := t.TempDir()
 	workspaceA := t.TempDir()
@@ -52,19 +47,12 @@ func TestWindowsEnsureSandboxSetupHealsAnotherWorkspace(t *testing.T) {
 	if err := ValidateWindowsSandboxSetupMarker(setupB); err != nil {
 		t.Fatalf("ValidateWindowsSandboxSetupMarker B after ensure: %v", err)
 	}
-	// The on-demand apply is a real apply: .qg was materialized and denied.
 	qgDir := filepath.Join(workspaceB, ".qg")
 	if info, err := os.Stat(qgDir); err != nil || !info.IsDir() {
 		t.Fatalf("on-demand apply did not materialize %s: %v", qgDir, err)
 	}
 }
 
-// A CLEANED-UP RUNTIME TREE MUST COME BACK GRANTED, NOT JUST RECREATED.
-//
-// Deleting the QG runtime dirs (30-day cleanup) and letting them be recreated
-// without the capability ACE leaves TEMP unwritable with a valid marker. The
-// ensure step recreates whatever is missing and re-grants the write-root
-// capability allow ACE; a second run is a no-op.
 func TestWindowsEnsureSandboxRuntimeDirsRecreatesGrants(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -88,7 +76,6 @@ func TestWindowsEnsureSandboxRuntimeDirsRecreatesGrants(t *testing.T) {
 	}
 	config.PermissionProfile.Runtime = &runtimeState
 
-	// Whole tree missing (post-cleanup state).
 	if err := ensureWindowsSandboxRuntimeDirs(config); err != nil {
 		t.Fatalf("ensureWindowsSandboxRuntimeDirs (missing tree): %v", err)
 	}
@@ -105,8 +92,6 @@ func TestWindowsEnsureSandboxRuntimeDirsRecreatesGrants(t *testing.T) {
 		}
 	}
 
-	// Root deleted, children revived without a grant: the recreate must inherit
-	// (or re-stamp) the grant, and the rerun must stay quiet.
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatalf("RemoveAll runtime root: %v", err)
 	}

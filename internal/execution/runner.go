@@ -12,9 +12,6 @@ import (
 
 const maxCapturedStreamBytes = 1 << 20
 
-// Preparer is the platform-adapter seam. It turns a platform-neutral request
-// into one enforceable OS command while keeping native sandbox mechanics out of
-// every caller.
 type Preparer interface {
 	PrepareExecution(context.Context, Request) (PreparedCommand, error)
 }
@@ -39,9 +36,6 @@ type CapturedResult struct {
 	Err       error
 }
 
-// Runner is the deep execution module used by QG-owned subprocess launchers.
-// The preparer may be installed after tool registration, but execution fails
-// closed until an adapter is present.
 type Runner struct {
 	mu       sync.RWMutex
 	preparer Preparer
@@ -134,10 +128,6 @@ func (runner *Runner) ExecuteCaptured(ctx context.Context, input CapturedRequest
 	return result
 }
 
-// Prepare evaluates and prepares a typed request for callers that require
-// streaming pipes or protocol-specific lifecycle handling, such as stdio MCP.
-// The returned cleanup remains mandatory; ordinary captured commands should use
-// ExecuteCaptured so the Runner owns it automatically.
 func (runner *Runner) Prepare(ctx context.Context, request Request) (PreparedCommand, error) {
 	if runner == nil {
 		return PreparedCommand{}, errors.New("execution runner is not configured")

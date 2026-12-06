@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/background"
 )
 
-// A foreground child registers its pid while running (so the TUI can stop
-// it) and unregisters on exit; terminating the process group ends it.
 func TestRunChildProcessRegistersLivePIDUntilExit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

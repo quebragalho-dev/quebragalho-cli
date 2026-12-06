@@ -33,7 +33,6 @@ func Greet(name string) string {
 			t.Errorf("code dropped: %q\n%s", code, r.Content)
 		}
 	}
-	// The minified output must still be valid Go.
 	if _, err := parser.ParseFile(token.NewFileSet(), "", r.Content, 0); err != nil {
 		t.Fatalf("minified Go does not parse: %v\n%s", err, r.Content)
 	}

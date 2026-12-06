@@ -9,7 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/streamjson"
 )
 
-// argValue returns the value following flag in argv, and whether it was present.
 func argValue(args []string, flag string) (string, bool) {
 	for index, arg := range args {
 		if arg == flag && index+1 < len(args) {
@@ -33,17 +32,6 @@ func pinnedManifest(model string, effort string) Manifest {
 	}
 }
 
-// A RESUMED SPECIALIST KEEPS THE MODEL ITS MANIFEST PINNED.
-//
-// Metadata.Model exists so a bounded, delegated task can run on a cheaper model
-// than its parent. BuildArgs appended it; BuildResumeArgs did not. So the
-// specialist ran on the cheap model once, and the moment the orchestrator
-// resumed it the child fell back to whatever the parent's configured model
-// resolved to. Nothing surfaced it: the resumed child starts normally, does the
-// work, and the only symptom is the bill.
-//
-// Resuming does not restore the recorded model on its own, which is why the flag
-// has to be passed again rather than relied upon.
 func TestAResumedSpecialistKeepsItsPinnedModel(t *testing.T) {
 	manifest := pinnedManifest("claude-haiku-4.5", "")
 
@@ -56,8 +44,6 @@ func TestAResumedSpecialistKeepsItsPinnedModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildArgs: %v", err)
 	}
-	// SETUP: the fresh path really does pin it, or the comparison below is
-	// asserting against a path that never worked either.
 	freshModel, ok := argValue(fresh.Args, "--model")
 	if !ok || freshModel != "claude-haiku-4.5" {
 		t.Fatalf("SETUP INVALID: the fresh path passed --model %q (present=%t), want the manifest's model", freshModel, ok)
@@ -82,9 +68,6 @@ func TestAResumedSpecialistKeepsItsPinnedModel(t *testing.T) {
 	}
 }
 
-// And a manifest that pins nothing still inherits the parent's model, which is
-// what makes the fallback in appendModelArgs meaningful rather than the pinned
-// case being special-cased.
 func TestAResumedSpecialistWithNoPinInheritsTheParentModel(t *testing.T) {
 	resumed, err := (Executor{}).BuildResumeArgs(BuildResumeArgsInput{
 		SessionID:    "01HZZZZZZZZZZZZZZZZZZZZZZZ",
@@ -102,10 +85,6 @@ func TestAResumedSpecialistWithNoPinInheritsTheParentModel(t *testing.T) {
 	}
 }
 
-// The reasoning-effort rule travels with the model, or the two paths disagree
-// about what a pinned model implies. appendModelArgs inherits the parent's
-// effort ONLY when the manifest pins no model of its own: a manifest that chose
-// a different model has not agreed to the parent's effort for it.
 func TestAResumedSpecialistFollowsTheSameReasoningEffortRule(t *testing.T) {
 	t.Run("pinned model does not inherit parent effort", func(t *testing.T) {
 		resumed, err := (Executor{}).BuildResumeArgs(BuildResumeArgsInput{
@@ -143,8 +122,6 @@ func TestAResumedSpecialistFollowsTheSameReasoningEffortRule(t *testing.T) {
 	})
 }
 
-// The two builders agree on where the flag sits relative to the rest of the
-// argv, so a future change to one does not silently reorder only the other.
 func TestBothBuildersPlaceTheModelBeforeTheAutonomyFlag(t *testing.T) {
 	manifest := pinnedManifest("claude-haiku-4.5", "")
 	fresh, err := (Executor{}).BuildArgs(BuildArgsInput{Manifest: manifest, Prompt: "go", CurrentDepth: 0})
@@ -175,15 +152,6 @@ func indexOf(args []string, want string) int {
 	return -1
 }
 
-// AND THE CALL SITE PASSES IT, WHICH THE BUILDER TESTS ABOVE CANNOT SEE.
-//
-// Every test above calls BuildResumeArgs directly. Dropping the ParentModel
-// field from the runResume call site still compiles and still passes all of
-// them, because the builder is doing its job with whatever it is handed. The
-// defect this fix repairs lived at the call site, not in the builder, so it
-// needs a test that goes through Run.
-//
-// Driven through the real Run dispatch with the RunChild seam capturing argv.
 func TestRunResumePassesTheParentModelThroughToTheChild(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
 	parent, err := store.Create(sessions.CreateInput{SessionID: "parent_session"})
@@ -209,7 +177,6 @@ func TestRunResumePassesTheParentModelThroughToTheChild(t *testing.T) {
 		SessionStore: store,
 		NewSessionID: func() (string, error) { return "child_task", nil },
 		Load: func(LoadOptions) (LoadResult, error) {
-			// No pinned model, so the parent's is the only thing that can supply one.
 			return LoadResult{Specialists: []Manifest{pinnedManifest("", "")}}, nil
 		},
 		RunChild: func(_ context.Context, _ string, args []string, _ func(streamjson.Event)) (ChildRunResult, error) {
@@ -235,7 +202,6 @@ func TestRunResumePassesTheParentModelThroughToTheChild(t *testing.T) {
 		t.Fatalf("Run(resume): %v", err)
 	}
 
-	// SETUP: this really was the resume path, not a fresh spawn.
 	if index := indexOf(captured, "--resume"); index < 0 {
 		t.Fatalf("SETUP INVALID: the child was not resumed: %v", captured)
 	}
@@ -248,12 +214,6 @@ func TestRunResumePassesTheParentModelThroughToTheChild(t *testing.T) {
 	}
 }
 
-// THE FRESH CALL SITE NEEDS THE SAME GUARD, FOR THE SAME REASON.
-//
-// runFresh and runResume both construct their builder input by hand, and both
-// have a byte-identical ParentModel line. Deleting either one compiles. The
-// resume half is what this change repairs; this covers the other half so the
-// pair cannot drift again in the direction nobody was looking.
 func TestRunFreshPassesTheParentModelThroughToTheChild(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
 	parent, err := store.Create(sessions.CreateInput{SessionID: "parent_session"})
@@ -292,7 +252,6 @@ func TestRunFreshPassesTheParentModelThroughToTheChild(t *testing.T) {
 		t.Fatalf("Run(fresh): %v", err)
 	}
 
-	// SETUP: a fresh spawn, not a resume, or this covers the wrong site.
 	if indexOf(captured, "--resume") >= 0 {
 		t.Fatalf("SETUP INVALID: the child was resumed rather than freshly spawned: %v", captured)
 	}

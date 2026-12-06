@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// fakeGit returns canned output per subcommand and records every subcommand used.
 func fakeGit(t *testing.T, out map[string]string, used *[]string) RunGit {
 	t.Helper()
 	return func(_ context.Context, _ string, args ...string) (string, error) {
@@ -24,7 +23,6 @@ func fakeGit(t *testing.T, out map[string]string, used *[]string) RunGit {
 	}
 }
 
-// ls-tree -z output: NUL-terminated records, paths unquoted.
 const lsTree = "" +
 	"100644 blob aaa 5000\tmain.go\x00" +
 	"100644 blob bbb 2500\tinternal/util.go\x00" +
@@ -34,7 +32,7 @@ const lsTree = "" +
 	"160000 commit fff -\tvendored\x00"
 
 func TestCollectCoreMetrics(t *testing.T) {
-	now := time.Unix(100*86400, 0) // 100 days after first commit ts=0
+	now := time.Unix(100*86400, 0)
 	info, err := Collect(context.Background(), Options{
 		Now: now,
 		RunGit: fakeGit(t, map[string]string{
@@ -53,17 +51,16 @@ func TestCollectCoreMetrics(t *testing.T) {
 	if !info.HasGit {
 		t.Fatal("HasGit should be true")
 	}
-	if info.FileCount != 5 { // gitlink ("-" size) skipped
+	if info.FileCount != 5 {
 		t.Fatalf("FileCount=%d want 5", info.FileCount)
 	}
-	// Dirs: internal, web, .github, .github/workflows (passthrough .github counted).
 	if info.DirectoryCount != 4 {
 		t.Fatalf("DirectoryCount=%d want 4", info.DirectoryCount)
 	}
 	if info.MaxDepth != 2 {
 		t.Fatalf("MaxDepth=%d want 2", info.MaxDepth)
 	}
-	if info.PrimaryLanguage != "TypeScript" { // 9000 bytes > Go's 7500
+	if info.PrimaryLanguage != "TypeScript" {
 		t.Fatalf("PrimaryLanguage=%q want TypeScript", info.PrimaryLanguage)
 	}
 	if info.LanguageCount != 2 {
@@ -109,7 +106,7 @@ func TestCollectContributorsUnique(t *testing.T) {
 					return "Ann\nBob\nAnn\n\n", nil
 				}
 			}
-			return "0\n", nil // first-commit ts
+			return "0\n", nil
 		case "rev-parse":
 			return "main\n", nil
 		case "rev-list":
@@ -132,8 +129,6 @@ func TestCollectContributorsUnique(t *testing.T) {
 }
 
 func TestCollectHistoryMetricsFailSoft(t *testing.T) {
-	// The author-list log fails, but first-commit log + rev-list succeed: only
-	// Contributors90d is omitted; the rest of the report still renders.
 	run := func(_ context.Context, _ string, args ...string) (string, error) {
 		switch args[0] {
 		case "ls-tree":
@@ -170,9 +165,6 @@ func TestCollectHistoryMetricsFailSoft(t *testing.T) {
 }
 
 func TestCollectAgeFromOldestRootCommit(t *testing.T) {
-	// Age must come from the FIRST commit (root, via --max-parents=0), and the
-	// OLDEST root when there are several — not the latest commit. This fails
-	// against the old `log --reverse -1` form (which returned the latest commit).
 	run := func(_ context.Context, _ string, args ...string) (string, error) {
 		switch args[0] {
 		case "ls-tree":
@@ -186,7 +178,7 @@ func TestCollectAgeFromOldestRootCommit(t *testing.T) {
 		case "log":
 			for _, a := range args {
 				if a == "--max-parents=0" {
-					return "500\n100\n", nil // two roots; oldest is 100
+					return "500\n100\n", nil
 				}
 				if a == "--format=%aN" {
 					return "Ann\n", nil

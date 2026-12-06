@@ -165,8 +165,6 @@ func TestModelCostRequiresCompleteBasePricing(t *testing.T) {
 }
 
 func TestModelCostAllowsFreeOutputRate(t *testing.T) {
-	// Decision-only models charge input only (live jev-1.13: input 0.0378,
-	// output 0). A zero output rate with a positive input rate is valid.
 	model := validModelEntry()
 	model.Cost.OutputPerMillion = 0
 
@@ -286,9 +284,6 @@ func validModelEntry() ModelEntry {
 	}
 }
 
-// MaxOutputTokens 0 means "no cap advertised": qgruntime documents 0 as
-// unknown, the factory forwards it as such, and the QG API publishes no
-// max-output figure for its models — so the registry must accept it.
 func TestModelEntryAllowsUnknownMaxOutput(t *testing.T) {
 	model := validModelEntry()
 	model.ContextLimits.MaxOutputTokens = 0

@@ -22,29 +22,12 @@ type transcriptSelectionPoint struct {
 }
 
 type transcriptSelectionState struct {
-	active bool
-	// dragging is true from press until release — narrower than active, which
-	// stays true through the async copy-command grace window after release (a
-	// non-empty selection isn't reset to {} until transcriptCopiedMsg lands).
-	// mouseMotion gates on THIS, not active, so a genuine hover motion arriving
-	// in that post-release window doesn't get misrouted as a drag continuation.
-	// It also requires the motion event itself to carry a pressed button
-	// (Button != MouseNone): under AllMotion (1003) a pure cursor move arrives
-	// with Button == MouseNone, and treating it as a drag continuation selects
-	// text the user never asked to select. Terminals that don't restate the
-	// button on every motion report during a real drag still set dragging via
-	// the app's own press/release bracket, but without a pressed-button signal
-	// on the event there is no drag to continue — the motion falls through to
-	// hover handling instead.
+	active   bool
 	dragging bool
 	anchor   transcriptSelectionPoint
 	cursor   transcriptSelectionPoint
 }
 
-// transcriptRenderInteraction lets settled-item render closures read the
-// current selection and hover state without rebuilding the cached descriptors.
-// The mutex keeps the shared cache state safe even if a renderer inspects a
-// model copy concurrently with an update.
 type transcriptRenderInteraction struct {
 	mu        sync.Mutex
 	selection transcriptSelectionState
@@ -65,28 +48,21 @@ func (s *transcriptRenderInteraction) get() (transcriptSelectionState, hoverTarg
 }
 
 type transcriptSelectableLine struct {
-	bodyY     int
-	rowIndex  int
-	textStart int
-	text      string
-	toggle    bool
-	live      bool
-	// permOption marks a clickable permission-popup choice; permChoice is the
-	// decision a left-click on this row resolves. These rows carry no selectable
-	// text (they are buttons, not content).
-	permOption bool
-	permChoice permissionDecision
-	// specialistCard marks a clickable specialist card row. specialistID is
-	// the childSessionID to drill into on click or Enter.
+	bodyY          int
+	rowIndex       int
+	textStart      int
+	text           string
+	toggle         bool
+	live           bool
+	permOption     bool
+	permChoice     permissionDecision
 	specialistCard bool
 	specialistID   string
 }
 
 type transcriptCopiedMsg struct {
 	chars int
-	// err is set when neither the native clipboard nor the OSC52 fallback landed
-	// the copy, so the status line can report the failure instead of "Copied!".
-	err error
+	err   error
 }
 
 type transcriptCopyStatusExpiredMsg struct {
@@ -112,9 +88,7 @@ type transcriptBodyItem struct {
 	heightCacheKey    transcriptHeightKey
 	heightCacheStable bool
 	render            func(startBodyY int) transcriptBodyRenderedItem
-	// settled is set on the items of the settled alt-screen snapshot and points
-	// at the snapshot's memoized layout (see transcriptSettledLayout).
-	settled *transcriptSettledLayout
+	settled           *transcriptSettledLayout
 }
 
 type transcriptBodyRenderedItem struct {
@@ -132,25 +106,18 @@ type transcriptBodyItemSpan struct {
 type transcriptBodyLayout struct {
 	lines      []string
 	selectable []transcriptSelectableLine
-	// settled holds the memoized spans of the settled snapshot the measured items
-	// started with. It is shared read-only with every other frame measured
-	// against the same snapshot, so measuring stays proportional to the live
-	// tail instead of the history. spans continues it: span i of the layout is
-	// settled[i] while i < len(settled), then spans[i-len(settled)].
-	settled []transcriptBodyItemSpan
-	spans   []transcriptBodyItemSpan
+	settled    []transcriptBodyItemSpan
+	spans      []transcriptBodyItemSpan
 }
 
 func (l transcriptBodyLayout) String() string {
 	return strings.Join(l.lines, "\n")
 }
 
-// spanCount is the number of measured items, settled prefix included.
 func (l transcriptBodyLayout) spanCount() int {
 	return len(l.settled) + len(l.spans)
 }
 
-// spanAt returns the span of the measured item at index (see settled).
 func (l transcriptBodyLayout) spanAt(index int) transcriptBodyItemSpan {
 	if index < len(l.settled) {
 		return l.settled[index]
@@ -166,9 +133,6 @@ func (l transcriptBodyLayout) totalLines() int {
 	return len(l.lines)
 }
 
-// padTranscriptBodyLines left-indents transcript body rows when a non-zero
-// gutter is configured. It is horizontal only — it never changes the line count,
-// so the width-keyed height cache stays valid.
 func padTranscriptBodyLines(lines []string, gutter int) []string {
 	if gutter <= 0 {
 		return lines
@@ -180,9 +144,6 @@ func padTranscriptBodyLines(lines []string, gutter int) []string {
 	return lines
 }
 
-// shiftSelectableX bumps each selectable line's textStart by the gutter so
-// click-to-select and the highlight stay aligned with the indented glyphs (the
-// text now begins gutter cells further right on screen).
 func shiftSelectableX(lines []transcriptSelectableLine, gutter int) []transcriptSelectableLine {
 	if gutter <= 0 {
 		return lines
@@ -193,10 +154,6 @@ func shiftSelectableX(lines []transcriptSelectableLine, gutter int) []transcript
 	return lines
 }
 
-// finalizeTranscriptBodyRow indents a rendered row by the reading-column gutter,
-// shifts its selectable spans to match, and THEN paints the selection highlight —
-// so the highlight is computed in the same shifted coordinate the mouse maps to
-// and lands exactly where the user selected (instead of gutter cells off).
 func (m model) finalizeTranscriptBodyRow(rendered string, selectable []transcriptSelectableLine, gutter int, startBodyY int) transcriptBodyRenderedItem {
 	if m.transcriptInteraction != nil {
 		m.transcriptSelection, m.hover = m.transcriptInteraction.get()
@@ -206,21 +163,11 @@ func (m model) finalizeTranscriptBodyRow(rendered string, selectable []transcrip
 	if m.transcriptSelection.active {
 		lines = viewLines(m.renderRenderedSelection(strings.Join(lines, "\n"), shifted, startBodyY))
 	} else if m.hover.kind == hoverTranscript {
-		// Mutually exclusive with the selection highlight above: transcriptSelection
-		// stays active for the lifetime of a persisted (copied) selection, not just
-		// during the drag — so hover correctly stays suppressed over old selected
-		// text too, not only mid-drag.
 		lines = viewLines(m.renderHoverHighlight(strings.Join(lines, "\n"), shifted, startBodyY))
 	}
 	return transcriptBodyRenderedItem{lines: lines, selectable: shifted}
 }
 
-// renderHoverHighlight re-styles the WHOLE line at m.hover.bodyY in the hover
-// accent (see renderRenderedSelection for the sibling selection-highlight logic,
-// which this mirrors). Only a clickable line (a specialist card or a
-// collapse/expand toggle header) is eligible — if the hovered bodyY no longer
-// matches one (content shifted beneath a stale hover target), this is a no-op,
-// which self-heals a hover left over from before a transcript update.
 func (m model) renderHoverHighlight(rendered string, selectable []transcriptSelectableLine, startBodyY int) string {
 	index := m.hover.bodyY - startBodyY
 	if index < 0 {
@@ -248,9 +195,6 @@ func (m model) transcriptBodyItems(width int, emptyOverlay string, detailed bool
 	if m.transcriptInteraction != nil {
 		m.transcriptInteraction.set(m.transcriptSelection, m.hover)
 	}
-	// Steady-state alt-screen frames (notably the idle cursor blink) can reuse
-	// the settled list directly. Keeping this fast path outside the closure-heavy
-	// builder also prevents the large model receiver from escaping to the heap.
 	if m.altScreen && !m.fileView.active && !m.pending && m.pendingSpecReview == nil &&
 		len(m.queuedMessages) == 0 &&
 		m.flushedAny && m.flushed == len(m.transcript) &&
@@ -265,12 +209,6 @@ func (m model) transcriptBodyItems(width int, emptyOverlay string, detailed bool
 	return m.buildTranscriptBodyItems(width, emptyOverlay, detailed)
 }
 
-// settledDetailedItems serves the detailed view of a fully settled, idle
-// transcript from its snapshot, building it on first use. Only that state is
-// served: with every row settled and no live turn, a build from the first row is
-// exactly what the snapshot holds, so the detailed view shows the same thing it
-// did when it was rebuilt on every frame. It is a separate method so the large
-// model receiver escapes to the heap only on this path, not on every frame.
 func (m model) settledDetailedItems(width int, emptyOverlay string) []transcriptBodyItem {
 	if items, ok := m.altScreenSettledDetailed.load(); ok {
 		return items
@@ -279,21 +217,13 @@ func (m model) settledDetailedItems(width int, emptyOverlay string) []transcript
 }
 
 func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed bool) []transcriptBodyItem {
-	// File drill-in: the chat column's body swaps to the viewed file's
-	// diff/content. Swapping HERE (the single source every consumer reads) keeps
-	// the viewport, scroll engine, renderer, and mouse hit-tests consistent.
 	if m.fileView.active {
 		return m.fileViewBodyItems(width)
 	}
 	items := []transcriptBodyItem{}
-	// Transcript ROWS render at the full chat width; row/status glyphs provide
-	// structure without adding another body margin. Block items (title bar, empty
-	// state, prompts) keep the full column width below.
 	contentWidth := transcriptContentWidth(width)
 	gutter := transcriptGutter(width)
 
-	// The inline title bar prints once into scrollback on the first WindowSizeMsg;
-	// until then it renders managed so the surface never appears headless.
 	if m.titleBarInTranscriptBody() {
 		items = append(items, transcriptBlockBodyItem(transcriptBodyItemTitle, -1, m.titleBar(width)))
 	}
@@ -308,8 +238,6 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 		}
 	} else {
 		shownAny := false
-		// The detailed view shows the full transcript from index 0, not
-		// the managed region after m.flushed.
 		startIdx := m.flushed
 		if detailed {
 			startIdx = 0
@@ -318,18 +246,10 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			m.altScreenSettledWidth == width &&
 			m.altScreenSettledFrontier == m.flushed
 		if useSettledCache {
-			// The cache reserves scratch capacity for live-tail descriptors, avoiding
-			// an O(history) slice copy on every streaming/spinner frame.
 			items = m.altScreenSettledItems[:len(m.altScreenSettledItems)]
 		} else if m.altScreen && !detailed {
-			// A directly-constructed model (not yet passed through Update), or an
-			// explicitly invalidated cache, must still render complete history.
-			// The next settle rebuilds the cache for subsequent frames.
 			startIdx = 0
 		}
-		// Dependencies for an unflushed row cannot live wholly before the
-		// frontier: such a row would have blocked the frontier. Build context only
-		// for the live tail instead of rescanning settled history each frame.
 		rc := buildRowContext(m.transcript[startIdx:])
 		renderRowFn := transcriptRowDispatchFn(m.renderTranscriptRow)
 		if detailed {
@@ -343,8 +263,6 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 		specialistSummaryEmitted := false
 		for index := startIdx; index < len(m.transcript); index++ {
 			row := m.transcript[index]
-			// A welcome row carries no Lime visual (the empty state replaced it)
-			// and a resolved tool call collapses into its result's card.
 			if row.kind == rowWelcome || rc.skip(row) {
 				continue
 			}
@@ -388,8 +306,6 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 					continue
 				}
 			}
-			// Blank-line separation before turns, including between flushed
-			// history and the first live row.
 			if (shownAny || m.flushedAny) && startsTurn(row.kind) {
 				if havePreviousKind && shouldRuleBeforeTurn(previousKind, row.kind) {
 					items = append(items, transcriptRuleBodyItem(contentWidth, gutter))
@@ -400,33 +316,16 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			if (shownAny || (m.flushedAny && havePreviousKind)) && previousKind == rowUser && row.kind == rowReasoning {
 				items = append(items, transcriptBlankBodyItem())
 			}
-			// Breathing room between back-to-back tool cards in the same turn: a
-			// tool result collapses its call into one card, so consecutive cards
-			// would otherwise stack with no gap (the dense "wall" look). One blank
-			// line between them matches the reference agents. Turn-starters are
-			// separated above, so this only fires tool-card -> tool-card.
 			if shownAny && havePreviousKind && needsSeparatorBeforeToolCard(previousKind, row.kind) {
 				items = append(items, transcriptBlankBodyItem())
 			}
-			// A "Thought for X" reasoning header opens the next think→act group, so
-			// give it a blank above when it follows a tool card. Reasoning interleaves
-			// the tool cards (tool → thought → tool …), which breaks the
-			// tool-card→tool-card rule above; without this the groups pack into a wall.
 			if shownAny && havePreviousKind && row.kind == rowReasoning && isToolCardKind(previousKind) {
 				items = append(items, transcriptBlankBodyItem())
 			}
-			// The plan panel is no longer injected inline here — it is pinned
-			// above the composer (see footerView) so a streaming turn can't push
-			// it off-screen.
-			// Inject the specialist summary line once, before the first
-			// specialist card in this turn's contiguous group.
 			if row.kind == rowSpecialist && !specialistSummaryEmitted {
 				specialistSummaryEmitted = true
 				specialists := m.specialists.all()
 				if len(specialists) == 0 {
-					// Fall back to the specialist info carried by the
-					// transcript rows themselves (covers tests and any path
-					// where the tracker has been cleared).
 					for j := index; j < len(m.transcript); j++ {
 						r := m.transcript[j]
 						if r.kind != rowSpecialist || r.specialistInfo == nil {
@@ -461,8 +360,6 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			previousKind = row.kind
 			havePreviousKind = true
 		}
-		// The plan panel is pinned above the composer (footerView), not injected
-		// into the scrolling body, so there is nothing to emit here anymore.
 	}
 
 	if m.pending {
@@ -478,7 +375,7 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 			items = append(items, transcriptBodyItem{
 				kind:              transcriptBodyItemPendingPrompt,
 				rowIndex:          -1,
-				heightCacheStable: false, // the highlight changes with the cursor
+				heightCacheStable: false,
 				render: func(startBodyY int) transcriptBodyRenderedItem {
 					block, offsets := renderFocusedPermissionPrompt(perm.request, perm.cursor, perm.typing, m.input.Value(), width)
 					options := permissionOptions(perm.request)
@@ -498,15 +395,11 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 				},
 			})
 		case m.pendingAskUser != nil:
-			// The ask-user questionnaire renders in the composer/footer region
-			// (footerView), not as a scrolling transcript card — nothing to emit here.
 		default:
 			items = append(items, transcriptBodyItem{
 				kind:     transcriptBodyItemPendingInterim,
 				rowIndex: -1,
 				render: func(startBodyY int) transcriptBodyRenderedItem {
-					// Streaming text shares the reading column so it doesn't snap
-					// width when the turn finalizes into a row.
 					return m.finalizeTranscriptBodyRow(m.interimBlock(contentWidth), m.renderSelectableStreamingReasoning(contentWidth, startBodyY), gutter, startBodyY)
 				},
 			})
@@ -516,10 +409,6 @@ func (m model) buildTranscriptBodyItems(width int, emptyOverlay string, detailed
 		items = append(items, transcriptBlankBodyItem())
 		items = append(items, transcriptBlockBodyItem(transcriptBodyItemSpecReview, -1, renderFocusedSpecReviewPrompt(*m.pendingSpecReview, width)))
 	}
-	// Sussurro: the pending interleaves and the queued follow-ups ride the
-	// current and the next turns. Render them as virtual rows in the transcript
-	// — dimmed user messages with a subtle notice below each kind — so they
-	// read as the next things the model will see.
 	if queued := m.renderQueuedTranscriptBlock(contentWidth); queued != "" {
 		items = append(items, transcriptBlankBodyItem())
 		items = append(items, transcriptBlockBodyItem(transcriptBodyItemRow, -1, queued))
@@ -607,10 +496,6 @@ func (m model) renderExploreResultGroup(rows []transcriptRow, width int, rc rowC
 	return toolCard(head, qgTheme.green.Render("•"), body, "", qgTheme.line, width)
 }
 
-// transcriptBodyItemsFromRows builds body items from an arbitrary set of
-// transcript rows (used by the subchat drill-in view to render a child
-// session's events). It mirrors the main loop's logic but operates on the
-// provided rows instead of m.transcript, and skips pending/permission state.
 func (m model) transcriptBodyItemsFromRows(rows []transcriptRow, width int) []transcriptBodyItem {
 	items := []transcriptBodyItem{}
 	if len(rows) == 0 {
@@ -638,10 +523,6 @@ func (m model) transcriptBodyItemsFromRows(rows []transcriptRow, width int) []tr
 			items = append(items, transcriptBlankBodyItem())
 		}
 		rowIndex, transcriptRow := index, row
-		// The child rows are loaded once when the drill-in opens and never change
-		// while it is open, so they are keyed by content like the chat's own rows.
-		// Without a stable key every frame re-rendered the whole child session
-		// just to measure it.
 		heightCacheKey, heightCacheStable := m.transcriptRowBodyHeightCacheKeyOpts(transcriptRow, contentWidth, rc, cardBodyMaxLines)
 		items = append(items, transcriptBodyItem{
 			kind:              transcriptBodyItemRow,
@@ -677,10 +558,6 @@ func layoutTranscriptBodyItems(items []transcriptBodyItem) transcriptBodyLayout 
 	return layout
 }
 
-// measureTranscriptBodyItems measures every item without rendering more than
-// it must: the settled snapshot the items start with is measured once and then
-// served from its memoized layout, so a frame only measures the live tail, and
-// the height cache is grown to hold the whole walk (see reserve).
 func measureTranscriptBodyItems(items []transcriptBodyItem, cache *transcriptBodyHeightCache) transcriptBodyLayout {
 	cache.reserve(len(items))
 	layout := transcriptBodyLayout{}
@@ -707,16 +584,11 @@ func measureTranscriptBodyItems(items []transcriptBodyItem, cache *transcriptBod
 }
 
 func layoutVisibleTranscriptBodyItems(items []transcriptBodyItem, metrics transcriptBodyLayout, window transcriptViewportWindow) transcriptBodyLayout {
-	// The measured spans are read-only, so the visible layout shares them;
-	// copying them would make every frame proportional to the history again.
 	layout := transcriptBodyLayout{settled: metrics.settled, spans: metrics.spans}
 	if window.end <= window.start {
 		return layout
 	}
 	count := minInt(len(items), metrics.spanCount())
-	// Spans are contiguous and in order, so their ends never decrease: the first
-	// item reaching into the window is found by binary search, and the walk stops
-	// at the first item starting below it.
 	first := sort.Search(count, func(index int) bool {
 		span := metrics.spanAt(index)
 		return span.startY+span.height > window.start
@@ -764,13 +636,8 @@ func transcriptBlockBodyHeightCacheKey(kind transcriptBodyItemKind, block string
 	return transcriptHeightKey{version: "transcript-body-block-height-v1", kind: kind, block: block}
 }
 
-// rowRenderFn abstracts row rendering for normal vs detailed mode:
-// m.renderRow for normal (bodyCap: cardBodyMaxLines) and m.renderRowDetailed
-// for detailed (bodyCap: 0).
 type rowRenderFn func(transcriptRow, int, rowContext) string
 
-// transcriptRowDispatchFn dispatches row-kind rendering for the transcript body
-// pipeline, producing rendered text and selectable-line geometry.
 type transcriptRowDispatchFn func(int, transcriptRow, int, rowContext, int) (string, []transcriptSelectableLine)
 
 func (m model) transcriptRowBodyHeightCacheKeyOpts(row transcriptRow, width int, rc rowContext, bodyCap int) (transcriptHeightKey, bool) {
@@ -787,14 +654,11 @@ func (m model) renderTranscriptRow(rowIndex int, row transcriptRow, width int, r
 	return m.renderTranscriptRowFn(rowIndex, row, width, rc, startBodyY, m.renderRow, opts)
 }
 
-// renderTranscriptDetailedRow routes through renderTranscriptRowFn with
-// renderRowDetailed (bodyCap: 0) so tool output appears uncapped.
 func (m model) renderTranscriptDetailedRow(rowIndex int, row transcriptRow, width int, rc rowContext, startBodyY int) (string, []transcriptSelectableLine) {
 	opts := cardRenderOptions{bodyCap: 0, cwd: m.cwd}
 	return m.renderTranscriptRowFn(rowIndex, row, width, rc, startBodyY, m.renderRowDetailed, opts)
 }
 
-// renderTranscriptRowFn dispatches row-kind rendering using the provided renderFn.
 func (m model) renderTranscriptRowFn(rowIndex int, row transcriptRow, width int, rc rowContext, startBodyY int, renderFn rowRenderFn, toolOpts cardRenderOptions) (string, []transcriptSelectableLine) {
 	switch row.kind {
 	case rowUser:
@@ -819,17 +683,11 @@ func (m model) renderTranscriptRowFn(rowIndex int, row transcriptRow, width int,
 	}
 }
 
-// renderSelectableToolResultRow renders the tool result card. Only cards that
-// can actually collapse expose a clickable header; always-visible diff cards
-// retain normal text selection and never imply an unavailable action.
 func (m model) renderSelectableToolResultRowFn(rowIndex int, row transcriptRow, width int, rc rowContext, startBodyY int, renderFn rowRenderFn, opts cardRenderOptions) (string, []transcriptSelectableLine) {
 	rendered := renderFn(row, width, rc)
 	if rendered == "" {
 		return "", nil
 	}
-	// Carry the first line's text so a selection dragged through the card copies
-	// its label too. It receives a toggle only when this card exposes a collapse
-	// affordance in the current transcript mode.
 	allLines := viewLines(rendered)
 	header := transcriptSelectableLine{bodyY: startBodyY, rowIndex: rowIndex, toggle: toolResultCanToggle(row, width, rc, opts)}
 	if len(allLines) > 0 {
@@ -840,10 +698,6 @@ func (m model) renderSelectableToolResultRowFn(rowIndex int, row transcriptRow, 
 	}
 	selectable := []transcriptSelectableLine{header}
 	selectable = append(selectable, selectableLinesFromRendered(rowIndex, rendered, startBodyY, 1)...)
-	// The selection highlight is painted once, at the body-item level, AFTER the
-	// reading-column gutter shift (finalizeTranscriptBodyRow) — in the same shifted
-	// coordinate the mouse maps to. Painting it here (unshifted) made the highlight
-	// land gutter cells off from where the user clicked.
 	return rendered, selectable
 }
 
@@ -863,10 +717,6 @@ func toolResultCanToggle(row transcriptRow, width int, rc rowContext, opts cardR
 	if collapsedFooter != "" && !row.expanded {
 		return true
 	}
-	// Explore cards deliberately use their own compact "details" affordance
-	// instead of the generic long-output footer. Ask the body renderer whether
-	// it exposed that affordance so selection behavior stays coupled to the
-	// rendered card rather than matching display text.
 	if collapsedFooter == "" && !isExploreTool(name) {
 		return false
 	}
@@ -885,10 +735,6 @@ func (m model) renderSelectableRenderedRowFn(rowIndex int, row transcriptRow, wi
 		return "", nil
 	}
 	selectable := selectableLinesFromRendered(rowIndex, rendered, startBodyY, 0)
-	// The selection highlight is painted once, at the body-item level, AFTER the
-	// reading-column gutter shift (finalizeTranscriptBodyRow) — in the same shifted
-	// coordinate the mouse maps to. Painting it here (unshifted) made the highlight
-	// land gutter cells off from where the user clicked.
 	return rendered, selectable
 }
 
@@ -978,9 +824,6 @@ func (m model) renderRenderedSelection(rendered string, selectable []transcriptS
 	}
 	byY := make(map[int]transcriptSelectableLine, len(selectable))
 	for _, line := range selectable {
-		// Toggle headers and specialist cards now carry text, so a selection
-		// dragged through them highlights and copies their content. Empty lines and
-		// permission buttons (no copyable content) stay excluded.
 		if line.text == "" || line.permOption {
 			continue
 		}
@@ -1040,8 +883,6 @@ func (m model) renderSelectableSpecialistRowFn(rowIndex int, row transcriptRow, 
 func (m model) renderSelectableUserRow(rowIndex int, row transcriptRow, width int, startBodyY int) (string, []transcriptSelectableLine) {
 	contentWidth := userPromptContentWidth(width)
 	wrapped := wrapPlainText(row.text, maxInt(1, contentWidth))
-	// The renderer emits a blank delimiter line and, when the row carries
-	// attachments, one summary line before the text (renderUserRow).
 	firstTextLine := 1
 	if renderUserAttachmentSummary(row.attachments) != "" {
 		firstTextLine = 2
@@ -1056,10 +897,6 @@ func (m model) renderSelectableUserRow(rowIndex int, row transcriptRow, width in
 		}
 		selectable = append(selectable, meta)
 	}
-	// The selection highlight is painted once, at the body-item level, AFTER the
-	// reading-column gutter shift (finalizeTranscriptBodyRow) — in the same shifted
-	// coordinate the mouse maps to. Self-painting here (unshifted) double-painted the
-	// highlight gutter cells off from the finalize pass (the "two highlights" bug).
 	return m.renderRow(row, width, rowContext{}), selectable
 }
 
@@ -1067,7 +904,6 @@ func (m model) renderSelectableAssistantRow(rowIndex int, row transcriptRow, wid
 	tableMeasure := width
 	measure := assistantMeasure(width)
 	textStart := 0
-	// Committed/selectable row: highlight (the result is cached per row).
 	wrapped := renderAssistantMarkdownText(row.text, measure, tableMeasure, true)
 	selectable := make([]transcriptSelectableLine, 0, len(wrapped))
 	for index, line := range wrapped {
@@ -1080,10 +916,6 @@ func (m model) renderSelectableAssistantRow(rowIndex int, row transcriptRow, wid
 		}
 		selectable = append(selectable, meta)
 	}
-	// The selection highlight is painted once, at the body-item level, AFTER the
-	// reading-column gutter shift (finalizeTranscriptBodyRow) — in the same shifted
-	// coordinate the mouse maps to. Self-painting here (unshifted) double-painted the
-	// highlight gutter cells off from the finalize pass (the "two highlights" bug).
 	return m.renderRow(row, width, rowContext{}), selectable
 }
 
@@ -1114,18 +946,12 @@ func (m model) renderSelectableReasoningBlock(rowIndex int, text string, expande
 		text:      headerPlain,
 		toggle:    true,
 	}
-	// Selection highlight is painted once at the body-item level (finalizeTranscriptBodyRow),
-	// in the gutter-shifted coordinate the mouse maps to — never self-painted here.
 	headerRendered := header
 	lines := []string{headerRendered}
 	selectable := []transcriptSelectableLine{headerMeta}
 	if expanded {
 		renderedLines := renderReasoningBodyLines(text, width)
 		plainLines := renderAssistantMarkdownPlainText(text, maxInt(16, sayMeasure(width)-2), maxInt(16, sayMeasure(width)-2))
-		// A LIVE reasoning block is capped to ~half the screen so its toggle header
-		// stays on-screen. This MUST mirror renderReasoningBlock exactly (same cap,
-		// same marker line) so the selectable spans stay line-aligned with the
-		// displayed lines that finalizeTranscriptBodyRow highlights.
 		bodyOffset := 1
 		if running {
 			if bodyCap := m.liveReasoningBodyCap(); bodyCap > 0 && len(renderedLines) > bodyCap {
@@ -1206,14 +1032,6 @@ func splitPlainAtDisplayWidth(text string, width int) (string, string) {
 	return text, ""
 }
 
-// transcriptHitTestSource returns the header/body-items/width mouse hit-testing
-// must use to match what's actually on screen. It mirrors transcriptView's own
-// branching exactly: the subchat drill-in swaps BOTH the header (nav bar instead
-// of the pinned title bar) and the row source (the child session's rows instead
-// of the parent transcript) — and drops the sidebar-reserved width, since subchat
-// is always single-column. Hit-testing against the wrong source is why mouse
-// selection previously resolved against transcript rows that weren't even
-// visible while viewing a subagent/swarm child session.
 func (m model) transcriptHitTestSource() (header string, items []transcriptBodyItem, width int) {
 	if m.transcriptDetailed {
 		width = chatWidth(m.width)
@@ -1229,16 +1047,11 @@ func (m model) transcriptHitTestSource() (header string, items []transcriptBodyI
 	return m.pinnedTitleBar(width), m.transcriptBodyItems(width, "", false), width
 }
 
-// transcriptHitTestBlocked reports whether mouse hit-testing must be skipped
-// outright — a modal/overlay is up, or there's no alt-screen viewport at all.
 func (m model) transcriptHitTestBlocked() bool {
 	return !m.altScreen || m.height <= 0 || m.setup.visible || m.mcpAddWizard != nil ||
 		m.mcpManager != nil || m.picker != nil || m.renamePrompt != nil || m.terminalAttach != nil || m.suggestionsActive()
 }
 
-// transcriptHitTestLayout computes the frame/window/layout mouse hit-testing needs,
-// shared by transcriptLineAtMouse (exact match) and nearestTranscriptLineAtMouse
-// (nearest-line fallback for scroll-driven selection extension).
 func (m model) transcriptHitTestLayout() (frame transcriptFrameLayout, window transcriptViewportWindow, layout transcriptBodyLayout) {
 	header, items, width := m.transcriptHitTestSource()
 	footer := m.footerView(width)
@@ -1274,16 +1087,6 @@ func (m model) transcriptLineAtMouse(msg tea.MouseMsg) (transcriptSelectableLine
 	return transcriptSelectableLine{}, false
 }
 
-// nearestTranscriptLineAtMouse is transcriptLineAtMouse with a fallback for
-// scroll-driven selection extension: the recomputed on-screen position can land
-// exactly on a non-selectable spacer row between messages (blank lines aren't in
-// layout.selectable; a scroll can shift which physical row is text vs spacer), where
-// an EXACT match finds nothing even though real text sits one row away. Falls back
-// to the closest visible selectable line by bodyY, so the selection still extends
-// instead of silently freezing for that scroll tick. Only used for scroll
-// extension — a plain click keeps using transcriptLineAtMouse's exact match, since
-// "nothing there" is a meaningful, correct result for an intentional click below
-// the last line or in dead space.
 func (m model) nearestTranscriptLineAtMouse(msg tea.MouseMsg) (transcriptSelectableLine, bool) {
 	if line, ok := m.transcriptLineAtMouse(msg); ok {
 		return line, true
@@ -1299,12 +1102,6 @@ func (m model) nearestTranscriptLineAtMouse(msg tea.MouseMsg) (transcriptSelecta
 	return nearestTranscriptSelectableAt(layout, window.start+localY)
 }
 
-// nearestTranscriptSelectableAt returns the selectable line in layout closest to
-// targetBodyY (ties go to whichever is found first) — the fallback core shared by
-// nearestTranscriptLineAtMouse (target derived from a mouse position that may
-// have shifted onto a non-selectable spacer row) and the edge-auto-scroll drag
-// case (target derived directly from the new viewport's top/bottom bound, which
-// has no "mouse position" to speak of at all).
 func nearestTranscriptSelectableAt(layout transcriptBodyLayout, targetBodyY int) (transcriptSelectableLine, bool) {
 	best := transcriptSelectableLine{}
 	bestDist := -1
@@ -1321,14 +1118,6 @@ func nearestTranscriptSelectableAt(layout transcriptBodyLayout, targetBodyY int)
 	return best, found
 }
 
-// transcriptEdgeScrollDelta reports the scroll delta to apply when a drag has
-// moved past the top or bottom edge of the visible transcript body while
-// staying within its horizontal span — the classic "drag past the viewport
-// edge auto-scrolls" affordance from browsers/editors. Positive reveals OLDER
-// content (dragged above the top edge, same sign convention as wheel-up);
-// negative reveals NEWER content (dragged below the bottom edge). ok is false
-// when the point isn't a vertical-edge case at all (e.g. off to the side, over
-// the sidebar) — that's not an edge-scroll, just outside the column.
 func (m model) transcriptEdgeScrollDelta(msg tea.MouseMsg) (int, bool) {
 	if m.transcriptHitTestBlocked() {
 		return 0, false
@@ -1347,17 +1136,6 @@ func (m model) transcriptEdgeScrollDelta(msg tea.MouseMsg) (int, bool) {
 	return 0, false
 }
 
-// dragToEdgeScroll scrolls one step toward the edge the drag moved past, then
-// extends the selection cursor to whichever line now sits at THAT edge of the
-// new viewport, at column x. It deliberately does NOT try to re-resolve the
-// drag's (still off-screen) physical mouse position — after scrolling, that
-// position is still outside frame.bodyRect (scrolling changes what content
-// occupies a screen row, not the mouse's screen position), so
-// nearestTranscriptLineAtMouse would keep finding nothing. Anchoring to the
-// viewport edge instead is what makes the selection visibly keep pace with the
-// drag while the mouse holds past the edge. Takes a plain column rather than a
-// tea.MouseMsg because the smooth-glide tick chain (dragEdgeScrollTickMsg) calls
-// this repeatedly with no real mouse event of its own — see edgeScrollMouseX.
 func (m model) dragToEdgeScroll(delta int, x int) model {
 	m = m.scrollChat(delta)
 	_, window, layout := m.transcriptHitTestLayout()
@@ -1371,21 +1149,12 @@ func (m model) dragToEdgeScroll(delta int, x int) model {
 	return m
 }
 
-// dragEdgeScrollTickCmd schedules the next step of the smooth-glide edge-scroll,
-// gated by seq (see dragEdgeScrollTickMsg / edgeScrollSeq).
 func dragEdgeScrollTickCmd(seq int) tea.Cmd {
 	return tea.Tick(dragEdgeScrollInterval, func(time.Time) tea.Msg {
 		return dragEdgeScrollTickMsg{seq: seq}
 	})
 }
 
-// startEdgeScroll (re)starts the smooth-glide tick chain in the given direction —
-// a no-op if it's already running the SAME direction (a fresh raw motion event
-// arriving mid-glide must not reset the cadence, or repeated events faster than
-// dragEdgeScrollInterval would make it jerky again, defeating the point). x is
-// remembered for the ticks, which carry no mouse position of their own. Applies
-// one immediate step so there's no perceptible delay between crossing the edge
-// and the first visible movement.
 func (m model) startEdgeScroll(direction int, x int) (model, tea.Cmd) {
 	step := dragEdgeScrollStep
 	if direction < 0 {
@@ -1402,9 +1171,6 @@ func (m model) startEdgeScroll(direction int, x int) (model, tea.Cmd) {
 	return m, dragEdgeScrollTickCmd(m.edgeScrollSeq)
 }
 
-// stopEdgeScroll ends the smooth-glide tick chain (the drag moved back into the
-// body, off to the side, or released). Bumping edgeScrollSeq invalidates any
-// tick already in flight, so it lands as a no-op and doesn't reschedule itself.
 func (m model) stopEdgeScroll() model {
 	if m.edgeScrollDelta == 0 {
 		return m
@@ -1425,9 +1191,6 @@ func transcriptSelectionPointForMouse(line transcriptSelectableLine, x int) tran
 func (m model) handleTranscriptSelectionMouse(msg tea.MouseMsg) (model, tea.Cmd, bool) {
 	switch {
 	case mouseLeftPress(msg):
-		// Context data is available through the run-details overlay. The former
-		// sidebar is no longer rendered, so its legacy hit targets must never
-		// intercept clicks in the full-width transcript.
 		line, ok := m.transcriptLineAtMouse(msg)
 		if !ok {
 			if m.transcriptSelection.active {
@@ -1437,24 +1200,16 @@ func (m model) handleTranscriptSelectionMouse(msg tea.MouseMsg) (model, tea.Cmd,
 			return m, nil, false
 		}
 		if line.permOption && (m.pendingPermission == nil || !m.pendingPermission.typing) {
-			// A left-click on a permission-popup option resolves it directly. The
-			// typing guard is defence-in-depth: renderFocusedPermissionPrompt already
-			// returns nil offsets in feedback mode, so no option row is registered as
-			// clickable then — but that single early-return is the only thing keeping
-			// a stray click (Allow included) off the decision path, and it lives in a
-			// function other PRs also edit. Guarding here makes the safety explicit
-			// rather than emergent.
 			next, cmd := m.resolvePermission(line.permChoice)
 			return next.(model), cmd, true
 		}
 		if line.specialistCard {
-			// Click on a specialist card drills into its child session.
 			title := m.specialistTitleFor(line.specialistID)
 			if errMsg := m.subchat.enter(m.sessionStore, line.specialistID, title, m.chatScrollOffset); errMsg != "" {
 				m = m.appendSystemNotice(errMsg)
 			}
 			m.chatScrollOffset = 0
-			m = m.clearHover() // bodyY numbering differs between subchat and the parent transcript
+			m = m.clearHover()
 			return m, nil, true
 		}
 		if line.toggle {
@@ -1468,45 +1223,23 @@ func (m model) handleTranscriptSelectionMouse(msg tea.MouseMsg) (model, tea.Cmd,
 		point := transcriptSelectionPointForMouse(line, mouseX(msg))
 		m.copyStatus = ""
 		m.transcriptSelection = transcriptSelectionState{active: true, dragging: true, anchor: point, cursor: point}
-		// A fresh press always starts a brand-new drag: reset any glide state left
-		// over from a PREVIOUS selection that ended without going through
-		// stopEdgeScroll (e.g. a keypress mid-drag clears transcriptSelection.active
-		// directly, model.go's KeyPressMsg handler). Without this, a stale
-		// edgeScrollDelta can coincidentally match this new drag's direction and
-		// fool startEdgeScroll's "already running" fast path into silently doing
-		// nothing for the whole hold.
 		m = m.stopEdgeScroll()
 		return m, nil, true
 	case mouseMotion(msg):
-		// Gate on dragging (the app's own press/release bracket), not active
-		// alone: active stays true through the async copy-command grace window
-		// after release, so without this a genuine hover motion arriving in
-		// that window would be misrouted here and silently move the
-		// just-released selection instead of falling through to hover
-		// handling. Also gate on the event's own Button field: under AllMotion
-		// (1003) a pure hover arrives as motion with Button == MouseNone, and
-		// treating it as a drag continuation selects text on mere cursor
-		// movement after a single press. Only a motion that still carries a
-		// pressed button extends the selection; a buttonless motion falls
-		// through to hover handling via the (nil, nil, false) return below.
 		if !m.transcriptSelection.dragging || mouseEvent(msg).Button == tea.MouseNone {
 			return m, nil, false
 		}
 		if line, ok := m.transcriptLineAtMouse(msg); ok {
 			m.transcriptSelection.cursor = transcriptSelectionPointForMouse(line, mouseX(msg))
-			m = m.stopEdgeScroll() // back inside the body: any running glide ends
+			m = m.stopEdgeScroll()
 			return m, nil, true
 		}
-		// The drag moved past the top/bottom edge of the visible transcript:
-		// auto-scroll toward that side and extend the selection to follow.
 		delta, ok := m.transcriptEdgeScrollDelta(msg)
 		if !ok {
-			m = m.stopEdgeScroll() // off to the side (e.g. over the sidebar), not an edge case
+			m = m.stopEdgeScroll()
 			return m, nil, true
 		}
 		if m.reducedMotion {
-			// No animated glide: a single, larger step per raw motion event,
-			// matching the app's reduced-motion convention elsewhere.
 			m = m.dragToEdgeScroll(delta, mouseX(msg))
 			return m, nil, true
 		}
@@ -1530,9 +1263,6 @@ func (m model) handleTranscriptSelectionMouse(msg tea.MouseMsg) (model, tea.Cmd,
 			m.transcriptSelection = transcriptSelectionState{}
 			return m, nil, true
 		}
-		// The drag itself is over even though the selection stays active for
-		// the async copy-command grace window below — see dragging's doc
-		// comment on why mouseMotion must stop treating events as a drag now.
 		m.transcriptSelection.dragging = false
 		return m, copyTranscriptSelectionCmd(text), true
 	default:
@@ -1540,8 +1270,6 @@ func (m model) handleTranscriptSelectionMouse(msg tea.MouseMsg) (model, tea.Cmd,
 	}
 }
 
-// toggleTranscriptRow flips the collapse state of a collapsible row (a provider
-// thought or a tool result card).
 func (m model) toggleTranscriptRow(rowIndex int) model {
 	if rowIndex < 0 || rowIndex >= len(m.transcript) {
 		return m
@@ -1549,8 +1277,6 @@ func (m model) toggleTranscriptRow(rowIndex int) model {
 	switch m.transcript[rowIndex].kind {
 	case rowReasoning, rowToolResult:
 		m.transcript[rowIndex].expanded = !m.transcript[rowIndex].expanded
-		// Settled alt-screen rows are cached across frames; force a rebuild so an
-		// expand/collapse interaction is reflected immediately.
 		if rowIndex < m.flushed {
 			m.altScreenSettledWidth = 0
 		}
@@ -1559,9 +1285,6 @@ func (m model) toggleTranscriptRow(rowIndex int) model {
 }
 
 func (m model) selectedTranscriptText() string {
-	// Must read from the SAME row source transcriptLineAtMouse hit-tested against
-	// (subchat vs parent transcript) — otherwise the selection's bodyY range is
-	// matched against the wrong layout here and copy silently returns nothing.
 	_, items, _ := m.transcriptHitTestSource()
 	layout := layoutTranscriptBodyItems(items)
 	parts := []string{}
@@ -1578,27 +1301,6 @@ func (m model) selectedTranscriptText() string {
 	return strings.Join(parts, "\n")
 }
 
-// clipboardSafeText removes the control characters a clipboard write cannot
-// carry, keeping newlines and tabs.
-//
-// A NUL PANICS THE WHOLE PROGRAM ON WINDOWS, and that is not a theoretical
-// concern: syscall.StringToUTF16 — which github.com/atotto/clipboard calls on
-// Windows — PANICS rather than erroring when the string contains one, so a
-// single copied NUL killed the TUI with "program experienced a panic". It
-// reached the clipboard because ansi.Strip removes escape SEQUENCES and leaves
-// C0 bytes untouched, and the transcript legitimately carries them from two
-// directions: tool output (a read of a binary file, git's -z NUL-separated
-// listings) and this package's own card protocol, whose row prefixes are
-// literally "\x00command-card\x00".
-//
-// Stripped at the WRITE, not at each source, because the sources are unbounded:
-// any tool result a user can select from is a source, and a fix per source is
-// one that the next tool re-breaks. The same pass protects the OSC52 fallback,
-// where a stray control byte would terminate the escape sequence early and
-// corrupt the copy rather than crash.
-//
-// \n and \t survive: a multi-line selection is the normal case, and both are
-// legal clipboard content.
 func clipboardSafeText(text string) string {
 	if !strings.ContainsFunc(text, unsafeClipboardRune) {
 		return text
@@ -1622,20 +1324,10 @@ func unsafeClipboardRune(r rune) bool {
 }
 
 func copyTranscriptSelectionCmd(text string) tea.Cmd {
-	// SANITISED ONCE, HERE, before either destination sees it — the native
-	// clipboard would panic on a NUL and the OSC52 fallback would be corrupted
-	// by one.
 	text = clipboardSafeText(text)
 	return func() tea.Msg {
-		// Prefer the native OS clipboard (pbcopy / clip.exe / xclip): it works on
-		// local terminals — including macOS Terminal.app, which has no OSC52 support
-		// at all — so the auto-copy-on-select actually lands on the clipboard. Fall
-		// back to OSC52 (forwarded by the terminal) for remote/SSH sessions where no
-		// local clipboard utility is reachable.
 		if err := clipboard.WriteAll(text); err != nil {
 			if _, oscErr := os.Stdout.WriteString(ansi.SetSystemClipboard(text)); oscErr != nil {
-				// Both paths failed; report it rather than claiming a copy that
-				// never reached any clipboard.
 				return transcriptCopiedMsg{err: err}
 			}
 		}

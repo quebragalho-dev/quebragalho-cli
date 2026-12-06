@@ -14,10 +14,6 @@ type Status string
 type SandboxPermissionOverride string
 
 const (
-	// SideEffectNone marks a control-only tool that neither reads nor mutates
-	// state — no read/write/shell/network/out-of-workspace effect. Examples:
-	// tool_search (only reports already-registered tool schemas) and
-	// escalate_model (only requests a loop-level model switch).
 	SideEffectNone           SideEffect = "none"
 	SideEffectRead           SideEffect = "read"
 	SideEffectWrite          SideEffect = "write"
@@ -59,40 +55,20 @@ const (
 	SandboxDenialKindNetwork = "network"
 )
 
-// GenerateImageToolName is the canonical registry name of the media-generation
-// tool. The TUI only renders a media caption for results carrying this name;
-// any other tool with media Meta keys stays caption-free.
 const GenerateImageToolName = "generate_image"
 
-// GenerateVideoToolName is the canonical registry name of the media video
-// generation tool. Like its image sibling it spends paid balance, always
-// asks for human approval, and only runs when the human named the model.
 const GenerateVideoToolName = "generate_video"
 
-// Media result metadata keys: the minimal contract between the generate_image
-// tool and the TUI. The tool records the saved file, the model that generated
-// it, and the final cost in Result.Meta (no new Result field); the TUI
-// renders a one-line Portuguese caption from these keys on the result card.
-// Result.Images carries the image bytes for the model (same precedent as
-// view_image); ChangedFiles carries the saved path so the sidebar FILES panel
-// lists it.
 const (
-	// MediaPathMetaKey is the workspace-relative path of the saved media file.
-	MediaPathMetaKey = "media_path"
-	// MediaModelMetaKey is the id or display name of the model that generated it.
-	MediaModelMetaKey = "media_model"
-	// MediaCostBRLMetaKey is a decimal string with the final cost of this
-	// generation in reais. The user pays in reais, so no other currency is
-	// part of the contract.
+	MediaPathMetaKey    = "media_path"
+	MediaModelMetaKey   = "media_model"
 	MediaCostBRLMetaKey = "media_cost_brl"
 )
 
 type Safety struct {
-	SideEffect SideEffect
-	Permission Permission
-	Reason     string
-	// AdvertiseInAuto allows selected non-allow tools to be visible in auto mode
-	// while still requiring the normal permission flow before execution.
+	SideEffect      SideEffect
+	Permission      Permission
+	Reason          string
 	AdvertiseInAuto bool
 }
 
@@ -104,31 +80,26 @@ type Schema struct {
 }
 
 type PropertySchema struct {
-	Type        string          `json:"type"`
-	Description string          `json:"description,omitempty"`
-	Enum        []string        `json:"enum,omitempty"`
-	Default     any             `json:"default,omitempty"`
-	Items       *PropertySchema `json:"items,omitempty"`
-	Minimum     *int            `json:"minimum,omitempty"`
-	Maximum     *int            `json:"maximum,omitempty"`
-	MinLength   *int            `json:"minLength,omitempty"`
-	MaxLength   *int            `json:"maxLength,omitempty"`
-	MinItems    *int            `json:"minItems,omitempty"`
-	// Properties/Required describe nested object fields (for Type "object" or an
-	// object-typed Items).
-	Properties map[string]PropertySchema `json:"properties,omitempty"`
-	Required   []string                  `json:"required,omitempty"`
+	Type        string                    `json:"type"`
+	Description string                    `json:"description,omitempty"`
+	Enum        []string                  `json:"enum,omitempty"`
+	Default     any                       `json:"default,omitempty"`
+	Items       *PropertySchema           `json:"items,omitempty"`
+	Minimum     *int                      `json:"minimum,omitempty"`
+	Maximum     *int                      `json:"maximum,omitempty"`
+	MinLength   *int                      `json:"minLength,omitempty"`
+	MaxLength   *int                      `json:"maxLength,omitempty"`
+	MinItems    *int                      `json:"minItems,omitempty"`
+	Properties  map[string]PropertySchema `json:"properties,omitempty"`
+	Required    []string                  `json:"required,omitempty"`
 }
 
 type Result struct {
-	Status          Status
-	Output          string
-	Truncated       bool
-	Meta            map[string]string
-	SandboxDecision *sandbox.Decision `json:"-"`
-	// ExecutionRequest and ExecutionOutcome are the typed command protocol used
-	// by command-oriented tools. Legacy Output and Meta fields remain populated
-	// while callers migrate away from parsing text and string metadata.
+	Status           Status
+	Output           string
+	Truncated        bool
+	Meta             map[string]string
+	SandboxDecision  *sandbox.Decision  `json:"-"`
 	ExecutionRequest *execution.Request `json:"-"`
 	ExecutionOutcome *execution.Outcome `json:"-"`
 	// Images are pictures the tool is handing the model — a screenshot it just
@@ -141,36 +112,16 @@ type Result struct {
 	// emits them as a following user message, which is also the only shape that
 	// keeps one tool result per tool call.
 	Images []qgruntime.ImageBlock `json:"-"`
-	// Redacted is set when secret scrubbing altered Output before it left the
 	// tool-execution boundary.
-	Redacted bool
-	// ChangedFiles lists workspace-relative paths a mutating tool wrote;
-	// entries under a granted extra write root are absolute, since
-	// workspace-relative would be ambiguous there.
-	ChangedFiles []string
-	// FileDiffs carries exact, bounded before/after text for built-in file
-	// mutations. A missing entry means the client must fall back to ChangedFiles
-	// rather than inventing a partial diff.
-	FileDiffs []FileDiff
-	// ChangeSummaries contains bounded generated-tree changes. These are shown
-	// in session evidence and the Files panel but are never treated as files to
-	// open or diagnose individually.
-	ChangeSummaries []execution.Change
-	// Display carries a short, structured summary for the TUI / stream.
-	Display Display
-	// Outcome is the finalized, typed representation produced at the registry
-	// seam. ModelView, HumanView, and Artifact deliberately serve different
-	// consumers; Output, Display, and spill metadata remain synchronized for
-	// compatibility with direct tool callers and persisted sessions.
-	Outcome ToolOutcome
-	// pendingFileObservation is proposed by read_file and committed only after
-	// the final model-visible output boundary confirms the exact content survived.
+	Redacted               bool
+	ChangedFiles           []string
+	FileDiffs              []FileDiff
+	ChangeSummaries        []execution.Change
+	Display                Display
+	Outcome                ToolOutcome
 	pendingFileObservation *pendingFileObservation
 }
 
-// ToolOutcome is the canonical post-execution representation of one tool
-// result. It separates the bounded provider payload from the human-facing
-// presentation and the recoverable output retained outside model context.
 type ToolOutcome struct {
 	ModelView   string
 	HumanView   Display
@@ -179,23 +130,15 @@ type ToolOutcome struct {
 	finalized   bool
 }
 
-// Finalized reports whether the outcome crossed the registry boundary. Direct
-// Tool.Run results deliberately return false and use their legacy fields.
 func (outcome ToolOutcome) Finalized() bool {
 	return outcome.finalized
 }
 
-// ToolArtifact identifies recoverable output saved by the tool boundary.
-// CompleteAtBoundary means the artifact contains every redacted byte received
-// by that boundary; an underlying process may already have applied its own
-// capture limit before producing the result.
 type ToolArtifact struct {
 	Path               string
 	CompleteAtBoundary bool
 }
 
-// OutcomeDiagnostics describes how the model-facing representation differs
-// from the redacted output received by the registry boundary.
 type OutcomeDiagnostics struct {
 	Category                string
 	OriginalBytes           int
@@ -207,8 +150,6 @@ type OutcomeDiagnostics struct {
 	Reason                  string
 }
 
-// ModelOutput returns the finalized provider-facing text, falling back to the
-// legacy field for direct Tool.Run callers that have not crossed the registry.
 func (result Result) ModelOutput() string {
 	if result.Outcome.finalized {
 		return result.Outcome.ModelView
@@ -216,8 +157,6 @@ func (result Result) ModelOutput() string {
 	return result.Output
 }
 
-// HumanDisplay returns the finalized presentation, falling back to the legacy
-// display for direct Tool.Run callers.
 func (result Result) HumanDisplay() Display {
 	if result.Outcome.finalized {
 		return result.Outcome.HumanView
@@ -225,13 +164,9 @@ func (result Result) HumanDisplay() Display {
 	return result.Display
 }
 
-// Display carries a short, structured summary of a tool result for the TUI/stream.
 type Display struct {
 	Summary string
 	Kind    string // e.g. file, diff, search, shell
-	// Preview is a multi-line, card-only body (e.g. a unified diff or file head)
-	// for the TUI. It is NEVER sent to the model — Output stays the short summary
-	// the model sees — so a rich code preview costs qg model tokens.
 	Preview string
 }
 
@@ -251,20 +186,10 @@ func IsBuiltInApplyPatch(tool Tool) bool {
 	return ok
 }
 
-// ArgsPermissioner is an optional interface a Tool can implement to refine its
-// permission for a SPECIFIC call based on its arguments. When a tool implements
-// it, the agent loop consults PermissionForArgs(args) instead of the static
-// Safety().Permission when deciding whether the call needs approval. It exists to
-// safely RELAX a prompt to allow for arguments the tool can prove are harmless
-// (e.g. delegating to a read-only sub-agent); a tool must return its static,
-// stricter permission whenever it cannot prove the call is safe.
 type ArgsPermissioner interface {
 	PermissionForArgs(args map[string]any) Permission
 }
 
-// PrePermissionRejecter lets a tool reject a call that cannot safely or validly
-// run before any permission prompt is shown. Implementations must be purely
-// local and deterministic: no filesystem, process, DNS, or network access.
 type PrePermissionRejecter interface {
 	RejectBeforePermission(args map[string]any) (Result, bool)
 }
@@ -294,7 +219,6 @@ func (tool baseTool) Safety() Safety {
 	return tool.safety
 }
 
-// Deferred reports whether this built-in is discoverable on demand.
 func (tool baseTool) Deferred() bool {
 	return tool.deferred
 }

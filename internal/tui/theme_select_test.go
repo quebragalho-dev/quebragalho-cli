@@ -24,9 +24,6 @@ func relLum(t *testing.T, hex string) float64 {
 	return 0.2126*r + 0.7152*g + 0.0722*b
 }
 
-// wcagRatio is the true WCAG 2.x contrast ratio (sRGB-linearized luminance), unlike
-// relLum which is a cheap perceptual ordering. Used to assert AA (>=4.5) for the
-// text-bearing theme tokens.
 func wcagRatio(t *testing.T, fg, bg string) float64 {
 	t.Helper()
 	rel := func(hex string) float64 {
@@ -51,8 +48,6 @@ func wcagRatio(t *testing.T, fg, bg string) float64 {
 	return (l1 + 0.05) / (l2 + 0.05)
 }
 
-// The word-level diff's brighter changed-span band must keep its text AA-readable
-// and stay clearly distinct from the base add/del band, on both themes.
 func TestDiffWordSpanContrast(t *testing.T) {
 	for _, entry := range themeRegistry {
 		name, pal := entry.Name, entry.Palette
@@ -71,9 +66,6 @@ func TestDiffWordSpanContrast(t *testing.T) {
 	}
 }
 
-// The highlighted picker/autocomplete row must both stand out from the panel
-// AND keep its label readable. Guards the regression this fixes: the light
-// selBg (#e7f2cd) sat at 1.01 vs the panel (#ececed) — effectively invisible.
 func TestSelectedRowBandIsVisibleAndReadable(t *testing.T) {
 	for _, entry := range themeRegistry {
 		name, pal := entry.Name, entry.Palette
@@ -86,10 +78,6 @@ func TestSelectedRowBandIsVisibleAndReadable(t *testing.T) {
 	}
 }
 
-// Every registered theme — not just the two built-ins — must clear WCAG AA on its
-// text-bearing tokens against the panel and keep the muted>faint>faintest>panel
-// gray ramp monotonic in its polarity (light-on-dark for dark themes, the inverse
-// for light themes). Guards that a newly-added color palette can't ship illegible.
 func TestAllThemesContrastAndHierarchy(t *testing.T) {
 	for _, entry := range themeRegistry {
 		pal := entry.Palette
@@ -107,8 +95,6 @@ func TestAllThemesContrastAndHierarchy(t *testing.T) {
 		if r := wcagRatio(t, pal.onAccent, pal.accent); r < 4.5 {
 			t.Errorf("%s onAccent on accent %.2f < 4.5 (WCAG AA)", entry.Name, r)
 		}
-		// Gray ramp ordered ink -> muted -> faint -> faintest -> panel; luminance
-		// rises toward the surface on light themes, falls on dark themes.
 		chain := []float64{
 			relLum(t, pal.ink), relLum(t, pal.muted), relLum(t, pal.faint),
 			relLum(t, pal.faintest), relLum(t, pal.panel),
@@ -125,18 +111,17 @@ func TestAllThemesContrastAndHierarchy(t *testing.T) {
 	}
 }
 
-// resolveThemeMode precedence: explicit flag > QG_THEME env > system.
 func TestResolveThemeModePrecedence(t *testing.T) {
 	cases := []struct {
 		flag, env string
 		want      themeMode
 	}{
-		{"light", "dark", themeSystem}, // retired preference migrates
-		{"dark", "light", themeSystem}, // retired preference migrates
-		{"", "light", themeSystem},     // retired env value migrates
-		{"", "dark", themeSystem},      // retired env value migrates
+		{"light", "dark", themeSystem},
+		{"dark", "light", themeSystem},
+		{"", "light", themeSystem},
+		{"", "dark", themeSystem},
 		{"dracula", "dune", themeMode("dracula")},
-		{"", "", themeSystem}, // default
+		{"", "", themeSystem},
 		{"garbage", "also-bad", themeSystem},
 		{"AUTO", "", themeSystem},
 	}
@@ -158,10 +143,8 @@ func TestLegacyThemeArgumentsRemainAcceptedOutsidePicker(t *testing.T) {
 	}
 }
 
-// applyTheme keeps system canvas-native and mirrors named palettes when their
-// intended surface polarity differs from the terminal.
 func TestApplyThemeResolution(t *testing.T) {
-	defer applyTheme(themeDark, true) // restore the global default
+	defer applyTheme(themeDark, true)
 	cases := []struct {
 		mode    themeMode
 		darkBg  bool
@@ -215,9 +198,6 @@ func TestInvertedPalettePreservesSemanticHues(t *testing.T) {
 	}
 }
 
-// The light palette must be a real dark-on-light set: distinct from dark, ink
-// well-contrasted against the panel, accent readable, and the gray hierarchy
-// (ink→faintest) ordered toward the surface so it still reads on white.
 func TestLightPaletteContrastAndHierarchy(t *testing.T) {
 	if lightPalette.ink == darkPalette.ink || lightPalette.panel == darkPalette.panel {
 		t.Fatal("light palette must differ from dark")
@@ -226,10 +206,6 @@ func TestLightPaletteContrastAndHierarchy(t *testing.T) {
 	if panelL-inkL < 0.5 {
 		t.Errorf("light ink/panel contrast too low: panel=%.2f ink=%.2f", panelL, inkL)
 	}
-	// AUDIT-H5/H6/M: text-bearing tokens (incl. faint/faintest, which carry line
-	// numbers, diff @@/+++/---, help text, placeholders, and the accent prompt glyph)
-	// must meet WCAG AA (>=4.5) against the worst-case background (the panel) — a real
-	// contrast ratio, not just a luminance ordering.
 	for _, tok := range []struct {
 		name   string
 		fg, bg string
@@ -247,7 +223,6 @@ func TestLightPaletteContrastAndHierarchy(t *testing.T) {
 			t.Errorf("%s contrast %.2f < 4.5 (WCAG AA): %s on %s", tok.name, r, tok.fg, tok.bg)
 		}
 	}
-	// Dark-on-light: ink darkest, then progressively lighter toward the surface.
 	chain := []float64{
 		relLum(t, lightPalette.ink),
 		relLum(t, lightPalette.muted),
@@ -260,7 +235,6 @@ func TestLightPaletteContrastAndHierarchy(t *testing.T) {
 			t.Errorf("light hierarchy not monotonic toward surface at %d: %v", i, chain)
 		}
 	}
-	// Dark theme keeps the inverse ordering (light-on-dark).
 	dchain := []float64{
 		relLum(t, darkPalette.ink),
 		relLum(t, darkPalette.muted),
@@ -275,7 +249,6 @@ func TestLightPaletteContrastAndHierarchy(t *testing.T) {
 	}
 }
 
-// /theme switches the active theme live and shows state with no arg.
 func TestHandleThemeCommand(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	m := model{themeMode: themeSystem, hasDarkBg: true}
@@ -334,9 +307,6 @@ func TestNewThemePresetsWired(t *testing.T) {
 	}
 }
 
-// The --theme flag and QG_THEME both resolve through resolveThemeMode, and
-// applyTheme must actually swap qgTheme to the resolved preset, adapting only
-// its contrast direction when the terminal has the opposite polarity.
 func TestNewThemePresetsResolveThroughCLIAndEnvPath(t *testing.T) {
 	defer applyTheme(themeDark, true)
 
@@ -359,15 +329,12 @@ func TestNewThemePresetsResolveThroughCLIAndEnvPath(t *testing.T) {
 }
 
 func TestExtendedThemeContrastInvariants(t *testing.T) {
-	// Skip validation for old built-in themes if they have established, non-compliant palettes,
-	// but enforce strict compliance on the newly introduced 'neon' and 'dune' themes.
 	for _, entry := range themeRegistry {
 		if entry.Name != "neon" && entry.Name != "dune" {
 			continue
 		}
 		name, pal := entry.Name, entry.Palette
 
-		// Finding 1: Permission and status/success surfaces
 		if r := wcagRatio(t, pal.amber, pal.permBg); r < 4.5 {
 			t.Errorf("%s: amber on permBg contrast %.2f < 4.5", name, r)
 		}
@@ -384,7 +351,6 @@ func TestExtendedThemeContrastInvariants(t *testing.T) {
 			t.Errorf("%s: red on panel contrast %.2f < 4.5", name, r)
 		}
 
-		// Finding 2: Selected row secondary text
 		if r := wcagRatio(t, pal.faint, pal.selBg); r < 4.5 {
 			t.Errorf("%s: faint on selBg contrast %.2f < 4.5", name, r)
 		}
@@ -392,7 +358,6 @@ func TestExtendedThemeContrastInvariants(t *testing.T) {
 			t.Errorf("%s: faintest on selBg contrast %.2f < 4.5", name, r)
 		}
 
-		// Finding 3: Diff gutter pairings
 		if r := wcagRatio(t, pal.faintest, pal.addBg); r < 4.5 {
 			t.Errorf("%s: faintest on addBg contrast %.2f < 4.5", name, r)
 		}
@@ -408,7 +373,6 @@ func TestExtendedThemeContrastInvariants(t *testing.T) {
 	}
 }
 
-// hexChannels splits a #rrggbb token into its 8-bit channels.
 func hexChannels(t *testing.T, hexColor string) (int, int, int) {
 	t.Helper()
 	h := strings.TrimPrefix(hexColor, "#")
@@ -419,9 +383,6 @@ func hexChannels(t *testing.T, hexColor string) (int, int, int) {
 	return int((v >> 16) & 0xff), int((v >> 8) & 0xff), int(v & 0xff)
 }
 
-// xterm256Hex returns the nearest xterm-256 color (the 6x6x6 cube plus the
-// 24-step grayscale ramp, by squared RGB distance): how a terminal without
-// truecolor support downsamples the palette's hex tokens before rendering.
 func xterm256Hex(t *testing.T, hexColor string) string {
 	t.Helper()
 	r, g, b := hexChannels(t, hexColor)
@@ -448,11 +409,6 @@ func xterm256Hex(t *testing.T, hexColor string) string {
 	return fmt.Sprintf("#%02x%02x%02x", bestR, bestG, bestB)
 }
 
-// Hex-level AA does not guarantee the rendered pairs hold on a 256-color
-// terminal, which quantizes every token to its nearest xterm entry first.
-// Guard the pairs that regressed: Dune's selected-row affordances (accent
-// caret/favorite star and blue local-model dot over selBg via onSel) and
-// Neon's diff bands, whose previous values all quantized to the same grays.
 func TestExtendedThemeANSI256Contrast(t *testing.T) {
 	palettes := map[string]palette{}
 	for _, entry := range themeRegistry {
@@ -501,9 +457,6 @@ func TestExtendedThemeANSI256Contrast(t *testing.T) {
 	if r := wcagRatio(t, q(neon.red), q(neon.delBg)); r < 4.5 {
 		t.Errorf("neon: red on delBg = %.2f < 4.5 after quantization", r)
 	}
-	// The two rendered diff-content pairs a 256-color terminal actually
-	// shows: line numbers (faintest on addBg/delBg) and highlighted changed
-	// spans (addInk/delInk on their word bands).
 	for _, pair := range []struct{ name, fg, bg string }{
 		{"faintest on addBg", neon.faintest, neon.addBg},
 		{"faintest on delBg", neon.faintest, neon.delBg},
@@ -514,9 +467,6 @@ func TestExtendedThemeANSI256Contrast(t *testing.T) {
 			t.Errorf("neon: %s = %.2f < 4.5 after quantization (%s on %s)", pair.name, r, q(pair.fg), q(pair.bg))
 		}
 	}
-	// Error-card borders are non-text UI components: they need 3:1 against
-	// the panel (WCAG 1.4.11) to be distinguishable at all, in both truecolor
-	// and 256-color renderings.
 	if r := wcagRatio(t, neon.cardErr, neon.panel); r < 3.0 {
 		t.Errorf("neon: cardErr border on panel = %.2f < 3.0", r)
 	}

@@ -17,13 +17,12 @@ const (
 	AgentBrowserVersion = "v0.43.0"
 
 	defaultAgentBrowserBaseURL  = "https://github.com/vercel-labs/agent-browser/releases/download/" + AgentBrowserVersion
-	defaultAgentBrowserMaxBytes = 64 << 20 // 64 MiB
+	defaultAgentBrowserMaxBytes = 64 << 20
 	defaultAgentBrowserTimeout  = 2 * time.Minute
 
 	agentBrowserLockFileName = ".agent-browser.lock"
 )
 
-// AgentBrowserAsset descreve o binário oficial do agent-browser para um par GOOS/GOARCH.
 type AgentBrowserAsset struct {
 	AssetName      string
 	SHA256         string
@@ -39,7 +38,6 @@ var agentBrowserAssets = map[[2]string]AgentBrowserAsset{
 	{"windows", "arm64"}: {"agent-browser-win32-x64.exe", "ebcef5ebea93c7ccf0fe3f8c18eee908ae9174dfef8e52a3dda6f24a59f630dc", "agent-browser.exe"},
 }
 
-// AgentBrowserInstallOptions configura a instalação/reaproveitamento do agent-browser.
 type AgentBrowserInstallOptions struct {
 	Root       string
 	HTTPClient *http.Client
@@ -52,20 +50,15 @@ type AgentBrowserInstallOptions struct {
 	timeout        time.Duration
 }
 
-// AgentBrowserAssetFor devolve os metadados do asset fixado para goos/goarch.
 func AgentBrowserAssetFor(goos, goarch string) (AgentBrowserAsset, bool) {
 	asset, ok := agentBrowserAssets[[2]string{strings.TrimSpace(goos), strings.TrimSpace(goarch)}]
 	return asset, ok
 }
 
-// DefaultAgentBrowserRoot devolve a pasta padrão do QG para o agent-browser baixado,
-// na mesma raiz de configuração usada pelo agent-desktop (<config do qg>/tools/agent-browser).
 func DefaultAgentBrowserRoot() (string, error) {
 	return defaultQGToolRoot("agent-browser")
 }
 
-// EnsureAgentBrowser garante que o agent-browser na versão fixada esteja instalado
-// em opts.Root (ou DefaultAgentBrowserRoot) e devolve o caminho absoluto do executável.
 func EnsureAgentBrowser(ctx context.Context, opts AgentBrowserInstallOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

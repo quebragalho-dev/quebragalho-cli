@@ -24,7 +24,6 @@ func TestMeasureContextSplitsByCategory(t *testing.T) {
 	if got := breakdown.SystemTokens + breakdown.ToolTokens + breakdown.MessageTokens; got != breakdown.TotalTokens {
 		t.Fatalf("TotalTokens %d != sum of categories %d", breakdown.TotalTokens, got)
 	}
-	// System content (2000 chars) dominates the conversation (800 chars total).
 	if breakdown.SystemTokens <= breakdown.MessageTokens {
 		t.Fatalf("expected system to dominate messages, got system=%d messages=%d", breakdown.SystemTokens, breakdown.MessageTokens)
 	}
@@ -61,7 +60,6 @@ func TestMeasureContextNoSystemMessage(t *testing.T) {
 	}
 }
 
-// filler returns a string of n characters for sizing assertions.
 func filler(n int) string {
 	b := make([]byte, n)
 	for i := range b {

@@ -7,11 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodelcatalog"
 )
 
-// DefaultRegistry must mirror the curated QG fallback exactly on conversation
-// models: the chat models served by https://api.quebragalho.dev/v1, all tagged
-// ProviderQG, with no legacy claude/gemini/gpt entries left over from the
-// multi-provider catalog. Decision models (jev) resolve from the registry for
-// cost and history but stay out of the conversation fallback.
 func TestDefaultRegistryMirrorsCuratedQGCatalog(t *testing.T) {
 	registry, err := DefaultRegistry()
 	if err != nil {

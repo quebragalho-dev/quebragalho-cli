@@ -2,8 +2,6 @@ package providercatalog
 
 import "testing"
 
-// Characterization: the catalog ships exactly one provider and unknown legacy
-// names stay unknown. Deleting dead transports must not change any of this.
 func TestLegacyUnknownProvidersStayUnknown(t *testing.T) {
 	for _, id := range []string{"anthropic", "google", "bedrock", "vertex", "openai"} {
 		if _, ok := Get(id); ok {

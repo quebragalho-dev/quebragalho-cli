@@ -1,14 +1,6 @@
 package acp
 
-// desktopinterop_test.go covers three defects found by driving the real `qg
-// acp` binary from a desktop ACP client. Each is a case where QG and a
-// conforming client disagreed about the wire, and none of them failed loudly —
-// they produced a silent denial, a spurious crash, or two buttons the user
-// could not tell apart.
-//
-// A fourth, session/load restoring history without replaying it, is fixed by
-// #914 rather than here: that one also gives the replayed messages stable ids
-// and keeps session/resume replay-free, which this did not.
+// Cases where QG and a desktop ACP client disagreed about the wire; session/load history restore is fixed by #914, not here.
 
 import (
 	"errors"
@@ -18,16 +10,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// ---- an offered option is an acceptable answer ----
-
-// The list the options were BUILT from and the list the answer was CHECKED
-// against were different whenever QG did not enumerate: the client was sent
-// Allow and Reject, and its reply was validated against an empty slice, so
-// every button it could possibly show failed closed to deny. The user clicked
-// Allow and QG recorded a denial, with nothing on screen to say so.
 func TestAnOfferedOptionIsAccepted(t *testing.T) {
-	// No AvailableDecisions: the fallback path, which is every permission event
-	// that is not a prompt.
 	req := agent.PermissionRequest{ToolName: "bash"}
 
 	options := buildPermissionOptions(req)
@@ -47,8 +30,6 @@ func TestAnOfferedOptionIsAccepted(t *testing.T) {
 	}
 }
 
-// The narrowing this validation exists for still holds: a client must not be
-// able to return a broader grant than it was shown.
 func TestAnOptionThatWasNotOfferedIsStillRefused(t *testing.T) {
 	req := agent.PermissionRequest{ToolName: "bash"}
 
@@ -61,8 +42,6 @@ func TestAnOptionThatWasNotOfferedIsStillRefused(t *testing.T) {
 	}
 }
 
-// The resolver is the single source of truth for both sides, which is what
-// makes the two agree by construction rather than by being kept in step.
 func TestOfferedDecisionsMatchWhatWasSent(t *testing.T) {
 	for _, req := range []agent.PermissionRequest{
 		{ToolName: "bash"},
@@ -81,12 +60,6 @@ func TestOfferedDecisionsMatchWhatWasSent(t *testing.T) {
 	}
 }
 
-// ---- two options the user can tell apart ----
-
-// request_permissions offers plain allow and strict-review allow together, and
-// both were labelled "Allow". The label is the only thing an ACP client shows,
-// so the panel presented two identical buttons where one silently enabled
-// strict auto-review of what was granted.
 func TestEveryOfferedOptionHasADistinctLabel(t *testing.T) {
 	req := agent.PermissionRequest{
 		ToolName: "request_permissions",
@@ -108,7 +81,6 @@ func TestEveryOfferedOptionHasADistinctLabel(t *testing.T) {
 	}
 }
 
-// The two remain distinct decisions: the label changed, the round trip did not.
 func TestStrictAllowStillRoundTrips(t *testing.T) {
 	req := agent.PermissionRequest{
 		ToolName: "request_permissions",
@@ -126,12 +98,6 @@ func TestStrictAllowStillRoundTrips(t *testing.T) {
 	}
 }
 
-// ---- cancelling a permission is a cancellation, not a crash ----
-
-// Only context.Canceled was recognised, so dismissing a permission dialog came
-// back as JSON-RPC -32603 carrying the internal sentinel text. Clients render
-// that as a failed turn, so declining a tool looked like QG falling over —
-// and for apply_patch, dismissing is the ONLY refusal a client is offered.
 func TestCancellingAPermissionEndsTheTurnAsCancelled(t *testing.T) {
 	canceled := fmt.Errorf("%w for apply_patch", agent.ErrPermissionApprovalCanceled)
 
@@ -144,8 +110,6 @@ func TestCancellingAPermissionEndsTheTurnAsCancelled(t *testing.T) {
 	}
 }
 
-// A genuine failure must still be an error. Mapping too much to cancelled would
-// hide real faults behind a clean ending, which is the opposite mistake.
 func TestARealFailureIsStillAnError(t *testing.T) {
 	failure := errors.New("provider exploded")
 
@@ -154,8 +118,6 @@ func TestARealFailureIsStillAnError(t *testing.T) {
 	}
 }
 
-// The sentinel is matched through errors.Is, so it survives the wrapping every
-// return site applies — each one adds the tool name.
 func TestPermissionCancellationSurvivesWrapping(t *testing.T) {
 	if !errors.Is(fmt.Errorf("%w for bash", agent.ErrPermissionApprovalCanceled), agent.ErrPermissionApprovalCanceled) {
 		t.Fatal("a wrapped permission cancellation was not recognised")
@@ -165,18 +127,6 @@ func TestPermissionCancellationSurvivesWrapping(t *testing.T) {
 	}
 }
 
-// A decision that never became an option cannot be selected.
-//
-// PermissionDecisionCancel is the case that exists today: optionKindFor drops
-// it because ACP expresses cancellation through the outcome, yet QG
-// enumerates it in AvailableDecisions for shell commands and apply_patch. While
-// the reply was validated against the DECISIONS rather than the sent options, a
-// client could return {"outcome":"selected","optionId":"cancel"} — an id it was
-// never shown — and abort the whole turn.
-//
-// Written over every option-less decision rather than over "cancel", so a
-// future action that optionKindFor declines to render is covered the day it is
-// added rather than the day someone remembers this test.
 func TestADecisionThatIsNotAnOptionCannotBeSelected(t *testing.T) {
 	for _, toolName := range []string{"bash", "apply_patch"} {
 		req := agent.PermissionRequest{
@@ -191,7 +141,7 @@ func TestADecisionThatIsNotAnOptionCannotBeSelected(t *testing.T) {
 
 		for _, action := range req.AvailableDecisions {
 			if actionOffered(string(action), options) {
-				continue // it was sent; selecting it is legitimate
+				continue
 			}
 			decision := decisionFromOutcome(
 				RequestPermissionOutcome{Outcome: OutcomeSelected, OptionID: string(action)},
@@ -205,8 +155,6 @@ func TestADecisionThatIsNotAnOptionCannotBeSelected(t *testing.T) {
 	}
 }
 
-// Cancelling is still reachable — through the outcome, which is where ACP puts
-// it. Closing the selected-id route must not close the real one.
 func TestCancellingThroughTheOutcomeStillWorks(t *testing.T) {
 	options := buildPermissionOptions(agent.PermissionRequest{ToolName: "apply_patch"})
 

@@ -6,8 +6,6 @@ import (
 	"unicode/utf16"
 )
 
-// Part 1 mandatory coverage for Windows UTF-16LE normalization.
-
 func encodeUTF16LEForTest(s string) string {
 	units := utf16.Encode([]rune(s))
 	buf := make([]byte, 0, len(units)*2)
@@ -108,7 +106,6 @@ func TestNormalizeWindowsProcessOutputPreservesOddTrailingByte(t *testing.T) {
 	if !strings.HasSuffix(got, "\x05") && !strings.Contains(got, "80070005") {
 		t.Fatalf("odd trailing byte not preserved readably: %q", got)
 	}
-	// Must remain valid UTF-8 and must not panic or drop the prefix.
 	if len(got) == 0 {
 		t.Fatalf("odd-trailing conversion returned empty")
 	}
@@ -125,7 +122,6 @@ func TestNormalizeWindowsProcessOutputSplitPairAcrossPolls(t *testing.T) {
 	second := full[split:]
 	convertedFirst := normalizeWindowsProcessOutputForGOOS(first, "windows")
 	convertedSecond := normalizeWindowsProcessOutputForGOOS(second, "windows")
-	// Minimum bar: no corruption, valid UTF-8, prefix/suffix survive across the split.
 	if !strings.Contains(convertedFirst, "Falha") {
 		t.Fatalf("first chunk lost prefix: %q", convertedFirst)
 	}
@@ -136,7 +132,6 @@ func TestNormalizeWindowsProcessOutputSplitPairAcrossPolls(t *testing.T) {
 	if len(combined) == 0 {
 		t.Fatalf("split conversion returned empty")
 	}
-	// Whole-input conversion is the ideal; chunked conversion must not corrupt.
 	whole := normalizeWindowsProcessOutputForGOOS(full, "windows")
 	if !strings.Contains(whole, "Falha") || !strings.Contains(whole, "HRESULT 80070005") {
 		t.Fatalf("whole conversion broken: %q", whole)
@@ -206,7 +201,6 @@ func TestWslServiceDeniedStillMatchesAfterConversion(t *testing.T) {
 	if issue := detectShellOutputIssueForRuntime(converted, shell, 1, true); issue == nil || issue.Kind != windowsMsysSandboxKind {
 		t.Fatalf("converted WSL output lost MSYS hint: %#v", issue)
 	}
-	// Unconverted input must keep working too (existing tests cover it, pinned here).
 	if issue := detectShellOutputIssueForRuntime(utf16ish.String(), shell, 1, true); issue == nil || issue.Kind != windowsMsysSandboxKind {
 		t.Fatalf("raw UTF-16ish WSL output lost MSYS hint: %#v", issue)
 	}

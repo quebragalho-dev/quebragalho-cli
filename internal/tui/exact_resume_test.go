@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// flushSnapshot waits for the async snapshot writer to persist the latest
-// state, so tests can assert on the file the production path wrote.
 func flushSnapshot(t *testing.T, m model) {
 	t.Helper()
 	if m.snapshotWriter == nil {
@@ -40,15 +38,11 @@ func TestExactResumeSendsIdenticalWire(t *testing.T) {
 	if len(provider.requests) != 3 {
 		t.Fatalf("requests = %d, want 3", len(provider.requests))
 	}
-	// Expected history after turn 2: turn-2's request wire plus its answer.
-	// Turn 3 must resend exactly this plus the new prompt (text-only turns add
-	// no new tool ids, so the wire is fully deterministic).
 	turn2Wire := provider.requests[2]
 	flushSnapshot(t, m)
 	sessionID := m.activeSession.SessionID
 	usageBefore := m.lastUsage
 
-	// Simulate a close: fresh in-memory model on the same store.
 	freshProvider := &scriptedProvider{scripts: textScripts("third answer")}
 	fresh := continuationHarness(t, store, freshProvider, registry)
 	before := len(freshProvider.requests)
@@ -85,7 +79,6 @@ func TestExactResumeSendsIdenticalWire(t *testing.T) {
 			}
 		}
 	}
-	// Turn-2's answer follows its request wire in the resumed history.
 	if got.Messages[len(turn2Wire.Messages)].Content != "Yes, go on." {
 		t.Fatalf("turn-2 answer missing: %#v", got.Messages[len(turn2Wire.Messages)])
 	}
@@ -103,7 +96,6 @@ func TestOldSessionResumeWarnsAndReconstructs(t *testing.T) {
 	m := continuationHarness(t, store, provider, nil)
 	m = runTextTurn(t, m, "first question")
 	sessionID := m.activeSession.SessionID
-	// Simulate a pre-feature session: drop the snapshot file.
 	if err := store.InvalidateContinuation(sessionID); err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +118,6 @@ func TestOldSessionResumeWarnsAndReconstructs(t *testing.T) {
 	if !found {
 		t.Fatal("missing old-session warning line")
 	}
-	// The reconstructed continuation must still send messages as messages:
-	// no textual summary on the next turn.
 	if len(fresh.continuation.messages) == 0 {
 		t.Fatal("reconstructed resume must set a continuation, never fall back to summary")
 	}
@@ -152,7 +142,6 @@ func TestStaleSnapshotFallsBackWithWarning(t *testing.T) {
 	flushSnapshot(t, m)
 	sessionID := m.activeSession.SessionID
 
-	// Another process appends conversation after the snapshot.
 	if _, err := store.AppendEvent(sessionID, sessions.AppendEventInput{Type: sessions.EventMessage, Payload: map[string]any{"role": "user", "content": "later"}}); err != nil {
 		t.Fatal(err)
 	}

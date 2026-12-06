@@ -123,11 +123,6 @@ func TestWindowsSandboxSetupMarkerRefreshesWhenProfileChanges(t *testing.T) {
 	}
 }
 
-// One setup marker must validly serve BOTH network modes: an approved (allow)
-// network command and an ordinary (deny) command both validate against the same
-// setup. This is the fix for the "network policy changed" brick that hit every
-// approved network command (curl, git push, …). The per-command mode is enforced
-// at runtime by the token's SID set, not by which marker exists.
 func TestWindowsSandboxSetupMarkerValidatesBothNetworkModes(t *testing.T) {
 	deny := WindowsSandboxSetupConfig{
 		SandboxHome:    t.TempDir(),
@@ -141,15 +136,12 @@ func TestWindowsSandboxSetupMarkerValidatesBothNetworkModes(t *testing.T) {
 			Network: NetworkPolicy{Mode: NetworkDeny},
 		},
 	}
-	// Set up once (as a deny command would).
 	if _, err := WriteWindowsSandboxSetupMarker(deny); err != nil {
 		t.Fatalf("WriteWindowsSandboxSetupMarker: %v", err)
 	}
 	if err := ValidateWindowsSandboxSetupMarker(deny); err != nil {
 		t.Fatalf("deny command must validate against its own setup: %v", err)
 	}
-	// An APPROVED (allow) command must ALSO validate against the SAME setup —
-	// previously this bricked with "network policy changed".
 	allow := deny
 	allow.PermissionProfile.Network = NetworkPolicy{Mode: NetworkAllow}
 	if err := ValidateWindowsSandboxSetupMarker(allow); err != nil {
@@ -157,8 +149,6 @@ func TestWindowsSandboxSetupMarkerValidatesBothNetworkModes(t *testing.T) {
 	}
 }
 
-// A pre-v5 marker on disk must be rejected as out of date so the schema bump
-// forces a clean re-setup (old markers had legacy DenyWrite ACEs).
 func TestWindowsSandboxSetupMarkerRejectsOldSchema(t *testing.T) {
 	config := WindowsSandboxSetupConfig{
 		SandboxHome:    t.TempDir(),
@@ -234,13 +224,6 @@ func TestWindowsACLPlanHashIsStableAcrossEntryOrder(t *testing.T) {
 	}
 }
 
-// ONE SETUP MUST SERVE EVERY WORKSPACE: THE MARKER RECORDS APPLIED PLANS, NOT
-// ONE PLAN.
-//
-// Setup in folder A fingerprints A's workspace plan. A command in folder B
-// builds a different plan; instead of bricking with "out of date", the runner
-// applies B's plan on demand (user-owned paths need no elevation) and records
-// it, so the next B command validates without re-applying.
 func TestWindowsSandboxSetupMarkerServesMultipleWorkspaces(t *testing.T) {
 	home := t.TempDir()
 	workspaceA := t.TempDir()
@@ -273,8 +256,6 @@ func TestWindowsSandboxSetupMarkerServesMultipleWorkspaces(t *testing.T) {
 		t.Fatalf("ValidateWindowsSandboxSetupMarker B = %v, want a plan-mismatch (not a stale-setup error)", err)
 	}
 
-	// Simulating the runner's on-demand apply: recording B's plan must make B
-	// validate while keeping A valid.
 	applied, _, err := buildWindowsSandboxSetupAppliedPlan(configB.commandConfig())
 	if err != nil {
 		t.Fatalf("buildWindowsSandboxSetupAppliedPlan B: %v", err)
@@ -290,10 +271,6 @@ func TestWindowsSandboxSetupMarkerServesMultipleWorkspaces(t *testing.T) {
 	}
 }
 
-// A V5 SINGLE-PLAN MARKER MIGRATES INSTEAD OF BRICKING.
-//
-// v5 stored one plan hash; v6 stores a plan set. A host set up before the
-// upgrade must not be told to re-run setup: the old plan seeds the set.
 func TestWindowsSandboxSetupMarkerMigratesV5SinglePlan(t *testing.T) {
 	config := WindowsSandboxSetupConfig{
 		SandboxHome:    t.TempDir(),
@@ -343,13 +320,6 @@ func TestWindowsSandboxSetupMarkerMigratesV5SinglePlan(t *testing.T) {
 	}
 }
 
-// THE RUNNER MUST KNOW WHICH RUNTIME DIRS TO HEAL.
-//
-// The QG runtime tree (TEMP/TMP point inside it) is recreated by
-// prepareSandboxRuntime, but a 30-day cleanup between setup and the next
-// command deletes the capability grant with the directory. The ensure step
-// re-grants exactly these dirs under the write-root capability SID; nothing
-// else on the host is in scope.
 func TestWindowsSandboxRuntimeDirGrantsCoverTheRuntimeTree(t *testing.T) {
 	home := t.TempDir()
 	workspace := t.TempDir()
@@ -395,7 +365,6 @@ func TestWindowsSandboxRuntimeDirGrantsCoverTheRuntimeTree(t *testing.T) {
 			t.Fatalf("runtime dir grant for %q has no capability SID", grant.Path)
 		}
 	}
-	// Without a runtime state there is nothing to heal.
 	plain := config
 	plain.PermissionProfile.Runtime = nil
 	grants, err = windowsSandboxRuntimeDirGrants(plain)

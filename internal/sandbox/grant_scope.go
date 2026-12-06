@@ -7,10 +7,6 @@ import (
 	"strings"
 )
 
-// ScopeKind classifies what a grant's scope covers. An empty kind is a
-// tool-wide grant (it authorizes the whole tool, the pre-scoping behavior); a
-// file scope matches one exact path; a dir scope matches the directory and any
-// descendant; a host scope matches one normalized network host.
 type ScopeKind string
 
 const (
@@ -20,10 +16,6 @@ const (
 	ScopeHost     ScopeKind = "host"
 )
 
-// scopeArgKeys lists the path-like argument keys in priority order (most specific
-// first) together with the kind of scope each denotes. This is the single source
-// of truth for which arguments carry a scope, shared by the permission-card
-// display, grant persistence, and grant matching.
 var scopeArgKeys = []struct {
 	key  string
 	kind ScopeKind
@@ -36,10 +28,6 @@ var scopeArgKeys = []struct {
 	{"workdir", ScopeDir},
 }
 
-// DeriveScope inspects a tool call's arguments and returns the raw
-// (un-resolved) scope string and its kind. It returns ("", ScopeToolWide) when
-// no scoped argument is present, the value is not a string, or the value points
-// at the workspace root (".") -- in those cases the grant is plainly tool-wide.
 func DeriveScope(toolName string, args map[string]any) (string, ScopeKind) {
 	if toolName == "browser_open" {
 		if host, ok := deriveBrowserHostScope(args["url"]); ok {
@@ -57,13 +45,8 @@ func DeriveScope(toolName string, args map[string]any) (string, ScopeKind) {
 			continue
 		}
 		trimmed := strings.TrimSpace(value)
-		// Clean so every root-equivalent spelling ("." / "./" / "./." / "a/..")
-		// collapses to the workspace root and surfaces as tool-wide, not a narrower
-		// directory grant. Otherwise the same root-level action could persist either
-		// a tool-wide or a dir grant depending only on how the path was spelled,
-		// re-prompting inconsistently on later root-level requests.
 		if trimmed == "" || filepath.Clean(trimmed) == "." {
-			continue // workspace root — no extra scope to surface
+			continue
 		}
 		return trimmed, candidate.kind
 	}
@@ -147,9 +130,6 @@ func isDecimalPort(raw string) bool {
 	return true
 }
 
-// resolveScopeAbs converts a raw scope to an absolute, cleaned path. A relative
-// scope is anchored to workspaceRoot; when workspaceRoot is empty it falls back
-// to filepath.Abs (process working directory). An empty scope resolves to "".
 func resolveScopeAbs(raw string, workspaceRoot string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -194,18 +174,6 @@ func normalizeHostScope(raw string) string {
 	return strings.ToLower(strings.TrimSpace(trimmed))
 }
 
-// grantCovers reports whether a stored grant covers a request whose absolute
-// scope is reqScope. A tool-wide grant covers everything (including a tool-wide
-// request); a file grant matches its exact path; a dir grant matches the
-// directory itself or any descendant; a host grant matches its exact normalized
-// host. A narrower grant never covers a tool-wide request (reqScope == ""), so
-// such a request re-prompts (fail-safe).
-//
-// File and dir comparisons go through filepath.Rel (via scopePathEqual and the
-// shared pathWithinRoot helper) rather than a plain string comparison, so they
-// apply the same case-folding as the workspace-boundary check on Windows --
-// otherwise a persisted grant (including a deny) could be silently bypassed by
-// spelling the same path with different case.
 func grantCovers(grant Grant, reqScope string) bool {
 	switch grant.ScopeKind {
 	case ScopeToolWide:
@@ -224,16 +192,11 @@ func grantCovers(grant Grant, reqScope string) bool {
 	}
 }
 
-// scopePathEqual reports whether two absolute, cleaned scope paths refer to
-// the same file, applying the same case-folding filepath.Rel already uses for
-// directory-boundary checks (case-insensitive path components on Windows).
 func scopePathEqual(a, b string) bool {
 	rel, err := filepath.Rel(a, b)
 	return err == nil && rel == "."
 }
 
-// scopeSpecificity ranks scope kinds so the most precise covering allow wins when
-// several grants match the same request.
 func scopeSpecificity(kind ScopeKind) int {
 	switch kind {
 	case ScopeFile, ScopeHost:
@@ -245,8 +208,6 @@ func scopeSpecificity(kind ScopeKind) int {
 	}
 }
 
-// moreSpecific reports whether allow grant a should be preferred over b when both
-// cover a request: by kind specificity, then longer (deeper) path, then recency.
 func moreSpecific(a Grant, b Grant) bool {
 	if sa, sb := scopeSpecificity(a.ScopeKind), scopeSpecificity(b.ScopeKind); sa != sb {
 		return sa > sb

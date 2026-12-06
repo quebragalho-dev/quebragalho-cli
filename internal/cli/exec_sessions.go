@@ -64,10 +64,6 @@ func shouldUseExecSession(options execOptions) bool {
 		options.initSessionID != ""
 }
 
-func preflightExecSession(options execOptions) error {
-	return preflightExecSessionWithStore(options, nil)
-}
-
 func preflightExecSessionWithStore(options execOptions, store *sessions.Store) error {
 	if options.resume == "" && !options.resumeLatest && options.fork == "" {
 		return nil

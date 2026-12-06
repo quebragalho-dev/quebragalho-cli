@@ -71,9 +71,6 @@ func (tool *StopTool) Run(ctx context.Context, args map[string]any) tools.Result
 	}
 }
 
-// KillTask stops a running background specialist task through the same manager
-// the TaskStop tool uses, so the TUI panel can stop a task without
-// round-tripping a tool call.
 func (tool *StopTool) KillTask(taskID string) error {
 	manager, err := tool.backgroundManager()
 	if err != nil {
@@ -82,8 +79,6 @@ func (tool *StopTool) KillTask(taskID string) error {
 	return manager.Kill(taskID)
 }
 
-// BackgroundTask reports a background task's latest known state, so surfaces
-// outside the agent loop can follow a running task without polling the tool.
 func (tool *StopTool) BackgroundTask(taskID string) (background.Task, bool) {
 	manager, err := tool.backgroundManager()
 	if err != nil {

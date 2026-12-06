@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// A parked waiter wakes the moment Request fires instead of waiting out the
-// full duration.
 func TestRequestWakesParkedWaiter(t *testing.T) {
 	s := New()
 	wake, release := s.Park()
@@ -28,7 +26,6 @@ func TestRequestWakesParkedWaiter(t *testing.T) {
 	<-done
 }
 
-// Request with no waiter parked reports nothing to wake.
 func TestRequestWithoutWaiterIsFalse(t *testing.T) {
 	s := New()
 	if s.Request() {
@@ -36,14 +33,12 @@ func TestRequestWithoutWaiterIsFalse(t *testing.T) {
 	}
 	wake, release := s.Park()
 	release()
-	// Let the release land: a Request racing it must not hang, either way.
 	_ = wake
 	if s.Request() {
 		t.Fatal("Request after every waiter left must return false")
 	}
 }
 
-// A nil Signal never wakes anything and never panics.
 func TestNilSignalIsSafe(t *testing.T) {
 	var s *Signal
 	if s.Request() {
@@ -58,7 +53,6 @@ func TestNilSignalIsSafe(t *testing.T) {
 	}
 }
 
-// One Signal per run: firing an old run's Signal never wakes the next run.
 func TestFiredSignalDoesNotLeakIntoNextRun(t *testing.T) {
 	old := New()
 	wake, release := old.Park()
@@ -78,9 +72,6 @@ func TestFiredSignalDoesNotLeakIntoNextRun(t *testing.T) {
 	}
 }
 
-// Concurrent parks converge on one broadcast: a single Request wakes every
-// waiter parked on the run's Signal, the count returns to zero, and a later
-// Request is false again.
 func TestConcurrentParkAndRequest(t *testing.T) {
 	s := New()
 	const waiters = 16
@@ -108,7 +99,6 @@ func TestConcurrentParkAndRequest(t *testing.T) {
 			t.Fatal("waiter did not park")
 		}
 	}
-	// Every waiter holds the same wake channel: one Request wakes them all.
 	if !s.Request() {
 		t.Fatal("Request must report the woken waits")
 	}
@@ -126,7 +116,6 @@ func TestConcurrentParkAndRequest(t *testing.T) {
 	}
 }
 
-// Context plumbing carries the run's Signal to the tools.
 func TestContextCarriesSignal(t *testing.T) {
 	if FromContext(t.Context()) != nil {
 		t.Fatal("empty context must carry no Signal")
@@ -141,8 +130,6 @@ func TestContextCarriesSignal(t *testing.T) {
 	}
 }
 
-// Release is idempotent: a double release must not drive the waiter count
-// negative, so a later Request still reports nothing to wake.
 func TestDoubleReleaseKeepsRequestFalse(t *testing.T) {
 	s := New()
 	wake, release := s.Park()
@@ -154,12 +141,6 @@ func TestDoubleReleaseKeepsRequestFalse(t *testing.T) {
 	}
 }
 
-// A second Request landing after the wake but before the waiter releases
-// reports stale true: the waiter already observed the wake and simply has
-// not left yet. Benign — the release lands before the tool returns, so the
-// batch still closes and the loop still drains. Pinned here so any future
-// change of this contract is conscious; the same-turn delivery it protects
-// is proven by the batch tests in internal/agent.
 func TestSecondRequestBeforeReleaseIsStaleTrue(t *testing.T) {
 	s := New()
 	_, release := s.Park()

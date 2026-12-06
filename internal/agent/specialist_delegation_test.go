@@ -45,7 +45,6 @@ func TestSystemPromptIncludesDelegationOnlyWithSpecialists(t *testing.T) {
 	if !strings.Contains(with, "<specialists>") || !strings.Contains(with, "Task tool") {
 		t.Fatalf("expected delegation guidance in system prompt: %q", with)
 	}
-	// Default (no specialists) must reproduce the prior prompt: no delegation block.
 	without := buildSystemPrompt(Options{})
 	if strings.Contains(without, "<specialists>") {
 		t.Fatalf("delegation block must not appear without specialists")

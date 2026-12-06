@@ -1,22 +1,5 @@
 package tui
 
-// StatusPhase names the external statusline command lifecycle.
-//
-//	Text diagram:
-//	  Off -> Idle : reconfig (command activated)
-//	  Idle -> Flying : start/apply-consume/tick-due (InFlight=1 Seq++ Cancel/Done new)
-//	  Flying -> FlyingRefreshDue : start force during flight (RefreshDue=1)
-//	  Flying/FlyingRefreshDue -> Idle : apply seq==Seq (stale seq discarded)
-//	  FlyingRefreshDue -> Flying : apply consumes RefreshDue (next run starts)
-//	  Any -> Idle/Off : cancel/reconfig (kill tree, drop RefreshDue, bump Seq/Gen)
-//	Stale completions (seq mismatch) and old ticks (gen mismatch) are refused
-//	keeping state, never panicking in production.
-//
-// The live fields are the twins: InFlight pairs with Cancel/Done, Seq matches
-// runs to results, RefreshDue queues one turn-end refresh, StartedAt gates the
-// throttle window, TickGen versions the idle chain. statusTransition is the
-// single writer that fixes those twins together.
-
 import (
 	"context"
 	"fmt"
@@ -77,9 +60,6 @@ func (e StatusEvent) String() string {
 	}
 }
 
-// statusLegal is the single table of legal (phase x event) statusline
-// transitions. Start in Off is illegal (callers guard on active); stale
-// seq/gen are refused by the transition even when the cell is legal.
 var statusLegal = map[StatusPhase]map[StatusEvent]bool{
 	StatusOff: {
 		StatusEvApply:    true,
@@ -114,7 +94,6 @@ func statusEventLegal(phase StatusPhase, ev StatusEvent) bool {
 	return statusLegal[phase][ev]
 }
 
-// statusPhase derives the current command phase from the live fields.
 func (m model) statusPhase() StatusPhase {
 	if !m.statuslineCommandActive() {
 		return StatusOff
@@ -128,7 +107,6 @@ func (m model) statusPhase() StatusPhase {
 	return StatusIdle
 }
 
-// statusArgs carries the optional payload for a statusline transition.
 type statusArgs struct {
 	force   bool
 	seq     int
@@ -137,10 +115,6 @@ type statusArgs struct {
 	gen     int
 }
 
-// statusTransition is the single point that writes the command lifecycle
-// fields (InFlight/Cancel/Done/Seq/StartedAt/RefreshDue/TickGen). Display
-// cache (Output/Err) and config stay with the callers. Illegal transitions
-// and stale seq/gen are refused with an error while keeping state.
 func (m *model) statusTransition(ev StatusEvent, a statusArgs) (tea.Cmd, error) {
 	phase := m.statusPhase()
 	if !statusEventLegal(phase, ev) {
@@ -197,10 +171,6 @@ func (m *model) statusTransition(ev StatusEvent, a statusArgs) (tea.Cmd, error) 
 	return nil, fmt.Errorf("unknown statusline event %s", ev)
 }
 
-// statusStart arms one run when due (forced or past the refresh window).
-// At most one run flies: a forced trigger during a flight only sets
-// RefreshDue. Returns the runner command or nil. Caller decides the phase
-// legality; Off must never reach here.
 func (m *model) statusStart(force bool) tea.Cmd {
 	if m.statuslineCmdInFlight {
 		if force {

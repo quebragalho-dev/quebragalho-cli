@@ -8,17 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/usercommands"
 )
 
-// handleUserCommand resolves a "/name args" that wasn't a builtin command
-// against the file-sourced user commands (.qg/commands/<name>.md). When a
-// match is found it expands the command's template with the args and launches a
-// normal agent turn, returning handled=true. handled=false means no user
-// command matched, so the caller falls through to "unknown command".
-//
-// raw is the full slash input as parseCommand captured it for commandUnknown
-// (e.g. "/release v1.2"), so we re-split it here rather than thread the parsed
-// name/args through the builtin parser (which doesn't know about file commands).
-// humanLine is the human-typed line for the media gate ("" when re-firing a
-// stored loop prompt unattended: stale automation text must not unlock spend).
 func (m model) handleUserCommand(raw string, humanLine string) (model, tea.Cmd, bool) {
 	name, args := splitUserCommand(raw)
 	if name == "" {
@@ -32,10 +21,6 @@ func (m model) handleUserCommand(raw string, humanLine string) (model, tea.Cmd, 
 	if strings.TrimSpace(prompt) == "" {
 		return m, nil, false
 	}
-	// Same run-state guards as a plain prompt: a user command invoked mid-run is
-	// queued RAW. The FIFO re-dispatches on drain (see launchQueuedMessageIfReady),
-	// so the command resolves again then — and skill tokens inside the args
-	// can never expand.
 	if m.exiting {
 		return m, nil, true
 	}
@@ -52,16 +37,11 @@ func (m model) handleUserCommand(raw string, humanLine string) (model, tea.Cmd, 
 		return m, nil, true
 	}
 	next, teaCmd := m.launchPromptSilent(prompt, humanLine)
-	// /retry and /edit act on what the user typed, not the expanded template
-	// (raw is what the FIFO keeps for the pending path too). Re-dispatch
-	// re-resolves the command at /retry time.
 	next.lastPrompt = raw
 	next.lastPrompts = []string{raw}
 	return next, teaCmd, true
 }
 
-// lookupUserCommand returns the loaded user command with the given (lowercased)
-// name. Linear scan — the set is small (a handful of files).
 func (m model) lookupUserCommand(name string) (usercommands.Command, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, cmd := range m.userCommands {
@@ -72,8 +52,6 @@ func (m model) lookupUserCommand(name string) (usercommands.Command, bool) {
 	return usercommands.Command{}, false
 }
 
-// splitUserCommand splits "/name rest of args" into the bare name (no leading
-// slash, lowercased) and the trailing argument string.
 func splitUserCommand(raw string) (string, string) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, "/") {

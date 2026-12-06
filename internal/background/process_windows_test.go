@@ -41,14 +41,9 @@ func TestTerminateCommandReapsExitedLeader(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	// Let the child exit without calling Wait so cleanup exercises the Windows
-	// taskkill/TerminateProcess race while it still owns the process handle.
 	time.Sleep(500 * time.Millisecond)
 
-	// jatmn's #774 finding: taskkill /T racing an already-exited PID (and the
-	// Process.Kill fallback) both fail here, but the reap below still succeeds —
-	// the process-handle exit-code check proves the leader was already gone, so
-	// TerminateCommand must not surface the expected kill-attempt error.
+	// jatmn's #774 finding: taskkill /T racing an exited PID must not surface the expected kill error.
 	if err := TerminateCommand(cmd); err != nil {
 		t.Fatalf("TerminateCommand: %v, want nil (leader was already gone and got reaped)", err)
 	}
@@ -79,8 +74,6 @@ func TestTerminateCommandDeadLeaderCannotIdentifyDescendantTree(t *testing.T) {
 		_ = exec.Command("taskkill.exe", "/F", "/PID", strconv.Itoa(descendantPID)).Run()
 	})
 
-	// Wait until the leader is observably exited but deliberately leave it
-	// unreaped, matching the POSIX regression's ordering.
 	deadline := time.Now().Add(5 * time.Second)
 	for processExistsOnWindows(cmd.Process.Pid) {
 		if time.Now().After(deadline) {
@@ -92,9 +85,6 @@ func TestTerminateCommandDeadLeaderCannotIdentifyDescendantTree(t *testing.T) {
 		t.Fatalf("TerminateCommand: %v", err)
 	}
 
-	// Windows has no persistent group ID analogous to POSIX: once the leader is
-	// gone, taskkill /T cannot rediscover this descendant. Assert that platform
-	// distinction rather than claiming TerminateCommand can provide it here.
 	if !processExistsOnWindows(descendantPID) {
 		t.Fatal("descendant unexpectedly stopped after its root exited")
 	}

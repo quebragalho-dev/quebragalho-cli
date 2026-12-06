@@ -8,18 +8,9 @@ type chatCompletionRequest struct {
 	ReasoningEffort     string           `json:"reasoning_effort,omitempty"`
 	Stream              bool             `json:"stream"`
 	StreamOptions       *streamOptions   `json:"stream_options,omitempty"`
-	// PromptCacheKey asks the backend to route the request to a replica that
-	// already holds this conversation's prefix in its prompt cache (the OpenAI
-	// `prompt_cache_key` parameter). Omitted when the caller carries no session
-	// identity, when the provider was constructed with DisablePromptCacheKey
-	// (openai-compatible gateways that reject unknown fields), or when
-	// QG_DISABLE_PROMPT_CACHE_KEY is set.
-	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+	PromptCacheKey      string           `json:"prompt_cache_key,omitempty"`
 }
 
-// streamOptions requests the final usage chunk on a streaming response. Without
-// include_usage the OpenAI streaming API never sends the usage object, so token
-// accounting is silently qg for real OpenAI streams.
 type streamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
@@ -29,22 +20,19 @@ type chatMessage struct {
 	// Content has no omitempty: strict OpenAI-compatible servers (e.g. some
 	// Ollama-cloud models like glm-*) reject a message whose `content` is absent
 	// or null with "invalid message content type: <nil>". mapMessage always sets
-	// this (to "" when there's no text), so a contentless message serializes as
+	// this (to "" when there is no text), so a contentless message serializes as
 	// `"content":""` rather than being dropped.
 	Content    any               `json:"content"`
 	ToolCalls  []requestToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string            `json:"tool_call_id,omitempty"`
 }
 
-// contentPart is one element of an OpenAI multimodal `content` array. A part is
-// either text (Type "text") or an inline image data URI (Type "image_url").
 type contentPart struct {
 	Type     string        `json:"type"`
 	Text     string        `json:"text,omitempty"`
 	ImageURL *imageURLPart `json:"image_url,omitempty"`
 }
 
-// imageURLPart carries an inline image as a `data:<media>;base64,<b64>` URI.
 type imageURLPart struct {
 	URL string `json:"url"`
 }

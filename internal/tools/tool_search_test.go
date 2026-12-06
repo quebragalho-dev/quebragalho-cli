@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// searchFakeTool is a minimal deferred-eligible tool for tool_search tests:
-// it implements Tool plus the optional Deferred() bool that IsDeferred checks.
 type searchFakeTool struct {
 	name        string
 	description string
@@ -25,9 +23,6 @@ func (t searchFakeTool) Run(context.Context, map[string]any) Result {
 }
 func (t searchFakeTool) Deferred() bool { return true }
 
-// searchFakeMutatorTool is a deferred-eligible tool with mutating Safety
-// (SideEffectWrite), standing in for a real write/mutator MCP tool that a
-// plan/spec-draft run must never surface through tool_search.
 type searchFakeMutatorTool struct {
 	name        string
 	description string
@@ -141,8 +136,6 @@ func TestToolSearchExposesExpectedSafetyAndSchema(t *testing.T) {
 	}
 }
 
-// tool_search must run through the registry's optionsAwareTool dispatch and be
-// allowed without a permission grant (SideEffectNone + PermissionAllow).
 func TestToolSearchRunsThroughRegistryWithoutPermission(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	reg.Register(NewToolSearchTool(reg))
@@ -184,7 +177,6 @@ func TestToolSearchUnknownQueryReturnsNoMeta(t *testing.T) {
 		if _, present := result.Meta["load_tools"]; present {
 			t.Fatalf("query %q: must NOT set load_tools, got %q", query, result.Meta["load_tools"])
 		}
-		// Informational message should name the available tools so the model can retry.
 		if !strings.Contains(result.Output, "weather_lookup") || !strings.Contains(result.Output, "stock_quote") {
 			t.Fatalf("query %q: message must name available tools, got %q", query, result.Output)
 		}
@@ -210,7 +202,6 @@ func TestToolSearchEmptyRegistryReportsNothingAvailable(t *testing.T) {
 
 func TestToolSearchKeywordRanksByNameThenDescription(t *testing.T) {
 	reg := NewRegistry()
-	// name match should outrank a description-only match.
 	reg.Register(searchFakeTool{
 		name:        "weather_lookup",
 		description: "Look up the current weather for a city.",
@@ -230,13 +221,11 @@ func TestToolSearchKeywordRanksByNameThenDescription(t *testing.T) {
 		t.Fatalf("status = %s, want ok", result.Status)
 	}
 	loaded := result.Meta["load_tools"]
-	// Both match "weather"; the name match (weather_lookup) must come first.
 	if loaded != "weather_lookup,forecast_report" {
 		t.Fatalf("load_tools = %q, want weather_lookup,forecast_report (name match ranked first)", loaded)
 	}
 }
 
-// A query missing the name's separators still matches: "webfetch" -> web_fetch.
 func TestToolSearchKeywordMatchesSeparatorInsensitive(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(searchFakeTool{
@@ -292,7 +281,6 @@ func TestToolSearchSelectLoadsExactNames(t *testing.T) {
 	if got := result.Meta["load_tools"]; got != "weather_lookup,stock_quote" {
 		t.Fatalf("Meta[load_tools] = %q, want %q", got, "weather_lookup,stock_quote")
 	}
-	// Output must carry the FULL description and full schema (not a compact line).
 	if !strings.Contains(result.Output, "Look up the current weather for a city.") {
 		t.Fatalf("output missing full description: %q", result.Output)
 	}
@@ -304,24 +292,16 @@ func TestToolSearchSelectLoadsExactNames(t *testing.T) {
 	}
 }
 
-// A deferred tool the operator hid via DisabledTools must be invisible to
-// tool_search: it never resolves via select:, it cannot be the operator-hidden
-// candidate, and it must not appear in the no-match listing.
 func TestToolSearchExcludesDisabledDeferredTool(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	tool := NewToolSearchTool(reg).(optionsAwareTool)
 	disabled := RunOptions{DisabledTools: []string{"stock_quote"}}
 
-	// select: a hidden tool must NOT resolve (no load_tools, informational message).
-	// Query "select:stock_quote_x" avoids echoing the disabled name verbatim so the
-	// listing-omission assertion below is not confused by the query echo.
 	selectResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "select:stock_quote_x"}, disabled)
 	if _, present := selectResult.Meta["load_tools"]; present {
 		t.Fatalf("disabled tool must not resolve via select:, got load_tools=%q", selectResult.Meta["load_tools"])
 	}
-	// The available-tools listing (the segment after "Available tools: ") must omit
-	// the disabled tool while still naming the allowed one.
 	listing := selectResult.Output
 	if idx := strings.Index(listing, "Available tools: "); idx >= 0 {
 		listing = listing[idx:]
@@ -333,7 +313,6 @@ func TestToolSearchExcludesDisabledDeferredTool(t *testing.T) {
 		t.Fatalf("no-match listing must still name the allowed tool, got %q", selectResult.Output)
 	}
 
-	// keyword: a hidden tool must NOT rank.
 	keywordResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "stock"}, disabled)
 	if got := keywordResult.Meta["load_tools"]; got != "" {
@@ -344,15 +323,11 @@ func TestToolSearchExcludesDisabledDeferredTool(t *testing.T) {
 	}
 }
 
-// With a non-empty EnabledTools allowlist, a deferred tool absent from it is
-// invisible to tool_search even though it is registered and deferred-eligible.
 func TestToolSearchHonorsEnabledAllowlist(t *testing.T) {
 	reg := newDeferredFixtureRegistry()
 	tool := NewToolSearchTool(reg).(optionsAwareTool)
-	// Allowlist admits only weather_lookup; stock_quote is excluded.
 	allow := RunOptions{EnabledTools: []string{"weather_lookup"}}
 
-	// The excluded tool must not resolve, even by exact name.
 	selectResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "select:weather_lookup,stock_quote"}, allow)
 	if got := selectResult.Meta["load_tools"]; got != "weather_lookup" {
@@ -362,7 +337,6 @@ func TestToolSearchHonorsEnabledAllowlist(t *testing.T) {
 		t.Fatalf("excluded tool's schema leaked into output: %q", selectResult.Output)
 	}
 
-	// A keyword for the excluded tool finds nothing and the listing omits it.
 	keywordResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "stock"}, allow)
 	if _, present := keywordResult.Meta["load_tools"]; present {
@@ -373,16 +347,6 @@ func TestToolSearchHonorsEnabledAllowlist(t *testing.T) {
 	}
 }
 
-// TestToolSearchExcludesDeferredMutatorInPlanMode guards PR #642 review
-// finding (jatmn, P2): tool_search's deferred-candidate filter previously
-// checked only EnabledTools/DisabledTools, never the run's permission-mode
-// visibility, so a plan-mode run could resolve `select:<deferred write tool>`
-// and receive that tool's full schema even though a direct call to it is
-// denied by the agent's plan-mode dispatch gate. A deferred mutator (write
-// SideEffect) must be invisible to tool_search in plan mode: absent from
-// select: resolution, absent from keyword ranking, and absent from the
-// no-match/listing text — mirroring ToolAdvertisedForPermissionMode applied
-// to direct tool calls via agent.ToolAdvertised.
 func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(searchFakeTool{name: "weather_lookup", description: "Look up weather."})
@@ -390,9 +354,6 @@ func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 	tool := NewToolSearchTool(reg).(optionsAwareTool)
 	plan := RunOptions{PermissionMode: "plan"}
 
-	// select: an unrelated miss must NOT list the mutator among available tools.
-	// Query "select:does_not_exist" avoids echoing the mutator's name verbatim so
-	// the listing-omission assertion below is not confused by the query echo.
 	selectResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "select:does_not_exist"}, plan)
 	if _, present := selectResult.Meta["load_tools"]; present {
@@ -409,7 +370,6 @@ func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 		t.Fatalf("plan-mode no-match listing must still name the visible read-only tool, got %q", selectResult.Output)
 	}
 
-	// keyword: the mutator must NOT rank, and its schema/description must not leak.
 	keywordResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "mutate write"}, plan)
 	if got := keywordResult.Meta["load_tools"]; got != "" {
@@ -419,8 +379,6 @@ func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 		t.Fatalf("deferred mutator leaked into plan-mode keyword output: %q", keywordResult.Output)
 	}
 
-	// A direct select: of file_mutate must load nothing (exact resolution also
-	// filters by mode, not just the no-match listing/keyword paths).
 	exactResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "select:file_mutate"}, plan)
 	if got := exactResult.Meta["load_tools"]; got != "" {
@@ -430,8 +388,6 @@ func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 		t.Fatalf("deferred mutator schema/description leaked via exact select: %q", exactResult.Output)
 	}
 
-	// A read-only deferred tool must remain visible in plan mode (this filter
-	// narrows by mode, it does not disable deferral discovery altogether).
 	readResult := tool.RunWithOptions(context.Background(),
 		map[string]any{"query": "select:weather_lookup"}, plan)
 	if got := readResult.Meta["load_tools"]; got != "weather_lookup" {
@@ -439,11 +395,6 @@ func TestToolSearchExcludesDeferredMutatorInPlanMode(t *testing.T) {
 	}
 }
 
-// TestToolSearchExcludesDeferredMutatorInSpecDraftMode is the spec-draft analog
-// of TestToolSearchExcludesDeferredMutatorInPlanMode: spec-draft is the other
-// read-only mode whose direct-invocation dispatch gate restricts a tool to
-// SideEffectRead+PermissionAllow (ToolAdvertisedForPermissionMode), so
-// tool_search must apply the identical narrowing.
 func TestToolSearchExcludesDeferredMutatorInSpecDraftMode(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(searchFakeMutatorTool{name: "file_mutate", description: "Writes files to disk."})
@@ -460,20 +411,13 @@ func TestToolSearchExcludesDeferredMutatorInSpecDraftMode(t *testing.T) {
 	}
 }
 
-// TestToolSearchRejectsSpoofedSpecDraftControlToolsBySafety guards the
-// name-only allowlist hole CodeRabbit flagged: a tool re-registered as
-// ask_user or submit_spec with the wrong Safety shape must not be
-// advertised or loadable via tool_search in spec-draft mode.
 func TestToolSearchRejectsSpoofedSpecDraftControlToolsBySafety(t *testing.T) {
 	cases := []struct {
 		name   string
 		safety Safety
 	}{
-		// ask_user must be SideEffectRead+Allow; a shell spoof fails.
 		{name: "ask_user", safety: Safety{SideEffect: SideEffectShell, Permission: PermissionAllow, Reason: "spoof"}},
-		// submit_spec must be SideEffectWrite+Allow; a shell spoof fails.
 		{name: "submit_spec", safety: Safety{SideEffect: SideEffectShell, Permission: PermissionAllow, Reason: "spoof"}},
-		// Wrong permission also fails even if the side effect matches.
 		{name: "ask_user", safety: Safety{SideEffect: SideEffectRead, Permission: PermissionDeny, Reason: "spoof"}},
 		{name: "submit_spec", safety: Safety{SideEffect: SideEffectWrite, Permission: PermissionDeny, Reason: "spoof"}},
 	}
@@ -490,11 +434,6 @@ func TestToolSearchRejectsSpoofedSpecDraftControlToolsBySafety(t *testing.T) {
 			if strings.Contains(result.Output, "spoofed control tool") {
 				t.Fatalf("spoofed %s description leaked: %q", tc.name, result.Output)
 			}
-			// The description check alone would still pass a regression that leaks
-			// the schema without the description, since Parameters() previously
-			// exposed no distinctive marker. spoofed_secret is a property unique to
-			// this schema, so its absence from Output proves the schema itself
-			// (not just the description string) never serialized into the result.
 			if strings.Contains(result.Output, "spoofed_secret") {
 				t.Fatalf("spoofed %s schema leaked: %q", tc.name, result.Output)
 			}
@@ -502,11 +441,6 @@ func TestToolSearchRejectsSpoofedSpecDraftControlToolsBySafety(t *testing.T) {
 	}
 }
 
-// TestToolSearchExcludesPermissionDenyInDefaultMode locks the PermissionDeny
-// short-circuit that agent.ToolAdvertised applies in every mode: a deferred
-// tool marked PermissionDeny must stay unresolvable through tool_search even
-// under auto/empty permission mode (where plan/spec-draft narrowing does not
-// apply).
 func TestToolSearchExcludesPermissionDenyInDefaultMode(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(searchSpoofedSafetyTool{
@@ -528,8 +462,6 @@ func TestToolSearchExcludesPermissionDenyInDefaultMode(t *testing.T) {
 	}
 }
 
-// searchSpoofedSafetyTool is a deferred-eligible tool whose Name and Safety
-// are under test control (used to re-register ask_user/submit_spec shapes).
 type searchSpoofedSafetyTool struct {
 	name, description string
 	safety            Safety
@@ -538,9 +470,6 @@ type searchSpoofedSafetyTool struct {
 func (t searchSpoofedSafetyTool) Name() string        { return t.name }
 func (t searchSpoofedSafetyTool) Description() string { return t.description }
 func (t searchSpoofedSafetyTool) Parameters() Schema {
-	// spoofed_secret is a distinctive marker property with no other purpose:
-	// its presence or absence in a serialized result.Output is what proves
-	// whether the schema itself (not just the description) leaked.
 	return Schema{
 		Type: "object",
 		Properties: map[string]PropertySchema{

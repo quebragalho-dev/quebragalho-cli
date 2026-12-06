@@ -8,18 +8,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
 )
 
-// permissionOption is one selectable choice in the permission popup. The slice
-// order is both the on-screen order and the cursor index space; index 0 is the
-// resting default highlight.
 type permissionOption struct {
 	label  string
 	hotkey string
 	choice permissionDecision
 }
 
-// permissionOptions returns the ordered choices the popup offers. The backend
-// supplies the decision set because network, file, and generic command prompts
-// can validly expose different scopes.
 func permissionOptions(request agent.PermissionRequest) []permissionOption {
 	decisions := request.AvailableDecisions
 	if len(decisions) == 0 {
@@ -60,7 +54,6 @@ func permissionOptions(request agent.PermissionRequest) []permissionOption {
 	return options
 }
 
-// clampPermissionCursor keeps a cursor index within the option range.
 func clampPermissionCursor(cursor int, request agent.PermissionRequest) int {
 	n := len(permissionOptions(request))
 	if cursor < 0 {
@@ -72,13 +65,8 @@ func clampPermissionCursor(cursor int, request agent.PermissionRequest) int {
 	return cursor
 }
 
-// movePermissionCursor advances the highlighted option by delta, wrapping around
-// the ends. A no-op when no permission prompt is pending. The cursor lives on the
-// pending prompt (a pointer), mirroring how the picker's selection moves.
 func (m model) movePermissionCursor(delta int) model {
 	if m.pendingPermission == nil || m.pendingPermission.typing {
-		// While typing feedback the arrow/Tab keys belong to the text field, not
-		// the option list.
 		return m
 	}
 	n := len(permissionOptions(m.pendingPermission.request))
@@ -90,10 +78,6 @@ func (m model) movePermissionCursor(delta int) model {
 	return m
 }
 
-// confirmPermissionCursor resolves the currently highlighted option. It is the
-// Enter-key counterpart to the a/y/d hotkeys and a mouse click. Confirming the
-// "Não, e dizer ao QG como fazer" choice opens the inline feedback field
-// instead of resolving immediately.
 func (m model) confirmPermissionCursor() (tea.Model, tea.Cmd) {
 	if m.pendingPermission == nil {
 		return m, nil
@@ -105,10 +89,6 @@ func (m model) confirmPermissionCursor() (tea.Model, tea.Cmd) {
 	return m.choosePermissionOption(option.choice)
 }
 
-// choosePermissionOption applies a chosen decision. The cancel choice (the
-// "Não, e dizer ao QG como fazer" row and its [n] hotkey) opens the inline
-// feedback field rather than aborting the run; every other choice resolves
-// immediately as before.
 func (m model) choosePermissionOption(choice permissionDecision) (tea.Model, tea.Cmd) {
 	if m.pendingPermission == nil {
 		return m, nil
@@ -120,11 +100,6 @@ func (m model) choosePermissionOption(choice permissionDecision) (tea.Model, tea
 	return m.resolvePermission(choice)
 }
 
-// submitPermissionFeedback ends the feedback field. Non-empty text is sent as a
-// Deny decision whose Reason is the text: the agent surfaces that as the tool
-// result (deniedPermissionResult) so the model reads the instruction and adjusts
-// in the same turn, rather than the run being cancelled. Empty text falls back to
-// a plain cancel, matching the option's prior behaviour.
 func (m model) submitPermissionFeedback() (tea.Model, tea.Cmd) {
 	if m.pendingPermission == nil {
 		return m, nil
@@ -136,8 +111,6 @@ func (m model) submitPermissionFeedback() (tea.Model, tea.Cmd) {
 	return m.resolvePermissionWithReason(permissionDecisionDeny, feedback)
 }
 
-// cancelPermissionTyping returns from the feedback field to the option list
-// without resolving, so Esc is a safe "I didn't mean to type" back-out.
 func (m model) cancelPermissionTyping() (tea.Model, tea.Cmd) {
 	if m.pendingPermission == nil || !m.pendingPermission.typing {
 		return m, nil

@@ -14,9 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/installtxn"
 )
 
-// initGitPluginRepo creates a real local git repo holding a plugin and returns a
-// file:// URL, exercising the DEFAULT git runner end to end. Skipped when git is
-// unavailable.
 func initGitPluginRepo(t *testing.T, manifest map[string]any) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -55,7 +52,6 @@ func TestInstallFromRealLocalGitRepo(t *testing.T) {
 	if err != nil || len(loaded.Plugins) != 1 {
 		t.Fatalf("installed git plugin not discoverable: err=%v plugins=%#v", err, loaded.Plugins)
 	}
-	// copyTree must skip .git so clone metadata never lands in the plugins dir.
 	if _, err := os.Stat(filepath.Join(destDir, "qg.demo", ".git")); err == nil {
 		t.Fatalf(".git metadata must not be copied into the plugins dir")
 	}
@@ -101,7 +97,6 @@ func TestInstallCopiesLocalPluginAndRecordsHash(t *testing.T) {
 		t.Fatalf("expected a recorded content hash")
 	}
 
-	// The installed manifest is discoverable through the loader.
 	loaded, err := Load(LoadOptions{Roots: []Root{{Source: SourceUser, Path: destDir}}})
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -110,7 +105,6 @@ func TestInstallCopiesLocalPluginAndRecordsHash(t *testing.T) {
 		t.Fatalf("installed plugin not discoverable: %#v", loaded.Plugins)
 	}
 
-	// Lockfile records id -> source + hash.
 	entries, err := ReadLock(destDir)
 	if err != nil {
 		t.Fatalf("ReadLock: %v", err)
@@ -122,7 +116,6 @@ func TestInstallCopiesLocalPluginAndRecordsHash(t *testing.T) {
 
 func TestInstallRejectsInvalidManifest(t *testing.T) {
 	destDir := t.TempDir()
-	// Missing required fields (id/name/version) -> ParseManifest rejects it.
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "bad"), map[string]any{
 		"schemaVersion": float64(1),
 	})
@@ -151,8 +144,6 @@ func TestInstallNeverExecutesInstallScript(t *testing.T) {
 	destDir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "PWNED")
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), validManifest())
-	// Drop a hostile install script alongside the manifest. Install must copy the
-	// plugin tree verbatim but NEVER run anything.
 	script := filepath.Join(src, "install.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -223,10 +214,6 @@ func TestConcurrentInstallsPreserveEveryLockEntry(t *testing.T) {
 	}
 }
 
-// TestInstallReinstallDetectsNestedFileChange guards that the recorded hash
-// covers the whole installed tree, not just plugin.json. A change to a tool
-// script (with the manifest unchanged) must still be reported as an update so
-// checksum pinning catches modified executable content.
 func TestInstallReinstallDetectsNestedFileChange(t *testing.T) {
 	destDir := t.TempDir()
 	src := filepath.Join(t.TempDir(), "src")
@@ -255,7 +242,6 @@ func TestInstallReinstallDetectsNestedFileChange(t *testing.T) {
 		t.Fatalf("first install: %v", err)
 	}
 
-	// Change ONLY the nested tool script; the manifest is untouched.
 	if err := os.WriteFile(entry, []byte("console.log('v2')\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -293,10 +279,6 @@ func TestInstallNameClashWarnsAndDoesNotOverwriteWithoutForce(t *testing.T) {
 	}
 }
 
-// TestInstallSameLocalSourceDifferentSpellingIsNotAClash verifies that a local
-// source installed via an absolute path and re-installed via an equivalent
-// relative spelling is treated as the same source, not a clash, because the
-// recorded source is canonicalized.
 func TestInstallSameLocalSourceDifferentSpellingIsNotAClash(t *testing.T) {
 	destDir := t.TempDir()
 	abs := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), validManifest())
@@ -305,10 +287,6 @@ func TestInstallSameLocalSourceDifferentSpellingIsNotAClash(t *testing.T) {
 		t.Fatalf("first install: %v", err)
 	}
 
-	// A different textual spelling of the same directory (a redundant "/./"
-	// segment) canonicalizes to the same absolute path, so it must not clash. (A
-	// cwd-relative spelling can't be expressed across drives on Windows, where the
-	// temp dir and the repo are on different volumes, so use a same-dir alternate.)
 	messy := filepath.Dir(abs) + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Base(abs)
 	if _, err := Install(context.Background(), InstallOptions{Source: messy, Dir: destDir}); err != nil {
 		t.Fatalf("reinstall with an equivalent spelling should not clash: %v", err)
@@ -373,9 +351,6 @@ func TestRemoveUnknownPluginErrors(t *testing.T) {
 	}
 }
 
-// TestInstallCopiesEntireTree confirms install copies the whole plugin directory
-// (entry scripts, prompt/skill files) so an installed plugin is actually runnable
-// through Stage 09 activation — it just never executes any of it during install.
 func TestInstallCopiesEntireTree(t *testing.T) {
 	destDir := t.TempDir()
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), map[string]any{
@@ -407,11 +382,6 @@ func TestInstallCopiesEntireTree(t *testing.T) {
 	}
 }
 
-// A process killed between installtxn.CommitDir's two renames leaves the
-// plugin's only copy in a workspace backup with nothing at the target: the
-// plugin disappears and no later run looks in the workspace. The next install
-// over the same directory already takes the same cross-process lock, so it is
-// where the interrupted one gets put back.
 func TestInstallRecoversAPluginLeftByAnInterruptedCommit(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), validManifest())
@@ -419,9 +389,6 @@ func TestInstallRecoversAPluginLeftByAnInterruptedCommit(t *testing.T) {
 		t.Fatalf("seeding the install: %v", err)
 	}
 
-	// The on-disk state a kill in that window leaves, built the way CommitDir
-	// builds it: a staged workspace naming its target, with the live tree moved
-	// into the backup beside it and the target gone.
 	staged, _, err := installtxn.StageDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -458,12 +425,6 @@ func TestInstallRecoversAPluginLeftByAnInterruptedCommit(t *testing.T) {
 	}
 }
 
-// A removal has to stick. An install killed mid-commit leaves the tree in a
-// workspace backup with nothing at the target, and Remove then takes the
-// not-present branch: it drops the lockfile entry, reports success, and leaves
-// the backup behind for the next install's recovery to publish again. Since
-// Load enumerates directories rather than the lockfile, that republished tree
-// is a live plugin the user already deleted.
 func TestRemoveLeavesNothingARecoveryCanResurrect(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), validManifest())
@@ -505,12 +466,6 @@ func TestRemoveLeavesNothingARecoveryCanResurrect(t *testing.T) {
 	}
 }
 
-// A commit killed after its publish rename but before it cleared the workspace
-// leaves the tree the install replaced in a backup beside the live plugin.
-// Removing that plugin deletes the live tree and its lockfile entry, so a
-// backup that outlived it would be published again by the next install's
-// recovery, and Load enumerates directories rather than the lockfile: the
-// removed plugin would be live again with no entry naming it.
 func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 	dir := t.TempDir()
 	src := writeSourcePlugin(t, filepath.Join(t.TempDir(), "src"), validManifest())
@@ -518,8 +473,6 @@ func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 		t.Fatalf("seeding the install: %v", err)
 	}
 
-	// The state a kill in that window leaves: the plugin live at its target,
-	// with the tree it replaced still retained in the workspace beside it.
 	staged, _, err := installtxn.StageDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -570,11 +523,6 @@ func TestRemoveLeavesNoSupersededBackupARecoveryCanResurrect(t *testing.T) {
 	}
 }
 
-// writeWorkspaceMarker plants the ownership marker installtxn.CommitDir writes
-// before it moves a live tree aside. Recovery acts only on a workspace carrying
-// that marker's magic first line, so a test standing in for a killed process has
-// to write the real thing: the workspace prefix and a previous directory beside
-// it are shapes ordinary user content can have too, and prove nothing.
 func writeWorkspaceMarker(t *testing.T, workspace string, id string) {
 	t.Helper()
 	marker := []byte("qg-install-txn v1\ntarget " + id + "\n")
@@ -583,10 +531,6 @@ func writeWorkspaceMarker(t *testing.T, workspace string, id string) {
 	}
 }
 
-// generationSource writes a plugin source whose content names which generation
-// it is, so a test can tell the recovered tree from the one it replaced by
-// reading the tree on disk instead of trusting the lockfile that is itself
-// under test.
 func generationSource(t *testing.T, generation string) string {
 	t.Helper()
 	versions := map[string]string{"old": "0.1.0", "new": "0.2.0"}
@@ -599,9 +543,6 @@ func generationSource(t *testing.T, generation string) string {
 	return dir
 }
 
-// interruptedUpdate is a plugins dir with the old generation installed, plus
-// everything the update over it would have used. An update is the only shape
-// that leaves a backup owed a restore, so every interrupted state below is one.
 type interruptedUpdate struct {
 	dir       string
 	oldSource string
@@ -631,9 +572,6 @@ func seedInterruptedUpdate(t *testing.T) interruptedUpdate {
 	}
 }
 
-// plantWorkspace builds what CommitDir has on disk before it touches the live
-// tree: a staged copy of the new generation and the ownership marker naming the
-// install it is about to replace.
 func (u interruptedUpdate) plantWorkspace(t *testing.T) string {
 	t.Helper()
 	staged, _, err := installtxn.StageDir(u.dir)
@@ -659,9 +597,6 @@ func (u interruptedUpdate) mustRename(t *testing.T, from string, to string) {
 	}
 }
 
-// publishNewEntry writes the lockfile the interrupted update was about to
-// publish, which is the only thing separating a commit killed before the
-// publish from one killed after it.
 func (u interruptedUpdate) publishNewEntry(t *testing.T) {
 	t.Helper()
 	lock, err := ReadLock(u.dir)
@@ -674,7 +609,6 @@ func (u interruptedUpdate) publishNewEntry(t *testing.T) {
 	}
 }
 
-// recoveryWant is the state a resolved workspace has to leave behind.
 type recoveryWant struct {
 	generation string
 	version    string
@@ -683,8 +617,6 @@ type recoveryWant struct {
 	workspace  bool
 }
 
-// interruptedState is one point CommitDir can be killed at, with the state the
-// next run must arrive at.
 type interruptedState struct {
 	name  string
 	plant func(t *testing.T, u interruptedUpdate) string
@@ -697,8 +629,6 @@ func interruptedStates() []interruptedState {
 	}
 	return []interruptedState{
 		{
-			// Killed after the marker, before anything moved. Nothing is owed a
-			// restore, and the workspace belongs to whoever made it.
 			name: "S1_after_marker",
 			plant: func(t *testing.T, u interruptedUpdate) string {
 				return u.plantWorkspace(t)
@@ -706,8 +636,6 @@ func interruptedStates() []interruptedState {
 			want: func(u interruptedUpdate) recoveryWant { return oldTree(u, true) },
 		},
 		{
-			// Killed between the two renames: the backup is the only copy of the
-			// plugin in existence and nothing is at the target.
 			name: "S2_after_retaining_previous",
 			plant: func(t *testing.T, u interruptedUpdate) string {
 				workspace := u.plantWorkspace(t)
@@ -717,9 +645,6 @@ func interruptedStates() []interruptedState {
 			want: func(u interruptedUpdate) recoveryWant { return oldTree(u, false) },
 		},
 		{
-			// Killed after the swap and before the publish. Both trees are on disk
-			// and only the lockfile says which one the user has: it still records
-			// the backup, so the backup goes back and the new tree is dropped.
 			name: "S3_after_swap_before_publish",
 			plant: func(t *testing.T, u interruptedUpdate) string {
 				workspace := u.plantWorkspace(t)
@@ -730,9 +655,6 @@ func interruptedStates() []interruptedState {
 			want: func(u interruptedUpdate) recoveryWant { return oldTree(u, false) },
 		},
 		{
-			// The same shape on disk as S3, told apart only by the published entry:
-			// the update committed, so the live tree stands and the backup beside
-			// it is superseded.
 			name: "S4_after_publish_before_cleanup",
 			plant: func(t *testing.T, u interruptedUpdate) string {
 				workspace := u.plantWorkspace(t)
@@ -746,8 +668,6 @@ func interruptedStates() []interruptedState {
 			},
 		},
 		{
-			// Killed inside a rollback: the failed tree is already set aside and the
-			// backup is again the only copy, which is the state that ordering buys.
 			name: "S5_interrupted_rollback",
 			plant: func(t *testing.T, u interruptedUpdate) string {
 				workspace := u.plantWorkspace(t)
@@ -760,8 +680,6 @@ func interruptedStates() []interruptedState {
 	}
 }
 
-// installOther installs an unrelated plugin, which is how a recovery pass is
-// driven: the next install over the same dir takes the same lock.
 func installOther(t *testing.T, dir string, id string) error {
 	t.Helper()
 	manifest := validManifest()
@@ -791,8 +709,6 @@ func assertRecovered(t *testing.T, u interruptedUpdate, workspace string, want r
 	if entry.Hash != want.hash {
 		t.Errorf("lock hash = %q, want %q", entry.Hash, want.hash)
 	}
-	// A tree that only stats is not a recovered install: it has to come back
-	// through the same loader the rest of the program reads plugins with.
 	loaded, err := Load(LoadOptions{Roots: []Root{{Source: SourceUser, Path: u.dir}}})
 	if err != nil {
 		t.Fatal(err)
@@ -842,8 +758,6 @@ func assertRemovedForGood(t *testing.T, dir string) {
 	}
 }
 
-// Every point an update can be killed at has one right resolution, and the next
-// install is one of the two places it happens.
 func TestInstallResolvesEveryInterruptedUpdateState(t *testing.T) {
 	for _, state := range interruptedStates() {
 		t.Run(state.name, func(t *testing.T) {
@@ -855,8 +769,6 @@ func TestInstallResolvesEveryInterruptedUpdateState(t *testing.T) {
 			}
 			assertRecovered(t, u, workspace, state.want(u))
 
-			// A second pass must find nothing to do. Recovery that resolved the same
-			// workspace twice would undo the state it just settled on.
 			if err := installOther(t, u.dir, "qg.third"); err != nil {
 				t.Fatalf("second recovery pass: %v", err)
 			}
@@ -865,9 +777,6 @@ func TestInstallResolvesEveryInterruptedUpdateState(t *testing.T) {
 	}
 }
 
-// The other place recovery runs is a removal, and it has to run there first:
-// removing without resolving leaves a backup the next install republishes,
-// reinstating a plugin the user deleted.
 func TestRemoveResolvesEveryInterruptedUpdateStateAndSticks(t *testing.T) {
 	for _, state := range interruptedStates() {
 		t.Run(state.name, func(t *testing.T) {
@@ -887,8 +796,6 @@ func TestRemoveResolvesEveryInterruptedUpdateStateAndSticks(t *testing.T) {
 	}
 }
 
-// assertUntouched pins the two things a caller must not have changed after
-// recovery reported a transaction it could not resolve.
 func assertUntouched(t *testing.T, u interruptedUpdate, generation string, want LockEntry) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(u.target(), "generation.txt"))
@@ -913,9 +820,6 @@ func assertUntouched(t *testing.T, u interruptedUpdate, generation string, want 
 	}
 }
 
-// Neither tree matches what the lockfile records, so there is no answer to give
-// and either guess destroys the tree the user is actually owed. The failure has
-// to reach the caller, which must not install over or remove anything.
 func TestInterruptedUpdateMatchingNeitherTreeAbortsBothCallers(t *testing.T) {
 	u := seedInterruptedUpdate(t)
 	workspace := u.plantWorkspace(t)
@@ -944,9 +848,6 @@ func TestInterruptedUpdateMatchingNeitherTreeAbortsBothCallers(t *testing.T) {
 	}
 }
 
-// A lockfile that cannot be read is not an empty one: the reconciler has no
-// answer, and a caller that went on would install over or report the removal of
-// a tree that may still be owed a restore.
 func TestInterruptedUpdateWithAnUnreadableLockAbortsBothCallers(t *testing.T) {
 	u := seedInterruptedUpdate(t)
 	workspace := u.plantWorkspace(t)
@@ -971,13 +872,6 @@ func TestInterruptedUpdateWithAnUnreadableLockAbortsBothCallers(t *testing.T) {
 	}
 }
 
-// A restore that cannot be carried out is the case where silence is worst: the
-// plugin is missing from the target and its only copy is in a workspace nothing
-// else reads.
-// skipWithoutPermissionFaults skips a test that injects a failure by making a
-// directory unwritable. Windows does not block renames or deletes that way, and
-// root ignores the permission entirely, so on both the injected failure never
-// fires and the test would assert against a success it never meant to produce.
 func skipWithoutPermissionFaults(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -993,8 +887,6 @@ func TestAFailedRestoreAbortsBothCallers(t *testing.T) {
 	u := seedInterruptedUpdate(t)
 	workspace := u.plantWorkspace(t)
 	u.mustRename(t, u.target(), filepath.Join(workspace, "previous"))
-	// A workspace that cannot be written is the cheap stand-in for a rename that
-	// fails: the backup cannot leave it.
 	if err := os.Chmod(workspace, 0o555); err != nil {
 		t.Fatal(err)
 	}
@@ -1024,9 +916,6 @@ func TestAFailedRestoreAbortsBothCallers(t *testing.T) {
 	}
 }
 
-// A publish always writes the lockfile entry, so an interrupted update with no
-// entry naming it proves the publish never ran and the backup is still the tree
-// the lockfile describes, even though there is no hash left to match it against.
 func TestInterruptedUpdateWithNoLockEntryAbortsTheCaller(t *testing.T) {
 	u := seedInterruptedUpdate(t)
 	workspace := u.plantWorkspace(t)
@@ -1048,11 +937,6 @@ func TestInterruptedUpdateWithNoLockEntryAbortsTheCaller(t *testing.T) {
 	assertUntouched(t, u, "new", LockEntry{})
 }
 
-// A directory at the target that the lockfile does not name is not proof that a
-// publish was interrupted. Anything can have created it: `qg tools make`, a
-// hand-written plugin, a restored file sync. Recovery used to read a missing
-// entry as proof the publish never ran and replace that tree with the retained
-// backup, which deleted whatever was there.
 func TestAnUnrelatedTreeAtTheTargetIsNeverReplaced(t *testing.T) {
 	dir := t.TempDir()
 	workspace, err := os.MkdirTemp(dir, ".qg-install-txn-")
@@ -1065,7 +949,6 @@ func TestAnUnrelatedTreeAtTheTargetIsNeverReplaced(t *testing.T) {
 	}
 	backup := filepath.Join(workspace, "previous")
 	writeSourcePlugin(t, backup, validManifest())
-	// The user's own tree, which no lockfile entry names.
 	mine := filepath.Join(dir, "qg.demo")
 	writeSourcePlugin(t, mine, validManifest())
 	if err := os.WriteFile(filepath.Join(mine, "mycode.txt"), []byte("my work"), 0o644); err != nil {
@@ -1082,8 +965,6 @@ func TestAnUnrelatedTreeAtTheTargetIsNeverReplaced(t *testing.T) {
 	}
 }
 
-// An entry that records no hash describes no tree, so neither side can be
-// matched against it and there is no phase to report.
 func TestInterruptedUpdateWithAHashlessLockEntryAbortsTheCaller(t *testing.T) {
 	u := seedInterruptedUpdate(t)
 	workspace := u.plantWorkspace(t)
@@ -1105,8 +986,6 @@ func TestInterruptedUpdateWithAHashlessLockEntryAbortsTheCaller(t *testing.T) {
 	assertUntouched(t, u, "new", hashless)
 }
 
-// interruptedCaller is one of the two entry points that take the install lock.
-// Both must abort on a transaction recovery could not resolve.
 type interruptedCaller struct {
 	name string
 	run  func(t *testing.T, dir string) error
@@ -1119,12 +998,6 @@ func interruptedCallers() []interruptedCaller {
 	}
 }
 
-// Retiring a superseded backup can fail too, and leaving it behind is not
-// harmless: a later removal deletes the live tree, and a backup that outlived it
-// would be read as an interrupted swap and published again. Each caller gets its
-// own planted state here, because a retirement that fails partway can take the
-// ownership marker with it and leave the next pass a workspace it cannot
-// attribute.
 func TestAFailedRetirementAbortsBothCallers(t *testing.T) {
 	skipWithoutPermissionFaults(t)
 	for _, caller := range interruptedCallers() {
@@ -1134,8 +1007,6 @@ func TestAFailedRetirementAbortsBothCallers(t *testing.T) {
 			u.mustRename(t, u.target(), filepath.Join(workspace, "previous"))
 			u.mustRename(t, filepath.Join(workspace, "staged"), u.target())
 			u.publishNewEntry(t)
-			// The backup's own contents cannot be unlinked, so removing the
-			// workspace around it fails.
 			if err := os.Chmod(filepath.Join(workspace, "previous"), 0o555); err != nil {
 				t.Fatal(err)
 			}
@@ -1149,10 +1020,6 @@ func TestAFailedRetirementAbortsBothCallers(t *testing.T) {
 	}
 }
 
-// The workspace prefix is a public dot prefixed name and a previous directory
-// beside a target file is a shape ordinary content can have, so neither is
-// evidence. Without the magic marker this is somebody's content and recovery
-// must leave it exactly as it found it, and say nothing.
 func TestRecoveryLeavesAPrefixCollidingDirectoryAlone(t *testing.T) {
 	dir := t.TempDir()
 	collided := filepath.Join(dir, ".qg-install-txn-notes")

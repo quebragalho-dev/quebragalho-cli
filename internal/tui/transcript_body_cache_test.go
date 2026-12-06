@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// TestTranscriptHeightCacheReserveKeepsWholeWalk pins the LRU sizing: walking
-// more items than the cache was built for must not evict the walk's own
-// entries, or the next walk misses on every item.
 func TestTranscriptHeightCacheReserveKeepsWholeWalk(t *testing.T) {
 	cache := newTranscriptBodyHeightCache(8)
 	renders := make([]int, 20)
@@ -30,10 +27,6 @@ func TestTranscriptHeightCacheReserveKeepsWholeWalk(t *testing.T) {
 	}
 }
 
-// TestTranscriptSettledLayoutMeasuresOnce checks the memoized snapshot layout:
-// stable items are measured once, a volatile item is measured on every call and
-// only its height change rebuilds the spans, and spans already handed out never
-// change under their holder.
 func TestTranscriptSettledLayoutMeasuresOnce(t *testing.T) {
 	stableRenders := [2]int{}
 	volatileRenders := 0

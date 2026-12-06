@@ -8,18 +8,6 @@ import (
 	"testing"
 )
 
-// A sixel erase paints characters, so it must not inherit the caller's colours.
-//
-// This is the black rectangle reported on Windows Terminal. The erase writes
-// literal spaces over the cells the image occupied, and those spaces are drawn
-// with whatever SGR was last set; without a reset every erase stamps a filled
-// block in the ambient background. A drag erases and repaints on every pixel, so
-// the block is continuously refreshed over the interface.
-//
-// It never showed on ghostty, kitty, WezTerm or iTerm because those resolve to
-// the Kitty protocol and delete by image id, never reaching this path. Windows
-// Terminal is the only mainstream terminal that does, which is why the platform
-// looked at fault when the real cause is an untested code path.
 func TestSixelEraseDoesNotPaintWithTheCallersColours(t *testing.T) {
 	var out bytes.Buffer
 	key := imageDrawKey{protocol: ImageProtocolSixel, x: 40, y: 2, columns: 6, rows: 3}
@@ -32,13 +20,9 @@ func TestSixelEraseDoesNotPaintWithTheCallersColours(t *testing.T) {
 	if reset < 0 {
 		t.Fatalf("the erase never resets SGR, so it paints a block in the ambient background: %q", got)
 	}
-	// Before the first space, not merely present somewhere.
 	if firstSpace := strings.Index(got, strings.Repeat(" ", key.columns)); firstSpace >= 0 && reset > firstSpace {
 		t.Errorf("SGR is reset only after the first row is painted, so that row still carries the caller's colours: %q", got)
 	}
-	// DECSC/DECRC, because only those restore the attributes this now clobbers.
-	// CSI s/u save the cursor alone and would leave the TUI drawing in the reset
-	// state for the remainder of the frame.
 	if !strings.HasPrefix(got, "\x1b7") {
 		t.Errorf("erase must open with DECSC to save cursor AND attributes, got %q", got)
 	}
@@ -47,8 +31,6 @@ func TestSixelEraseDoesNotPaintWithTheCallersColours(t *testing.T) {
 	}
 }
 
-// The erase still covers exactly the cells the image claimed, or the fix above
-// would be satisfied by an erase that does nothing.
 func TestSixelEraseStillCoversEveryClaimedCell(t *testing.T) {
 	var out bytes.Buffer
 	key := imageDrawKey{protocol: ImageProtocolSixel, x: 40, y: 2, columns: 6, rows: 3}
@@ -98,8 +80,6 @@ func (w *failOnceWriter) Write(value []byte) (int, error) {
 	return w.Buffer.Write(value)
 }
 
-// Kitty must NOT gain the character-painting erase: it deletes by image id, and
-// writing spaces there would erase cells the terminal is about to redraw itself.
 func TestKittyEraseStillDeletesByImageID(t *testing.T) {
 	for _, protocol := range []ImageProtocol{ImageProtocolKitty, ImageProtocolKittyLocalFile} {
 		var out bytes.Buffer

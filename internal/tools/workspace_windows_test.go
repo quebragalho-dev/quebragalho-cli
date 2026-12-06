@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// otherVolume returns the root of a volume other than the one root lives on,
-// or skips: on a single-volume machine nothing is outside the workspace's drive.
 func otherVolume(t *testing.T, root string) string {
 	t.Helper()
 	own := strings.ToUpper(filepath.VolumeName(root))
@@ -25,8 +23,6 @@ func otherVolume(t *testing.T, root string) string {
 	return ""
 }
 
-// Pins the three resolvers on a real second volume, where filepath.Rel fails:
-// a confined run refuses the path, an unsafe run reaches it.
 func TestPathOnAnotherVolumeFollowsTheUnsafeRule(t *testing.T) {
 	root := t.TempDir()
 	other := otherVolume(t, root)

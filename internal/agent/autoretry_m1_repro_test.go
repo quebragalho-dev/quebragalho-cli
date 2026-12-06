@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// Repro for M1: a wait followed by a non-retryable error must settle the
-// previous wait (emit Active:false). On dev it returns (false, nil) without
-// settling, leaving waiting=true and no clear emitted.
 func TestRetrierNonRetryableAfterWaitSettles(t *testing.T) {
 	var waits []time.Duration
 	var infos []RetryWaitInfo

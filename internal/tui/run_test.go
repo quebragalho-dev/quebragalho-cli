@@ -76,16 +76,12 @@ func canonicalTestPath(t *testing.T, value string) string {
 	return filepath.Clean(abs)
 }
 
-// TestRunRejectsNonTTYStdin pins that the interactive shell fails fast with a
-// non-zero code when stdin is not a terminal, instead of blocking forever in the
-// Bubble Tea event loop (e.g. `echo "" | qg`). The guard runs before any model
-// construction, so empty Options are fine.
 func TestRunRejectsNonTTYStdin(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
-	w.Close() // a pipe read-end is not a character device
+	w.Close()
 
 	old := os.Stdin
 	os.Stdin = r
@@ -104,8 +100,6 @@ func TestRunRejectsNonTTYStdin(t *testing.T) {
 	}
 }
 
-// Saída sem quit() (SIGHUP, SIGTERM, cancelamento do contexto, InterruptMsg):
-// o modelo final ainda segura os temporários do clipboard e precisa soltá-los.
 func TestExitDiscardsStagedClipboardTemps(t *testing.T) {
 	dir := t.TempDir()
 	staged := writeExitTestFile(t, filepath.Join(dir, "paste-1.png"))
@@ -116,8 +110,6 @@ func TestExitDiscardsStagedClipboardTemps(t *testing.T) {
 	assertExitTestFileRemoved(t, staged)
 }
 
-// /btw: o modelo lateral zera os próprios temporários e os do pai ficam em
-// btw.parent; sair com o /btw aberto tem que apagar os dois lados.
 func TestExitWithBTWOpenDiscardsParentTemps(t *testing.T) {
 	dir := t.TempDir()
 	parentTemp := writeExitTestFile(t, filepath.Join(dir, "paste-parent.png"))
@@ -134,7 +126,6 @@ func TestExitWithBTWOpenDiscardsParentTemps(t *testing.T) {
 	assertExitTestFileRemoved(t, sideTemp)
 }
 
-// Arquivo que o usuário anexou por caminho tem entrada "" e nunca pode ser apagado.
 func TestExitKeepsUserImageFile(t *testing.T) {
 	dir := t.TempDir()
 	userFile := writeExitTestFile(t, filepath.Join(dir, "foto-do-usuario.png"))
@@ -153,19 +144,9 @@ func TestExitKeepsUserImageFile(t *testing.T) {
 	assertExitTestFileRemoved(t, staged)
 }
 
-// finalModelForExit entrega o modelo do teste como tea.Model, do mesmo jeito que
-// o program.Run entrega o modelo final em produção. O //go:noinline é o que
-// garante isso: sem ele o slice de temporários "does not escape" e mora na pilha
-// do teste, enquanto a conversão de model (23 KB) para a interface copia o struct
-// para o heap; a pilha então cresce dentro de discardExitImageTemps e o ponteiro
-// copiado envelhece, o que o -race reporta como "found bad pointer in Go heap".
-// Com o retorno como interface, o compilador manda o modelo inteiro para o heap,
-// como em produção.
-//
 //go:noinline
 func finalModelForExit(m model) tea.Model { return m }
 
-// Programa que falha antes de devolver um modelo: nil ou tipo desconhecido não pode dar panic.
 func TestExitDiscardTolerantOfMissingFinalModel(t *testing.T) {
 	discardExitImageTemps(nil)
 	discardExitImageTemps((*model)(nil))

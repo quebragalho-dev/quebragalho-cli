@@ -16,27 +16,14 @@ var (
 	lexerCacheMu sync.RWMutex
 	lexerCache   = map[string]chroma.Lexer{}
 
-	// extWinners maps an extension to the lexer lexers.Match returns for
-	// every basename with that extension unless a competitor pattern
-	// matches. It is built once from the registry's "*.<ext>" globs, which
-	// is a single pass over a few hundred entries.
 	extWinnersOnce sync.Once
 	extWinners     map[string]chroma.Lexer
-	// extPatterns holds every registry pattern once for competitor checks.
-	extPatterns []string
+	extPatterns    []string
 
-	// extCompetitors memoizes, per extension, the non-"*.<ext>" patterns
-	// that could match a basename with that extension. It is filled lazily
-	// so a process only pays for the extensions it actually sees.
 	extCompetitorsMu sync.RWMutex
 	extCompetitors   = map[string][]string{}
 )
 
-// cachedLexer resolves a language name to a chroma lexer once, memoizing the
-// result — including a nil "no lexer" result — so chroma's per-language registry
-// Match scan (which its own docs call slow) runs at most once per language. An
-// empty language short-circuits before any lookup, which is the common case for
-// a bare ``` fence on every streaming frame.
 func cachedLexer(lang string) chroma.Lexer {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if lang == "" {
@@ -78,9 +65,6 @@ func cachedLexerForPath(path string) chroma.Lexer {
 	return lexer
 }
 
-// extLexerForBase resolves a basename through the extension index. ok is false
-// when the extension is not indexed or a competitor pattern matches, and the
-// caller must fall back to lexers.Match.
 func extLexerForBase(base string) (chroma.Lexer, bool) {
 	extWinnersOnce.Do(buildExtWinners)
 	ext, ok := baseExtension(base)
@@ -109,9 +93,6 @@ func extLexerForBase(base string) (chroma.Lexer, bool) {
 	return winner, true
 }
 
-// baseExtension returns the text after the last dot of a basename. A leading
-// dot is not an extension (".bashrc"), and the match is case-sensitive like
-// filepath.Match itself: "foo.C" (C++) and "foo.c" (C) differ.
 func baseExtension(base string) (string, bool) {
 	dot := strings.LastIndexByte(base, '.')
 	if dot <= 0 || dot == len(base)-1 {
@@ -120,8 +101,6 @@ func baseExtension(base string) (string, bool) {
 	return base[dot+1:], true
 }
 
-// chromaIgnoredSuffixes mirrors chroma's LexerRegistry.Match: a glob that
-// fails directly is retried with each of these suffixes appended.
 var chromaIgnoredSuffixes = []string{
 	"~", ".bak", ".old", ".orig",
 	".dpkg-dist", ".dpkg-old", ".ucf-dist", ".ucf-new", ".ucf-old",
@@ -141,9 +120,6 @@ func buildExtWinners() {
 			claimants[rest] = append(claimants[rest], lexer)
 		}
 	}
-	// Every primary pattern, alias pattern, and ignored-suffix expansion that
-	// could match a basename with an indexed extension. The per-file check is
-	// exact, so over-approximating here only costs a few extra failed matches.
 	var patterns []string
 	for _, lexer := range registry.Lexers {
 		config := lexer.Config()
@@ -165,10 +141,6 @@ func buildExtWinners() {
 	extWinners = winners
 }
 
-// extCompetitorPatterns returns the deduplicated non-"*.<ext>" registry
-// patterns that could match a basename with the given extension. When none of
-// them matches a basename, lexers.Match sees exactly the "*.<ext>" claimants,
-// so the precomputed winner is what Match would return.
 func extCompetitorPatterns(ext string) []string {
 	seen := map[string]bool{}
 	var competitors []string
@@ -185,10 +157,6 @@ func extCompetitorPatterns(ext string) []string {
 	return competitors
 }
 
-// simpleExtensionGlob reports whether glob has the exact form "*.<ext>" where
-// ext carries no wildcard and no separator: "*.go" qualifies, and so does
-// "*.go.tmpl" (under "go.tmpl"); "*.php[345]", "Dockerfile.*", and exact names
-// like "Makefile" do not.
 func simpleExtensionGlob(glob string) (string, bool) {
 	if !strings.HasPrefix(glob, "*.") {
 		return "", false
@@ -200,8 +168,6 @@ func simpleExtensionGlob(glob string) (string, bool) {
 	return rest, true
 }
 
-// globHasWildcard reports whether s contains an unescaped wildcard construct.
-// On any parse doubt it returns true: callers treat that as "could match".
 func globHasWildcard(s string) bool {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
@@ -216,9 +182,6 @@ func globHasWildcard(s string) bool {
 	return false
 }
 
-// globCanMatchExtension is a sound over-approximation of "glob can match some
-// basename whose extension is ext". False means impossible, so the glob is
-// skipped; true only adds an exact per-file check.
 func globCanMatchExtension(glob, ext string) bool {
 	if strings.ContainsRune(glob, '/') {
 		return false
@@ -241,15 +204,10 @@ func globCanMatchExtension(glob, ext string) bool {
 	if dot := strings.LastIndexByte(tail, '.'); dot >= 0 {
 		return tail[dot+1:] == ext
 	}
-	// The literal tail has no dot, so every match ends with it; it must be
-	// suffix-compatible with ".<ext>".
 	tail, dotted := tail, "."+ext
 	return strings.HasSuffix(tail, dotted) || strings.HasSuffix(dotted, tail)
 }
 
-// lastWildcardEnd returns the offset just past the last wildcard construct in
-// glob. found is false when glob has no wildcard; ok is false on parse doubt
-// (unterminated class), which callers treat as "could match".
 func lastWildcardEnd(glob string) (end int, found, ok bool) {
 	for i := 0; i < len(glob); i++ {
 		switch glob[i] {
@@ -278,10 +236,6 @@ func lastWildcardEnd(glob string) (end int, found, ok bool) {
 	return end, found, true
 }
 
-// tokenStyle maps a chroma token type onto QG's existing, contrast-audited
-// palette rather than a chroma color scheme — so highlighted code stays on-brand
-// and degrades through the same lipgloss profile path as the rest of the UI
-// (truecolor → 256 → 16 → plain on no-TTY).
 type codeSyntaxStyle struct {
 	foreground string
 	bold       bool
@@ -349,9 +303,6 @@ func (theme codeSyntaxTheme) styleFor(tt chroma.TokenType) (codeSyntaxStyle, boo
 	return style, style.foreground != ""
 }
 
-// tokenStyle maps a lexical token through the active palette's complete syntax
-// style when one is available. Palette-local fallbacks keep System, inverted, and
-// unmatched themes readable without forcing an unrelated code scheme on them.
 func tokenStyle(tt chroma.TokenType) lipgloss.Style {
 	return tokenStyleForTheme(qgTheme, tt)
 }
@@ -376,8 +327,6 @@ func codeSyntaxLipglossStyle(entry codeSyntaxStyle) lipgloss.Style {
 	return style
 }
 
-// inlineCodeStyle gives short code spans the same palette-aware treatment as
-// code blocks without turning ordinary assistant prose into a code block.
 func inlineCodeStyle() lipgloss.Style {
 	if syntax := qgTheme.codeTheme; syntax != nil && syntax.function.foreground != "" {
 		return codeSyntaxLipglossStyle(syntax.function)
@@ -385,8 +334,6 @@ func inlineCodeStyle() lipgloss.Style {
 	return qgTheme.blue
 }
 
-// fallbackTokenStyle is the contrast-audited semantic mapping used by System,
-// inverted palettes, and palettes without a corresponding bundled syntax style.
 func fallbackTokenStyle(theme tuiTheme, tt chroma.TokenType) lipgloss.Style {
 	switch {
 	case tt.InCategory(chroma.Keyword):
@@ -406,11 +353,6 @@ func fallbackTokenStyle(theme tuiTheme, tt chroma.TokenType) lipgloss.Style {
 	}
 }
 
-// highlightCode syntax-highlights a fenced code block, wrapping at measure cells
-// while carrying each token's color across wrap boundaries. ok is false when no
-// lexer matches the language (the caller then renders the block plain), so an
-// unknown or missing language is never worse than today. Wrapping is done at the
-// token level so colors never split an ANSI escape.
 func highlightCode(code []string, lang string, measure int) ([]string, bool) {
 	return highlightCodeWithLexer(cachedLexer(lang), code, measure, nil)
 }
@@ -426,19 +368,12 @@ func highlightCodeForPath(code []string, path string, measure int, bg color.Colo
 	return highlightCodeWithLexer(cachedLexerForPath(path), code, measure, bg)
 }
 
-// highlightSpan overlays a background on a rune range in one source line while
-// retaining the lexer-selected foreground. Diff rendering uses it to keep the
-// precise changed word visible inside a syntax-highlighted add/delete row.
 type highlightSpan struct {
 	line       int
 	start, end int
 	background color.Color
 }
 
-// highlightCodeForPathWithLineBackgrounds applies syntax highlighting to a
-// single source unit while preserving a distinct background for every source
-// line. The diff viewer uses one lexer pass per hunk so multiline syntax keeps
-// its state across changed and unchanged lines.
 func highlightCodeForPathWithLineBackgrounds(code []string, path string, measure int, backgrounds []color.Color, spans []highlightSpan) ([]string, bool) {
 	return highlightCodeWithLexerAndLineBackgrounds(cachedLexerForPath(path), code, measure, backgrounds, spans)
 }
@@ -599,7 +534,6 @@ func highlightCodeWithLexerAndLineBackgrounds(lexer chroma.Lexer, code []string,
 		}
 	}
 	flushLine()
-	// chroma emits a trailing newline -> a final empty line; drop it.
 	if n := len(lines); n > 0 && lines[n-1] == "" {
 		lines = lines[:n-1]
 	}

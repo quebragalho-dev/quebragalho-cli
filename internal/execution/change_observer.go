@@ -33,21 +33,15 @@ type Change struct {
 }
 
 type fileFingerprint struct {
-	Mode    fs.FileMode
-	Size    int64
-	ModTime int64
-	Digest  [sha256.Size]byte
-	Hashed  bool
-	// Aggregated marks a bounded fingerprint for a generated directory. The
-	// observer never enumerates that tree into individual changes.
+	Mode       fs.FileMode
+	Size       int64
+	ModTime    int64
+	Digest     [sha256.Size]byte
+	Hashed     bool
 	Aggregated bool
 	Count      int
 }
 
-// ChangeObserver records a bounded workspace snapshot around a command. It
-// deliberately skips QG/repository control metadata and large generated
-// dependency trees; those paths must neither be read as command evidence nor
-// flood the Files panel.
 type ChangeObserver struct {
 	root   string
 	before map[string]fileFingerprint
@@ -162,9 +156,6 @@ func generatedObservationDirectory(name string) bool {
 	}
 }
 
-// generatedTreeFingerprint samples only direct children and caps the work. It
-// is intentionally qualitative: the UI needs to say that a generated tree
-// changed, not inventory dependency contents.
 func generatedTreeFingerprint(root string) fileFingerprint {
 	directory, err := os.Open(root)
 	if err != nil {

@@ -6,13 +6,10 @@ import (
 	"time"
 )
 
-// Client is a control-socket client used by the `qg daemon run|attach|status|
-// stop` subcommands. It performs the version handshake on Dial.
 type Client struct {
 	conn net.Conn
 }
 
-// Dial connects to the daemon control socket and completes the handshake.
 func Dial(socketPath string) (*Client, error) {
 	conn, err := net.DialTimeout("unix", socketPath, 5*time.Second)
 	if err != nil {
@@ -26,10 +23,6 @@ func Dial(socketPath string) (*Client, error) {
 	return c, nil
 }
 
-// NewClientConn completes the control handshake on an already-connected
-// transport (e.g. a TLS connection the remote bridge has authenticated) and
-// returns a Client ready for Run/Attach/Status. It takes ownership of conn and
-// closes it on handshake failure.
 func NewClientConn(conn net.Conn) (*Client, error) {
 	c := &Client{conn: conn}
 	if err := c.handshake(); err != nil {
@@ -39,17 +32,11 @@ func NewClientConn(conn net.Conn) (*Client, error) {
 	return c, nil
 }
 
-// handshakeTimeout bounds the hello/hello-ok exchange so a hung or hostile peer
-// can't wedge Dial/NewClientConn forever. It covers only the handshake; the
-// deadline is cleared before the (long-lived, unbounded) streaming phase. It is a
-// var so tests can shorten it.
 var handshakeTimeout = 10 * time.Second
 
 func (c *Client) handshake() error {
-	// Bound only the handshake. A peer that accepts the connection but never
-	// completes the version exchange would otherwise block ReadControl forever (D9).
 	_ = c.conn.SetDeadline(time.Now().Add(handshakeTimeout))
-	defer func() { _ = c.conn.SetDeadline(time.Time{}) }() // clear before streaming
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	if err := WriteControl(c.conn, Ctrl{Type: CtrlHello, Version: ProtoVersion}); err != nil {
 		return err
 	}
@@ -63,11 +50,8 @@ func (c *Client) handshake() error {
 	return nil
 }
 
-// Close closes the connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
-// Run starts/routes a session and streams its stream-json output lines to onLine
-// until the session ends. It returns the session's terminal error, if any.
 func (c *Client) Run(session, cwd, prompt string, args []string, onLine func(string)) error {
 	if err := WriteControl(c.conn, Ctrl{Type: CtrlRun, Session: session, Cwd: cwd, Prompt: prompt, Args: args}); err != nil {
 		return err
@@ -75,7 +59,6 @@ func (c *Client) Run(session, cwd, prompt string, args []string, onLine func(str
 	return c.streamLoop(onLine)
 }
 
-// Attach streams a running session's output (buffered history + live) to onLine.
 func (c *Client) Attach(session string, onLine func(string)) error {
 	if err := WriteControl(c.conn, Ctrl{Type: CtrlAttach, Session: session}); err != nil {
 		return err
@@ -91,15 +74,11 @@ func (c *Client) streamLoop(onLine func(string)) error {
 		}
 		switch msg.Type {
 		case CtrlAck:
-			// dispatch acknowledged; keep reading
 		case CtrlData:
 			if onLine != nil {
 				onLine(msg.Line)
 			}
 		case CtrlEnd:
-			// A normal end carries no message. An end WITH a message is the
-			// daemon cutting the stream short (shutdown mid-run): the output is
-			// incomplete, so it must not be reported as success.
 			if msg.Message != "" {
 				return fmt.Errorf("daemon: execução interrompida: %s", msg.Message)
 			}
@@ -112,7 +91,6 @@ func (c *Client) streamLoop(onLine func(string)) error {
 	}
 }
 
-// Status requests the daemon/worker/session status report.
 func (c *Client) Status() (*StatusReport, error) {
 	if err := WriteControl(c.conn, Ctrl{Type: CtrlStatus}); err != nil {
 		return nil, err
@@ -130,7 +108,6 @@ func (c *Client) Status() (*StatusReport, error) {
 	return msg.Status, nil
 }
 
-// Shutdown asks the daemon to drain and stop.
 func (c *Client) Shutdown() error {
 	if err := WriteControl(c.conn, Ctrl{Type: CtrlShutdown}); err != nil {
 		return err

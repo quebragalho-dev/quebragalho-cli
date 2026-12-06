@@ -14,12 +14,6 @@ import (
 	"time"
 )
 
-// TestBuildPlatformPackagesAssemblesPublishPayloads runs the release-time
-// assembly script against a fixture linux-x64 archive shaped like the output
-// of `qg-release package` and checks the npm publish payloads it emits:
-// the platform payload (suffixed version, os/cpu gate, pack-safe helper
-// shims, pruned agent-browser binaries) and the wrapper (no scripts, no
-// dependencies, full optionalDependencies alias matrix).
 func TestBuildPlatformPackagesAssemblesPublishPayloads(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX symlinks and shell scripts")
@@ -31,17 +25,13 @@ func TestBuildPlatformPackagesAssemblesPublishPayloads(t *testing.T) {
 	root := t.TempDir()
 	staging := filepath.Join(root, "staging")
 
-	// Payload the platform package must keep.
 	writeFixtureFile(t, filepath.Join(staging, "qg"), "#!/usr/bin/env sh\necho fixture-qg\n", 0o755)
 	writeFixtureFile(t, filepath.Join(staging, "qg-linux-sandbox"), "#!/usr/bin/env sh\n", 0o755)
 	writeFixtureFile(t, filepath.Join(staging, "qg-seccomp"), "#!/usr/bin/env sh\n", 0o755)
-	// Wrapper-owned files the platform package must exclude.
 	writeFixtureFile(t, filepath.Join(staging, "package.json"), `{"name":"@quebragalho/cli"}`, 0o644)
 	writeFixtureFile(t, filepath.Join(staging, "README.md"), "readme\n", 0o644)
 	writeFixtureFile(t, filepath.Join(staging, "VERSION"), version+"\n", 0o644)
 	writeFixtureFile(t, filepath.Join(staging, "bin", "qg.js"), "#!/usr/bin/env node\n", 0o755)
-	// Vendored helpers tree with npm's symlink .bin shims and agent-browser's
-	// multi-platform binary set.
 	agentBrowserDir := filepath.Join(staging, "helpers", "node_modules", "agent-browser")
 	writeFixtureFile(t, filepath.Join(agentBrowserDir, "package.json"), `{"name":"agent-browser"}`, 0o644)
 	writeFixtureFile(t, filepath.Join(agentBrowserDir, "bin", "agent-browser.js"), "#!/usr/bin/env node\nconsole.log('fixture agent-browser')\n", 0o644)
@@ -66,8 +56,6 @@ func TestBuildPlatformPackagesAssemblesPublishPayloads(t *testing.T) {
 		t.Fatalf("Symlink tuistory shim: %v", err)
 	}
 
-	// Archive with the payload at the archive root, like qg-release's
-	// createArchive, plus the sha256 sidecar the script verifies against.
 	assetName := fmt.Sprintf("qg-v%s-linux-x64.tar.gz", version)
 	archivePath := filepath.Join(root, assetName)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -155,7 +143,6 @@ func TestBuildPlatformPackagesAssemblesPublishPayloads(t *testing.T) {
 		t.Fatalf("tuistory shim missing: %v", err)
 	}
 
-	// Pruning: only the linux-x64 (glibc + musl) agent-browser binaries survive.
 	prunedBinDir := filepath.Join(platformDir, "helpers", "node_modules", "agent-browser", "bin")
 	entries, err := os.ReadDir(prunedBinDir)
 	if err != nil {
@@ -220,8 +207,6 @@ func TestBuildPlatformPackagesAssemblesPublishPayloads(t *testing.T) {
 	}
 }
 
-// agent-browser ships no win32-arm64 binary, so the win32-arm64 payload must
-// stage the emulated x64 build under the arm64 name the launcher resolves.
 func TestBuildPlatformPackagesStagesEmulatedAgentBrowserForWindowsArm64(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX symlinks and shell scripts")
@@ -353,11 +338,6 @@ func requireCommand(t *testing.T, name string) string {
 	return path
 }
 
-// TestBuildPlatformPackagesUnderAnotherName pins --package-name, which the
-// bridge release uses to assemble the same artifacts under the legacy name:
-// every place that names the package follows it, so the wrapper and the
-// binary know which name they were installed as, and the wrapper's aliases
-// match the payloads published beside it.
 func TestBuildPlatformPackagesUnderAnotherName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell scripts")
@@ -418,7 +398,6 @@ func TestBuildPlatformPackagesUnderAnotherName(t *testing.T) {
 		}
 	}
 
-	// A name that would turn into an odd path segment is refused.
 	bad := exec.CommandContext(ctx, node, script, "--artifacts-dir", root, "--out-dir", filepath.Join(root, "bad"), "--only", "linux-x64", "--package-name", "../escape")
 	bad.Env = append(os.Environ(), "NODE_OPTIONS=")
 	if output, err := bad.CombinedOutput(); err == nil || !strings.Contains(string(output), "is not an npm package name") {

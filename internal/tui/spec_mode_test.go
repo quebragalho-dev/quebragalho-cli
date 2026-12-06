@@ -208,10 +208,6 @@ func newSpecModeTestModel(root string, provider qgruntime.Provider, store *sessi
 	})
 }
 
-// TestSpecDraftRunDoesNotDuplicateSessionEvents guards the write-through
-// accounting on the spec-draft seam: the draft run persists its events live,
-// so the end-of-turn flush must append only the remainder (tracked through
-// flushedEvents), never the whole list a second time.
 func TestSpecDraftRunDoesNotDuplicateSessionEvents(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: [][]qgruntime.StreamEvent{
@@ -290,9 +286,6 @@ func providerRequestsContain(requests []qgruntime.CompletionRequest, text string
 	return false
 }
 
-// Regression (PR #254 review): spec-mode launches must seed turnStartedAt so the
-// working status line's live elapsed clock renders on spec runs — previously only
-// the normal prompt path set it. Both draft and impl now route through beginRun.
 func TestSpecLaunchesSeedElapsedClock(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: [][]qgruntime.StreamEvent{
@@ -302,7 +295,6 @@ func TestSpecLaunchesSeedElapsedClock(t *testing.T) {
 	m := newSpecModeTestModel(t.TempDir(), provider, store)
 	m.input.SetValue("/spec add review flow")
 
-	// Draft launch must seed the clock.
 	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 	if cmd == nil || !next.pending {
@@ -317,9 +309,8 @@ func TestSpecLaunchesSeedElapsedClock(t *testing.T) {
 	if next.pendingSpecReview == nil {
 		t.Fatal("expected pending spec review")
 	}
-	next.turnStartedAt = time.Time{} // qg it to prove the impl path re-seeds independently
+	next.turnStartedAt = time.Time{}
 
-	// Approval launches the implementation run, which must also seed the clock.
 	updated, cmd = next.Update(testKeyText("a"))
 	next = updated.(model)
 	if cmd == nil || !next.pending {

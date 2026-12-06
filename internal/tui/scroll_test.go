@@ -49,7 +49,7 @@ func TestScrollChatClampsOffsetAtTranscriptTop(t *testing.T) {
 		t.Fatalf("scroll beyond top offset = %d, want %d", m.chatScrollOffset, maxOffset)
 	}
 
-	m.chatScrollOffset = maxOffset + 100 // Simulate an offset saved before clamping existed.
+	m.chatScrollOffset = maxOffset + 100
 	m = m.scrollChat(-chatWheelScrollLines)
 	if want := maxOffset - chatWheelScrollLines; m.chatScrollOffset != want {
 		t.Fatalf("scroll down from inflated offset = %d, want %d", m.chatScrollOffset, want)
@@ -113,8 +113,6 @@ func TestMouseWheelOnClippedFooterStatusDoesNotMoveComposerCursor(t *testing.T) 
 
 func TestAltScreenTranscriptScrollKeepsFooterFixed(t *testing.T) {
 	m := newModel(context.Background(), Options{AltScreen: true, ProviderName: "openai", ModelName: "gpt-4.1"})
-	// Wide enough that branch + cwd + model all fit the title bar regardless of
-	// how deep the checkout path runs (the branch must stay pinned while scrolling).
 	m.width = 140
 	m.height = 10
 	m.gitBranch = "feat/pinned-header"
@@ -167,8 +165,6 @@ func TestEmptySubmitKeepsChatScrollOffset(t *testing.T) {
 		m.transcript = appendRow(m.transcript, rowAssistant, "message "+string(rune('A'+index)))
 	}
 
-	// Scroll up, then press Enter on an empty composer: the no-op submit must not
-	// yank the viewport back to the bottom.
 	m.chatScrollOffset = 7
 	m.input.SetValue("")
 	updated, _ := m.handleSubmit()
@@ -177,7 +173,6 @@ func TestEmptySubmitKeepsChatScrollOffset(t *testing.T) {
 		t.Fatalf("empty submit changed chatScrollOffset to %d, want it left at 7", m.chatScrollOffset)
 	}
 
-	// A real submission (here a slash command) still snaps back to the bottom.
 	m.chatScrollOffset = 7
 	m.input.SetValue("/help")
 	updated, _ = m.handleSubmit()

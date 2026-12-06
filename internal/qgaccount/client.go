@@ -13,12 +13,9 @@ import (
 )
 
 const (
-	// DefaultBaseURL is the QG gateway root the account endpoints live under.
-	DefaultBaseURL = "https://api.quebragalho.dev/v1"
-	// DefaultAuthBaseURL is the app origin that hosts the CLI device-flow endpoints.
+	DefaultBaseURL     = "https://api.quebragalho.dev/v1"
 	DefaultAuthBaseURL = "https://app.quebragalho.dev/api/cli/v1"
-	// DeviceClientID is the registered OAuth client for the QG CLI device flow.
-	DeviceClientID = "quebragalho-cli"
+	DeviceClientID     = "quebragalho-cli"
 )
 
 // Client talks to the QG account endpoints. The API key travels only in
@@ -31,12 +28,9 @@ type Client struct {
 	AuthBaseURL string
 	HTTP        *http.Client
 	APIKey      string
-	// Now is the clock for code expiry; nil means time.Now.
-	Now func() time.Time
+	Now         func() time.Time
 }
 
-// NewClient returns a Client with the production endpoints and a bounded
-// timeout. apiKey may be empty for unauthenticated surfaces (device flow).
 func NewClient(apiKey string) *Client {
 	return &Client{
 		BaseURL:     DefaultBaseURL,
@@ -46,8 +40,6 @@ func NewClient(apiKey string) *Client {
 	}
 }
 
-// APIError is a non-2xx answer from a QG endpoint. Message is already
-// redacted against the client's API key before it is stored.
 type APIError struct {
 	StatusCode int
 	Message    string
@@ -60,8 +52,6 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("qg account: HTTP %d: %s", e.StatusCode, e.Message)
 }
 
-// doJSON performs an HTTP request against url and decodes the JSON body into
-// out, ignoring unknown fields. Auth rides on headers only.
 func (c *Client) doJSON(ctx context.Context, method, url string, body io.Reader, out any) error {
 	request, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
@@ -70,8 +60,6 @@ func (c *Client) doJSON(ctx context.Context, method, url string, body io.Reader,
 	request.Header.Set("Accept", "application/json")
 	if c.APIKey != "" {
 		request.Header.Set("Authorization", "Bearer "+c.APIKey)
-		// The gateway accepts either header; sending both keeps older and
-		// newer auth paths working without a version negotiation.
 		request.Header.Set("x-api-key", c.APIKey)
 	}
 	if body != nil {
@@ -101,8 +89,6 @@ func (c *Client) doJSON(ctx context.Context, method, url string, body io.Reader,
 	return nil
 }
 
-// redactText scrubs the client's API key (and generic secret shapes) out of
-// any server-supplied text before it can reach a log or terminal.
 func (c *Client) redactText(text string) string {
 	options := redaction.Options{}
 	if c.APIKey != "" {
@@ -111,9 +97,6 @@ func (c *Client) redactText(text string) string {
 	return redaction.RedactString(text, options)
 }
 
-// parseErrorMessage extracts a human message from the error shapes the
-// gateway and the auth app emit: {"error":{"message":…}}, {"error":…,
-// "error_description":…}, or a bare string body.
 func parseErrorMessage(payload []byte) string {
 	var envelope struct {
 		Error json.RawMessage `json:"error"`

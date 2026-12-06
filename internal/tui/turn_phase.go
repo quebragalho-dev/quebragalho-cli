@@ -1,20 +1,5 @@
 package tui
 
-// TurnPhase names theDerived turn lifecycle phase.
-//
-//	Text diagram:
-//	  Idle --> Running : begin (pending=1 activeRunID=runID runCancel set)
-//	  Running --> RetryWait : retryWait (retryWait set)
-//	  RetryWait --> Running : retryClear (retryWait=nil)
-//	  Running/RetryWait --> Draining : cancel (pending=0 activeRunID=0 flush+=id)
-//	  Draining --> Idle : lateResponse drains last flush entry
-//	  Draining --> Running : begin (new turn while old flush still drains)
-//	  Running/RetryWait/Draining --> Exiting : quit (exiting=1; deferred until flush empty)
-//	Only retryWait and pendingStreamClear are owned by clearTurnTransient: the
-//	three settle paths (beginRun, cancelRun, agentResponse) call it so they
-//	zero exactly the same set. All other turn fields stay where they are;
-//	turnPhase is derived, never stored.
-
 import (
 	"fmt"
 )
@@ -85,7 +70,6 @@ func (e TurnEvent) String() string {
 	}
 }
 
-// turnLegal is the single table of legal (phase x event) turn transitions.
 var turnLegal = map[TurnPhase]map[TurnEvent]bool{
 	TurnIdle: {
 		TurnEvBegin: true,
@@ -125,7 +109,6 @@ func turnEventLegal(phase TurnPhase, ev TurnEvent) bool {
 	return turnLegal[phase][ev]
 }
 
-// turnPhase derives the current turn phase from the live fields.
 func (m model) turnPhase() TurnPhase {
 	if m.exiting {
 		return TurnExiting
@@ -142,12 +125,6 @@ func (m model) turnPhase() TurnPhase {
 	return TurnIdle
 }
 
-// validTurnState reports whether the turn fields form a possible combination.
-// Impossible states the type allows but the machine forbids:
-//   - retryWait set without an active run (masked today by retryWaitSegment,
-//     but still a leak that must be zeroed on every settle path).
-//   - pendingStreamClear set without an active run (fires ClearScreen idle).
-//   - pending/activeRunID/runCancel out of sync.
 func (m model) validTurnState() bool {
 	if m.retryWait != nil && (!m.pending || m.activeRunID == 0) {
 		return false
@@ -159,8 +136,6 @@ func (m model) validTurnState() bool {
 		return false
 	}
 	if (m.runCancel != nil) != m.pending {
-		// runCancel is nilled on settle; allow nil while pending only for
-		// hand-built test models that never began a real run.
 		if m.pending && m.runCancel == nil && m.retryWait == nil {
 			return true
 		}
@@ -171,17 +146,11 @@ func (m model) validTurnState() bool {
 	return true
 }
 
-// clearTurnTransient is the single place that zeroes the transient turn twins
-// (retryWait, pendingStreamClear). beginRun, cancelRun and the normal
-// agentResponse path all call it so the three settle paths zero exactly the
-// same set. It never panics; illegal reuse is just a second zeroing.
 func (m *model) clearTurnTransient() {
 	m.retryWait = nil
 	m.pendingStreamClear = false
 }
 
-// checkTurnEvent validates (phase x event) without mutating: illegal events
-// return an error and keep state. Callers use it to refuse, never to panic.
 func (m model) checkTurnEvent(ev TurnEvent) error {
 	if !turnEventLegal(m.turnPhase(), ev) {
 		return fmt.Errorf("illegal turn transition %s in %s", ev, m.turnPhase())

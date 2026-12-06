@@ -32,7 +32,6 @@ func parseErrorSeenByModel(t *testing.T, request qgruntime.CompletionRequest) st
 	return ""
 }
 
-// Pins that the model sees the raw arguments it failed to parse.
 func TestRunShowsTheModelTheArgumentsItFailedToParse(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(t.TempDir(), nil))
@@ -59,7 +58,6 @@ func TestRunShowsTheModelTheArgumentsItFailedToParse(t *testing.T) {
 	}
 }
 
-// Pins that a huge malformed payload is echoed capped, keeping both ends.
 func TestRunCapsTheEchoOfUnparseableArguments(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(t.TempDir(), nil))
@@ -82,7 +80,6 @@ func TestRunCapsTheEchoOfUnparseableArguments(t *testing.T) {
 	}
 }
 
-// Pins that the repeated-failure guard still stops the run when each payload differs.
 func TestRunStillStopsWhenEveryMalformedPayloadDiffers(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(t.TempDir(), nil))
@@ -101,7 +98,6 @@ func TestRunStillStopsWhenEveryMalformedPayloadDiffers(t *testing.T) {
 	}
 }
 
-// Pins that echoed payload bytes never leak into the repeated-failure signature.
 func TestArgumentParseFailureKeepsOneSignatureAcrossPayloads(t *testing.T) {
 	shortest := errors.New("unexpected end of JSON input")
 	firstOutput, _ := argumentParseFailure("x", shortest, `[1,"a"`)
@@ -112,15 +108,10 @@ func TestArgumentParseFailureKeepsOneSignatureAcrossPayloads(t *testing.T) {
 	}
 }
 
-// Pins that the echoed payload crosses the same secret-scrubbing boundary as
-// every other tool result, including a secret the clip would cut in half, and
-// that the result is flagged as redacted.
 func TestExecuteToolCallScrubsUnparseableArguments(t *testing.T) {
 	secret := "sk-proj-abcdefghijklmnopqrstuvwxyz"
 	cases := map[string]string{
-		"short payload": `{"path":"` + secret,
-		// The echo keeps the first 288 bytes: the secret starts at byte 280, so a
-		// clip taken before scrubbing would echo its first eight characters.
+		"short payload":         `{"path":"` + secret,
 		"secret across the cut": `{"pad":"` + strings.Repeat("x", 261) + `","token":"` + secret + `","more":"` + strings.Repeat("y", 2000),
 	}
 	for name, payload := range cases {

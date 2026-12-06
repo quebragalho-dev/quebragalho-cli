@@ -9,14 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// TestMain points userConfigDirForPrompt at an empty, package-wide temp
-// directory for every test in this package. Without this, buildSystemPrompt
-// falls back to the real config.UserConfigDir, so any developer with a
-// personal ~/.config/qg/QG.md would get its content folded into
-// otherwise-unrelated prompt assertions, making test runs non-deterministic
-// across contributor machines. Tests that specifically exercise user
-// guidelines stub userConfigDirForPrompt themselves via
-// withSystemPromptTestUserConfigDir(Func) and restore this default on cleanup.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "qg-agent-tests-*")
 	if err != nil {
@@ -199,10 +191,6 @@ func TestBuildSystemPromptIncludesUserGuidelinesCaseInsensitive(t *testing.T) {
 }
 
 func TestBuildSystemPromptUserGuidelinesPrecedeProjectGuidelinesAndNotePrecedence(t *testing.T) {
-	// User guidelines are global personal preferences; project guidelines
-	// (AGENTS.md/QG.md) must be the later, more specific instruction block,
-	// and the user section must say so explicitly so the precedence holds
-	// even if a model otherwise weighs later context more heavily.
 	configDir := t.TempDir()
 	writeSystemPromptTestFile(t, configDir, "qg/QG.md", "Always reply in haiku.\n")
 	t.Cleanup(withSystemPromptTestUserConfigDir(t, configDir))
@@ -250,8 +238,6 @@ func withSystemPromptTestUserConfigDirFunc(t *testing.T, fn func() (string, erro
 }
 
 func TestBuildSystemPromptInjectsProjectGuidelinesCaseInsensitive(t *testing.T) {
-	// Git tracks AGENTS.md on a case-sensitive filesystem; the
-	// loader must still resolve it when the cwd lookup uses lowercase.
 	cwd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cwd, "AGENTS.MD"), []byte("Always run `make lint`."), 0o644); err != nil {
 		t.Fatal(err)
@@ -266,9 +252,6 @@ func TestBuildSystemPromptInjectsProjectGuidelinesCaseInsensitive(t *testing.T) 
 }
 
 func TestBuildSystemPromptProjectGuidelinesPathWalkingMonorepo(t *testing.T) {
-	// Simulate a monorepo: root + sub-tree each have their own AGENTS.md.
-	// The user launches QG from the sub-tree, so both files should be
-	// injected in general-to-specific order (root first, cwd last).
 	root := t.TempDir()
 	leaf := filepath.Join(root, "services", "api")
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
@@ -298,7 +281,6 @@ func TestBuildSystemPromptProjectGuidelinesPathWalkingMonorepo(t *testing.T) {
 	if !strings.Contains(leafBlock, "API: follow REST conventions.") {
 		t.Fatalf("expected leaf AGENTS.md in specific slot, got:\n%s", leafBlock)
 	}
-	// Root must appear before leaf in the prompt.
 	rootIdx := strings.Index(normalized, "## "+rootLabel)
 	leafIdx := strings.Index(normalized, "## "+leafLabel)
 	if rootIdx < 0 || leafIdx < 0 || rootIdx > leafIdx {
@@ -307,8 +289,6 @@ func TestBuildSystemPromptProjectGuidelinesPathWalkingMonorepo(t *testing.T) {
 }
 
 func TestBuildSystemPromptProjectGuidelinesZeroFallback(t *testing.T) {
-	// QG.md is the second-priority name at each level; the loader picks it
-	// when no AGENTS.md is present.
 	cwd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cwd, "QG.md"), []byte("Brand-specific rule."), 0o644); err != nil {
 		t.Fatal(err)
@@ -332,23 +312,15 @@ func TestBuildSystemPromptProjectGuidelinesProjectLocalFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := buildSystemPrompt(Options{Cwd: cwd})
-	// Without a git root, the label collapses to the basename; the test
-	// confirms the .qg/AGENTS.md file's content is the one injected, not
-	// any other file.
 	if !strings.Contains(prompt, "Personal: use dark theme.") {
 		t.Fatalf("expected .qg/AGENTS.md content, got:\n%s", prompt)
 	}
-	// The project guidelines block must be present (regardless of label).
 	if !strings.Contains(prompt, "## Project guidelines (") {
 		t.Fatalf("expected a project guidelines block, got:\n%s", prompt)
 	}
 }
 
 func TestBuildSystemPromptProjectGuidelinesTruncatesAtTotalCap(t *testing.T) {
-	// Root file fits in the per-file cap; leaf file is bigger than what's
-	// left of the total budget, so it must be truncated. The truncation
-	// marker must appear in the prompt and the full untruncated payload
-	// must not.
 	root := t.TempDir()
 	leaf := filepath.Join(root, "sub")
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
@@ -372,7 +344,6 @@ func TestBuildSystemPromptProjectGuidelinesTruncatesAtTotalCap(t *testing.T) {
 	if !strings.Contains(prompt, "truncated") {
 		t.Fatalf("expected truncation marker on second file, prompt length=%d", len(prompt))
 	}
-	// Sanity: the leaf file's full payload must NOT be present untruncated.
 	if strings.Contains(prompt, strings.Repeat("L", maxProjectContextTotalBytes-1)) {
 		t.Fatalf("leaf file appears untruncated; total cap is not enforced")
 	}
@@ -391,8 +362,6 @@ func TestTruncateGuidelineContentStaysWithinLimit(t *testing.T) {
 }
 
 func TestTruncateGuidelineContentStaysWithinLimitForSmallBudgets(t *testing.T) {
-	// Limits at or below the truncation marker's own length can't fit the
-	// marker at all; the helper must still never exceed the requested limit.
 	content := strings.Repeat("x", 100)
 	for _, limit := range []int{0, 1, len(truncationMarker) - 1, len(truncationMarker), len(truncationMarker) + 1} {
 		got := truncateGuidelineContent(content, limit)

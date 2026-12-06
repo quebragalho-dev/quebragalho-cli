@@ -134,8 +134,6 @@ func TestExecutorRecordsStartedChildErrorExitCode(t *testing.T) {
 	requirePayloadInt(t, stopPayload, "exitCode", 7)
 }
 
-// The start event carries the spawn wall-clock so surfaces can show a live
-// elapsed time without polling.
 func TestRecordSpecialistStartPublishesStartedAt(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
 	parent, err := store.Create(sessions.CreateInput{SessionID: "parent_session"})
@@ -171,8 +169,6 @@ func TestRecordSpecialistStartPublishesStartedAt(t *testing.T) {
 	}
 }
 
-// A foreground child's PID is recorded on the stop payload (and published
-// live while it runs) so the TUI can stop it via process-group kill.
 func TestRunChildPIDRecordedInStopPayload(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
 	parent, err := store.Create(sessions.CreateInput{SessionID: "parent_session"})
@@ -222,8 +218,6 @@ func TestRunChildPIDRecordedInStopPayload(t *testing.T) {
 	requirePayloadInt(t, eventPayload(t, stops[0]), "pid", 4321)
 }
 
-// The live-PID registry is process-local run state: note publishes, forget
-// removes, unknown ids miss.
 func TestLiveChildPIDRegistry(t *testing.T) {
 	if _, ok := LiveChildPID("nope-missing"); ok {
 		t.Fatal("unknown session must miss")
@@ -407,8 +401,6 @@ func TestRecordSpecialistStopDedupesUnderConcurrency(t *testing.T) {
 	}
 	summary := StreamResult{RunID: "run_1"}
 
-	// Many finishers race the same (child, run) stop. Exactly one event must land;
-	// run under -race to also catch the check-then-append data race.
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

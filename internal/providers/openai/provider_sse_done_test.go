@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// A provider that sends events + usage + [DONE] but keeps the HTTP body open
-// must not hang the turn: [DONE] ends the stream without waiting for EOF.
 func TestStreamCompletionEndsOnDoneWithoutClose(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

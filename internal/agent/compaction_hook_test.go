@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// OnCompaction fires only when the compactor actually rewrote the history, so
-// surfaces can blame a later cache miss on it without false positives.
 func TestOnCompactionFiresOnPruneRewrite(t *testing.T) {
 	fired := 0
 	state := newCompactionState(Options{
@@ -53,8 +51,6 @@ func (failingSummarizerProvider) StreamCompletion(context.Context, qgruntime.Com
 
 var errSummarizerDown = errors.New("summarizer down")
 
-// The hook fires whenever the returned history differs from the received
-// one, even when the paid summarizer fails after a free prune rewrite.
 func TestOnCompactionFiresWhenSummarizerFailsAfterPrune(t *testing.T) {
 	fired := 0
 	state := newCompactionState(Options{
@@ -71,10 +67,6 @@ func TestOnCompactionFiresWhenSummarizerFailsAfterPrune(t *testing.T) {
 	}
 }
 
-// A reactive prune that still leaves the history over the window falls
-// through to the paid summarizer: when it fails, the pruned rewrite still
-// counts and the hook fires while the caller retries with the pruned
-// history and surfaces the summarizer error.
 func TestOnCompactionFiresOnRecoverPruneWithFailingSummarizer(t *testing.T) {
 	fired := 0
 	state := newCompactionState(Options{
@@ -95,8 +87,6 @@ func TestOnCompactionFiresOnRecoverPruneWithFailingSummarizer(t *testing.T) {
 	}
 }
 
-// A prune-only rewrite that the summarizer cannot shrink further still
-// counts: the proactive path returns the pruned history and fires once.
 func TestOnCompactionFiresOnPruneWithoutShrink(t *testing.T) {
 	fired := 0
 	state := newCompactionState(Options{
@@ -115,9 +105,6 @@ func TestOnCompactionFiresOnPruneWithoutShrink(t *testing.T) {
 	}
 }
 
-// A recover that compacts to nothing smaller is a no-op the caller
-// discards (retried=false keeps the original error): the hook must stay
-// silent, since no listener ever sees the pruned rewrite.
 func TestOnCompactionSilentOnRecoverNoopWithDiscardedPrune(t *testing.T) {
 	fired := 0
 	state := newCompactionState(Options{

@@ -12,6 +12,47 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/fsutil"
 )
 
+func updateConfigFile(path string, mutate func(*FileConfig) error) (FileConfig, error) {
+	return updateConfigFileLocked(path, nil, mutate, false)
+}
+
+func updateExistingConfigFile(path string, validate func() error, mutate func(*FileConfig) error) (FileConfig, error) {
+	return updateConfigFileLocked(path, validate, mutate, true)
+}
+
+func updateConfigFileLocked(path string, validate func() error, mutate func(*FileConfig) error, requireExisting bool) (result FileConfig, err error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return FileConfig{}, fmt.Errorf("config path is required")
+	}
+	unlock, err := lockConfigFileFn(path)
+	if err != nil {
+		return FileConfig{}, err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	if validate != nil {
+		if err := validate(); err != nil {
+			return FileConfig{}, err
+		}
+	}
+	cfg := FileConfig{}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if requireExisting || !os.IsNotExist(err) {
+			return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
+		}
+	} else if err := json.Unmarshal(data, &cfg); err != nil {
+		return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
+	}
+	if err := mutate(&cfg); err != nil {
+		return FileConfig{}, err
+	}
+	if err := writeConfigFile(path, cfg); err != nil {
+		return FileConfig{}, err
+	}
+	return cfg, nil
+}
+
 func UpsertProvider(path string, profile ProviderProfile, setActive bool) (result FileConfig, err error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -60,42 +101,22 @@ func upsertProviderLocked(path string, profile ProviderProfile, setActive bool) 
 	return cfg, nil
 }
 
-func SetActiveProvider(path string, name string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return FileConfig{}, fmt.Errorf("provider name is required")
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-
-	cfg := FileConfig{}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-	}
-
-	for _, provider := range cfg.Providers {
-		if strings.EqualFold(provider.Name, name) {
-			cfg.ActiveProvider = provider.Name
-			if err := writeConfigFile(path, cfg); err != nil {
-				return FileConfig{}, err
-			}
-			return cfg, nil
+func SetActiveProvider(path string, name string) (FileConfig, error) {
+	return updateExistingConfigFile(path, func() error {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("provider name is required")
 		}
-	}
-
-	return FileConfig{}, fmt.Errorf("provider %q not found", name)
+		return nil
+	}, func(cfg *FileConfig) error {
+		for _, provider := range cfg.Providers {
+			if strings.EqualFold(provider.Name, name) {
+				cfg.ActiveProvider = provider.Name
+				return nil
+			}
+		}
+		return fmt.Errorf("provider %q not found", name)
+	})
 }
 
 func ProviderPersisted(path string, name string) (bool, error) {
@@ -116,52 +137,34 @@ func ProviderPersisted(path string, name string) (bool, error) {
 	return false, nil
 }
 
-func RemoveProvider(path string, name string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return FileConfig{}, fmt.Errorf("provider name is required")
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg := FileConfig{}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-	}
-
-	index := -1
-	for i, provider := range cfg.Providers {
-		if strings.EqualFold(strings.TrimSpace(provider.Name), name) {
-			index = i
-			break
+func RemoveProvider(path string, name string) (FileConfig, error) {
+	return updateExistingConfigFile(path, func() error {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("provider name is required")
 		}
-	}
-	if index < 0 {
-		return FileConfig{}, fmt.Errorf("provider %q not found", name)
-	}
-	removed := cfg.Providers[index]
-	cfg.Providers = append(cfg.Providers[:index], cfg.Providers[index+1:]...)
-	if strings.EqualFold(strings.TrimSpace(cfg.ActiveProvider), strings.TrimSpace(removed.Name)) {
-		cfg.ActiveProvider = ""
-		if len(cfg.Providers) > 0 {
-			cfg.ActiveProvider = cfg.Providers[0].Name
+		return nil
+	}, func(cfg *FileConfig) error {
+		index := -1
+		for i, provider := range cfg.Providers {
+			if strings.EqualFold(strings.TrimSpace(provider.Name), name) {
+				index = i
+				break
+			}
 		}
-	}
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+		if index < 0 {
+			return fmt.Errorf("provider %q not found", name)
+		}
+		removed := cfg.Providers[index]
+		cfg.Providers = append(cfg.Providers[:index], cfg.Providers[index+1:]...)
+		if strings.EqualFold(strings.TrimSpace(cfg.ActiveProvider), strings.TrimSpace(removed.Name)) {
+			cfg.ActiveProvider = ""
+			if len(cfg.Providers) > 0 {
+				cfg.ActiveProvider = cfg.Providers[0].Name
+			}
+		}
+		return nil
+	})
 }
 
 func RenameProvider(path string, oldName string, newName string) (result FileConfig, err error) {
@@ -250,126 +253,48 @@ func migrateStoredProviderKey(configPath string, oldName string, newName string)
 	return nil
 }
 
-func SetProviderModel(path string, name string, model string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return FileConfig{}, fmt.Errorf("provider name is required")
-	}
-	model = strings.TrimSpace(model)
-	if model == "" {
-		return FileConfig{}, fmt.Errorf("model is required")
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-
-	cfg := FileConfig{}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-	}
-
-	for index := range cfg.Providers {
-		if strings.EqualFold(cfg.Providers[index].Name, name) {
-			cfg.Providers[index].Model = model
-			if err := writeConfigFile(path, cfg); err != nil {
-				return FileConfig{}, err
+func SetProviderModel(path string, name string, model string) (FileConfig, error) {
+	return updateExistingConfigFile(path, func() error {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return fmt.Errorf("provider name is required")
+		}
+		model = strings.TrimSpace(model)
+		if model == "" {
+			return fmt.Errorf("model is required")
+		}
+		return nil
+	}, func(cfg *FileConfig) error {
+		for index := range cfg.Providers {
+			if strings.EqualFold(cfg.Providers[index].Name, name) {
+				cfg.Providers[index].Model = model
+				return nil
 			}
-			return cfg, nil
 		}
-	}
-
-	return FileConfig{}, fmt.Errorf("provider %q not found", name)
+		return fmt.Errorf("provider %q not found", name)
+	})
 }
 
-func SetFavoriteModels(path string, models []string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-
-	cfg.Preferences.FavoriteModels = normalizeFavoriteModels(models)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetFavoriteModels(path string, models []string) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.Preferences.FavoriteModels = normalizeFavoriteModels(models)
+		return nil
+	})
 }
 
-func SetRecentModels(path string, entries []RecentModelEntry) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-
-	cfg.Preferences.RecentModels = NormalizeRecentModels(entries)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetRecentModels(path string, entries []RecentModelEntry) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.Preferences.RecentModels = NormalizeRecentModels(entries)
+		return nil
+	})
 }
 
-func SetRecapsEnabled(path string, enabled bool) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	v := enabled
-	cfg.Preferences.Recaps = &v
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetRecapsEnabled(path string, enabled bool) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		v := enabled
+		cfg.Preferences.Recaps = &v
+		return nil
+	})
 }
 
 func SetDesktopControlEnabled(path string, enabled bool) (FileConfig, error) {
@@ -386,254 +311,83 @@ func SetBrowserControlEnabled(path string, enabled bool) (FileConfig, error) {
 	})
 }
 
-func setLocalControlToggle(path string, update func(*LocalControlConfig)) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	update(&cfg.LocalControl)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func setLocalControlToggle(path string, update func(*LocalControlConfig)) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		update(&cfg.LocalControl)
+		return nil
+	})
 }
 
-func SetAutoCompactLimit(path string, limit int) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.Preferences.AutoCompactLimit = NormalizeAutoCompactLimit(limit)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetAutoCompactLimit(path string, limit int) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.Preferences.AutoCompactLimit = NormalizeAutoCompactLimit(limit)
+		return nil
+	})
 }
 
-func SetTheme(path string, theme string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.Preferences.Theme = strings.TrimSpace(theme)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetTheme(path string, theme string) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.Preferences.Theme = strings.TrimSpace(theme)
+		return nil
+	})
 }
 
-func SetResponseStyle(path string, style string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.Preferences.ResponseStyle = strings.TrimSpace(style)
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetResponseStyle(path string, style string) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.Preferences.ResponseStyle = strings.TrimSpace(style)
+		return nil
+	})
 }
 
-func SetStatusLine(path string, statusline StatusLineConfig) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
+func SetStatusLine(path string, statusline StatusLineConfig) (FileConfig, error) {
 	statusline, _ = statusline.Adjusted()
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.StatusLine = statusline
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.StatusLine = statusline
+		return nil
+	})
 }
 
-func SetSTTModel(path string, provider STTProviderKind, model string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
+func SetSTTModel(path string, provider STTProviderKind, model string) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		if provider != "" {
+			cfg.STT.Provider = provider
 		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	if provider != "" {
+		model = strings.TrimSpace(model)
+		if cfg.STT.STTProvider() == STTProviderLocal {
+			cfg.STT.LocalModelPath = model
+		} else {
+			cfg.STT.Model = model
+		}
+		return validateSTTConfig(cfg.STT)
+	})
+}
+
+func SetSTTLocalEngine(path, binary, onlineBinary, modelPath string, streaming bool) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.STT.Provider = STTProviderLocal
+		cfg.STT.StreamProvider = STTProviderLocal
+		cfg.STT.LocalBinary = strings.TrimSpace(binary)
+		cfg.STT.LocalOnlineBinary = strings.TrimSpace(onlineBinary)
+		cfg.STT.LocalServerBinary = ""
+		cfg.STT.LocalModelPath = strings.TrimSpace(modelPath)
+		s := streaming
+		cfg.STT.Streaming = &s
+		return validateSTTConfig(cfg.STT)
+	})
+}
+
+func SetSTTProvider(path string, provider STTProviderKind) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
 		cfg.STT.Provider = provider
-	}
-	model = strings.TrimSpace(model)
-	if cfg.STT.STTProvider() == STTProviderLocal {
-		cfg.STT.LocalModelPath = model
-	} else {
-		cfg.STT.Model = model
-	}
-	if err := validateSTTConfig(cfg.STT); err != nil {
-		return FileConfig{}, err
-	}
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+		return validateSTTConfig(cfg.STT)
+	})
 }
 
-func SetSTTLocalEngine(path, binary, onlineBinary, modelPath string, streaming bool) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.STT.Provider = STTProviderLocal
-	cfg.STT.StreamProvider = STTProviderLocal
-	cfg.STT.LocalBinary = strings.TrimSpace(binary)
-	cfg.STT.LocalOnlineBinary = strings.TrimSpace(onlineBinary)
-	cfg.STT.LocalServerBinary = ""
-	cfg.STT.LocalModelPath = strings.TrimSpace(modelPath)
-	s := streaming
-	cfg.STT.Streaming = &s
-	if err := validateSTTConfig(cfg.STT); err != nil {
-		return FileConfig{}, err
-	}
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
-}
-
-func SetSTTProvider(path string, provider STTProviderKind) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.STT.Provider = provider
-	if err := validateSTTConfig(cfg.STT); err != nil {
-		return FileConfig{}, err
-	}
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
-}
-
-func SetSTTVoiceMode(path string, enabled bool) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	cfg.STT.VoiceMode = enabled
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+func SetSTTVoiceMode(path string, enabled bool) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		cfg.STT.VoiceMode = enabled
+		return nil
+	})
 }
 
 func normalizeFavoriteModels(models []string) []string {
@@ -697,30 +451,12 @@ func writeConfigData(path string, data []byte) error {
 	return nil
 }
 
-func SetReasoningEffort(path, key, effort string) (result FileConfig, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return FileConfig{}, fmt.Errorf("config path is required")
-	}
-	unlock, err := lockConfigFileFn(path)
-	if err != nil {
-		return FileConfig{}, err
-	}
-	defer func() { err = errors.Join(err, unlock()) }()
-	cfg := FileConfig{}
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			return FileConfig{}, fmt.Errorf("invalid config JSON %s: %w", path, err)
+func SetReasoningEffort(path, key, effort string) (FileConfig, error) {
+	return updateConfigFile(path, func(cfg *FileConfig) error {
+		if cfg.Preferences.ReasoningEfforts == nil {
+			cfg.Preferences.ReasoningEfforts = map[string]string{}
 		}
-	} else if !os.IsNotExist(err) {
-		return FileConfig{}, fmt.Errorf("read config %s: %w", path, err)
-	}
-	if cfg.Preferences.ReasoningEfforts == nil {
-		cfg.Preferences.ReasoningEfforts = map[string]string{}
-	}
-	cfg.Preferences.ReasoningEfforts[key] = effort
-	if err := writeConfigFile(path, cfg); err != nil {
-		return FileConfig{}, err
-	}
-	return cfg, nil
+		cfg.Preferences.ReasoningEfforts[key] = effort
+		return nil
+	})
 }

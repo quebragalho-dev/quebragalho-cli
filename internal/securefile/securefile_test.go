@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,7 +47,6 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	if string(blob) == string(plain) {
 		t.Fatal("blob must not equal plaintext")
 	}
-	// The secret file is created 0600.
 	info, err := os.Stat(secret)
 	if err != nil {
 		t.Fatalf("secret not created: %v", err)
@@ -73,7 +73,7 @@ func TestOpenTamperedFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blob[len(blob)-1] ^= 0xff // flip a ciphertext bit
+	blob[len(blob)-1] ^= 0xff
 	if _, err := c.Open(blob); err == nil {
 		t.Fatal("expected tampered blob to fail authentication")
 	}
@@ -88,11 +88,36 @@ func TestOpenMissingSecretFailsClosed(t *testing.T) {
 
 func TestOpenShortBlobFails(t *testing.T) {
 	c := NewCrypter(filepath.Join(t.TempDir(), "k.secret"))
-	if _, err := c.Seal([]byte("x")); err != nil { // create the secret
+	if _, err := c.Seal([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Open([]byte("short")); err == nil {
 		t.Fatal("expected too-short blob to fail")
+	}
+}
+
+// A secret file with the wrong size must fail closed with a size error,
+// never silently pad, truncate, or mint a replacement: a short read could
+// otherwise hand crypto a truncated key, and a long one could hide trailing
+// attacker-controlled bytes.
+func TestOpenWrongSizeSecretFailsClosed(t *testing.T) {
+	for _, size := range []int{secretBytes - 1, secretBytes + 1} {
+		path := filepath.Join(t.TempDir(), "k.secret")
+		c := NewCrypter(path)
+		blob, err := c.Seal([]byte("data")) // creates a valid secret first
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Open(blob)
+		if err == nil {
+			t.Fatalf("expected size %d secret to fail closed", size)
+		}
+		if !strings.Contains(err.Error(), "unexpected size") {
+			t.Fatalf("size %d: error %q must name the wrong size", size, err)
+		}
 	}
 }
 
@@ -103,7 +128,7 @@ func TestWrongSecretCannotDecrypt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewCrypter(filepath.Join(dir, "b.secret")) // different secret
+	b := NewCrypter(filepath.Join(dir, "b.secret"))
 	if _, err := b.Open(blob); err == nil {
 		t.Fatal("expected decryption under a different secret to fail")
 	}
@@ -113,18 +138,15 @@ func TestCreateSecretFileReclaimsStaleLock(t *testing.T) {
 	secretPath := filepath.Join(t.TempDir(), "k.secret")
 	lockPath := secretPath + ".lock"
 
-	// Create a stale lock file manually
 	if err := os.WriteFile(lockPath, []byte("99999-12345-1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	// Backdate the lock file's modification time so it is considered stale
 	staleTime := time.Now().Add(-2 * secureLockStaleAfter)
 	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
 		t.Fatal(err)
 	}
 
-	// Attempt to create the secret file; it should detect the stale lock, reclaim it, and succeed
 	secret, err := createSecretFile(secretPath, "")
 	if err != nil {
 		t.Fatalf("createSecretFile failed to reclaim stale lock: %v", err)
@@ -133,7 +155,6 @@ func TestCreateSecretFileReclaimsStaleLock(t *testing.T) {
 		t.Fatalf("secret length = %d, want %d", len(secret), secretBytes)
 	}
 
-	// The lock file should be removed after completion
 	if _, err := os.Stat(lockPath); err == nil {
 		t.Fatal("expected lock file to be cleaned up after successful acquisition")
 	}
@@ -147,11 +168,9 @@ func TestSecretUsesCustomTempDir(t *testing.T) {
 	if _, err := c.Seal([]byte("data")); err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
-	// The secret itself still lands at secretPath.
 	if info, err := os.Stat(secretPath); err != nil || info.Size() != secretBytes {
 		t.Fatalf("secret stat = %v size check err=%v, want 32 bytes", info, err)
 	}
-	// The publication directory exists and holds no leftover temp.
 	pubEntries, err := os.ReadDir(pubDir)
 	if err != nil {
 		t.Fatalf("custom temp dir %s missing: %v", pubDir, err)
@@ -159,7 +178,6 @@ func TestSecretUsesCustomTempDir(t *testing.T) {
 	if len(pubEntries) != 0 {
 		t.Fatalf("custom temp dir holds leftovers: %v", pubEntries)
 	}
-	// No sibling temp beside the secret: the temp was born in pubDir.
 	hostEntries, err := os.ReadDir(filepath.Dir(secretPath))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +187,6 @@ func TestSecretUsesCustomTempDir(t *testing.T) {
 			t.Fatalf("unexpected sibling %q beside the secret; temp escaped the publication dir", name)
 		}
 	}
-	// The default constructor keeps the historical sibling behavior.
 	legacy := NewCrypter(filepath.Join(dir, "plain.secret"))
 	if _, err := legacy.Seal([]byte("data")); err != nil {
 		t.Fatalf("Seal: %v", err)

@@ -8,17 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Characterization of the CURRENT compaction behavior (commit A). The cited
-// defect (reactive raw no-op vs proactive calibrated+tools no-op giving
-// different verdicts) did NOT reproduce: a proof attempt on a
-// realistic history with calibration active (ratio 0.51) and tool defs present
-// showed both verdicts agreeing (both shrink -> retry), and a 146,965-combo
-// grid sweep found divergences ONLY at +/-1-token int-truncation edges, never
-// at realistic margins. This machine therefore enters as a PURE REFACTORING:
-// these tests pass on untouched dev and must pass after WITHOUT edits.
-
-// padToExactSize appends 'x' runs to msgs[idx] until estimateTokens hits
-// target exactly (4 added non-space bytes = exactly 1 token).
 func padToExactSize(msgs []qgruntime.Message, idx, target int) []qgruntime.Message {
 	for estimateTokens(msgs) < target {
 		msgs[idx].Content += "xxxx"
@@ -29,8 +18,6 @@ func padToExactSize(msgs []qgruntime.Message, idx, target int) []qgruntime.Messa
 	return msgs
 }
 
-// dupReadHistory builds a history with two identical read_file results; the
-// older one is prunable for free by pruneSupersededReadResults.
 func dupReadHistory(body string) []qgruntime.Message {
 	return []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "sys"},
@@ -49,9 +36,6 @@ func newCharState(window int, notified *int) *compactionState {
 	return newCompactionState(opts, nil)
 }
 
-// Proactive decisions for five histories: below/at threshold (noop), above
-// with fitting prune (pruned, no summarizer), above paid (compacted), paid
-// without shrink (noop, watermark still fixed).
 func TestCompactionProactiveDecisions(t *testing.T) {
 	t.Run("below threshold noop", func(t *testing.T) {
 		var notified int
@@ -96,8 +80,6 @@ func TestCompactionProactiveDecisions(t *testing.T) {
 		if reclaimed <= 0 {
 			t.Fatal("setup must reclaim superseded output")
 		}
-		// Pick a window whose 70% threshold sits strictly between the pruned
-		// size (fits) and the raw size (trips).
 		prunedSize := estimateTokens(pruned)
 		rawSize := estimateTokens(history)
 		window := 0
@@ -180,8 +162,6 @@ func TestCompactionProactiveDecisions(t *testing.T) {
 	})
 }
 
-// Reactive sequence on ONE state: free-prune retry (budget intact), paid
-// retry (budget consumed), second attempt (refused).
 func TestCompactionReactiveSequence(t *testing.T) {
 	ctx := context.Background()
 	var notified int
@@ -231,8 +211,6 @@ func TestCompactionReactiveSequence(t *testing.T) {
 	}
 }
 
-// updateWindow and switchModel on a run born with ContextWindow==0 (opt-out)
-// must respect the opt-out and never turn compaction on mid-run.
 func TestCompactionUpdateWindowKeepsDisabledRunDisabled(t *testing.T) {
 	state := newCompactionState(Options{ContextWindow: 0}, nil)
 	if state.enabled {
@@ -271,9 +249,6 @@ func TestCompactionSwitchModelKeepsWindowOnUnknown(t *testing.T) {
 	}
 }
 
-// Raw (estimateTokens only) vs unified (calibrated + tool tokens) no-op
-// verdicts agree at every realistic margin; the sole mathematical divergence
-// is a +/-1-token int-truncation edge with ratio != 1, pinned below.
 func TestCompactionMeasureParity(t *testing.T) {
 	pairs := [][2][]qgruntime.Message{
 		{compactableHistory(), mustCompactForParity(t, compactableHistory())},
@@ -302,12 +277,6 @@ func TestCompactionMeasureParity(t *testing.T) {
 		}
 	}
 
-	// The sole edge: int truncation can equate sizes 1 token apart, so a
-	// 1-token raw shrink reads as unified no-op. Harmless (a retry of a
-	// ~identical history) and out of realistic-compaction range. The RECOVER
-	// verdict at this edge is the RAW comparison (it retries); see
-	// TestRecoverOneTokenEdgeUsesRawVerdict, which fails if the no-op check is
-	// ever switched to measuredSize.
 	edge := newCharState(1000, nil)
 	edge.calibrationRatio = 0.5
 	if edge.calibratedTokens(100) != edge.calibratedTokens(101) {
@@ -315,12 +284,6 @@ func TestCompactionMeasureParity(t *testing.T) {
 	}
 }
 
-// TestRecoverOneTokenEdgeUsesRawVerdict pins the real behavior at the
-// 1-token truncation edge: the input below shrinks by exactly 1 raw token
-// (odd input size, ratio 0.5, no tools), so the calibrated+tools measure
-// reads no-op while the raw comparison reads shrink. recover must follow the
-// RAW verdict and retry. If the no-op check is switched back to measuredSize,
-// this test fails (retried=false).
 func TestRecoverOneTokenEdgeUsesRawVerdict(t *testing.T) {
 	ctx := context.Background()
 	const ctxErr = "This model's maximum context length is 1000 tokens. Please reduce the length of the messages."
@@ -335,9 +298,6 @@ func TestRecoverOneTokenEdgeUsesRawVerdict(t *testing.T) {
 	if estimateTokens(base)%2 == 0 {
 		base[1].Content += "xxxx" // +1 token: the edge needs an odd input size
 	}
-	// Grow the summary until Compact shrinks the input by exactly 1 token.
-	// +4 summary chars grow the output by exactly 1 token, so D hits 1.
-	// Compact is pure and independent of the recover verdict under test.
 	summaryLen := -1
 	for l := 4; l < 4000; l += 4 {
 		out, err := Compact(base, CompactionOptions{
@@ -357,8 +317,6 @@ func TestRecoverOneTokenEdgeUsesRawVerdict(t *testing.T) {
 	if summaryLen < 0 {
 		t.Fatal("setup must land Compact exactly 1 raw token below the input")
 	}
-	// The edge itself: 1-token raw shrink that the calibrated+tools measure
-	// reads as no-op (odd input, ratio 0.5, no tools).
 	edgeOut, err := Compact(base, CompactionOptions{
 		PreserveLast: 2,
 		Summarize: func([]qgruntime.Message) (string, error) {
@@ -377,9 +335,6 @@ func TestRecoverOneTokenEdgeUsesRawVerdict(t *testing.T) {
 	if unifiedNoop := edgeProbe.calibratedTokens(estWant) >= edgeProbe.calibratedTokens(estIn); !unifiedNoop {
 		t.Fatalf("setup must read unified no-op at the edge: in=%d out=%d", estIn, estWant)
 	}
-	// Fresh run on the edge history: raw says shrink, unified says no-op.
-	// The edge itself is established on the pure Compact output above, so a
-	// verdict change in recover fails at the retried assertion below.
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventText, Content: strings.Repeat("S", summaryLen)},
 		{Type: qgruntime.StreamEventDone},

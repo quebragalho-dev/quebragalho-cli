@@ -27,11 +27,6 @@ const (
 	rowError
 	rowSpecialist
 	rowRecap
-	// rowMediaImage is the blank block a generated-image thumbnail draws
-	// into, rendered right below its generate_image result card. It carries
-	// the decoded thumbnail (bounded at decode time) and renders as empty
-	// lines, so without image support (or without the file, on resume) it
-	// contributes nothing and only the caption shows.
 	rowMediaImage
 )
 
@@ -39,57 +34,37 @@ type transcriptRow struct {
 	kind       rowKind
 	id         string
 	text       string
-	tool       string       // tool name, for tool call/result rows
-	status     tools.Status // result status, for tool result rows
-	detail     string       // raw multi-line output (e.g. a diff to render as a card)
-	hint       string       // one-line actionable hint, rendered faintly below error rows
-	arg        string       // secondary argument hint (pattern/command), for tool call rows
+	tool       string
+	status     tools.Status
+	detail     string
+	hint       string
+	arg        string
 	meta       map[string]string
-	runID      int // owning run, for tool call rows (0 = rehydrated/unknown)
+	runID      int
 	permission *agent.PermissionEvent
 	askUser    *agent.AskUserRequest
-	expanded   bool // collapsible transcript rows, e.g. provider thoughts
+	expanded   bool
 
-	// changedFiles lists the workspace-relative paths a mutating tool result
-	// wrote (from tools.Result.ChangedFiles; restored from the session payload on
-	// resume). The sidebar FILES section derives its roster from these.
 	changedFiles    []string
 	changeSummaries []execution.Change
 
-	// specialistInfo holds the specialist card data for rowSpecialist rows.
-	// Nil for all other row kinds.
 	specialistInfo *specialistInfo
 
-	// Final-answer metadata, set at append time. Interim assistant text streams
-	// through model.streamingText and never lands in the transcript, so a
-	// rowAssistant marked final IS the turn's answer — the renderer must not
-	// re-parse text to tell the two apart. turnTools/turnElapsed feed the done
-	// line; zero values mean "unknown" and the segment is omitted.
 	final       bool
 	turnTools   int
 	turnElapsed time.Duration
 
-	// attachments records what accompanied a user turn without retaining the
-	// original bytes in transcript memory or the session log.
 	attachments transcriptAttachmentSummary
 
-	// mediaImage holds a generated-image thumbnail for rowMediaImage rows.
-	// The animation is decoded once (bounded pixel count, see media_image.go)
-	// and shared by pointer; transcript rows copy cheaply around it. Nil for
-	// every other row kind.
 	mediaImage *termimage.Animation
 }
 
 type transcriptAttachmentSummary struct {
 	images    int
 	documents int
-	// videos resume cada vídeo/GIF anexado no turno (quadros + tipo para o
-	// chip "[Vídeo #N · K quadros]"/"[GIF #N · K quadros]"); vazio = nenhum.
-	videos []videoAttachmentSummary
+	videos    []videoAttachmentSummary
 }
 
-// videoAttachmentSummary registra um vídeo ou GIF animado que acompanhou um
-// turno do usuário: quantos quadros foram e se era GIF.
 type videoAttachmentSummary struct {
 	frames int
 	gif    bool
@@ -104,8 +79,6 @@ func (summary transcriptAttachmentSummary) empty() bool {
 	return summary.images <= 0 && summary.documents <= 0 && len(summary.videos) == 0
 }
 
-// attachmentSummaryPayload serializa o resumo de anexos para o evento da
-// sessão (relato JSON); sem vídeos, o formato é o de antes.
 func attachmentSummaryPayload(summary transcriptAttachmentSummary) map[string]any {
 	payload := map[string]any{
 		"images":    summary.images,
@@ -174,20 +147,9 @@ func appendTranscriptRow(rows []transcriptRow, row transcriptRow) []transcriptRo
 	if hasTranscriptRow(rows, row) {
 		return rows
 	}
-	// In-place append is safe: every transcript mutation happens on the Bubble
-	// Tea update goroutine (agent goroutines only Send messages), so no other
-	// model copy can append into the same backing array concurrently. The old
-	// full-slice copy made appends O(n) and rehydration O(n²).
 	return append(rows, row)
 }
 
-// appendTranscriptRowsDedup appends newRows to rows in a single pass, skipping
-// keyed rows already present (by transcriptRowKey). It is the bulk equivalent of
-// calling appendTranscriptRow per row, but builds the key set ONCE instead of
-// re-scanning every existing row on each append — turning rehydration of a
-// tool-heavy session from O(n²) into O(n). Semantics are identical: unkeyed rows
-// always append; a keyed row is skipped if its key already appeared (in rows, or
-// earlier within newRows).
 func appendTranscriptRowsDedup(rows []transcriptRow, newRows []transcriptRow) []transcriptRow {
 	if len(newRows) == 0 {
 		return rows
@@ -210,20 +172,10 @@ func appendTranscriptRowsDedup(rows []transcriptRow, newRows []transcriptRow) []
 	return rows
 }
 
-// isSwarmStatusTool reports whether a tool is one of the swarm polling tools
-// whose repeated identical result cards should be collapsed in the transcript.
 func isSwarmStatusTool(name string) bool {
 	return name == "swarm_status" || name == "swarm_collect"
 }
 
-// collapseRepeatedStatusCard drops the immediately-preceding identical swarm
-// status card (its call+result pair) when newResult repeats it verbatim, so a
-// model that re-checks swarm_status/swarm_collect doesn't flood the chat with
-// the same card. It only fires when the tail is exactly
-// [prev call][prev identical result][new call] — two back-to-back checks with
-// nothing between them — so it never removes a card that has intervening content
-// or a changed state. The new call row at the tail is kept; the caller appends
-// the new result row afterwards.
 func collapseRepeatedStatusCard(rows []transcriptRow, newResult transcriptRow) []transcriptRow {
 	if newResult.kind != rowToolResult || !isSwarmStatusTool(newResult.tool) {
 		return rows
@@ -242,7 +194,6 @@ func collapseRepeatedStatusCard(rows []transcriptRow, newResult transcriptRow) [
 	if prevCall.kind != rowToolCall || prevCall.tool != newResult.tool {
 		return rows
 	}
-	// Drop the older call+result pair (n-3, n-2); keep the new call row (n-1).
 	return append(rows[:n-3], newCall)
 }
 
@@ -259,11 +210,6 @@ func hasTranscriptRow(rows []transcriptRow, row transcriptRow) bool {
 	return false
 }
 
-// transcriptRowKey is run-scoped (runID baked into every key): some providers
-// synthesize ToolCallIDs that repeat across runs (e.g. Gemini's gemini_tool_N),
-// and a bare-id key silently dropped later runs' tool rows as "duplicates".
-// Repeats WITHIN one run are disambiguated upstream by the per-run ordinal
-// suffix the runner appends to row ids (see effectiveToolRowID).
 func transcriptRowKey(row transcriptRow) string {
 	switch row.kind {
 	case rowSystem:
@@ -279,12 +225,6 @@ func transcriptRowKey(row transcriptRow) string {
 			return fmt.Sprintf("%d:%d:%s", row.kind, row.runID, row.id)
 		}
 	case rowUser:
-		// Only interleaved operator rows carry an id (runID + the run's own
-		// sequence), so the id alone is already globally unique; plain user
-		// rows stay unkeyed so identical prompts in different turns never
-		// collapse into one. Key by id alone: a cancelled run's late flush
-		// and a send-now relaunch both emit the same row id, and a row
-		// relaunched under a fresh run id must dedupe against it.
 		if row.id != "" {
 			return fmt.Sprintf("%d:%s", row.kind, row.id)
 		}
@@ -293,8 +233,6 @@ func transcriptRowKey(row transcriptRow) string {
 			return fmt.Sprintf("%d:%d:%s:%s", row.kind, row.runID, row.permission.ToolCallID, row.permission.Action)
 		}
 	case rowAskUser:
-		// Prefer row.id (set to the ToolCallID): it survives rehydration even when
-		// row.askUser is nil, so a reloaded ask_user row still dedupes correctly.
 		if row.id != "" {
 			return fmt.Sprintf("%d:%d:%s", row.kind, row.runID, row.id)
 		}
@@ -302,9 +240,6 @@ func transcriptRowKey(row transcriptRow) string {
 			return fmt.Sprintf("%d:%d:%s", row.kind, row.runID, row.askUser.ToolCallID)
 		}
 	case rowMediaImage:
-		// The id already carries the owning tool row (plus "/img"), so the
-		// turn-end reconcile dedupes the live sink row exactly once — the
-		// same shape as tool result rows.
 		if row.id != "" {
 			return fmt.Sprintf("%d:%d:%s", row.kind, row.runID, row.id)
 		}
@@ -334,10 +269,6 @@ func previousVisibleTranscriptKind(rows []transcriptRow, before int, rc rowConte
 	return rowWelcome, false
 }
 
-// effectiveToolRowID disambiguates a provider tool-call id that repeats within
-// a run: the first occurrence keeps the raw id (the common case), repeats get
-// an ordinal suffix. Session payloads are unaffected — they persist the
-// provider's original ids.
 func effectiveToolRowID(id string, seq int) string {
 	if id == "" || seq <= 1 {
 		return id
@@ -411,38 +342,17 @@ func permissionTranscriptRow(event agent.PermissionEvent) transcriptRow {
 	}
 }
 
-// permissionEventIsNoteworthy reports whether a permission event carries
-// user-facing information worth a visible transcript row. A silently
-// auto-approved call (auto mode, or a previously-granted scope that just
-// matched) is NOT noteworthy: the tool card already shows the action, target,
-// and result, so a separate "always · <tool> · target:<path>" row is pure
-// noise — the reference agents only surface approval when the user is actually
-// prompted or makes an explicit durable choice. The underlying audit event is
-// still recorded regardless (see the OnPermission handler and resume rebuild);
-// this only gates the rendered row, so the session log / `qg sessions` stay
-// complete.
-//
-// Used in BOTH the live path (model.go OnPermission) and the resume rebuild
-// (session.go) so a resumed session shows exactly the rows the live view did.
 func permissionEventIsNoteworthy(event agent.PermissionEvent) bool {
 	switch event.Action {
 	case agent.PermissionActionPrompt, agent.PermissionActionDeny, agent.PermissionActionCancel:
-		// A real prompt was shown, or the call was blocked/cancelled — always show.
 		return true
 	}
-	// A non-empty DecisionAction means the user actually decided (allow once,
-	// allow for session, always, prefix, …): the agent only sets it when a
-	// decision was made, leaving it empty for a silent auto-approve. So any real
-	// decision is worth one visible row, even a plain "allow once".
 	if strings.TrimSpace(string(event.DecisionAction)) != "" {
 		return true
 	}
-	// A safety-relevant block stays visible even if somehow allowed.
 	if event.Block != nil {
 		return true
 	}
-	// Everything else (plain auto-approve, or a pre-granted scope auto-matching)
-	// is silent — the tool card speaks for it.
 	return false
 }
 
@@ -566,13 +476,9 @@ func truncateTUIOutput(output string, limit int) string {
 	if limit <= 0 || len(output) <= limit {
 		return output
 	}
-	// Cut on a rune boundary: a bare byte slice can split a multi-byte UTF-8
-	// sequence and emit invalid UTF-8 into the transcript and session log.
 	return cutRunes(output, limit) + " [truncated]"
 }
 
-// cutRunes truncates text to at most limit bytes without splitting a UTF-8
-// rune (the cut lands on the last rune boundary at or before limit).
 func cutRunes(text string, limit int) string {
 	if limit <= 0 {
 		return ""

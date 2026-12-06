@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-// "/compact now" is accepted as a manual trigger (not a usage error), while a
-// bogus argument still reports usage.
 func TestCompactNowAccepted(t *testing.T) {
 	m := model{}
 

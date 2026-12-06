@@ -27,9 +27,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// execCmd runs a possibly-batched command synchronously and returns the first
-// substantive message. Run starts batch the agent command with the spinner
-// tick, so tests unwrap the batch and skip spinner housekeeping.
 func execCmd(cmd tea.Cmd) tea.Msg {
 	if cmd == nil {
 		return nil
@@ -69,9 +66,6 @@ func (provider *fakeProvider) StreamCompletion(
 
 func TestPromptSubmitInjectsLiveSessionModelContext(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// Turns below take their presence lease in the default store; drop it
-	// before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "I am using the active session model."},
@@ -115,9 +109,6 @@ func TestPromptSubmitInjectsLiveSessionModelContext(t *testing.T) {
 
 func TestPromptWaitsForToolReadinessBeforeSnapshot(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// Turns below take their presence lease in the default store; drop it
-	// before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	registry := tools.NewRegistry()
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
@@ -161,9 +152,6 @@ func TestPromptWaitsForToolReadinessBeforeSnapshot(t *testing.T) {
 
 func TestPromptBuildsTurnSessionForCurrentProvider(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// Turns below take their presence lease in the default store; drop it
-	// before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "done"},
@@ -198,9 +186,6 @@ func TestPromptBuildsTurnSessionForCurrentProvider(t *testing.T) {
 
 func TestPromptSubmitStoresReasoningSeparatelyFromAnswer(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// Turns below take their presence lease in the default store; drop it
-	// before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventReasoning, Content: "private "},
@@ -217,8 +202,8 @@ func TestPromptSubmitStoresReasoningSeparatelyFromAnswer(t *testing.T) {
 	})
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
 	times := []time.Time{
-		base, // burst tracker on Enter keypress (timing-based paste guard)
-		base, // run start: consumed by turnStartedAt (the working-line elapsed clock)
+		base,
+		base,
 		base,
 		base.Add(1 * time.Second),
 		base.Add(1800 * time.Millisecond),
@@ -395,7 +380,6 @@ func TestEmptyStateCollapsesAfterFirstPrompt(t *testing.T) {
 	if strings.Contains(view, emptyStateTagline) {
 		t.Fatalf("empty state should collapse after first prompt, got %q", view)
 	}
-	// Working view shows provider status and the composer divider model fallback.
 	assertNotContains(t, view, "interactive")
 	assertContains(t, view, "sem modelo")
 }
@@ -635,8 +619,6 @@ func TestModelCommandShowsActiveModelWithoutRunningAgent(t *testing.T) {
 }
 
 func TestModelCommandSwitchesSessionModel(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	var rebuilt config.ProviderProfile
 	nextProvider := &fakeProvider{}
@@ -707,8 +689,6 @@ func TestProviderModelSwitchCandidatesPreserveGatewayModelIDs(t *testing.T) {
 }
 
 func TestModelCommandPersistsSelectedModelToUserConfig(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests' Resolve fallback.
 	t.Setenv(config.ActiveProviderEnv, "")
 	configPath := filepath.Join(t.TempDir(), "qg.json")
 	if _, err := config.UpsertProvider(configPath, config.ProviderProfile{
@@ -884,9 +864,6 @@ func TestModelCommandRequiresProviderRebuildForSwitch(t *testing.T) {
 	}
 }
 
-// TestModelCommandRebuildErrorRendersWholeAtNarrowWidths pins item 9 of the
-// translation pattern for the rebuild card: the shortened message must reach
-// the card intact from 50 to 120 columns, with no ellipsis beyond the base.
 func TestModelCommandRebuildErrorRendersWholeAtNarrowWidths(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		ModelName: "muse-spark-1.3-contributor",
@@ -993,7 +970,7 @@ func TestDoctorCommandUsesCurrentProviderProfile(t *testing.T) {
 			ProviderKind: config.ProviderKindOpenAICompatible,
 			BaseURL:      "https://api.quebragalho.dev/v1",
 			Model:        "muse-spark-1.3-contributor",
-			APIKey:       "sk-test", // credentialed so provider.config passes (isolates this render test from the no-key check)
+			APIKey:       "sk-test",
 		},
 	})
 	m.input.SetValue("/doctor")
@@ -1082,13 +1059,9 @@ func TestResumeCommandListsRecentSessions(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected /resume to be handled without starting an agent run")
 	}
-	// Bare /resume now opens the interactive session picker (like /model & /provider).
 	if next.picker == nil || next.picker.kind != pickerSession {
 		t.Fatalf("expected /resume to open the session picker, got picker=%#v", next.picker)
 	}
-	// Every row carries the session title after the timestamp and resolves by its
-	// hidden session id. Raw ids are implementation detail and must not consume
-	// the visible title width.
 	findByID := func(id string) (pickerItem, bool) {
 		for _, item := range next.picker.items {
 			if item.Value == id {
@@ -1109,7 +1082,6 @@ func TestResumeCommandListsRecentSessions(t *testing.T) {
 			t.Fatalf("picker %q should not expose raw session id metadata, got %q", want.title, item.Meta)
 		}
 	}
-	// The picker overlay renders clean title rows plus a position indicator.
 	view := viewString(next.View())
 	for _, want := range []string{"Retomar uma sessão", "Newer", "Older", "1 / 2"} {
 		if !strings.Contains(view, want) {
@@ -1122,7 +1094,6 @@ func TestResumeCommandListsRecentSessions(t *testing.T) {
 		}
 	}
 
-	// IDs remain searchable even though they are hidden from normal rows.
 	searchByID := *next.picker
 	searchByID.query = first.SessionID
 	searchByID.applyQuery()
@@ -1130,7 +1101,6 @@ func TestResumeCommandListsRecentSessions(t *testing.T) {
 		t.Fatalf("hidden session id should remain searchable, got %#v", searchByID.items)
 	}
 
-	// An empty result set reports an unambiguous qg position.
 	noResults := next
 	noResults.picker.query = "__missing_session__"
 	noResults.picker.applyQuery()
@@ -1179,7 +1149,7 @@ func TestResumePickerSelectionHydratesSession(t *testing.T) {
 		}
 	}
 
-	updated, cmd := m.Update(testKey(tea.KeyEnter)) // choosePicker
+	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	next := updated.(model)
 	if cmd != nil {
 		t.Fatal("selecting a session to resume should not start an agent run")
@@ -1207,7 +1177,6 @@ func TestResumePickerHidesEmptyFailedSessions(t *testing.T) {
 	if _, err := store.AppendEvent(real.SessionID, sessions.AppendEventInput{Type: sessions.EventMessage, Payload: map[string]any{"role": "assistant", "content": "here is the thing"}}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	// An empty/failed run: prompt + the no-output guardrail stop, nothing else.
 	empty, err := store.Create(sessions.CreateInput{Title: "Empty one", ModelID: "gpt-4.1", Provider: "openai"})
 	if err != nil {
 		t.Fatalf("Create empty: %v", err)
@@ -1275,11 +1244,6 @@ func TestResumeHonorsPriorCompaction(t *testing.T) {
 
 	m := newModel(context.Background(), Options{SessionStore: store})
 	next, _ := m.handleResumeCommand(session.SessionID)
-	// Resume must load the rehydrated (compaction-aware) context, not the raw log —
-	// matching the CLI's --resume and the in-TUI /compact reload. Compare contents,
-	// not just length: a regression that returned a same-length but reordered or
-	// substituted slice (e.g. a dropped original in place of the summary) would
-	// slip past a length check.
 	if !reflect.DeepEqual(next.sessionEvents, rehydrated) {
 		t.Fatalf("resumed sessionEvents do not match the rehydrated context (resume must honor prior compaction)\nresumed:    %+v\nrehydrated: %+v\nraw:        %+v", next.sessionEvents, rehydrated, raw)
 	}
@@ -1396,11 +1360,6 @@ func TestEscRequiresSecondPressToCancelPendingRun(t *testing.T) {
 	}
 }
 
-// TestEscArmingCancelConfirmationPreservesComposerDraft: the first Esc only
-// arms the confirmation — nothing has actually been cancelled yet, so it
-// must not destroy a draft the user is still typing. The confirming second
-// Esc keeps the draft too: the run is cancelled, and the queue (if any)
-// returns to the composer above the draft — nothing is deleted.
 func TestEscArmingCancelConfirmationPreservesComposerDraft(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.pending = true
@@ -1429,10 +1388,6 @@ func TestEscArmingCancelConfirmationPreservesComposerDraft(t *testing.T) {
 	}
 }
 
-// TestPasteDisarmsCancelConfirmation: a paste isn't a keypress, so it never
-// went through the generic "any non-Esc key disarms it" hook. Pasting is a
-// deliberate action just like typing or clicking — it must disarm a stale
-// confirmation too, or a later, unrelated Esc could silently cancel the run.
 func TestPasteDisarmsCancelConfirmation(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	cancelled := false
@@ -1488,11 +1443,6 @@ func TestEscCancelConfirmationExpires(t *testing.T) {
 	}
 }
 
-// TestEscCancelConfirmationDisarmsOnInterveningKey mirrors
-// TestCtrlCExitConfirmationDisarmsOnInterveningKey: an intervening key other
-// than Esc (typing, Ctrl+O, etc.) means the user moved on to something else,
-// so a later, unrelated Esc must arm a fresh confirmation instead of
-// silently cancelling off a stale press from seconds ago.
 func TestEscCancelConfirmationDisarmsOnInterveningKey(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	cancelled := false
@@ -1526,11 +1476,6 @@ func TestEscCancelConfirmationDisarmsOnInterveningKey(t *testing.T) {
 	}
 }
 
-// TestEscCancelConfirmationDisarmsWhenStolenByAskUser: a mid-turn ask_user
-// prompt lands between the two Esc presses. The user's second Esc denies the
-// questionnaire (an earlier branch in the Esc handler), not a confirm, so it
-// must not leave cancelConfirmActive armed for a later, unrelated Esc to
-// silently cancel the run.
 func TestEscCancelConfirmationDisarmsWhenStolenByAskUser(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	cancelled := false
@@ -1643,9 +1588,6 @@ func TestBeginRunPreparesRunCompletionWarningEachTurn(t *testing.T) {
 	}
 }
 
-// TestToolResultDetailPrefersPreview: the card body uses the rich card-only
-// Display.Preview on a successful result, falls back to Output when there's no
-// preview, and always uses Output (the failure) on an error.
 func TestToolResultDetailPrefersPreview(t *testing.T) {
 	withPreview := agent.ToolResult{
 		Name:    "write_file",
@@ -1690,8 +1632,6 @@ func TestToolResultSessionPayloadKeepsPreviewForResume(t *testing.T) {
 	}
 }
 
-// TestReasoningRefreshesActivityClock: a reasoning delta is live provider output,
-// so it must bump lastStreamActivity (else the quiet hint mis-fires mid-think).
 func TestReasoningRefreshesActivityClock(t *testing.T) {
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	now := base
@@ -1705,8 +1645,6 @@ func TestReasoningRefreshesActivityClock(t *testing.T) {
 	}
 }
 
-// TestStaleExplanationDropped: a plan-step explanation result from a previous run
-// (older planDetailGen) is ignored, so it can't repopulate the cleared cache.
 func TestStaleExplanationDropped(t *testing.T) {
 	m := model{now: time.Now, planDetailGen: 2}
 	m.plan.steps = []planStep{{content: "x", status: "completed"}}
@@ -1724,8 +1662,6 @@ func TestStaleExplanationDropped(t *testing.T) {
 	}
 }
 
-// TestBeginRunKeepsRunDetailsClosed verifies a new run starts on the focused
-// conversation surface and advances the explanation generation.
 func TestBeginRunKeepsRunDetailsClosed(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.runDetailsOpen = true
@@ -1936,8 +1872,6 @@ func TestPermissionPromptBlocksNormalSubmit(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected permission confirm to resolve synchronously (no cmd)")
 	}
-	// Enter confirms the highlighted option (default: approve) -- it must NOT
-	// submit the composer's pending text as a new prompt.
 	if len(decisions) != 1 || decisions[0] != permissionDecisionAllow {
 		t.Fatalf("expected Enter to confirm the default approval option, got %#v", decisions)
 	}
@@ -2120,7 +2054,6 @@ func TestAgentEventRenderingMappingCoversRuntimeContract(t *testing.T) {
 	}
 	assertContains(t, m.sidebarTokenText(), "120 tokens")
 	assertContains(t, m.composerTopBorder(96), "gpt-4.1")
-	// Permission mode moved from the composer rule to the status line.
 	assertContains(t, m.statusLine(96), "aprovação")
 }
 
@@ -2144,8 +2077,6 @@ func TestShiftTabCyclesPermissionMode(t *testing.T) {
 	m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAuto})
 	m.width = 96
 
-	// shift+tab toggles Auto<->Ask only; Unsafe is intentionally NOT reachable by
-	// a casual keypress (it disables permission prompts).
 	for _, want := range []agent.PermissionMode{
 		agent.PermissionModeAsk,
 		agent.PermissionModeAuto,
@@ -2163,7 +2094,6 @@ func TestShiftTabCyclesPermissionMode(t *testing.T) {
 		}
 	}
 
-	// The rendered status label tracks the cycled mode.
 	label, _ := m.modeLabel()
 	if label != "automático" {
 		t.Fatalf("expected mode label to track cycled mode, got %q", label)
@@ -2171,8 +2101,6 @@ func TestShiftTabCyclesPermissionMode(t *testing.T) {
 }
 
 func TestShiftTabDoesNotCycleWhileModalsActive(t *testing.T) {
-	// Permission modal, ask_user prompt, and an open picker all take precedence:
-	// shift+tab must not change the mode while any is up.
 	t.Run("permission", func(t *testing.T) {
 		m := newModel(context.Background(), Options{PermissionMode: agent.PermissionModeAuto})
 		m.pending = true
@@ -2313,8 +2241,6 @@ func TestCtrlCClearsComposerBeforeExitConfirmation(t *testing.T) {
 		t.Fatal("Ctrl+C with a draft should not mark model exiting")
 	}
 	status := plainRender(t, next.statusLine(80))
-	// No exit confirmation armed, so the normal run-state chip shows (the status
-	// line carries the permission mode now, not the provider).
 	if strings.Contains(status, ctrlCExitConfirmText) || !strings.Contains(status, "automático") {
 		t.Fatalf("status line = %q, want the run-state chip with no exit confirmation", status)
 	}
@@ -2348,8 +2274,6 @@ func TestCtrlCExitConfirmationExpires(t *testing.T) {
 		t.Fatal("matching expiry should clear exit confirmation")
 	}
 	status := plainRender(t, next.statusLine(80))
-	// After expiry the warning clears and the normal run-state chip is restored
-	// (the status line now shows the permission mode, not the provider).
 	if strings.Contains(status, ctrlCExitConfirmText) || !strings.Contains(status, "automático") {
 		t.Fatalf("status line after expiry = %q, want the run-state chip restored", status)
 	}
@@ -2363,7 +2287,6 @@ func TestSystemNotesRenderPlainLinesNotBoxes(t *testing.T) {
 	if !strings.Contains(cancel, "Run cancelled.") {
 		t.Fatalf("cancellation text missing: %q", cancel)
 	}
-	// Every other system notice is ALSO a boxless plain line now.
 	for _, note := range []string{"Mouse interaction re-enabled.", "Mode set to ask."} {
 		got := plainRender(t, renderSystemNote(note, 80))
 		if strings.ContainsAny(got, "│╭╮╰╯") {
@@ -2401,25 +2324,21 @@ func TestSpecialistCardLinesAreSelectableForCopy(t *testing.T) {
 
 func TestLiveReasoningExpandIsCappedAndAligned(t *testing.T) {
 	var m model
-	m.height = 20 // liveReasoningBodyCap = max(6, 10) = 10
+	m.height = 20
 	width := 80
 	text := strings.Repeat("thinking about the problem in detail here\n", 30)
 	cap := m.liveReasoningBodyCap()
 
 	lines, selectable := m.renderSelectableReasoningBlock(-1, text, true, true, 0, width, 0)
-	// The selectable spans MUST stay 1:1 with the displayed lines, or the gutter
-	// highlighter lands on the wrong rows.
 	if len(lines) != len(selectable) {
 		t.Fatalf("display lines (%d) and selectable spans (%d) must align", len(lines), len(selectable))
 	}
-	// Capped to ~half-screen: header + marker + cap body, not all ~30 lines.
 	if len(lines) > cap+3 {
 		t.Fatalf("live reasoning not capped: %d lines for cap %d", len(lines), cap)
 	}
 	if !strings.Contains(plainRender(t, strings.Join(lines, "\n")), "linhas anteriores") {
 		t.Fatalf("expected the '… linhas anteriores' marker:\n%s", strings.Join(lines, "\n"))
 	}
-	// The display path must produce the same line count as the selectable path.
 	display := renderReasoningBlock(strings.TrimSpace(text), true, width, true, 0, cap)
 	if got := len(strings.Split(display, "\n")); got != len(lines) {
 		t.Fatalf("display path (%d lines) and selectable path (%d lines) must match", got, len(lines))
@@ -2427,11 +2346,6 @@ func TestLiveReasoningExpandIsCappedAndAligned(t *testing.T) {
 }
 
 func TestSelectionHighlightUsesGutterShiftedCoordinate(t *testing.T) {
-	// Select screen columns 10..15 on body line 0. With a 4-cell reading gutter the
-	// rendered line is "    Hello world" and columns 10-14 are "world", so the
-	// highlight must land on "world" — proving it's computed in the SAME shifted
-	// coordinate the mouse uses. The old bug painted it on the unshifted line, so it
-	// landed gutter cells off.
 	var m model
 	m.transcriptSelection = transcriptSelectionState{
 		active: true,
@@ -2449,10 +2363,6 @@ func TestSelectionHighlightUsesGutterShiftedCoordinate(t *testing.T) {
 	}
 }
 
-// TestTranscriptSelectionPaintsHighlightOnceNotTwice guards the "two highlights"
-// bug: assistant/user/reasoning rows used to self-paint the selection and
-// finalizeTranscriptBodyRow re-painted it, so a single selection lit up twice.
-// The highlight must land exactly once.
 func TestTranscriptSelectionPaintsHighlightOnceNotTwice(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4"})
 	m.width, m.height = 160, 30
@@ -2486,8 +2396,6 @@ func TestTranscriptSelectionPaintsHighlightOnceNotTwice(t *testing.T) {
 		t.Fatalf("expected a selectable text line of width >= 5, got %+v", line)
 	}
 
-	// Select the first 5 columns of that line in the same coordinate system mouse
-	// selection uses.
 	m.transcriptSelection = transcriptSelectionState{
 		active: true,
 		anchor: transcriptSelectionPoint{bodyY: line.bodyY, x: line.textStart},
@@ -2644,18 +2552,15 @@ func TestStreamingAssistantAfterToolCardGetsRuleSeparator(t *testing.T) {
 }
 
 func TestTranscriptReadingColumnHelpers(t *testing.T) {
-	// Wide terminal: no body gutter, full content width.
 	if g := transcriptGutter(160); g != 0 {
 		t.Fatalf("wide gutter = %d, want 0", g)
 	}
 	if cw := transcriptContentWidth(160); cw != 160 {
 		t.Fatalf("wide contentWidth = %d, want full 160", cw)
 	}
-	// Very wide terminal: still no gutter, so code/tool blocks use the width.
 	if g := transcriptGutter(400); g != 0 {
 		t.Fatalf("very wide gutter = %d, want 0", g)
 	}
-	// Tiny terminal: full width so prose never collapses.
 	if g := transcriptGutter(40); g != 0 {
 		t.Fatalf("tiny gutter = %d, want 0", g)
 	}
@@ -2690,7 +2595,7 @@ func TestTranscriptBodyRowsUseFullWidthAndAlignSelection(t *testing.T) {
 	}
 	rendered := row.render(0)
 
-	maxLine := transcriptContentWidth(width) + gutter // content plus any left indent
+	maxLine := transcriptContentWidth(width) + gutter
 	sawContent := false
 	for _, line := range rendered.lines {
 		if w := lipgloss.Width(line); w > maxLine {
@@ -2703,8 +2608,6 @@ func TestTranscriptBodyRowsUseFullWidthAndAlignSelection(t *testing.T) {
 	if !sawContent {
 		t.Fatal("expected at least one content line")
 	}
-	// Selection alignment: text-carrying selectable lines should never start before
-	// the rendered text coordinate.
 	for _, sl := range rendered.selectable {
 		if sl.text != "" && sl.textStart < gutter {
 			t.Fatalf("selectable textStart %d < gutter %d — selection would misalign", sl.textStart, gutter)
@@ -2716,8 +2619,6 @@ func TestMarkdownAddsBlankBeforeHeadingAndParagraph(t *testing.T) {
 	lines := renderAssistantMarkdownText("First paragraph.\n## Heading\nSecond body.", 80, 80, false)
 	headingIdx := -1
 	for i, l := range lines {
-		// Headings render accent+bold+underline (per-grapheme ANSI), so strip styling
-		// before matching the text.
 		if strings.Contains(plainRender(t, l), "Heading") {
 			headingIdx = i
 		}
@@ -2744,7 +2645,6 @@ func TestComposerIdleHintAndJumpCue(t *testing.T) {
 			idle := m
 			idle.width = test.width
 
-			// Idle, empty composer, managed mode -> the discoverability hint shows.
 			hint := plainRender(t, idle.composerIdleHint())
 			if !strings.Contains(hint, "shortcuts") {
 				t.Fatalf("expected idle hint, got %q", hint)
@@ -2760,19 +2660,16 @@ func TestComposerIdleHintAndJumpCue(t *testing.T) {
 			}
 		})
 	}
-	// Hidden during a run.
 	busy := m
 	busy.pending = true
 	if h := busy.composerIdleHint(); h != "" {
 		t.Fatalf("hint should hide during a run, got %q", h)
 	}
-	// Hidden in inline mode.
 	inline := m
 	inline.altScreen = false
 	if h := inline.composerIdleHint(); h != "" {
 		t.Fatalf("hint should hide in inline mode, got %q", h)
 	}
-	// Jump cue only when scrolled up.
 	if c := m.jumpToBottomHint(); c != "" {
 		t.Fatalf("jump cue should be empty at the bottom, got %q", c)
 	}
@@ -2781,7 +2678,6 @@ func TestComposerIdleHintAndJumpCue(t *testing.T) {
 	if c := plainRender(t, scrolled.jumpToBottomHint()); !strings.Contains(c, "5 more") {
 		t.Fatalf("expected jump cue with line count, got %q", c)
 	}
-	// The footer carrying the hint must never overflow its width.
 	w := m.chatColumnWidth()
 	for i, line := range strings.Split(plainRender(t, m.footerView(w)), "\n") {
 		if got := lipgloss.Width(line); got > w {
@@ -2918,9 +2814,6 @@ func testSessionStore(t *testing.T) *sessions.Store {
 			return now
 		},
 	})
-	// Turns take a session presence lease that outlives the test body; drop
-	// it before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, store.RootDir)
 	return store
 }
@@ -2932,8 +2825,6 @@ func TestNextPermissionModeFoldsUnsafeToAsk(t *testing.T) {
 	if got := nextPermissionMode(agent.PermissionModeAsk); got != agent.PermissionModeAuto {
 		t.Fatalf("Ask -> %s, want Auto", got)
 	}
-	// Unsafe must fold to the STRICTER Ask, never Auto (toggling an Unsafe session
-	// must not make it less strict).
 	if got := nextPermissionMode(agent.PermissionModeUnsafe); got != agent.PermissionModeAsk {
 		t.Fatalf("Unsafe -> %s, want Ask", got)
 	}
@@ -2944,13 +2835,11 @@ func TestModelNotifierFocusAndCompletion(t *testing.T) {
 	m := model{notifier: notify.New(&buf, notify.Config{Mode: notify.ModeBell, FocusMode: notify.FocusUnfocused})}
 	m.notifier.SetFocused(true)
 
-	// Focused → completion under unfocused-mode is silent.
 	m.notifier.Notify(notify.Completion, notify.DefaultMessage(notify.Completion))
 	if buf.Len() != 0 {
 		t.Fatalf("focused should be silent, got %q", buf.String())
 	}
 
-	// BlurMsg flips focus; completion now bells.
 	updated, _ := m.Update(tea.BlurMsg{})
 	m = updated.(model)
 	m.notifier.Notify(notify.Completion, notify.DefaultMessage(notify.Completion))
@@ -2958,7 +2847,6 @@ func TestModelNotifierFocusAndCompletion(t *testing.T) {
 		t.Fatalf("unfocused should bell, got %q", buf.String())
 	}
 
-	// FocusMsg flips back.
 	updated, _ = m.Update(tea.FocusMsg{})
 	m = updated.(model)
 	buf.Reset()
@@ -2980,9 +2868,6 @@ func TestComposerBlinkStaysSolidWhileTyping(t *testing.T) {
 		composerBlinkTicking:  true,
 	}
 
-	// Each iteration simulates a keystroke (refreshing lastCharTime) followed by
-	// a blink tick within the typing-idle threshold: cursor must stay solid
-	// rather than toggling off, however many ticks land.
 	for i := 0; i < 3; i++ {
 		now = now.Add(200 * time.Millisecond)
 		m.lastCharTime = now
@@ -3005,7 +2890,7 @@ func TestComposerBlinkHiddenWhileUnfocused(t *testing.T) {
 	base := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
 	m := model{
 		now:                   func() time.Time { return base },
-		lastCharTime:          base.Add(-time.Hour), // long idle, irrelevant while unfocused
+		lastCharTime:          base.Add(-time.Hour),
 		composerCursorVisible: true,
 	}
 
@@ -3025,7 +2910,7 @@ func TestComposerBlinkResumesAfterRefocusAndIdle(t *testing.T) {
 	base := time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
 	m := model{
 		now:                   func() time.Time { return base },
-		lastCharTime:          base.Add(-time.Hour), // stale: well past the idle threshold
+		lastCharTime:          base.Add(-time.Hour),
 		composerCursorVisible: true,
 	}
 
@@ -3131,9 +3016,6 @@ func TestComposerInputRestartsSettledBlink(t *testing.T) {
 }
 
 func TestComposerCursorShowsImmediatelyOnKeypress(t *testing.T) {
-	// The blink phase may have just hidden the caret when the user starts
-	// typing; the typed character must render with a caret immediately, not
-	// after the next composerBlinkMsg tick evaluates the typing threshold.
 	m := newModel(context.Background(), Options{})
 	m.terminalFocused = true
 	m.composerCursorVisible = false
@@ -3146,9 +3028,6 @@ func TestComposerCursorShowsImmediatelyOnKeypress(t *testing.T) {
 }
 
 func TestComposerCursorSyncsImmediatelyOnFocusChange(t *testing.T) {
-	// Focus transitions must apply the caret contract synchronously: a blur
-	// with no blink tick yet must not leave a visible caret in an unfocused
-	// terminal, and a refocus must not leave the caret hidden for a tick.
 	m := model{composerCursorVisible: true, terminalFocused: true}
 
 	updated, _ := m.Update(tea.BlurMsg{})
@@ -3165,15 +3044,10 @@ func TestComposerCursorSyncsImmediatelyOnFocusChange(t *testing.T) {
 }
 
 func TestComposerCursorShowsImmediatelyOnPaste(t *testing.T) {
-	// A paste is the same immediate-input transition as a keypress: if the
-	// blink phase had just hidden the caret, the freshly pasted composer must
-	// render with a solid caret right away, and the typing timestamp must be
-	// refreshed so the next blink tick holds solid instead of toggling off a
-	// stale idle state.
 	m := newModel(context.Background(), Options{})
 	m.terminalFocused = true
 	m.composerCursorVisible = false
-	m.lastCharTime = time.Now().Add(-time.Hour) // stale: well past the idle threshold
+	m.lastCharTime = time.Now().Add(-time.Hour)
 
 	updated, _ := m.Update(tea.PasteMsg{Content: "pasted text"})
 	m = updated.(model)
@@ -3186,8 +3060,6 @@ func TestComposerCursorShowsImmediatelyOnPaste(t *testing.T) {
 }
 
 func TestCommandArgumentHintFollowsCursorVisibility(t *testing.T) {
-	// The argument-hint composer line is an alternate render path that used to
-	// paint its caret cell unconditionally, ignoring focus and blink state.
 	input := textinput.New()
 	input.SetValue("/rewind ")
 
@@ -3205,19 +3077,13 @@ func TestCommandArgumentHintFollowsCursorVisibility(t *testing.T) {
 }
 
 func TestScrimViewportLine(t *testing.T) {
-	// Blank lines are left untouched (no scrim).
 	if got := scrimViewportLine("   ", 10); got != "   " {
 		t.Fatalf("blank line should be untouched, got %q", got)
 	}
-	// Non-blank plain lines keep their text and become faint, so the backdrop stays
-	// readable behind the overlay without competing with its focus surface.
 	got := scrimViewportLine("transcript content", 40)
 	if ansi.Strip(got) != "transcript content" {
 		t.Fatalf("scrim must preserve text, got %q", ansi.Strip(got))
 	}
-	// Styled transcript content must retain its semantic foreground and background
-	// colors. The scrim adds faintness around resets rather than flattening a diff
-	// or syntax-highlighted line to a single grey style.
 	styled := "\x1b[38;2;235;80;110mremoved\x1b[0m \x1b[48;2;35;80;58madded\x1b[0m"
 	scrimmed := scrimViewportLine(styled, 40)
 	if ansi.Strip(scrimmed) != "removed added" {
@@ -3239,19 +3105,15 @@ func TestOverlayViewportLinesCompositesAndPreservesBackdropText(t *testing.T) {
 	for i := range lines {
 		lines[i] = "backdrop transcript row"
 	}
-	// Narrow, indented overlay so the composited rows keep backdrop in the margins.
 	overlay := "          ╭────╮\n          │ pn │\n          ╰────╯"
 	out := overlayViewportLines(append([]string{}, lines...), overlay, width)
 	joined := ansi.Strip(strings.Join(out, "\n"))
 	if !strings.Contains(joined, "pn") {
 		t.Fatalf("overlay panel should be composited, got:\n%s", joined)
 	}
-	// A non-overlaid row keeps its (dimmed) backdrop text.
 	if !strings.Contains(ansi.Strip(out[0]), "backdrop transcript row") {
 		t.Fatalf("non-overlaid backdrop should survive the scrim, got %q", ansi.Strip(out[0]))
 	}
-	// The compositing contract: the row carrying the panel must ALSO keep backdrop
-	// text outside the panel (left/right margins), not blank it out.
 	var panelRow string
 	for _, line := range out {
 		if strings.Contains(ansi.Strip(line), "pn") {
@@ -3267,13 +3129,8 @@ func TestOverlayViewportLinesCompositesAndPreservesBackdropText(t *testing.T) {
 	}
 }
 
-// burstTestModel creates a model with fake provider, advancing clock (60ms/tick),
-// and empty composer for burst/paste testing. termuxVersion controls the env var.
 func burstTestModel(t *testing.T, termuxVersion string) model {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	// Turns below take their presence lease in the default store; drop it
-	// before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	t.Setenv("TERMUX_VERSION", termuxVersion)
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
@@ -3299,7 +3156,6 @@ func burstTestModel(t *testing.T, termuxVersion string) model {
 	return m
 }
 
-// typeKeys simulates rapid keypresses into the model, returning the final state.
 func typeKeys(m model, keys string) model {
 	for _, ch := range keys {
 		updated, _ := m.Update(testKeyText(string(ch)))
@@ -3308,7 +3164,6 @@ func typeKeys(m model, keys string) model {
 	return m
 }
 
-// TestTermuxBurstInsertsNewline: under Termux, 3+ rapid chars + Enter inserts newline.
 func TestTermuxBurstInsertsNewline(t *testing.T) {
 	m := burstTestModel(t, "v0.118.0")
 	m = typeKeys(m, "abc")
@@ -3322,7 +3177,6 @@ func TestTermuxBurstInsertsNewline(t *testing.T) {
 	}
 }
 
-// TestTermuxFastTypingSubmits: under Termux, 2 fast chars + Enter still submits.
 func TestTermuxFastTypingSubmits(t *testing.T) {
 	m := burstTestModel(t, "v0.118.0")
 	m = typeKeys(m, "ab")
@@ -3336,7 +3190,6 @@ func TestTermuxFastTypingSubmits(t *testing.T) {
 	}
 }
 
-// TestDesktopBurstNotAffected: on desktop (no TERMUX_VERSION), 3 fast chars + Enter submits.
 func TestDesktopBurstNotAffected(t *testing.T) {
 	m := burstTestModel(t, "")
 	m = typeKeys(m, "abc")
@@ -3350,29 +3203,22 @@ func TestDesktopBurstNotAffected(t *testing.T) {
 	}
 }
 
-// TestBurstResetAfterSubmit: after submit, burstCount is reset so normal
-// typing (2 chars + Enter) still submits without false newline insertion.
 func TestBurstResetAfterSubmit(t *testing.T) {
 	m := burstTestModel(t, "v0.118.0")
-	// Type and submit normally
 	m = typeKeys(m, "hi")
 	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
 	if cmd == nil {
 		t.Fatal("first submit should start a run")
 	}
-	// Process the agent response so the model is no longer pending
 	resp, _ := m.Update(execCmd(cmd))
 	m = resp.(model)
 	if m.pending {
 		t.Fatal("model should not be pending after agent response")
 	}
 
-	// Reset lastKeyTime so the burst tracker sees a clean gap before the
-	// second round of typing — avoids coupling to fake-clock progression.
 	m.lastKeyTime = time.Time{}
 
-	// After reset, 2 fast chars + Enter should still submit (burstCount < 3)
 	m = typeKeys(m, "ok")
 	updated, cmd = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -3384,18 +3230,13 @@ func TestBurstResetAfterSubmit(t *testing.T) {
 	}
 }
 
-// TestMultilineBurstSubmits: with a \n already in the composer, a 2-char
-// burst + Enter on desktop should still submit (burstCount < 3), not
-// insert another newline.
 func TestMultilineBurstSubmits(t *testing.T) {
 	m := burstTestModel(t, "")
-	// Seed the composer with multiline text via applyComposerKey
 	m.composerActive = true
 	m.composer.text = "hello\nwor"
 	m.composer.cursor = len([]rune(m.composer.text))
 	m.input.SetValue(m.composer.text)
 
-	// Type "ld" fast (2 chars) then Enter
 	m = typeKeys(m, "ld")
 	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -3407,9 +3248,6 @@ func TestMultilineBurstSubmits(t *testing.T) {
 	}
 }
 
-// The TUI's missing-provider row is the interactive first-run surface: same
-// contract as the exec error — cite QUEBRAGALHO_API_KEY and `qg setup qg`,
-// never the removed OAuth login or legacy multi-provider env vars.
 func TestMissingProviderNoticeCitesQGSetupAndAPIKey(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.input.SetValue("hello")
@@ -3428,8 +3266,6 @@ func TestMissingProviderNoticeCitesQGSetupAndAPIKey(t *testing.T) {
 }
 
 func TestHandleModelCommandScopeEffortLevels(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	baseProfile := config.ProviderProfile{
 		Name:         "qg",
@@ -3456,7 +3292,6 @@ func TestHandleModelCommandScopeEffortLevels(t *testing.T) {
 		m.reasoningEffort = "high"
 		m.providerProfile.CatalogID = "qg"
 		m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{"qg": {{ID: "custom-explicit", Source: "live"}}}
-		// activeProviderDescriptor resolves qg from the profile above.
 		next, text, ok, err := m.handleModelCommandScope("custom-explicit", false)
 		if err != nil || !ok {
 			t.Fatalf("explicit switch refused: text=%q err=%v", text, err)
@@ -3475,8 +3310,6 @@ func TestHandleModelCommandScopeEffortLevels(t *testing.T) {
 	t.Run("reset shows redefinido", func(t *testing.T) {
 		m := newBase()
 		m.reasoningEffort = "high"
-		// qwen3.8-omni-flash has an empty effort ring in every catalog, so an
-		// explicit preference must reset (qwen3.8-max was removed by cost cuts).
 		next, text, ok, err := m.handleModelCommandScope("qwen3.8-omni-flash", false)
 		if err != nil || !ok {
 			t.Fatalf("reset switch refused: text=%q err=%v", text, err)
@@ -3521,9 +3354,6 @@ func TestHandleModelCommandScopeEffortLevels(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("auto switch refused: text=%q err=%v", text, err)
 		}
-		// The comparison is against the displayed label: only "automático"
-		// means no segment. Comparing against raw "auto" would wrongly append
-		// "· nível automático" here.
 		if strings.Contains(text, "· nível") {
 			t.Fatalf("auto summary without effective level must omit the nível segment, got: %q", text)
 		}

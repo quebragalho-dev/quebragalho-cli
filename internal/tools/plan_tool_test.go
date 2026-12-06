@@ -47,10 +47,6 @@ func TestUpdatePlanToolStoresAndFormatsPlan(t *testing.T) {
 }
 
 func TestUpdatePlanToolCoercesStatuses(t *testing.T) {
-	// A weaker model may emit non-canonical statuses ("nope", "done", "in-progress").
-	// These must be coerced (unknown -> pending, synonyms -> canonical) rather than
-	// failing the whole update_plan call — a rejected call leaves the stored plan
-	// unchanged, which freezes the plan panel on its previous state.
 	tool := NewUpdatePlanTool()
 	result := tool.Run(context.Background(), map[string]any{
 		"plan": []any{
@@ -79,7 +75,6 @@ func TestUpdatePlanToolCoercesStatuses(t *testing.T) {
 }
 
 func TestEnforceSingleInProgress(t *testing.T) {
-	// More than one in_progress is downgraded so only the LAST stays.
 	plan := []PlanItem{
 		{Content: "a", Status: "in_progress"},
 		{Content: "b", Status: "completed"},

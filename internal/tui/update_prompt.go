@@ -13,18 +13,12 @@ import (
 	"github.com/charmbracelet/colorprofile"
 )
 
-// UpdateChoice is the operator's answer on the new-version startup screen.
 type UpdateChoice int
 
 const (
-	// UpdateInstall installs the new version and reopens qg.
 	UpdateInstall UpdateChoice = iota + 1
-	// UpdateSkip starts the current version and stops asking until a newer one shows up.
 	UpdateSkip
-	// UpdateQuit leaves without starting. Esc and Ctrl+C mean the same.
 	UpdateQuit
-	// UpdateInstallFailed proceeds to the current version after a failed
-	// install. Unlike Skip it records no refusal: the next launch asks again.
 	UpdateInstallFailed
 )
 
@@ -43,7 +37,6 @@ func (choice UpdateChoice) String() string {
 	}
 }
 
-// updatePromptOptions are the four actions on the startup screen, in order.
 var updatePromptOptions = []string{
 	"Instalar e iniciar",
 	"Não instalar e iniciar",
@@ -51,13 +44,6 @@ var updatePromptOptions = []string{
 	"Sair",
 }
 
-// RunUpdatePrompt shows the new-version startup screen and returns the chosen
-// action. It draws on the current terminal (no alt screen) and never touches
-// the network: the version is decided by the caller from stored state.
-// Choosing install runs install in the background while the screen shows a
-// progress state; a failed install shows the failure in the card before
-// returning. A program error is returned as-is; the caller must fail open
-// (proceed).
 func RunUpdatePrompt(ctx context.Context, current, latest, changelogURL string, openURL func(string) error, install func(ctx context.Context) error) (UpdateChoice, error) {
 	programOpts := []tea.ProgramOption{tea.WithContext(ctx)}
 	if noColorRequested(os.Getenv) {
@@ -78,9 +64,6 @@ func RunUpdatePrompt(ctx context.Context, current, latest, changelogURL string, 
 	return model.choice, nil
 }
 
-// updatePromptThemeMode is the last mode resolved by ApplyUpdatePromptTheme.
-// The prompt program reads it at construction so it can reapply the same
-// mode when the terminal reports its background color.
 var updatePromptThemeMode themeMode
 
 type updatePromptModel struct {
@@ -121,9 +104,6 @@ func newUpdatePromptModel(current, latest, changelogURL string, openURL func(str
 	}
 }
 
-// updatePromptASCII reports whether the terminal should get the ASCII fallback
-// box drawing (">", "->", "+", "-", "|") instead of Unicode. An explicit
-// non-UTF-8 locale opts out; anything else (including unset) keeps Unicode.
 func updatePromptASCII() bool {
 	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
@@ -135,25 +115,17 @@ func updatePromptASCII() bool {
 }
 
 func (m updatePromptModel) Init() tea.Cmd {
-	// Read the terminal background only to keep a selected palette legible,
-	// like the main TUI: the first frame uses the dark guess applied before
-	// the program started, and corrects itself when the terminal answers.
 	return tea.RequestBackgroundColor
 }
 
-// updatePromptInstallDoneMsg reports the result of the background install.
 type updatePromptInstallDoneMsg struct {
 	err error
 }
 
-// updatePromptSpinnerMsg advances the installing indicator.
 type updatePromptSpinnerMsg struct{}
 
-// updatePromptFailureDoneMsg ends the failure display and opens the current version.
 type updatePromptFailureDoneMsg struct{}
 
-// updateInstallSpinnerFrames cycles while installing; the ASCII set keeps the
-// card aligned on terminals without Unicode.
 func updateInstallSpinnerFrames(ascii bool) []string {
 	if ascii {
 		return []string{"-", "\\", "|", "/"}
@@ -163,17 +135,12 @@ func updateInstallSpinnerFrames(ascii bool) []string {
 
 const (
 	updatePromptSpinnerInterval = 100 * time.Millisecond
-	// updatePromptFailureDelay shows the failure card before moving on, so a
-	// fast terminal does not flash it past unreadably.
-	updatePromptFailureDelay = 1500 * time.Millisecond
+	updatePromptFailureDelay    = 1500 * time.Millisecond
 )
 
 func (m updatePromptModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		// Reapply the resolved mode against the real terminal background,
-		// like the main TUI: a light terminal switches a system theme to the
-		// light palette without repainting the terminal canvas.
 		applyTheme(m.themeMode, msg.IsDark())
 		return m, nil
 	case tea.WindowSizeMsg:
@@ -224,8 +191,6 @@ func updatePromptSpinnerTick() tea.Cmd {
 	})
 }
 
-// updatePromptInstallCmd runs the install without blocking the screen and
-// reports its outcome back to the model.
 func updatePromptInstallCmd(ctx context.Context, install func(ctx context.Context) error) tea.Cmd {
 	return func() tea.Msg {
 		if install == nil {
@@ -235,8 +200,6 @@ func updatePromptInstallCmd(ctx context.Context, install func(ctx context.Contex
 	}
 }
 
-// sanitizeUpdateReason collapses an install error to one line, capping its
-// length so the failure card stays readable.
 func sanitizeUpdateReason(reason string) string {
 	reason = strings.Join(strings.Fields(reason), " ")
 	if runes := []rune(reason); len(runes) > 120 {
@@ -245,9 +208,6 @@ func sanitizeUpdateReason(reason string) string {
 	return reason
 }
 
-// updateInstallFailureLines renders "Não foi possível atualizar" with the
-// sanitized reason on one line when it fits, or the reason-free two-line form
-// on narrow cards.
 func updateInstallFailureLines(inner int, reason string) []string {
 	reason = sanitizeUpdateReason(reason)
 	if reason != "" {
@@ -260,8 +220,6 @@ func updateInstallFailureLines(inner int, reason string) []string {
 
 func (m updatePromptModel) handleUpdatePromptKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.done || m.installing || m.failed {
-		// No duplicate activations while installing and no dismissal of the
-		// failure card: both states resolve on their own timer or completion.
 		return m, nil
 	}
 	switch {
@@ -289,8 +247,6 @@ func (m updatePromptModel) activateUpdateOption(index int) (tea.Model, tea.Cmd) 
 	m.focus = index
 	switch index {
 	case 0:
-		// Install runs in the background while the card shows progress; the
-		// choice is only reported once it finishes.
 		m.installing = true
 		m.spinner = 0
 		m.browserSent = false
@@ -324,8 +280,6 @@ func (m *updatePromptModel) chooseUpdateOption(choice UpdateChoice) {
 	m.done = true
 }
 
-// updateBoxRunes is the frame and cursor drawing set. The ASCII fallback
-// keeps the layout byte-identical in width on terminals without Unicode.
 type updateBoxRunes struct {
 	topLeft     string
 	topRight    string
@@ -367,9 +321,6 @@ func (m updatePromptModel) renderUpdatePrompt() string {
 		}
 	} else {
 		lines = m.plainUpdateCard(runes, width-4)
-		// The link below the card stays at column zero so copies stay clean;
-		// everything else carries the two-space margin. The link is appended
-		// after this loop, so no exception is needed here.
 		margin := "  "
 		for index, line := range lines {
 			lines[index] = margin + line
@@ -392,8 +343,6 @@ func (m updatePromptModel) renderUpdatePrompt() string {
 	return strings.Join(lines, "\n")
 }
 
-// borderedUpdateCard renders the framed card. inner is the content width
-// between the one-space padding on each side.
 func (m updatePromptModel) borderedUpdateCard(runes updateBoxRunes, cardWidth int) []string {
 	inner := cardWidth - 4
 	bar := strings.Repeat(runes.horizontal, inner)
@@ -449,9 +398,6 @@ func (m updatePromptModel) borderedUpdateCard(runes updateBoxRunes, cardWidth in
 	return lines
 }
 
-// plainUpdateCard renders the borderless narrow layout. Every line is
-// unindented here; View applies the two-space margin, except to the link
-// below the card, which stays at column zero so copies stay clean.
 func (m updatePromptModel) plainUpdateCard(runes updateBoxRunes, contentWidth int) []string {
 	bar := strings.Repeat(runes.horizontal, contentWidth)
 	title := brandWordmarkText() + " · " + qgTheme.amber.Bold(true).Render("ATUALIZAÇÃO")
@@ -496,9 +442,6 @@ func (m updatePromptModel) plainUpdateCard(runes updateBoxRunes, contentWidth in
 	return lines
 }
 
-// explainerLine renders the card's explanatory line: the install progress
-// with an accent activity indicator while installing, the normal text
-// otherwise.
 func (m updatePromptModel) explainerLine(runes updateBoxRunes) string {
 	if m.installing {
 		frames := updateInstallSpinnerFrames(m.ascii)
@@ -507,8 +450,6 @@ func (m updatePromptModel) explainerLine(runes updateBoxRunes) string {
 	return qgTheme.muted.Render("Atualize agora ou continue com a versão atual.")
 }
 
-// failureLines renders the install failure, already styled, for the card the
-// caller builds.
 func (m updatePromptModel) failureLines(inner int) []string {
 	out := make([]string, 0, len(updateInstallFailureLines(inner, m.failureReason)))
 	for _, failureLine := range updateInstallFailureLines(inner, m.failureReason) {

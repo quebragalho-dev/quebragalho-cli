@@ -15,9 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/yieldnow"
 )
 
-// yieldBlockTool stands in for exec_command's yield wait: it parks on the
-// run's yieldnow Signal and returns the normal still-running partial result
-// whichever way the wait ends.
 type yieldBlockTool struct {
 	parked chan struct{}
 }
@@ -50,9 +47,6 @@ func (t yieldBlockTool) Run(ctx context.Context, _ map[string]any) tools.Result 
 	}
 }
 
-// A send-now Request during a backgroundable tool wait wakes it at once, and
-// the operator message drained right after reaches the provider in the SAME
-// turn — the turn is never interrupted.
 func TestYieldNowWakesToolWaitAndInterleavesSameTurn(t *testing.T) {
 	registry := tools.NewRegistry()
 	blocker := yieldBlockTool{parked: make(chan struct{}, 1)}
@@ -122,13 +116,6 @@ func TestYieldNowWakesToolWaitAndInterleavesSameTurn(t *testing.T) {
 	}
 }
 
-// The real chain, end to end: executeToolCall -> exec_command.run ->
-// manager.Start -> collect with the run's Signal in the context. A send-now
-// Request during the yield wakes the real `sleep` wait in well under a
-// second with the normal still-running partial result, and the process keeps
-// running as a background session (proven by its session id). The same holds
-// for write_stdin polling a live session. Without a Request the full yield
-// runs out.
 func TestYieldNowWakesRealExecCommandChain(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -171,7 +158,6 @@ func TestYieldNowWakesRealExecCommandChain(t *testing.T) {
 		return id
 	}
 
-	// exec_command yield wait wakes early; the sleep keeps running.
 	type callOut struct {
 		res  ToolResult
 		err  error
@@ -202,7 +188,6 @@ func TestYieldNowWakesRealExecCommandChain(t *testing.T) {
 	sessionID := sessionAlive(t, out.res)
 	t.Cleanup(func() { manager.Stop(sessionID) })
 
-	// write_stdin polling the live session wakes early too.
 	donePoll := make(chan callOut, 1)
 	go func() {
 		start := time.Now()
@@ -228,8 +213,6 @@ func TestYieldNowWakesRealExecCommandChain(t *testing.T) {
 	sessionAlive(t, poll.res)
 }
 
-// The same real chain without a Request runs the full yield out: attaching
-// the Signal alone changes nothing.
 func TestRealExecCommandChainWaitsOutYieldWithoutRequest(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -263,10 +246,6 @@ func TestRealExecCommandChainWaitsOutYieldWithoutRequest(t *testing.T) {
 	}
 }
 
-// A second Request fired right after the first — plausibly before the woken
-// tool releases — must not lose anything: both operator messages armed
-// around the two Requests reach the provider in the SAME turn, in order,
-// through the real exec_command chain.
 func TestYieldNowTwoRequestsDeliverBothMessagesSameTurn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")
@@ -369,9 +348,6 @@ func TestYieldNowTwoRequestsDeliverBothMessagesSameTurn(t *testing.T) {
 	}
 }
 
-// Same observable guarantee with two sequential exec waits in one batch: a
-// Request per wait, one message armed after each, both delivered in the same
-// turn, in order.
 func TestYieldNowTwoExecWaitsDeliverBothMessagesSameTurn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test command uses a POSIX shell")

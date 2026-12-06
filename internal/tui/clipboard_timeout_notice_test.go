@@ -7,9 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 )
 
-// Quando a ferramenta de clipboard trava (wl-paste no GNOME/Wayland), o aviso
-// tem que ser a frase do prazo — sem o prefixo "Falha ao ler a imagem..." em
-// cima, que só empurrava a informação útil para o fim da linha.
 func TestClipboardTimeoutNoticeReachesTranscript(t *testing.T) {
 	stubClipboardContent(t, clipboardStub{
 		err: &imageinput.ClipboardTimeoutError{Tool: "wl-paste"},

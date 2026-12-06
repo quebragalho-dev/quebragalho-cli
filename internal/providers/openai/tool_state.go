@@ -19,23 +19,10 @@ type toolState struct {
 	calls          map[int]*pendingToolCall
 	think          thinkTagSplitter
 	parseThinkTags bool
-	// finishReason holds the normalized terminal stop reason (qgruntime
-	// FinishReason*) when the response ended abnormally (length/content_filter),
-	// so the provider can attach it to the done event. Empty for a normal finish.
-	finishReason string
-	// phase is the explicit terminal state of the stream. It replaces the
-	// former terminated/done bools: terminated == (phase == streamFinished),
-	// done == phase is terminal (doneOK/doneErr/truncated).
-	//
-	//	text diagram:
-	//	  streaming --finish--> finished --cleanEnd--> doneOK
-	//	  streaming/finished --error--> doneErr
-	//	  streaming --truncated--> truncated
-	//	  doneOK/doneErr/truncated --any--> refused (single terminal)
-	phase streamPhase
+	finishReason   string
+	phase          streamPhase
 }
 
-// streamPhase is the explicit terminal state of one provider stream.
 type streamPhase int
 
 const (
@@ -63,8 +50,6 @@ func (p streamPhase) String() string {
 	}
 }
 
-// streamEvent drives the terminal table. finish records a finish_reason and
-// stays non-terminal; cleanEnd emits Done; error/truncated emit Error.
 type streamEvent int
 
 const (
@@ -89,8 +74,6 @@ func (e streamEvent) String() string {
 	}
 }
 
-// streamTransitions is the single legal-transition table. Absent entries are
-// illegal: refused at runtime without panicking (state kept, no emit).
 var streamTransitions = map[streamPhase]map[streamEvent]streamPhase{
 	streamStreaming: {
 		streamEvFinish:    streamFinished,
@@ -108,13 +91,10 @@ var streamTransitions = map[streamPhase]map[streamEvent]streamPhase{
 	streamTruncated: {},
 }
 
-// isTerminated reports whether any finish_reason arrived (model finished
-// generating, awaiting DONE/EOF).
 func (s *toolState) isTerminated() bool {
 	return s.phase == streamFinished
 }
 
-// isDone reports whether a terminal event was already emitted.
 func (s *toolState) isDone() bool {
 	switch s.phase {
 	case streamDoneOK, streamDoneErr, streamTruncated:
@@ -124,13 +104,6 @@ func (s *toolState) isDone() bool {
 	}
 }
 
-// transition is the only writer of phase/finishReason. It moves to the next
-// phase when legal and reports whether the caller should emit the terminal
-// event (Done for cleanEnd, Error for error/truncated). Finish only records
-// a non-empty reason (exact dev semantics: stop/tool_calls map to "" and must
-// not erase a previous length/content_filter) and never emits. Illegal
-// transitions keep the state and report ok=false, never panicking in
-// production, guaranteeing at most one terminal event per stream.
 func (s *toolState) transition(ev streamEvent, reason string) (emit bool, ok bool) {
 	next, legal := streamTransitions[s.phase][ev]
 	if !legal {
@@ -290,10 +263,6 @@ func (state *toolState) applyDelta(
 		state.calls[delta.Index] = call
 	}
 
-	// Set id and name once. Some OpenAI-compatible backends (e.g. minimax via
-	// Ollama) occasionally stream a second tool_calls entry at the same index;
-	// overwriting id/name there corrupts the in-flight call and leaks a phantom
-	// nameless call into the collector ("Unknown tool \"\""). Keep the first.
 	if delta.ID != "" && call.id == "" {
 		call.id = delta.ID
 	}
@@ -350,9 +319,6 @@ func (state *toolState) closeOpenWith(emit streamEventEmitter) {
 		if call == nil || call.ended {
 			continue
 		}
-		// A call that lacks a usable name/id can't be dispatched. If the model
-		// nonetheless attempted one (it streamed an id or arguments), signal a
-		// drop once so the agent can ask it to retry instead of silently ending.
 		if call.id == "" || call.name == "" {
 			if call.id != "" || call.name != "" || call.arguments != "" {
 				call.ended = true

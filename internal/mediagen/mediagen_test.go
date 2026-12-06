@@ -15,8 +15,6 @@ import (
 
 const testKey = "qg-sk-test-0123456789abcdef"
 
-// gatewayFixture serves POST /images/generations after checking the request,
-// then points the data URL at downloadHandler.
 func gatewayFixture(t *testing.T, check func(t *testing.T, body map[string]any), downloadHandler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	var downloadURL string
@@ -48,9 +46,6 @@ func gatewayFixture(t *testing.T, check func(t *testing.T, body map[string]any),
 	return server
 }
 
-// sniffableImage returns bytes http.DetectContentType recognizes as ext:
-// the shared bytes check sniffs downloads too, so fixtures must carry real
-// magic, not labels.
 func sniffableImage(ext string) []byte {
 	var magic string
 	switch ext {
@@ -163,8 +158,6 @@ func TestGenerateImageRejectsBlankInput(t *testing.T) {
 	}
 }
 
-// The pre-signed download never carries gateway credentials, on any hop:
-// the first host redirects to a second server and both record headers.
 func TestDownloadNeverSendsGatewayAuth(t *testing.T) {
 	type hop struct{ authorization, apiKey string }
 	var hops []hop
@@ -218,8 +211,6 @@ func TestDownloadRejectsOversize(t *testing.T) {
 }
 
 func TestDownloadFailureIsChargedWithoutSignature(t *testing.T) {
-	// Um 404 nao repete (1 tentativa) e, como a geracao ja foi cobrada no 200,
-	// o erro diz isso em portugues: sem a assinatura, com o caminho redigido.
 	const secret = "X-Amz-Signature=LEAKME123"
 	var hits int
 	var server *httptest.Server
@@ -309,7 +300,6 @@ func TestEstimateGenerateQuotesBothCurrencies(t *testing.T) {
 	if estimate.PriceUSD != "0.09" || estimate.PriceBRL != "0.4635" {
 		t.Fatalf("prices = %+v", estimate)
 	}
-	// 86.0 - 0.4635 = 85.5365 exact.
 	if estimate.PaidAfterBRL != "85.5365" {
 		t.Fatalf("PaidAfterBRL = %q, want 85.5365", estimate.PaidAfterBRL)
 	}
@@ -347,7 +337,6 @@ func TestEstimateGenerateFailsWithoutPriceOrBalance(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "saldo recarregado insuficiente") {
 		t.Fatalf("short balance error = %q", err.Error())
 	}
-	// Default resolution applies when empty.
 	estimate, err := EstimateGenerate(full, "", balance)
 	if err != nil {
 		t.Fatalf("empty resolution must default: %v", err)
@@ -418,10 +407,6 @@ func TestDecimalValidation(t *testing.T) {
 }
 
 func TestDownloadTransportFailureRedactsSignedURL(t *testing.T) {
-	// A conexao cai no meio do download: o *url.Error repete a URL assinada
-	// inteira, entao o erro de cada tentativa mostra so a causa. Chama o
-	// download direto porque o retry engole os erros intermediarios e o erro
-	// final nao carrega URL alguma.
 	const secret = "X-Amz-Signature=LEAKME123"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hijacker, ok := w.(http.Hijacker)

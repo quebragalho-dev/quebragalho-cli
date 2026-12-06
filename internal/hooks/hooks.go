@@ -23,15 +23,12 @@ type ConfigSource string
 type AuditStatus string
 
 const (
-	EventBeforeTool      Event = "beforeTool"
-	EventAfterTool       Event = "afterTool"
-	EventSessionStart    Event = "sessionStart"
-	EventSessionEnd      Event = "sessionEnd"
-	EventSpecialistStart Event = "specialistStart"
-	EventSpecialistStop  Event = "specialistStop"
-	// EventPermissionRequest and EventAskUser are advisory: they fire just before
-	// QG waits on the user (a tool approval or an ask_user question) so a host
-	// such as an IDE can tell that the agent is blocked on input.
+	EventBeforeTool        Event = "beforeTool"
+	EventAfterTool         Event = "afterTool"
+	EventSessionStart      Event = "sessionStart"
+	EventSessionEnd        Event = "sessionEnd"
+	EventSpecialistStart   Event = "specialistStart"
+	EventSpecialistStop    Event = "specialistStop"
 	EventPermissionRequest Event = "permissionRequest"
 	EventAskUser           Event = "askUser"
 )
@@ -106,9 +103,7 @@ type LoadOptions struct {
 	Env               map[string]string
 	UserConfigPath    string
 	ProjectConfigPath string
-	// ExcludeProject drops the project layer (./.qg/hooks.json) so only the
-	// user layer loads. Its zero value (false) preserves the user+project merge.
-	ExcludeProject bool
+	ExcludeProject    bool
 }
 
 type StoreOptions struct {
@@ -268,8 +263,6 @@ func WriteConfig(path string, config Config) error {
 	if err != nil {
 		return err
 	}
-	// Durable publish: fsync before the atomic rename (with retry on transient
-	// Windows sharing violations) so a power loss cannot leave an empty file.
 	if err := fsutil.WriteFileAtomically(resolved, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
@@ -310,8 +303,6 @@ func (store *ConfigStore) Upsert(hook Definition) (Definition, error) {
 		return Definition{}, err
 	}
 	raw := definitionToRaw(hook)
-	// Upsert treats the zero-value Enabled field as omitted so new hooks default
-	// to enabled. Disable persisted hooks explicitly with SetEnabled.
 	if !hook.Enabled {
 		delete(raw, "enabled")
 	}
@@ -482,9 +473,6 @@ func (store *AuditStore) AppendCompleted(input AppendCompletedInput) (AuditEvent
 	})
 }
 
-// ReadEvents deliberately does not acquire store.mu. append holds store.mu while
-// writing a single O_APPEND JSONL record, and lock-free readers may miss or skip
-// an in-progress append while still avoiding deadlocks with append's read step.
 func (store *AuditStore) ReadEvents() ([]AuditEvent, error) {
 	data, err := os.ReadFile(store.auditPath)
 	if err != nil {
@@ -512,11 +500,6 @@ func (store *AuditStore) append(event AuditEvent) (AuditEvent, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
-	// Cross-process lock around the read-then-append. store.mu only serializes
-	// THIS process; the audit log is a shared global file, so without a
-	// cross-process lock two processes could both read sequence N via
-	// lastSequence() and both write N+1 (duplicate sequences). Held only for the
-	// millisecond read+append, mirroring the cron/oauth file locks.
 	unlock, err := store.lockAudit()
 	if err != nil {
 		return AuditEvent{}, err
@@ -551,13 +534,6 @@ func (store *AuditStore) append(event AuditEvent) (AuditEvent, error) {
 	return event, nil
 }
 
-// lastSequence returns the Sequence of the last record in the append-only audit
-// log (or 0 when empty/absent). It reads only the file's TAIL rather than the
-// whole file, so append stays O(1) instead of O(n) per call (the previous code
-// re-read and scanned every event on every append → O(n²) over a session). It
-// reads fresh from disk each time so a concurrent process's prior appends are
-// observed; the read-then-append is made atomic across processes by the caller's
-// lockAudit — store.mu alone would not prevent a cross-process sequence collision.
 func (store *AuditStore) lastSequence() (int, error) {
 	file, err := os.Open(store.auditPath)
 	if err != nil {
@@ -581,8 +557,6 @@ func (store *AuditStore) lastSequence() (int, error) {
 		start = 0
 	}
 	buf := make([]byte, size-start)
-	// ReadAt may return io.EOF with a short read if the file shrank between Stat
-	// and here; treat EOF as non-fatal and use only the bytes actually read.
 	n, rerr := file.ReadAt(buf, start)
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
 		return 0, rerr
@@ -598,8 +572,6 @@ func (store *AuditStore) lastSequence() (int, error) {
 	if idx := strings.LastIndexByte(text, '\n'); idx >= 0 {
 		text = strings.TrimSpace(text[idx+1:])
 	} else if start > 0 {
-		// The last record is longer than the tail window (rare) — fall back to a
-		// full scan so the sequence stays correct.
 		return store.lastSequenceFullScan()
 	}
 	if text == "" {
@@ -894,12 +866,10 @@ func requiredID(obj map[string]any, field string) (string, error) {
 	return value, nil
 }
 
-// KnownEvents returns the hook events QG recognizes, in dispatch order.
 func KnownEvents() []Event {
 	return []Event{EventBeforeTool, EventAfterTool, EventSessionStart, EventSessionEnd, EventSpecialistStart, EventSpecialistStop, EventPermissionRequest, EventAskUser}
 }
 
-// IsValidEvent reports whether event is one QG recognizes.
 func IsValidEvent(event Event) bool {
 	for _, known := range KnownEvents() {
 		if event == known {

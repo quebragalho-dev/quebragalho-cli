@@ -14,9 +14,6 @@ type selectableListOptions struct {
 
 const selectableListAnchorRow = 3
 
-// listScroll stores a mouse-pinned scroll start for a selectable list. When
-// unpinned (the zero value, and after any keyboard/wheel/filter action), list
-// rendering falls back to selectableListStart's 3-row anchor.
 type listScroll struct {
 	start  int
 	pinned bool

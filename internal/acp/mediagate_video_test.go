@@ -18,8 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// acpVideoGateway serves a video catalog, balance and creations. Counters
-// prove what the run did and did not touch.
 type acpVideoGateway struct {
 	modelsHits      *int32
 	generationsHits *int32
@@ -51,9 +49,6 @@ func (fake *acpVideoGateway) handler() http.Handler {
 	return mux
 }
 
-// TestACPMediaVideoRefusedWithoutTracker: ACP wires the video tool without a
-// follower, so even a named model is refused in Portuguese before any network
-// use or approval prompt.
 func TestACPMediaVideoRefusedWithoutTracker(t *testing.T) {
 	root := t.TempDir()
 	var modelsHits, generationsHits int32

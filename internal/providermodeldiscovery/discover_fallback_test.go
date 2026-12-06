@@ -15,9 +15,6 @@ func TestDiscoverCatalogFallsBackWhenLiveIDsUnusable(t *testing.T) {
 		if r.URL.Path != "/v1/models" {
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 		}
-		// 200, but only known non-coding ids: the filtered live list is empty,
-		// so the result must fall back to the fixed catalog (M11), not collapse
-		// to an empty list.
 		_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"},{"id":"text-embedding-3-large"}]}`))
 	}))
 	defer server.Close()

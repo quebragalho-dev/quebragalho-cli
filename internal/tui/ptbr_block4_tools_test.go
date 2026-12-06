@@ -10,7 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// /tools lista o catálogo em português, sem vazar o texto antigo.
 func TestPTBRToolsCommand(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(".", nil))
@@ -44,7 +43,6 @@ func TestPTBRToolsCommand(t *testing.T) {
 		}
 	}
 
-	// Sem ferramentas, o cartão vazio também fala português.
 	empty := model{}.toolsText()
 	for _, want := range []string{"Ferramentas", "0 registradas", "nenhuma ferramenta disponível"} {
 		if !strings.Contains(empty, want) {

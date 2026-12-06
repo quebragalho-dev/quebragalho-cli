@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// While the agent waits before a model-call retry, the working line shows the
-// summarized error, a live countdown and the attempt counter.
 func TestRetryWaitShowsCountdownOnWorkingLine(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return base }}
@@ -32,13 +30,11 @@ func TestRetryWaitShowsCountdownOnWorkingLine(t *testing.T) {
 		}
 	}
 
-	// The countdown is live: 70s later it reads 2s.
 	m.now = func() time.Time { return base.Add(70 * time.Second) }
 	if line := plainRender(t, m.workingStatusLine()); !strings.Contains(line, "2s") {
 		t.Fatalf("countdown must advance with the clock, got %q", line)
 	}
 
-	// The run settling clears the wait state.
 	updated, _ = m.Update(agentRetryClearMsg{runID: 3})
 	m = updated.(model)
 	if m.retryWait != nil {
@@ -64,8 +60,6 @@ func TestFormatRetryCountdown(t *testing.T) {
 	}
 }
 
-// A discarded attempt's partial text vanishes from the live response: the
-// retry streams the answer whole, so keeping the partial would show it twice.
 func TestDiscardedPartialVanishesFromLiveText(t *testing.T) {
 	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return base }}

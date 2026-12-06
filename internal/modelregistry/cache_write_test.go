@@ -7,20 +7,17 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// A premium cache-write rate prices cache-creation tokens separately from the
-// uncached input and the discounted cache-read.
 func TestCalculateCostCacheWritePremium(t *testing.T) {
 	model := ModelEntry{
 		ID: "test-cw", Provider: ProviderAnthropic,
 		Cost: ModelCost{Currency: "USD", InputPerMillion: 10, OutputPerMillion: 30, CachedInputPerMillion: 1, CacheWritePerMillion: 12.5},
 	}
-	// 1M total input = 600k uncached + 300k cache-read + 100k cache-write.
 	usage := qgruntime.Usage{InputTokens: 1_000_000, CachedInputTokens: 300_000, CacheWriteTokens: 100_000, OutputTokens: 200_000}
 	cost, err := CalculateCost(model, usage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := 6.00 /*uncached 600k@10*/ + 0.30 /*read 300k@1*/ + 1.25 /*write 100k@12.5*/ + 6.00 /*out 200k@30*/
+	want := 6.00 + 0.30 + 1.25 + 6.00
 	if math.Abs(cost.TotalCost-want) > 1e-9 {
 		t.Fatalf("total = %v, want %v", cost.TotalCost, want)
 	}
@@ -29,8 +26,6 @@ func TestCalculateCostCacheWritePremium(t *testing.T) {
 	}
 }
 
-// Without a configured cache-write rate, cache-write tokens fall back to the full
-// input rate (the prior behavior) — no regression for models lacking the rate.
 func TestCalculateCostCacheWriteFallsBackToInputRate(t *testing.T) {
 	model := ModelEntry{ID: "test", Provider: ProviderOpenAI, Cost: ModelCost{Currency: "USD", InputPerMillion: 10, OutputPerMillion: 30}}
 	usage := qgruntime.Usage{InputTokens: 1_000_000, CacheWriteTokens: 100_000, OutputTokens: 0}
@@ -38,7 +33,7 @@ func TestCalculateCostCacheWriteFallsBackToInputRate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(cost.TotalCost-10.0) > 1e-9 { // all 1M input at 10/1e6
+	if math.Abs(cost.TotalCost-10.0) > 1e-9 {
 		t.Fatalf("total = %v, want 10.0 (cache-write folds into input when unpriced)", cost.TotalCost)
 	}
 	if cost.CacheWriteTokens != 0 {

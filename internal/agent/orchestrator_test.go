@@ -144,8 +144,6 @@ func TestDetectOrchestratorsDeclaredSkipsHeuristic(t *testing.T) {
 }
 
 func TestDetectOrchestratorsIgnoresUbiquitousDeclared(t *testing.T) {
-	// Each skill is named by the variable it declares, so the declaration
-	// passes the belonging rule and only the ubiquitous list can reject it.
 	skills := []SkillInfo{
 		{Name: "home", Environments: []string{"HOME"}},
 		{Name: "tmux", Environments: []string{"TMUX"}},
@@ -196,7 +194,6 @@ func TestDetectOrchestratorsDeclaredMustBelongToSkill(t *testing.T) {
 }
 
 func TestDetectOrchestratorsHeuristicSkipsUbiquitousKeys(t *testing.T) {
-	// WT_SESSION is ubiquitous: a skill named "wt" must not match it.
 	got := DetectOrchestrators([]SkillInfo{{Name: "wt"}}, map[string]string{"WT_SESSION": "x"})
 	if len(got) != 0 {
 		t.Fatalf("ubiquitous heuristic key must not match, got %+v", got)
@@ -210,9 +207,6 @@ func TestDeclarationBelongsToSkillFoldCase(t *testing.T) {
 	if declarationBelongsToSkill("kestrel_hub_MARK", "KESTREL_HUB", false) {
 		t.Fatalf("exact mode must not ignore letter case")
 	}
-	// The underscore boundary: KITE_RELAYSOCKET belongs by prefix, while a
-	// bare RELAYSOCKET belongs to nothing — without the "_" guard the second
-	// case would match as a suffix.
 	if !declarationBelongsToSkill("KITE_RELAYSOCKET", "KITE", false) {
 		t.Fatalf("skill-name prefix must belong")
 	}
@@ -269,8 +263,6 @@ func TestMatchOrchestratorFoldCaseLookup(t *testing.T) {
 	}
 }
 
-// Windows mode ignores letter case in belonging and lookup; exact mode does
-// not. Ubiquitous variables stay blocked in both modes.
 func TestMatchOrchestratorWindowsMode(t *testing.T) {
 	cases := []struct {
 		skill   SkillInfo

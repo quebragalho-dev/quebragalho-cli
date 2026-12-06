@@ -44,13 +44,11 @@ const (
 	InputMessage InputType = "message"
 )
 
-// Display is a compact structured summary of a tool result.
 type Display struct {
 	Summary string `json:"summary,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 }
 
-// CheckpointInfo describes a captured file checkpoint or an applied restore.
 type CheckpointInfo struct {
 	Sequence      int      `json:"sequence,omitempty"`
 	Tool          string   `json:"tool,omitempty"`
@@ -115,9 +113,6 @@ type InputEvent struct {
 	Images        []InputImage `json:"images,omitempty"`
 }
 
-// InputImage carries a base64-encoded image attached to a stream-json
-// message event. MediaType is a MIME type (e.g. "image/png"); Data is the
-// standard base64 encoding of the raw image bytes (no data: URI prefix).
 type InputImage struct {
 	MediaType string `json:"mediaType"`
 	Data      string `json:"data"`
@@ -206,24 +201,12 @@ func ResolvePrompt(events []InputEvent) (string, error) {
 	return strings.Join(parts, "\n\n"), nil
 }
 
-// maxStreamImageBytes is the single-image cap for stream-json input, shared
-// with imageinput.MaxImageBytes (the same per-image decoded-size limit the
-// CLI --image path and the TUI attachment path enforce) so every input
-// surface rejects oversized images at the same bound. Kept as a local alias
-// so the protocol error text keeps naming the stream-json surface.
 const maxStreamImageBytes = imageinput.MaxImageBytes
 
-// ResolveImages decodes every base64 image attached to the input events into
-// raw-byte ImageBlocks. Each image's media type is normalized and validated
-// against the supported allow-list, and its decoded size is capped. Returns nil
-// when no events carry images.
 func ResolveImages(events []InputEvent) ([]qgruntime.ImageBlock, error) {
 	var images []qgruntime.ImageBlock
 	for _, event := range events {
 		for _, image := range event.Images {
-			// Reject an oversized payload from the ENCODED length BEFORE decoding,
-			// so a multi-gigabyte base64 blob is never allocated just to be capped
-			// after the fact. DecodedLen is the upper bound on the decoded size.
 			if base64.StdEncoding.DecodedLen(len(image.Data)) > maxStreamImageBytes {
 				return nil, ProtocolError{fmt.Sprintf("Stream-json image exceeds the %d byte limit.", maxStreamImageBytes)}
 			}
@@ -231,8 +214,6 @@ func ResolveImages(events []InputEvent) ([]qgruntime.ImageBlock, error) {
 			if err != nil {
 				return nil, ProtocolError{fmt.Sprintf("Stream-json image data is not valid base64: %s", err.Error())}
 			}
-			// Backstop: the exact decoded length (padding makes DecodedLen an upper
-			// bound) must also stay within the cap.
 			if len(data) > maxStreamImageBytes {
 				return nil, ProtocolError{fmt.Sprintf("Stream-json image exceeds the %d byte limit.", maxStreamImageBytes)}
 			}
@@ -308,19 +289,8 @@ func isValidID(value string) bool {
 }
 
 var secretPatterns = []*regexp.Regexp{
-	// OpenAI-style keys: anchor on a word boundary and require a 16-char body
-	// so "sk-" inside ordinary words (e.g. "task-list") or short fragments is
-	// never redacted while real keys ("sk-proj-…", "sk-…") still are.
-	// Digit-free kebab-case matches (sk-learn-…) are dropped by the filter in
-	// redactString unless they carry a known OpenAI-issued prefix.
 	regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`),
-	// api_key=/api-key:/apiKey "…": require a real assignment delimiter (= or :) and
-	// a credential-length body so ordinary prose ("the api_key: setting", "apiKey
-	// value spans…") is not mangled — a bare space after the marker no longer counts
-	// as a delimiter. (AUDIT-M1)
 	regexp.MustCompile(`(?i)(api[_-]?key)\s*[=:]\s*["']?[A-Za-z0-9._-]{12,}`),
-	// Bearer tokens: require a credential-length token so prose such as
-	// "bearer of bad news" or "bearer token" is not mistaken for a secret.
 	regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._-]{16,}`),
 }
 
@@ -399,9 +369,6 @@ func redactString(value string) string {
 					return match[:len(prefix)] + "[REDACTED]"
 				}
 			}
-			// Drop digit-free kebab-case false positives (sk-learn-…),
-			// mirroring secrets.Scan: known OpenAI-issued prefixes are
-			// always credentials even without a digit.
 			if strings.HasPrefix(match, "sk-") && !knownOpenAIKeyPrefix(match) &&
 				!secretMatchHasDigit(match) && strings.Contains(strings.TrimPrefix(match, "sk-"), "-") {
 				return match
@@ -412,15 +379,12 @@ func redactString(value string) string {
 	return redacted
 }
 
-// knownOpenAIKeyPrefix mirrors secrets.knownOpenAIKeyPrefix: known
-// OpenAI-issued forms redact even with an alphabet-only body.
 func knownOpenAIKeyPrefix(match string) bool {
 	return strings.HasPrefix(match, "sk-proj-") ||
 		strings.HasPrefix(match, "sk-svcacct-") ||
 		strings.HasPrefix(match, "sk-admin-")
 }
 
-// secretMatchHasDigit mirrors secrets.containsDigit.
 func secretMatchHasDigit(s string) bool {
 	for _, r := range s {
 		if r >= '0' && r <= '9' {

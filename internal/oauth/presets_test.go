@@ -11,7 +11,6 @@ func TestScopesOrPresetReturnsACopy(t *testing.T) {
 	if len(got) != 2 || got[0] != "openid" {
 		t.Fatalf("got %v, want the preset scopes", got)
 	}
-	// Mutating the result must not bleed into the shared preset slice.
 	got[0] = "MUTATED"
 	if preset[0] != "openid" {
 		t.Fatalf("scopesOrPreset aliased the shared preset slice: %v", preset)
@@ -20,8 +19,6 @@ func TestScopesOrPresetReturnsACopy(t *testing.T) {
 
 func TestResolveConfigUsesXAIPreset(t *testing.T) {
 	r := NewRegistry()
-	// Presets are opt-in; with QG_OAUTH_ALLOW_PRESETS set and no other env vars
-	// the preset supplies everything.
 	cfg, flow, err := r.ResolveConfig("xai", map[string]string{"QG_OAUTH_ALLOW_PRESETS": "1"})
 	if err != nil {
 		t.Fatalf("ResolveConfig(xai): %v", err)
@@ -46,16 +43,11 @@ func TestResolveConfigUsesXAIPreset(t *testing.T) {
 	}
 }
 
-// envWithPresetsAllowed lets a caller (the wizard / CLI login / runtime refresh)
-// opt into the preset without exporting QG_OAUTH_ALLOW_PRESETS: an otherwise-inert
-// xAI config now resolves from the baked-in preset.
 func TestEnvWithPresetsAllowedEnablesPreset(t *testing.T) {
 	r := NewRegistry()
-	// Baseline: a hermetic empty map keeps the preset inert.
 	if _, _, err := r.ResolveConfig("xai", map[string]string{}); err == nil {
 		t.Fatal("xai should not resolve without the opt-in")
 	}
-	// The helper forces the opt-in so the preset resolves.
 	cfg, _, err := r.ResolveConfig("xai", envWithPresetsAllowed(map[string]string{}))
 	if err != nil {
 		t.Fatalf("envWithPresetsAllowed should enable the xai preset: %v", err)
@@ -65,9 +57,6 @@ func TestEnvWithPresetsAllowedEnablesPreset(t *testing.T) {
 	}
 }
 
-// The helper copies the base map (never mutating it) and keeps QG_OAUTH_<NAME>_*
-// overrides — critical because envstr.Value treats a non-nil map as hermetic, so a
-// partial map would silently drop them.
 func TestEnvWithPresetsAllowedPreservesOverrides(t *testing.T) {
 	base := map[string]string{"QG_OAUTH_XAI_CLIENT_ID": "custom-id"}
 	env := envWithPresetsAllowed(base)
@@ -107,7 +96,6 @@ func TestResolveConfigEnvOverridesPreset(t *testing.T) {
 	if flow != FlowDevice {
 		t.Fatalf("env should override flow, got %q", flow)
 	}
-	// A field not overridden still comes from the preset.
 	if cfg.TokenEndpoint != "https://auth.x.ai/oauth2/token" {
 		t.Fatalf("non-overridden token endpoint = %q", cfg.TokenEndpoint)
 	}
@@ -120,9 +108,6 @@ func TestResolveConfigNoPresetStillRequiresEnv(t *testing.T) {
 	}
 }
 
-// Without the opt-in flag the xAI preset must stay inert: no third-party client
-// identity is baked into the default credential path, and the error points the
-// user at the opt-in.
 func TestResolveConfigPresetInertWithoutOptIn(t *testing.T) {
 	r := NewRegistry()
 	_, _, err := r.ResolveConfig("xai", map[string]string{})
@@ -134,10 +119,6 @@ func TestResolveConfigPresetInertWithoutOptIn(t *testing.T) {
 	}
 }
 
-// Hugging Face ships endpoints + scopes + issuer pre-filled but no global
-// client_id (HF requires a one-time app registration). With no env vars the
-// preset stays inert — the error points the user at the env var to set — even
-// though endpoints, issuer, and scopes are pre-filled.
 func TestResolveConfigHuggingFaceRequiresClientID(t *testing.T) {
 	r := NewRegistry()
 	_, _, err := r.ResolveConfig("huggingface", map[string]string{"QG_OAUTH_ALLOW_PRESETS": "1"})
@@ -149,8 +130,6 @@ func TestResolveConfigHuggingFaceRequiresClientID(t *testing.T) {
 	}
 }
 
-// With the env-supplied client_id, the preset resolves fully (endpoints +
-// scopes + issuer + flow come from the preset; client_id from env).
 func TestResolveConfigHuggingFaceWithEnvClientID(t *testing.T) {
 	r := NewRegistry()
 	env := map[string]string{
@@ -179,9 +158,6 @@ func TestResolveConfigHuggingFaceWithEnvClientID(t *testing.T) {
 	}
 }
 
-// ChatGPT (Codex) ships a baked-in client_id (the public Codex CLI identity),
-// so the preset resolves without env. The flow is loopback because the Codex
-// backend requires a browser; there is no device-code path.
 func TestResolveConfigChatGPTPreset(t *testing.T) {
 	r := NewRegistry()
 	cfg, flow, err := r.ResolveConfig("chatgpt", map[string]string{"QG_OAUTH_ALLOW_PRESETS": "1"})
@@ -200,9 +176,6 @@ func TestResolveConfigChatGPTPreset(t *testing.T) {
 	if flow != FlowLoopback {
 		t.Fatalf("flow = %q, want loopback (Codex requires a browser)", flow)
 	}
-	// The preset must request the base OIDC scopes AND the api.connectors scopes
-	// the ChatGPT authorize endpoint requires (without them it rejects the flow
-	// with authorize_hydra_invalid_request).
 	allowedScopes := map[string]bool{
 		"openid": true, "profile": true, "email": true, "offline_access": true,
 		"api.connectors.read": true, "api.connectors.invoke": true,
@@ -224,7 +197,6 @@ func TestResolveConfigChatGPTPreset(t *testing.T) {
 			t.Fatalf("missing required scope %q in %v", required, cfg.Scopes)
 		}
 	}
-	// No device endpoint — the ChatGPT flow is loopback-only.
 	if cfg.DeviceAuthorizationEndpoint != "" {
 		t.Fatalf("device endpoint = %q, want empty (Codex has no device flow)", cfg.DeviceAuthorizationEndpoint)
 	}

@@ -1,9 +1,3 @@
-// Testes de aceitação do cache de prefixo (cache alto sem perder qualidade),
-// escritos a partir do comportamento esperado e não da implementação.
-//
-// Superfície: agent.Run com provider dublê que captura o CompletionRequest
-// real. Nenhum símbolo novo. Os dois são guardas de qualidade (verdes no dev);
-// o teste-ouro do prefixo mora no TUI (internal/tui/accept_cache_prefix_test.go).
 package agent
 
 import (
@@ -28,8 +22,6 @@ func acceptCacheHermetic(t *testing.T) {
 	t.Setenv("QG_TOOL_OUTPUT_CEILING_TOKENS", "")
 }
 
-// acceptCacheWorkspace cria um workspace com git, AGENTS.md e um arquivo de
-// código. O store de grants fica fora do workspace para não entrar no repomap.
 func acceptCacheWorkspace(t *testing.T) (string, *sandbox.Engine) {
 	t.Helper()
 	acceptCacheHermetic(t)
@@ -54,8 +46,6 @@ func acceptWrite(t *testing.T, dir, name, data string) {
 	}
 }
 
-// acceptApprovedPrefix é único: o system já cita "go test" na política de
-// confirmação, então um comando comum não provaria de onde veio o texto.
 const acceptApprovedPrefix = "qgaccept probe"
 
 func acceptGrantProbe(t *testing.T, engine *sandbox.Engine) {
@@ -78,9 +68,6 @@ func acceptCacheOptions(dir string) Options {
 	}
 }
 
-// Aprovações que já existiam antes de a conversa começar podem ficar no
-// system, congeladas, e nada do que o modelo recebe é removido. Guarda: falha
-// se a aprovação sair do system sem chegar ao sufixo.
 func TestAcceptApprovalFromBeforeConversationReachesModel(t *testing.T) {
 	dir, engine := acceptCacheWorkspace(t)
 	acceptGrantProbe(t, engine)
@@ -101,8 +88,6 @@ func TestAcceptApprovalFromBeforeConversationReachesModel(t *testing.T) {
 	t.Fatalf("qualidade: a aprovação %q concedida antes da conversa não chegou ao modelo (nem no system nem no sufixo)", acceptApprovedPrefix)
 }
 
-// acceptBulkTool devolve uma saída grande, não comprimível, abaixo dos tetos
-// de hoje (16.000 tokens ~ 64.000 bytes). Cada linha é única.
 type acceptBulkTool struct{ output string }
 
 func (acceptBulkTool) Name() string        { return "accept_bulk" }
@@ -117,9 +102,6 @@ func (tool acceptBulkTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK, Output: tool.output}
 }
 
-// Invariante de qualidade: o cache nunca pode cortar ou encurtar saída de
-// ferramenta nem baixar o effort. Guarda de regressão: falha se o teto de
-// saída cair ou o effort mudar.
 func TestAcceptQualityToolOutputUncutAndEffortKept(t *testing.T) {
 	acceptCacheHermetic(t)
 	var b strings.Builder

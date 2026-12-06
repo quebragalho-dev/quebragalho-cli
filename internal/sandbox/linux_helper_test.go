@@ -300,11 +300,6 @@ func TestLinuxBwrapSkipsMissingCredentialBaselines(t *testing.T) {
 	assertArgsContainSequence(t, plan.Args, "--perms", "000", "--tmpfs", normalizedCredential, "--remount-ro", normalizedCredential)
 }
 
-// TestLinuxBwrapCreatesOwnedCredentialDirsBeforeMasking covers the long-lived
-// session race: bubblewrap cannot mount over a path that does not exist, so a
-// store written after the namespace was assembled would stay readable through
-// the live read-only host-root bind. QG's own directories are therefore
-// created up front and masked, unlike third-party stores it must not create.
 func TestLinuxBwrapCreatesOwnedCredentialDirsBeforeMasking(t *testing.T) {
 	root := t.TempDir()
 	ownedDir := filepath.Join(root, "config", "qg")
@@ -334,10 +329,6 @@ func TestLinuxBwrapCreatesOwnedCredentialDirsBeforeMasking(t *testing.T) {
 	}
 }
 
-// TestLinuxBwrapKeepsCarveoutsReachableInsideMaskedDir covers the user plugin
-// root inside the denied QG config directory: the mask has to keep the
-// traverse bit and re-bind the carveout, otherwise an installed user plugin
-// cannot be executed through the sandbox at all.
 func TestLinuxBwrapKeepsCarveoutsReachableInsideMaskedDir(t *testing.T) {
 	root := t.TempDir()
 	credentialDir := filepath.Join(root, "config", "qg")
@@ -359,8 +350,6 @@ func TestLinuxBwrapKeepsCarveoutsReachableInsideMaskedDir(t *testing.T) {
 	plan := buildLinuxBwrapFilesystemPlan(profile)
 	normalizedCredentialDir := normalizeProfilePath(credentialDir)
 	normalizedPluginRoot := normalizeCredentialCarveoutPath(pluginRoot)
-	// 111 rather than 000: a 000 directory cannot be traversed, so the re-bound
-	// subpath below it would be unreachable. Contents stay unlistable either way.
 	assertArgsContainSequence(t, plan.Args, "--perms", "111", "--tmpfs", normalizedCredentialDir)
 	assertArgsContainSequence(t, plan.Args, "--ro-bind", normalizedPluginRoot, normalizedPluginRoot)
 	assertArgsContainSequence(t, plan.Args, "--remount-ro", normalizedCredentialDir)

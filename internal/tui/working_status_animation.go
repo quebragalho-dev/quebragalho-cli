@@ -19,9 +19,6 @@ const (
 	workingDriveDimWindow    = 430 * time.Millisecond
 )
 
-// workingStatusWords are the rotating liveness verbs. Trabalhando stays first
-// so the zero-value model (fixtures without beginRun) keeps showing the brand
-// word, exactly as before; real turns pick a random start in beginRun.
 var workingStatusWords = []string{
 	"Trabalhando",
 	"Quebrando o Galho",
@@ -34,8 +31,6 @@ var workingStatusWords = []string{
 	"Caprichando",
 }
 
-// workingWordSwapInterval is how long one word shows before the next. The swap
-// derives from the turn's elapsed time, so no new ticker is needed.
 const workingWordSwapInterval = 3 * time.Second
 
 const (
@@ -43,8 +38,6 @@ const (
 	workingFireWordAscii = "Cozinhando"
 )
 
-// workingWordStartIndex draws the turn's first word from the turn-start time
-// plus the run ID, both already injected (m.now, runID). No new seam.
 func workingWordStartIndex(startedAt time.Time, runID int) int {
 	n := len(workingStatusWords)
 	if n == 0 {
@@ -61,9 +54,6 @@ func workingWordStartIndex(startedAt time.Time, runID int) int {
 	return index
 }
 
-// workingStatusWord is the label's current word. Reduced motion pins the brand
-// word; otherwise (seed + elapsed/3s) mod N rotates without ever repeating the
-// previous word. A zero turnStartedAt (fixtures) means slot 0.
 func (m model) workingStatusWord() string {
 	if m.reducedMotion {
 		return workingStatusText
@@ -91,15 +81,10 @@ func (m model) workingStatusWord() string {
 	return word
 }
 
-// workingWordAscii reports whether the fire emoji must be dropped. NO_COLOR
-// forces the Ascii profile; TERM=dumb resolves to NoTTY (which already pins
-// reduced motion), so only the Ascii path needs the plain fallback.
 func (m model) workingWordAscii() bool {
 	return m.noColor || lipgloss.Writer.Profile == colorprofile.Ascii
 }
 
-// workingLabelCacheKey is the full animated-label identity: wave phase, word,
-// and color profile. Theme swaps clear the table in applyTheme.
 type workingLabelCacheKey struct {
 	phase   int
 	word    string
@@ -135,8 +120,6 @@ const (
 	workingDriveBright
 )
 
-// workingStatusIndicator renders a compact moving 3×3 chevron. Braille keeps
-// the grid in one transcript row while preserving its actual changing shape.
 func (m model) workingStatusIndicator() string {
 	if m.reducedMotion {
 		return ""
@@ -169,10 +152,6 @@ func (m model) workingStatusIndicator() string {
 	return out.String()
 }
 
-// workingStatusLabel continues the same wave after the grid. The first letter
-// starts immediately after the final grid column, making one animation travel
-// cleanly from the loader into the active label. The fire emoji keeps its own
-// color (no wave style) while still occupying its 2 columns.
 func (m model) workingStatusLabel() string {
 	if m.reducedMotion {
 		return qgTheme.ink.Render(workingStatusText)
@@ -233,9 +212,6 @@ func workingDriveBrailleBit(column, row int) int {
 	}
 }
 
-// workingDriveLevelAt computes one shared pulse track. A new grid front starts
-// while the final label character still fades, so there is no dead blink between
-// loops. The same timing function drives both the 3×3 grid and Working.
 func workingDriveLevelAt(phase int, delay time.Duration) workingDriveLevel {
 	if phase < 0 {
 		phase = 0
@@ -257,9 +233,6 @@ func workingDriveLevelAt(phase int, delay time.Duration) workingDriveLevel {
 	}
 }
 
-// workingDriveStyle gives the grid and label exactly the same theme-aware
-// intensity ramp. The result is legible in ANSI, 256-color, and true-color
-// terminals without painting a background behind either surface.
 func workingDriveStyle(level workingDriveLevel) lipgloss.Style {
 	switch level {
 	case workingDriveBright:

@@ -16,42 +16,10 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// Run budget of the external statusline command and the footer line it is
-// owed. Runs are observed from outside: the script appends one line per
-// run to a log, stamping each line itself with the wall-clock time at run
-// start; the pump parses that stamp instead of stamping when the new line
-// is first noticed, so a slow pump never shrinks a measured gap.
-
-// slRefreshSlack is how far an idle run may trail its refreshMs deadline
-// (pump polling, process start, a loaded machine). The deadline itself is
-// product behavior and is checked against the script's own stamp; the trail
-// is the machine. With every core saturated a run has been measured starting
-// 302ms past its deadline, so 300ms sat exactly on the edge; 750ms keeps
-// headroom without hiding a tick counted from the wrong origin (a doubled
-// period or a chain that never re-armed still reads far outside it).
 const slRefreshSlack = 750 * time.Millisecond
 
-// slTickGapTolerance is how far a measured run-to-run gap may fall short of
-// refreshMs. Both idle-cadence checks use it (R2b forced-to-idle, R2d
-// idle-to-idle): the runs carry the script's own start stamp, so the
-// remaining shortfall is spawn jitter (process start, timer re-arm), which
-// is not symmetric between two runs. The stamp is taken after perl has
-// started, and how late that lands varies per run: measured 8-77ms on an
-// idle machine and up to 166ms with every core saturated, so a pair of runs
-// can differ by more than the smaller figure. 600ms absorbs that on a loaded
-// machine and still keeps the check meaningful (a stale tick refiring at
-// once reads ~0ms).
 const slTickGapTolerance = 600 * time.Millisecond
 
-// slRunLog reads the lines a statusline script appends, one per run. Each
-// line starts with the script's own start stamp
-// (`perl -MTime::HiRes=time`, seconds since the epoch with microsecond
-// resolution, portable across macOS and Linux), followed by a space and the
-// payload the test asserts on; poll splits the two, keeping the stamp in at
-// and the payload in vals. A line without a parseable stamp is kept in bad
-// and reads as the zero time: interval checks must call requireStamps first,
-// so a script that forgot the stamp fails loudly instead of silently
-// falling back to the observation clock.
 type slRunLog struct {
 	path string
 	at   []time.Time
@@ -72,8 +40,6 @@ func (l *slRunLog) poll() {
 	}
 }
 
-// requireStamps fails the test when any observed run line lacks the script
-// start stamp, so interval comparisons never run on a mixed clock.
 func (l *slRunLog) requireStamps(t *testing.T) {
 	t.Helper()
 	if len(l.bad) > 0 {
@@ -81,8 +47,6 @@ func (l *slRunLog) requireStamps(t *testing.T) {
 	}
 }
 
-// slParseRunTime parses the "<epoch> <payload>" stamp the script wrote when
-// the run started, reporting whether the line carried one.
 func slParseRunTime(line string) (time.Time, bool) {
 	head, _, _ := strings.Cut(line, " ")
 	if f, err := strconv.ParseFloat(strings.TrimSpace(head), 64); err == nil && f > 1e9 {
@@ -92,8 +56,6 @@ func slParseRunTime(line string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// slRunValue strips the "<epoch> " stamp, leaving the payload the test
-// asserts on.
 func slRunValue(line string) string {
 	if _, rest, ok := strings.Cut(line, " "); ok {
 		return rest
@@ -101,11 +63,6 @@ func slRunValue(line string) string {
 	return line
 }
 
-// slWarmupPerl runs the stamp interpreter once before the pump starts, so
-// the first measured run does not pay the cold-interpreter cost inside its
-// own start stamp: the stamp is taken after perl finishes loading, and a
-// cold load landing only on run 0 would shrink the first gap. Fails loudly
-// when perl is missing instead of letting every stamp come back empty.
 func slWarmupPerl(t *testing.T) {
 	t.Helper()
 	if err := exec.Command("perl", "-MTime::HiRes=time", "-e", "1").Run(); err != nil {
@@ -122,9 +79,6 @@ func (l *slRunLog) pumpUntil(p *slPump, runs int, timeout time.Duration) bool {
 	return ok
 }
 
-// slChattyProvider answers the prompt "turno n" with many text deltas, a
-// closing marker "FIM-DO-TURNO-n" and one usage report of n*1000+321 input
-// tokens. Side calls (a session title, say) get a bare reply.
 type slChattyProvider struct {
 	deltas int
 }
@@ -160,8 +114,6 @@ func newSLChattyModel(t *testing.T, env slEnv, deltas int) model {
 	return m
 }
 
-// slSubmitTurn sends a prompt and pumps until turn n has landed, returning
-// when the pump saw it land.
 func slSubmitTurn(t *testing.T, p *slPump, runs *slRunLog, n int) time.Time {
 	t.Helper()
 	p.submit(fmt.Sprintf("turno %d", n))
@@ -193,9 +145,6 @@ func slThreeFieldLines() []slLine {
 	return []slLine{{left: []string{"mode"}}, {left: []string{"branch"}}, {left: []string{"cwd"}}}
 }
 
-// A1. With a command configured, its output (or its error) always keeps one
-// of the three footer lines. The fields get the rest, and the last field
-// line gives way first.
 func TestStatusLineAcceptance_CommandKeepsALineUnderThreeFieldLines(t *testing.T) {
 	requireSh(t)
 	for _, tc := range []struct{ name, body, want string }{
@@ -227,8 +176,6 @@ func TestStatusLineAcceptance_CommandKeepsALineUnderThreeFieldLines(t *testing.T
 	}
 }
 
-// A1 in /statusline: the preview of a proposal with three field lines and a
-// script shows the script's dry-run output, as the footer will.
 func TestStatusLineAcceptance_PreviewShowsScriptUnderThreeFieldLines(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -251,16 +198,11 @@ func TestStatusLineAcceptance_PreviewShowsScriptUnderThreeFieldLines(t *testing.
 	}
 }
 
-// R2a. A finished turn causes at most one run, however many events it
-// streams. A turn that lands while a run is in flight gets exactly one
-// follow-up run, and that run sees the end-of-turn state.
 func TestStatusLineAcceptance_TurnCausesOneRunWithEndOfTurnState(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
 	log := filepath.Join(env.root, "runs.log")
 	gate := filepath.Join(env.root, "gate")
-	// Each run logs context.used from its stdin. The first run holds until
-	// the gate opens, so turn 1 lands while it is in flight.
 	command := writeScript(t, env, "uso.sh", `ts=$(perl -MTime::HiRes=time -e 'printf "%.6f\n", time')
 s=$(cat)
 u=$(printf '%s' "$s" | sed -n 's/.*"used":\([0-9a-z]*\).*/\1/p')
@@ -301,15 +243,6 @@ printf 'SL-USED-%s\n' "$u"`)
 	}
 }
 
-// R2b. The idle tick counts refreshMs from the start of the last run,
-// whatever caused it: after a turn-forced run, no tick run comes earlier
-// than refreshMs, and the next idle run comes at refreshMs, not later.
-//
-// The forced run is identified by the context.used it was given (the
-// end-of-turn 1321, as in R2a), not by its position in the log: on a slow
-// machine the turn can land after an idle tick already fired, so position 1
-// would then be that idle run and the forced run — which correctly fires
-// right away — would read as an early tick.
 func TestStatusLineAcceptance_IdleTickCountsFromLastRun(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -326,8 +259,6 @@ printf 'SL-TICK\n'`)
 	if !runs.pumpUntil(p, 1, 5*time.Second) {
 		t.Fatal("the startup run never started")
 	}
-	// The finished turn forces a run whenever it lands; the forced run is
-	// found by its end-of-turn state below, not assumed to be next.
 	runs.pumpFor(p, 250*time.Millisecond)
 	slSubmitTurn(t, p, runs, 1)
 	frame, ok := p.waitFor(3*time.Second, func(string) bool {
@@ -363,15 +294,8 @@ printf 'SL-TICK\n'`)
 	if gap > refresh+slRefreshSlack {
 		t.Errorf("the next idle run came %v after the forced run; the tick must count refreshMs (%v) from the last run start", gap.Round(time.Millisecond), refresh)
 	}
-	// The gap above is already an idle-to-idle gap on the forced phase, so
-	// it also verifies the steady cadence; the exact re-arm math is pinned
-	// by TestStatuslineStaleTickRearmsFromForcedRun instead of a third
-	// wall-clock gap, which would only add slow-CPU flake surface.
 }
 
-// R2c. With the default statusline (no command) no process is spawned for
-// it, at startup, after a turn or while idle. A configured command through
-// the same shim is the control that the shim sees spawns.
 func TestStatusLineAcceptance_DefaultStatusLineSpawnsNoProcess(t *testing.T) {
 	requireSh(t)
 	for _, configured := range []bool{false, true} {
@@ -410,8 +334,6 @@ func TestStatusLineAcceptance_DefaultStatusLineSpawnsNoProcess(t *testing.T) {
 	}
 }
 
-// R2d. Idle, the bar keeps refreshing on its own every refreshMs, and a
-// finished turn refreshes it right away.
 func TestStatusLineAcceptance_IdleRefreshCadenceAndTurnRefresh(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -424,10 +346,6 @@ func TestStatusLineAcceptance_IdleRefreshCadenceAndTurnRefresh(t *testing.T) {
 	if !runs.pumpUntil(p, 1, 5*time.Second) {
 		t.Fatal("the startup run never started")
 	}
-	// Four runs give three idle gaps to measure; the cadence claim itself is
-	// the bounds on those gaps below, so this waits for the runs instead of
-	// racing a fixed window: a loaded machine delays a run, it does not drop
-	// it, and a product that stopped running would still fail there.
 	window := time.Now()
 	if !runs.pumpUntil(p, 4, slSetupWait) {
 		t.Fatalf("refreshMs 1s: want at least 4 idle runs, got %d in %s", len(runs.at), time.Since(window).Round(time.Millisecond))
@@ -448,8 +366,6 @@ func TestStatusLineAcceptance_IdleRefreshCadenceAndTurnRefresh(t *testing.T) {
 		}
 		return time.Time{}, false
 	}
-	// Waiting for the refresh to appear is a condition; how late it came is
-	// the claim checked right after, on the script's own stamp.
 	p.waitFor(slSetupWait, func(string) bool { runs.poll(); _, ok := refreshed(); return ok })
 	runs.requireStamps(t)
 	at, ok := refreshed()

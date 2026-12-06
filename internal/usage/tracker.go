@@ -102,9 +102,6 @@ func NewTracker(options TrackerOptions) *Tracker {
 func (tracker *Tracker) Record(input RecordInput) (Record, error) {
 	model, err := tracker.registry.Require(input.ModelID)
 	if err != nil {
-		// A model served by the gateway but missing from the curated catalog
-		// must not break usage reporting: count its tokens with unknown
-		// (zero) cost instead of failing the record.
 		return tracker.recordUnknownModel(input)
 	}
 	normalized, runtimeUsage, err := Normalize(input.Usage)
@@ -131,11 +128,6 @@ func (tracker *Tracker) Record(input RecordInput) (Record, error) {
 	return record, nil
 }
 
-// recordUnknownModel normalizes usage for a model id the registry does not
-// know without failing: the returned cost is an explicitly unknown (empty,
-// zero) breakdown and the record is not added to the priced tally, so
-// summaries never present a fabricated $0.00. Callers count the tokens
-// through the unpriced path instead.
 func (tracker *Tracker) recordUnknownModel(input RecordInput) (Record, error) {
 	normalized, _, err := Normalize(input.Usage)
 	if err != nil {
@@ -245,9 +237,6 @@ func FormatSummary(summary Summary) string {
 	return fmt.Sprintf("%s %s, %s tokens, %s", comma(summary.RecordCount), requestLabel, comma(summary.TotalTokens), summary.FormattedTotalCost)
 }
 
-// CacheHitRate is the fraction of input tokens served from the provider's prompt
-// cache. CachedInputTokens is clamped to InputTokens in Normalize, so the result is
-// always in [0,1]; it is 0 when no input has been recorded.
 func (summary Summary) CacheHitRate() float64 {
 	if summary.InputTokens <= 0 {
 		return 0
@@ -255,10 +244,6 @@ func (summary Summary) CacheHitRate() float64 {
 	return float64(summary.CachedInputTokens) / float64(summary.InputTokens)
 }
 
-// FormatCacheEfficiency renders the prompt-cache hit rate for display, e.g.
-// "63% (8,200 em cache / 13,100 de entrada)", so a user can see whether cache
-// reads are actually saving work. Returns "n/a" until some input has been
-// recorded.
 func FormatCacheEfficiency(summary Summary) string {
 	if summary.InputTokens <= 0 {
 		return "n/a"

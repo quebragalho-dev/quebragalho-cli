@@ -37,7 +37,6 @@ func TestStripC(t *testing.T) {
 }
 
 func TestStripCSSHasNoLineComments(t *testing.T) {
-	// CSS: only /* */ are comments. A //-looking value must survive untouched.
 	src := "a { color: red; /* DROPBLOCK */ }\n" +
 		"b { background: url(http://x//y); }\n" +
 		"/* DROPWHOLE */\n" +
@@ -84,7 +83,6 @@ func TestStripPython(t *testing.T) {
 }
 
 func TestStripPythonFStringSameQuoteNesting(t *testing.T) {
-	// Python 3.12 same-quote-nested f-string with a # inside must be preserved.
 	src := "v = f\"{d[\"k\"]}# KEEPINNER\"\nz = 3  # DROPREAL\n"
 	r := File("m.py", []byte(src))
 	mustNotContain(t, r.Content, "DROPREAL")
@@ -92,7 +90,6 @@ func TestStripPythonFStringSameQuoteNesting(t *testing.T) {
 }
 
 func TestUnsupportedLangFallsBackToWhitespaceOnly(t *testing.T) {
-	// JS/TS/C++/Rust/shell are intentionally NOT comment-stripped (hazards).
 	for _, f := range []string{"a.js", "a.ts", "a.cpp", "a.rs", "a.sh"} {
 		r := File(f, []byte("x // KEEPJSCOMMENT\n\n\n y\n"))
 		if r.Applied {

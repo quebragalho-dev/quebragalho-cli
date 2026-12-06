@@ -13,8 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// cacheGoldenFixture builds a hermetic workspace: a .git/HEAD the prompt reads
-// directly (no git binary), one AGENTS.md, and one tracked file.
 func cacheGoldenFixture(t *testing.T, branch, guidelines string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -42,13 +40,7 @@ func marshalTools(t *testing.T, defs []qgruntime.ToolDefinition) string {
 	return string(data)
 }
 
-// TestCachePrefixStableAcrossWorkspaceDrift is the spec's golden test: approval
-// of a command prefix, a branch switch, an AGENTS.md edit, and a new file
-// mid-conversation must leave the request's system+tools bytes identical, with
-// the new information carried as a SHORT suffix note.
 func TestCachePrefixStableAcrossWorkspaceDrift(t *testing.T) {
-	// Guidelines grandes de proposito (acima do teto de 8 KiB por arquivo):
-	// so uma nota curta por assunto passa no limite abaixo.
 	bigPadding := strings.Repeat("diretriz operacional complementar.\n", 300)
 	dir := cacheGoldenFixture(t, "main", "NORMAS-v1: responda em portugues.\n"+bigPadding)
 	store, err := sandbox.NewGrantStore(sandbox.StoreOptions{FilePath: filepath.Join(t.TempDir(), "grants.json")})
@@ -70,8 +62,6 @@ func TestCachePrefixStableAcrossWorkspaceDrift(t *testing.T) {
 	firstSystem := first.requests[0].Messages[0].Content
 	firstTools := marshalTools(t, first.requests[0].Tools)
 
-	// Mid-conversation drift, first only the branch changes. A guideline (8 KiB),
-	// o repomap e as aprovals ficam iguais.
 	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/feature-y\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +91,6 @@ func TestCachePrefixStableAcrossWorkspaceDrift(t *testing.T) {
 	if marshalTools(t, got.Tools) != firstTools {
 		t.Fatal("turno 2: tools bytes mudaram apos drift no meio da conversa")
 	}
-	// First only the branch changed. A nota tem so o assunto alterado (env),
-	// nunca o despejo das guidelines de 8 KiB.
 	last := got.Messages[len(got.Messages)-1]
 	if last.Role != qgruntime.MessageRoleUser {
 		t.Fatalf("ultima mensagem = %q, want user", last.Role)
@@ -119,8 +107,6 @@ func TestCachePrefixStableAcrossWorkspaceDrift(t *testing.T) {
 		t.Fatalf("troca de branch nao pode re-despejar as guidelines: %q", last.Content)
 	}
 
-	// Then approval + edicao do AGENTS.md + arquivo novo. A nota carrega o
-	// conteudo novo de cada assunto, sem repetir o conteudo antigo.
 	if _, err := store.GrantCommandPrefix(sandbox.CommandPrefixInput{ToolName: "bash", Prefix: []string{"go", "test"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,9 +146,6 @@ func TestCachePrefixStableAcrossWorkspaceDrift(t *testing.T) {
 	}
 }
 
-// TestCachePrefixSuffixNotesFused requires loop-generated notes that land
-// back-to-back (no assistant message between them) to ride as a single suffix
-// user message instead of several.
 func TestCachePrefixSuffixNotesFused(t *testing.T) {
 	dir := t.TempDir()
 	registry := tools.NewRegistry()
@@ -194,8 +177,6 @@ func TestCachePrefixSuffixNotesFused(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(provider.requests))
 	}
 	second := provider.requests[1].Messages
-	// O fim do request e UMA mensagem de usuario fundida (diagnostico do
-	// turno anterior + aviso de chamada descartada), precedida do tool result.
 	trail := 0
 	for i := len(second) - 1; i >= 0 && second[i].Role == qgruntime.MessageRoleUser; i-- {
 		trail++
@@ -209,9 +190,6 @@ func TestCachePrefixSuffixNotesFused(t *testing.T) {
 	}
 }
 
-// TestCachePrefixContraryCases pins the allowed prefix changes: a fresh run
-// (/clear, new session) rebuilds the system from the current workspace, so the
-// prefix MAY differ from a previous conversation's frozen one.
 func TestCachePrefixContraryCases(t *testing.T) {
 	dir := cacheGoldenFixture(t, "main", "NORMAS-v1.\n")
 	before := buildSystemPromptParts(Options{Cwd: dir}).prompt
@@ -227,9 +205,6 @@ func TestCachePrefixContraryCases(t *testing.T) {
 	}
 }
 
-// Uma diretriz apagada no meio da conversa gera nota de remoção com o
-// rótulo, para o modelo não seguir regra revogada que ainda está no system
-// congelado.
 func TestCachePrefixRemovedGuidelineAnnounced(t *testing.T) {
 	dir := cacheGoldenFixture(t, "main", "NORMAS-v1.\n")
 	sub := filepath.Join(dir, "sub")
@@ -272,9 +247,6 @@ func TestCachePrefixRemovedGuidelineAnnounced(t *testing.T) {
 	}
 }
 
-// Aprovação nova mais estreita que uma linha congelada não some: a
-// comparação é por pertença exata ao conjunto de linhas "- " do congelado,
-// nunca por substring.
 func TestCachePrefixNarrowerApprovalNotSwallowed(t *testing.T) {
 	dir := cacheGoldenFixture(t, "main", "NORMAS-v1.\n")
 	store, err := sandbox.NewGrantStore(sandbox.StoreOptions{FilePath: filepath.Join(t.TempDir(), "grants.json")})

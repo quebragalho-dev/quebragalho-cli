@@ -22,10 +22,6 @@ func TestTrackedLineTotalMatchesReadFileStats(t *testing.T) {
 	}
 }
 
-// A whole-file read, an edit, then a partial re-read must keep the file "seen
-// whole": the writer and reader now agree on the line total, so the partial
-// read accumulates instead of resetting and a later edit far from the re-read
-// window is not refused.
 func TestEditThenPartialReadKeepsWholeFileObservation(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "notes.txt")

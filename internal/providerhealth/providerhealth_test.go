@@ -207,9 +207,6 @@ func TestProbeConnectivityClassifiesTimeout(t *testing.T) {
 }
 
 func TestProbeConnectivityAllowsLocalhostForLocalProvider(t *testing.T) {
-	// AUDIT-H1: a user-configured local provider (loopback base_url) must be reachable
-	// — the probe no longer blocks it pre-network, so `qg setup <local> --verify` /
-	// doctor / providers check can confirm a running Ollama/LM Studio.
 	called := false
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		called = true

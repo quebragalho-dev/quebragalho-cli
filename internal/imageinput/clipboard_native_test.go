@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// A leitura nativa do macOS roda no processo, sem osascript. Estes testes usam
-// um leitor falso e valem em qualquer SO: provam o despacho (nativo primeiro,
-// osascript só de reserva), o prazo e a guarda que impede goroutines empilhadas.
-
-// stubNativeClipboard troca a leitura nativa pela resposta dada.
 func stubNativeClipboard(t *testing.T, read func(imageWithFiles bool) (ClipboardContent, error)) *int {
 	t.Helper()
 	calls := new(int)
@@ -24,8 +19,6 @@ func stubNativeClipboard(t *testing.T, read func(imageWithFiles bool) (Clipboard
 	return calls
 }
 
-// Com a leitura nativa disponível, o osascript não sobe: é isso que tira os
-// 50–100 ms de cada Ctrl+V.
 func TestReadClipboardContentDarwinUsesNativeReaderFirst(t *testing.T) {
 	want := ClipboardContent{Files: []string{"/Users/g/a.pdf"}}
 	osaCalls, _, _ := stubDarwinContent(t, func(string) (string, error) {
@@ -46,8 +39,6 @@ func TestReadClipboardContentDarwinUsesNativeReaderFirst(t *testing.T) {
 	}
 }
 
-// Se o AppKit não carrega, o osascript atual segue como reserva, com a mesma
-// regra e a mesma resposta.
 func TestReadClipboardContentDarwinFallsBackToOsascriptWhenNativeUnavailable(t *testing.T) {
 	osaCalls, _, _ := stubDarwinContent(t, reportReply(t, darwinClipboardReport{
 		Files: []string{"/Users/g/reserva.png"},
@@ -68,8 +59,6 @@ func TestReadClipboardContentDarwinFallsBackToOsascriptWhenNativeUnavailable(t *
 	}
 }
 
-// Prazo estourado na leitura nativa é erro acionável; não cai no osascript, que
-// travaria pelo mesmo motivo e dobraria a espera.
 func TestReadClipboardContentDarwinKeepsNativeTimeout(t *testing.T) {
 	osaCalls, _, _ := stubDarwinContent(t, reportReply(t, darwinClipboardReport{}, false))
 	stubNativeClipboard(t, func(bool) (ClipboardContent, error) {
@@ -85,10 +74,6 @@ func TestReadClipboardContentDarwinKeepsNativeTimeout(t *testing.T) {
 	}
 }
 
-// Leitura presa: o prazo devolve ClipboardTimeoutError no tempo, e enquanto a
-// leitura anterior não terminar, a próxima espera o slot até o prazo e então
-// falha, sem criar outra goroutine. Quando a leitura presa termina, a seguinte
-// volta a funcionar.
 func TestRunClipboardReadDeadlineDoesNotStackReads(t *testing.T) {
 	prevTimeout := clipboardTimeout
 	clipboardTimeout = 50 * time.Millisecond
@@ -117,9 +102,6 @@ func TestRunClipboardReadDeadlineDoesNotStackReads(t *testing.T) {
 	}
 	<-started
 
-	// Ainda presa: a segunda não pode abrir outra goroutine nem chamar stuck.
-	// Roda fora da goroutine do teste para que, se a guarda falhar, o teste
-	// reporte o erro em vez de travar.
 	second := make(chan error, 1)
 	go func() {
 		_, err := runClipboardRead(stuck)
@@ -156,9 +138,6 @@ func TestRunClipboardReadDeadlineDoesNotStackReads(t *testing.T) {
 	}
 }
 
-// Ctrl+V seguido de outro, com a primeira leitura ainda em curso (um TIFF grande
-// leva dezenas de milissegundos): a segunda espera o slot dentro do prazo e as
-// duas dão certo. Antes, a segunda voltava com erro de prazo na hora.
 func TestRunClipboardReadWaitsForSlotWithinDeadline(t *testing.T) {
 	prevTimeout := clipboardTimeout
 	clipboardTimeout = 30 * time.Second
@@ -190,7 +169,6 @@ func TestRunClipboardReadWaitsForSlotWithinDeadline(t *testing.T) {
 	}
 }
 
-// O resultado da leitura chega ao chamador sem alteração.
 func TestRunClipboardReadReturnsResult(t *testing.T) {
 	want := ClipboardContent{Image: []byte("\x89PNG\r\n\x1a\nx"), MediaType: "image/png"}
 	got, err := runClipboardRead(func() (ClipboardContent, error) { return want, nil })
@@ -202,8 +180,6 @@ func TestRunClipboardReadReturnsResult(t *testing.T) {
 	}
 }
 
-// Um pânico dentro da leitura nativa não derruba a TUI: vira indisponível e o
-// osascript assume.
 func TestRunClipboardReadRecoversPanicAsUnavailable(t *testing.T) {
 	_, err := runClipboardRead(func() (ClipboardContent, error) {
 		panic("leitura nativa quebrou")
@@ -211,13 +187,11 @@ func TestRunClipboardReadRecoversPanicAsUnavailable(t *testing.T) {
 	if !errors.Is(err, errNativeClipboardUnavailable) {
 		t.Fatalf("err = %v, want errNativeClipboardUnavailable", err)
 	}
-	// O slot foi liberado: a próxima leitura roda.
 	if _, err := runClipboardRead(func() (ClipboardContent, error) { return ClipboardContent{}, nil }); err != nil {
 		t.Fatalf("leitura seguinte após pânico: err = %v, want none", err)
 	}
 }
 
-// sameClipboardContent compara o conteúdo sem depender de nil versus vazio.
 func sameClipboardContent(a, b ClipboardContent) bool {
 	if a.MediaType != b.MediaType || len(a.Image) != len(b.Image) || len(a.Files) != len(b.Files) {
 		return false

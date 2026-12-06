@@ -5,11 +5,6 @@ import (
 	"testing"
 )
 
-// Audit: QG_NOTIFY_WEBHOOK_URL typically embeds a token (see
-// internal/notify/webhook_wire.go), so sandboxed child processes must not
-// inherit it. The summary variable stays: it is a free-text run label
-// ("nightly audit run"), not a credential, and dropping it would change
-// notification behavior with no security gain.
 func TestScrubSensitiveEnvDropsNotifyWebhookURL(t *testing.T) {
 	env := []string{
 		"PATH=/usr/bin",
@@ -19,7 +14,7 @@ func TestScrubSensitiveEnvDropsNotifyWebhookURL(t *testing.T) {
 		"HOME=/home/u",
 	}
 
-	got := scrubSensitiveEnv(env)
+	got := scrubSensitiveEnvWithHeuristic(env, true)
 	want := []string{
 		"PATH=/usr/bin",
 		"QG_NOTIFY_WEBHOOK_SUMMARY=nightly audit run",

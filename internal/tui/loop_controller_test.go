@@ -36,7 +36,6 @@ func TestStartLoopRegistersAndSchedules(t *testing.T) {
 	if l.mode != loopModeFixed || l.interval != 5*time.Minute || l.prompt != "check the build" {
 		t.Fatalf("unexpected loop %+v", l)
 	}
-	// First iteration is due immediately (nextRunAt == now).
 	if !l.due(now) {
 		t.Errorf("first iteration should be due at creation")
 	}
@@ -66,7 +65,6 @@ func TestSelfPacedUsesModelDelay(t *testing.T) {
 	m := loopTestModel(t, now)
 	m, _ = m.startLoop(loopCommand{action: loopActionStart, mode: loopModeSelfPaced, prompt: "keep tidying"})
 	id := m.loops[0].id
-	// The model carries its chosen next wake in the reply's control line.
 	m = m.advanceLoop(id, "made progress\nLOOP: CONTINUE 10m", nil)
 	if len(m.loops) == 0 {
 		t.Fatal("a CONTINUE control line should keep the loop running")
@@ -92,8 +90,6 @@ func TestFixedLoopIgnoresControlLine(t *testing.T) {
 	m := loopTestModel(t, now)
 	m = startFixedLoop(m, "watch CI", time.Minute)
 	id := m.loops[0].id
-	// A fixed-interval loop never runs the playbook, so a stray control line in the
-	// output is not a completion signal — it keeps its wall-clock cadence.
 	m = m.advanceLoop(id, "LOOP: DONE", nil)
 	if len(m.loops) != 1 {
 		t.Fatal("a fixed-interval loop should ignore a control line and keep running")
@@ -152,13 +148,9 @@ func TestStopLoopByID(t *testing.T) {
 	if len(m.loops) != 1 || m.findLoop(id) != nil {
 		t.Fatalf("stopLoop(%s) should remove exactly that loop", id)
 	}
-	// Stopping one of several loops must keep the poll ticker alive for the rest:
-	// removeLoop kills the ticker, so stopLoop has to re-arm it (jatmn).
 	if cmd == nil || !m.loopTicking {
 		t.Fatal("stopping one of several loops must leave the remaining loop scheduled (ticker re-armed)")
 	}
-	// Bare stop with a single active loop stops that sole loop (parseLoopCommand
-	// leaves the target empty and stopLoop special-cases the one-loop case).
 	soleID := m.loops[0].id
 	m, _ = m.stopLoop("")
 	if len(m.loops) != 0 || m.findLoop(soleID) != nil {
@@ -237,7 +229,6 @@ func TestLoopCommandThroughSubmit(t *testing.T) {
 		t.Fatalf("submitting /loop should start the poll ticker")
 	}
 
-	// /loop stop all through the same path clears it.
 	next.input.SetValue("/loop stop all")
 	updated2, _ := next.Update(testKey(tea.KeyEnter))
 	final := updated2.(model)
@@ -251,7 +242,6 @@ func TestStaleLoopTickIgnored(t *testing.T) {
 	m := loopTestModel(t, now)
 	m = startFixedLoop(m, "x", time.Minute)
 	m.loopSeq = 7
-	// A tick from before the seq changed must be dropped and stop the ticker.
 	updated, cmd := m.Update(loopTickMsg{seq: 3})
 	next := updated.(model)
 	if next.loopTicking {
@@ -327,12 +317,9 @@ func TestValidateLoopTargetRejectsBuiltin(t *testing.T) {
 	if _, ok := m.validateLoopTarget(""); ok {
 		t.Error("an empty target should be rejected")
 	}
-	// A custom command that does not exist is rejected up front, so it is never
-	// scheduled and then re-sent as literal "/…" text on every tick.
 	if _, ok := m.validateLoopTarget("/babysit-prs"); ok {
 		t.Error("an unresolved custom command should be rejected")
 	}
-	// A registered custom command is accepted.
 	m.userCommands = []usercommands.Command{{Name: "babysit-prs", Template: "check the PRs"}}
 	if _, ok := m.validateLoopTarget("/babysit-prs"); !ok {
 		t.Error("an existing custom command should be a valid loop target")
@@ -343,14 +330,10 @@ func TestSelfPacedCommandLoopRejected(t *testing.T) {
 	now := time.Date(2026, 7, 5, 12, 0, 0, 0, time.UTC)
 	m := loopTestModel(t, now)
 	m.userCommands = []usercommands.Command{{Name: "babysit-prs", Template: "check the PRs"}}
-	// A /command with no interval parses as self-paced, but self-paced mode drives
-	// a free-form goal via the playbook + LOOP: protocol, which a command's
-	// expanded template never carries — so a bare self-paced /command is rejected.
 	m, _ = m.startLoop(loopCommand{action: loopActionStart, mode: loopModeSelfPaced, prompt: "/babysit-prs"})
 	if len(m.loops) != 0 {
 		t.Fatal("a bare self-paced /command loop should be rejected (a command loop needs an interval)")
 	}
-	// The same command with an interval (fixed) is accepted.
 	m, _ = m.startLoop(loopCommand{action: loopActionStart, mode: loopModeFixed, prompt: "/babysit-prs", interval: 5 * time.Minute})
 	if len(m.loops) != 1 {
 		t.Fatal("a fixed-interval /command loop should be accepted")
@@ -385,8 +368,6 @@ func TestLoopClearStopsLoopsLikeNew(t *testing.T) {
 	m := loopTestModel(t, now)
 	m = startFixedLoop(m, "x", time.Minute)
 
-	// /clear starts a fresh session like /new: no leave confirm is armed,
-	// the previous session's loops stop with it.
 	m.input.SetValue("/clear")
 	u1, _ := m.Update(testKey(tea.KeyEnter))
 	n1 := u1.(model)
@@ -406,7 +387,6 @@ func TestLeaveConfirmDisarmedByQueuedPrompt(t *testing.T) {
 	m := loopTestModel(t, now)
 	m = startFixedLoop(m, "x", time.Minute)
 
-	// Arm the /exit confirm (same one-shot leave confirm /clear used to arm).
 	m.input.SetValue("/exit")
 	u1, _ := m.Update(testKey(tea.KeyEnter))
 	n1 := u1.(model)
@@ -414,10 +394,6 @@ func TestLeaveConfirmDisarmedByQueuedPrompt(t *testing.T) {
 		t.Fatal("first /exit should arm the confirm")
 	}
 
-	// A plain prompt submitted while a run streams interleaves into that run
-	// via an early return in handleSubmit; it must still disarm the confirm
-	// (the disarm runs before those returns). Otherwise a later /clear would
-	// be treated as the second press.
 	n1.pending = true
 	n1.input.SetValue("a follow-up question")
 	u2, _ := n1.Update(testKey(tea.KeyEnter))

@@ -9,9 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// The operator took the message with Cmd+Enter mid-turn: it must ride the
-// wire to the very next provider request — after this step's tool result,
-// before the model answers — without the turn being interrupted.
 func TestRunInjectsInterleavedMessagesBeforeNextRequest(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(stepEchoTool{})
@@ -69,8 +66,6 @@ func TestRunInjectsInterleavedMessagesBeforeNextRequest(t *testing.T) {
 	if withInterleave == nil {
 		t.Fatal("the next request after the tool result must include the interleaved message")
 	}
-	// The wire shape stays valid: the interleaved message lands after the
-	// tool result and before the final answer.
 	lastTool := -1
 	interleaveIndex := -1
 	for index, message := range result.Messages {
@@ -88,9 +83,6 @@ func TestRunInjectsInterleavedMessagesBeforeNextRequest(t *testing.T) {
 	}
 }
 
-// The loop only injects real operator messages: anything the interleave
-// source hands over with a non-user role, or with blank content, is
-// discarded before the next provider request instead of polluting the wire.
 func TestRunDropsNonUserAndBlankInterleavedMessages(t *testing.T) {
 	for _, interleaved := range []qgruntime.Message{
 		{Role: qgruntime.MessageRoleAssistant, Content: "not an operator message"},

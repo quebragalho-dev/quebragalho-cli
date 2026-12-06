@@ -16,8 +16,6 @@ type PlanItem struct {
 
 type updatePlanTool struct {
 	baseTool
-	// mu guards currentPlan: Run() writes it on the agent goroutine while
-	// CurrentPlan()/ClearPlan() are called from the TUI goroutine (e.g. /plan).
 	mu          sync.Mutex
 	currentPlan []PlanItem
 }
@@ -62,8 +60,7 @@ func NewUpdatePlanTool() *updatePlanTool {
 				Required:             []string{"plan"},
 				AdditionalProperties: false,
 			},
-			safety: readOnlySafety("Updates in-memory planning state only."),
-			// Session plan state — ordering matters across turns.
+			safety:       readOnlySafety("Updates in-memory planning state only."),
 			capabilities: ToolCapabilities{Effect: EffectInteractive, ThreadSafe: false, ResourceKeys: sessionResourceKeys},
 		},
 	}
@@ -110,8 +107,6 @@ func parsePlanItems(value any) ([]PlanItem, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plan item %d %s", index+1, err.Error())
 		}
-		// id is optional: weaker models can't reliably mint stable ids, and the
-		// plan is displayed by 1-based position anyway. Auto-number when omitted.
 		id, err := stringArgWithEmpty(object, "id", fmt.Sprintf("%d", index+1), false, true)
 		if err != nil {
 			return nil, fmt.Errorf("plan item %d %s", index+1, err.Error())
@@ -119,10 +114,6 @@ func parsePlanItems(value any) ([]PlanItem, error) {
 		if id == "" {
 			id = fmt.Sprintf("%d", index+1)
 		}
-		// status is optional and defaults to pending. Non-canonical values from
-		// weaker models (e.g. "done", "in-progress", "nope") are COERCED to the
-		// nearest canonical status rather than rejected: a rejected call leaves the
-		// stored plan unchanged, which freezes the plan panel on its previous state.
 		status, err := stringArgWithEmpty(object, "status", "pending", false, true)
 		if err != nil {
 			return nil, fmt.Errorf("plan item %d %s", index+1, err.Error())
@@ -143,9 +134,6 @@ func parsePlanItems(value any) ([]PlanItem, error) {
 	return plan, nil
 }
 
-// normalizePlanStatus coerces a free-form status into one of the four canonical
-// values. Unknown/empty input maps to "pending" so a weak model's stray status
-// never fails the whole update_plan call (which would freeze the plan panel).
 func normalizePlanStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "completed", "complete", "done", "finished", "resolved", "✓", "x", "[x]":
@@ -160,9 +148,6 @@ func normalizePlanStatus(status string) string {
 	}
 }
 
-// enforceSingleInProgress keeps at most one in_progress item: if several are
-// marked, only the LAST stays in_progress and the earlier ones are downgraded to
-// completed. Mirrors how a single active step should drive the plan panel.
 func enforceSingleInProgress(plan []PlanItem) []PlanItem {
 	last := -1
 	count := 0

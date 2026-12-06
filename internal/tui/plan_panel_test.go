@@ -88,7 +88,6 @@ func TestUpdateFromItemsDuplicateContentKeepsDistinctTimestamps(t *testing.T) {
 	t1 := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
 	t2 := t1.Add(time.Minute)
 	var s planPanelState
-	// Two prior steps with IDENTICAL content but distinct start times.
 	s.steps = []planStep{
 		{content: "step", status: "completed", startedAt: t1, completedAt: t1.Add(time.Second)},
 		{content: "step", status: "in_progress", startedAt: t2},
@@ -100,8 +99,6 @@ func TestUpdateFromItemsDuplicateContentKeepsDistinctTimestamps(t *testing.T) {
 	if len(s.steps) != 2 {
 		t.Fatalf("steps = %d, want 2", len(s.steps))
 	}
-	// Each step must inherit a DISTINCT prior entry positionally, not both collapse
-	// onto the first content match (L22).
 	if s.steps[0].startedAt != t1 {
 		t.Errorf("step[0] startedAt = %v, want %v", s.steps[0].startedAt, t1)
 	}
@@ -110,24 +107,21 @@ func TestUpdateFromItemsDuplicateContentKeepsDistinctTimestamps(t *testing.T) {
 	}
 }
 
-// TestPlanNowFreezeAndResume covers the idle-freeze fix: while the agent is idle
-// (activeRunID == 0) and a freeze time is stamped, the plan clock is frozen so an
-// in_progress step left mid-plan stops ticking; during a run it tracks live time.
 func TestPlanNowFreezeAndResume(t *testing.T) {
 	frozen := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	live := frozen.Add(2 * time.Minute)
 	m := model{now: func() time.Time { return live }, plan: planPanelState{frozenAt: frozen}}
 
-	m.activeRunID = 0 // idle -> frozen clock
+	m.activeRunID = 0
 	if got := m.planNow(); !got.Equal(frozen) {
 		t.Fatalf("idle planNow = %v, want frozen %v", got, frozen)
 	}
-	m.activeRunID = 3 // running -> live clock
+	m.activeRunID = 3
 	if got := m.planNow(); !got.Equal(live) {
 		t.Fatalf("running planNow = %v, want live %v", got, live)
 	}
 	m.activeRunID = 0
-	m.plan.frozenAt = time.Time{} // idle but never stamped -> live fallback
+	m.plan.frozenAt = time.Time{}
 	if got := m.planNow(); !got.Equal(live) {
 		t.Fatalf("unstamped idle planNow = %v, want live fallback %v", got, live)
 	}

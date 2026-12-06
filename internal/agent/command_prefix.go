@@ -46,12 +46,6 @@ func proposedCommandPrefixInDir(toolName string, args map[string]any, baseDir st
 		}
 		return nil
 	}
-	// Only propose approving a prefix of one segment when every other segment
-	// in the command is independently known-safe. Once a prefix is approved,
-	// shellExecutionArgsForApproval escalates the whole command (every
-	// segment, not just the approved one) to bypass the sandbox, so offering a
-	// prefix that leaves an MSYS-prone (or otherwise unsafe) segment uncovered
-	// would let that segment run unsandboxed without ever being reviewed.
 	for index, seg := range segments {
 		if knownSafeCommandSegmentInDir(seg) {
 			continue
@@ -67,8 +61,6 @@ func proposedCommandPrefixInDir(toolName string, args map[string]any, baseDir st
 	return append([]string(nil), segments[0].tokens...)
 }
 
-// otherSegmentsKnownSafeInDir reports whether every segment other than the one
-// at skip is known-safe on its own in its effective working directory.
 func otherSegmentsKnownSafeInDir(segments []shellCommandSegment, skip int) bool {
 	for index, seg := range segments {
 		if index == skip {
@@ -354,8 +346,6 @@ func collectSafeShellCommand(cmd syntax.Command, state *shellDirState, segments 
 			}
 			return true
 		case syntax.Pipe:
-			// Each pipeline stage executes in a subshell, so a `cd` inside one
-			// stage neither changes sibling stages nor escapes to outer commands.
 			leftState := *state
 			rightState := *state
 			return collectSafeShellStatement(node.X, &leftState, segments) && collectSafeShellStatement(node.Y, &rightState, segments)
@@ -464,11 +454,6 @@ func gitSegmentConfigSafe(seg shellCommandSegment) bool {
 
 const gitConfigCheckTimeout = 5 * time.Second
 
-// gitRepoConfigSafe inspects the repository's effective local/worktree/command
-// git config (including [include]/[includeIf] targets) and checks whether the
-// repository resolves an active post-index-change hook (`git status` runs it
-// when rewriting the index). Fails closed if any active setting or hook can
-// spawn an external program, or if git inspection fails.
 func gitRepoConfigSafe(dir string) bool {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
@@ -495,8 +480,6 @@ func gitRepoConfigSafe(dir string) bool {
 }
 
 func gitPostIndexChangeHookSafe(ctx context.Context, dir string) bool {
-	// `git rev-parse --git-path` landed in Git 2.5.0 and resolves relative to -C <dir>,
-	// honoring core.hooksPath across all config scopes.
 	out, err := runGitReadOnlyCommand(ctx, dir, "rev-parse", "--git-path", "hooks/post-index-change")
 	if err != nil {
 		return false
@@ -584,7 +567,6 @@ func parseAndValidateGitConfigLocalList(data []byte) bool {
 		recordGitConfigEntry(effective, string(rec))
 	}
 	if vals := effective["extensions.worktreeconfig"]; len(vals) > 0 && isGitBoolTrue(vals[len(vals)-1]) {
-		// Older git without --show-scope cannot enumerate worktree scope directly.
 		return false
 	}
 	return gitConfigValuesSafe(effective)
@@ -672,13 +654,10 @@ func gitConfigKeyRunsProgram(key string, value string) bool {
 	section, _, variable, hasSub := splitGitConfigKey(key)
 	switch {
 	case !hasSub && section == "core" && variable == "fsmonitor":
-		// Boolean true/false selects Git's built-in daemon or disables it;
-		// any other value is a hook command path.
 		return !isGitBool(trimmed)
 	case !hasSub && section == "core" && (variable == "pager" || variable == "sshcommand" || variable == "askpass" || variable == "gitproxy" || variable == "alternaterefscommand" || variable == "hookspath"):
 		return true
 	case !hasSub && section == "pager":
-		// pager.<cmd> may be a boolean toggle or a custom command string.
 		return !isGitBool(trimmed)
 	case !hasSub && section == "diff" && variable == "external":
 		return true
@@ -847,9 +826,6 @@ func gitHasUnsafeGlobalOption(args []string) bool {
 	return false
 }
 
-// gitUnsafeLongOptions are subcommand options that write a file or run an
-// external program. git accepts any unique prefix of a long option, so
-// "--outp=x" is "--output=x"; a prefix match fails closed.
 var gitUnsafeLongOptions = []string{"--output", "--exec", "--ext-diff", "--textconv"}
 
 func gitArgIsUnsafeLongOption(arg string) bool {
@@ -859,7 +835,6 @@ func gitArgIsUnsafeLongOption(arg string) bool {
 	}
 	for _, option := range gitUnsafeLongOptions {
 		if strings.HasPrefix(option, name) {
-			// Note: "--text" fails closed as a prefix of "--textconv".
 			return true
 		}
 	}

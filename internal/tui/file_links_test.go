@@ -11,8 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// fileLinkTestDir creates a temp dir with the given files (parents created)
-// and returns it. Names may contain spaces and non-ASCII text.
 func fileLinkTestDir(t *testing.T, names ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -371,8 +369,6 @@ func TestFileLinkClickJoinedOpensWholeFile(t *testing.T) {
 	}
 	defer func() { fileLinkOpener = restore }()
 
-	// Click inside the second piece ("de Tela..."): the whole joined path
-	// must open.
 	col := strings.Index(rows[1].text, "Tela") + 1
 	handled, err := runFileLinkClick(rows, 1, col, dir, tea.ModCtrl)
 	if err != nil {
@@ -387,12 +383,6 @@ func TestFileLinkClickJoinedOpensWholeFile(t *testing.T) {
 	}
 }
 
-// hardSplitLinkPath creates a real file of wantRunes characters: one long
-// space-free directory run plus a basename with spaces, so the answer wrap has
-// to sever the directory run mid-word — the shape a session scratchpad path
-// takes. The run is only padded when the root leaves room for it: a long temp
-// prefix already provides the space-free stretch, and growing the path past the
-// two rows this test renders would defeat it.
 func hardSplitLinkPath(t *testing.T, root string, wantRunes int) string {
 	t.Helper()
 	tail := filepath.Join("e2e-links", "work", "Gravação de Tela teste.mov")
@@ -410,14 +400,6 @@ func hardSplitLinkPath(t *testing.T, root string, wantRunes int) string {
 	return path
 }
 
-// TestAssistantWrapLinksHardSplitPath covers a backticked absolute path that the
-// answer wrap splits mid-token: every wrapped piece must carry the OSC 8 target
-// of the whole path, and Ctrl+click on either piece must open it.
-//
-// Where the break lands inside the path depends on how long the temp prefix is,
-// which differs per host and CI image (macOS /var/folders/... is far longer than
-// /tmp, and Windows may hand back a short RUNNER~1 name), so the test covers
-// several prefix lengths instead of assuming one.
 func TestAssistantWrapLinksHardSplitPath(t *testing.T) {
 	for _, prefixLen := range []int{12, 30, 45, 60, 75} {
 		t.Run(fmt.Sprintf("tmpdir-%d", prefixLen), func(t *testing.T) {
@@ -427,10 +409,6 @@ func TestAssistantWrapLinksHardSplitPath(t *testing.T) {
 	}
 }
 
-// tempDirWithPrefix points TMPDIR (and TMP, which is what Windows reads) at a
-// fresh directory of at least want bytes, so the caller controls roughly how
-// much of the rendered row the path prefix eats. A host whose temp base is
-// already longer than want (macOS /var/folders/... is) gets the base as it is.
 func tempDirWithPrefix(t *testing.T, want int) {
 	t.Helper()
 	base, err := os.MkdirTemp("", "hardsplit")
@@ -453,8 +431,6 @@ func testAssistantWrapLinksHardSplitPath(t *testing.T) {
 	t.Helper()
 	root := t.TempDir()
 	path := hardSplitLinkPath(t, root, 160)
-	// A cwd with nothing in it: the second row's text alone must not resolve as
-	// a relative path, so only the cross-row join can produce the link.
 	cwd := t.TempDir()
 
 	rendered := renderAssistantRow(transcriptRow{kind: rowAssistant, text: "`" + path + "`", final: true}, 230)
@@ -466,8 +442,6 @@ func testAssistantWrapLinksHardSplitPath(t *testing.T) {
 	for i, line := range lines {
 		plain[i] = string(stripStyledText(line))
 	}
-	// A hard split loses nothing and leaves no space at the break: the two rows
-	// are the path itself, cut inside one of its space-free tokens.
 	breakAt := len(plain[0])
 	if joined := plain[0] + plain[1]; joined != path {
 		t.Fatalf("rows %q do not rejoin into %q", plain, path)
@@ -478,7 +452,6 @@ func testAssistantWrapLinksHardSplitPath(t *testing.T) {
 	if path[breakAt-1] == ' ' || path[breakAt] == ' ' {
 		t.Fatalf("break at %d is not inside a token: %q", breakAt, plain)
 	}
-	// The basename keeps its spaces: it was not broken up by the wrap.
 	if !strings.Contains(plain[1], "Gravação de Tela teste.mov") {
 		t.Fatalf("second row lost the space-separated basename: %q", plain)
 	}
@@ -503,23 +476,17 @@ func testAssistantWrapLinksHardSplitPath(t *testing.T) {
 	}
 	defer func() { fileLinkOpener = restore }()
 
-	// Clicking a row on its own must not resolve: the single-row scan never
-	// joins pieces, so only the cross-row window can name the file.
 	if spans := findFileLinks(plain[1], cwd); len(spans) != 0 {
 		t.Fatalf("the second piece alone must not link, got %#v", spans)
 	}
 
-	// "Tela" lies past the accent in "Gravação", so the click column is the
-	// display width of the prefix, not its byte length.
 	telaCol := len([]rune(plain[1][:strings.Index(plain[1], "Tela")]))
 	for _, click := range []struct {
 		name     string
 		row, col int
 	}{
-		// Both cells straddle the break, where the pieces meet.
 		{"last cell of the first piece", 0, breakAt - 1},
 		{"first cell of the second piece", 1, 0},
-		// Inside the space-separated basename of the second piece.
 		{"inside the spaced basename", 1, telaCol},
 	} {
 		opened = nil
@@ -536,8 +503,6 @@ func testAssistantWrapLinksHardSplitPath(t *testing.T) {
 	}
 }
 
-// TestAssistantWrapLinksHardSplitMissingFile keeps the same wrap shape but
-// names nothing on disk: no piece may become a link.
 func TestAssistantWrapLinksHardSplitMissingFile(t *testing.T) {
 	root := t.TempDir()
 	path := hardSplitLinkPath(t, root, 160)

@@ -11,18 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-// A file past the read byte budget cannot be read whole in one call: the read is
-// truncated and RecordSeenRange is skipped, which is correct — the model did not
-// see those lines. But SeenWhole was a flag only a single whole-file read could
-// set, so no sequence of scoped reads could ever clear it either, and write_file
-// refused the overwrite forever while telling the model to read the file again.
 func TestLargeFileBecomesWritableAfterScopedReadsCoverIt(t *testing.T) {
 	dir := t.TempDir()
-	// read_file resolves the workspace root through EvalSymlinks before it
-	// records anything, so the tracker is keyed on the resolved path. On macOS
-	// t.TempDir() sits under /var, a symlink to /private/var, and asserting
-	// against the raw path would look up a key that never existed — passing on
-	// Windows and failing there.
 	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatalf("resolve temp dir: %v", err)
@@ -48,7 +38,6 @@ func TestLargeFileBecomesWritableAfterScopedReadsCoverIt(t *testing.T) {
 		RunWithOptions(context.Context, map[string]any, RunOptions) Result
 	})
 
-	// One unbounded read is byte-truncated, so nothing is recorded.
 	full := read.RunWithOptions(ctx, map[string]any{"path": "big.go"}, options)
 	if full.Meta["truncation_reason"] != "byte_budget" {
 		t.Fatalf("precondition: expected the file to exceed the read byte budget, got reason %q", full.Meta["truncation_reason"])
@@ -57,7 +46,6 @@ func TestLargeFileBecomesWritableAfterScopedReadsCoverIt(t *testing.T) {
 		t.Fatal("a truncated read must not credit the model with the whole file")
 	}
 
-	// Scoped reads that together cover it must.
 	for _, span := range [][2]int{{1, 1200}, {1201, 2400}} {
 		result := read.RunWithOptions(ctx, map[string]any{
 			"path": "big.go", "start_line": span[0], "end_line": span[1],

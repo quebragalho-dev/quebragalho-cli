@@ -15,8 +15,6 @@ func TestProviderWizardModelsAreProviderScoped(t *testing.T) {
 	for _, model := range models {
 		got[model.ID] = true
 	}
-	// The model step lists only the selected provider's catalog — global
-	// registry models from other providers must not leak in.
 	for _, want := range []string{"muse-spark-1.3-contributor", "deepseek-v4-pro", "glm-5.3"} {
 		if !got[want] {
 			t.Fatalf("qg models missing %q; got %#v", want, providerWizardModelIDs(models))

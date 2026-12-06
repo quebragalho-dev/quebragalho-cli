@@ -9,14 +9,10 @@ import (
 )
 
 func TestRedactStringDoesNotOverMatchProse(t *testing.T) {
-	// Ordinary prose must survive: the old unanchored patterns redacted "sk-"
-	// inside "task-list" and the word after a bare "bearer".
 	for _, clean := range []string{
 		"updated the task-list and the task-runner",
 		"the bearer of bad news arrived",
 		"set the bearer token in the header",
-		// AUDIT-M1: a bare space after the api_key marker is not a delimiter, and a
-		// short word is not a credential — neither must be redacted.
 		"the api_key: foo setting is documented here",
 		"the user's apiKey value spans two lines",
 	} {
@@ -25,7 +21,6 @@ func TestRedactStringDoesNotOverMatchProse(t *testing.T) {
 		}
 	}
 
-	// Real secrets must still be redacted.
 	for _, secret := range []string{
 		"sk-proj-abcdefghijklmnopqrstuvwxyz0123456789",
 		"Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9abcdef",
@@ -190,7 +185,6 @@ func boolPtr(value bool) *bool {
 }
 
 func TestResolveImagesDecodesNormalizesAndCaps(t *testing.T) {
-	// happy path: two images across two events, jpg media type normalized to image/jpeg
 	rawPNG := []byte("\x89PNG fake bytes")
 	rawJPG := []byte("\xff\xd8\xff fake jpeg")
 	events := []InputEvent{
@@ -215,7 +209,6 @@ func TestResolveImagesDecodesNormalizesAndCaps(t *testing.T) {
 		t.Fatalf("jpg image not normalized/decoded: %+v", images[1])
 	}
 
-	// no images -> nil, no error
 	none, err := ResolveImages([]InputEvent{{SchemaVersion: SchemaVersion, Type: InputPrompt, Content: "x"}})
 	if err != nil {
 		t.Fatalf("ResolveImages with no images errored: %v", err)
@@ -226,21 +219,18 @@ func TestResolveImagesDecodesNormalizesAndCaps(t *testing.T) {
 }
 
 func TestResolveImagesRejectsBadInputs(t *testing.T) {
-	// invalid base64
 	badB64 := []InputEvent{{SchemaVersion: SchemaVersion, Type: InputMessage, Role: "user", Content: "a",
 		Images: []InputImage{{MediaType: "image/png", Data: "not base64!!"}}}}
 	if _, err := ResolveImages(badB64); err == nil || !strings.Contains(err.Error(), "base64") {
 		t.Fatalf("expected base64 decode error, got %v", err)
 	}
 
-	// unsupported media type
 	badType := []InputEvent{{SchemaVersion: SchemaVersion, Type: InputMessage, Role: "user", Content: "a",
 		Images: []InputImage{{MediaType: "image/svg+xml", Data: base64.StdEncoding.EncodeToString([]byte("x"))}}}}
 	if _, err := ResolveImages(badType); err == nil || !strings.Contains(err.Error(), "unsupported image media type") {
 		t.Fatalf("expected unsupported media type error, got %v", err)
 	}
 
-	// oversized image (> 10 MiB decoded)
 	oversize := make([]byte, (10<<20)+1)
 	bigEvent := []InputEvent{{SchemaVersion: SchemaVersion, Type: InputMessage, Role: "user", Content: "a",
 		Images: []InputImage{{MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(oversize)}}}}
@@ -249,15 +239,7 @@ func TestResolveImagesRejectsBadInputs(t *testing.T) {
 	}
 }
 
-// TestResolveImagesRejectsOversizedEncodedLengthBeforeDecode asserts that an
-// over-encoded-length payload is rejected from its ENCODED length BEFORE the
-// expensive base64 decode runs — so a huge blob never allocates a decode buffer
-// just to be capped after the fact. The Data here is NOT valid base64 ('@' is
-// outside the alphabet); reaching DecodeString would surface a "base64" error,
-// so an "exceeds" error proves the size gate fired first, before any decode.
 func TestResolveImagesRejectsOversizedEncodedLengthBeforeDecode(t *testing.T) {
-	// Encoded length whose DecodedLen exceeds the cap, made of non-base64 bytes
-	// so a decode attempt would fail loudly rather than silently allocate.
 	encodedLen := base64.StdEncoding.EncodedLen(maxStreamImageBytes) + 8
 	huge := strings.Repeat("@", encodedLen)
 	event := []InputEvent{{SchemaVersion: SchemaVersion, Type: InputMessage, Role: "user", Content: "a",
@@ -273,7 +255,6 @@ func TestResolveImagesRejectsOversizedEncodedLengthBeforeDecode(t *testing.T) {
 }
 
 func TestValidateInputEventAllowsImageOnlyMessage(t *testing.T) {
-	// image-only message (empty content) is valid
 	imageOnly := `{"schemaVersion":2,"type":"message","role":"user","content":"","images":[{"mediaType":"image/png","data":"aGVsbG8="}]}`
 	events, err := ParseInput(imageOnly)
 	if err != nil {
@@ -283,13 +264,11 @@ func TestValidateInputEventAllowsImageOnlyMessage(t *testing.T) {
 		t.Fatalf("image-only event not parsed: %+v", events)
 	}
 
-	// empty content AND no images is still rejected
 	empty := `{"schemaVersion":2,"type":"message","role":"user","content":""}`
 	if _, err := ParseInput(empty); err == nil || !strings.Contains(err.Error(), "content is required") {
 		t.Fatalf("expected empty-content rejection, got %v", err)
 	}
 
-	// prompt event with empty content is still rejected (no images allowed there)
 	emptyPrompt := `{"schemaVersion":2,"type":"prompt","content":""}`
 	if _, err := ParseInput(emptyPrompt); err == nil || !strings.Contains(err.Error(), "content is required") {
 		t.Fatalf("expected empty prompt rejection, got %v", err)
@@ -297,7 +276,6 @@ func TestValidateInputEventAllowsImageOnlyMessage(t *testing.T) {
 }
 
 func TestParseInputImagesAcceptedOnlyOnMessageEvents(t *testing.T) {
-	// images allowed on a message event
 	msg := `{"schemaVersion":2,"type":"message","role":"user","content":"look","images":[{"mediaType":"image/png","data":"aGVsbG8="}]}`
 	events, err := ParseInput(msg)
 	if err != nil {
@@ -307,13 +285,11 @@ func TestParseInputImagesAcceptedOnlyOnMessageEvents(t *testing.T) {
 		t.Fatalf("images not parsed: %+v", events)
 	}
 
-	// images rejected on a prompt event (not whitelisted there)
 	prompt := `{"schemaVersion":2,"type":"prompt","content":"look","images":[{"mediaType":"image/png","data":"aGVsbG8="}]}`
 	if _, err := ParseInput(prompt); err == nil || !strings.Contains(err.Error(), "unknown field images") {
 		t.Fatalf("expected images rejected on prompt event, got %v", err)
 	}
 
-	// truly unknown field still rejected on a message event
 	bad := `{"schemaVersion":2,"type":"message","role":"user","content":"look","extra":true}`
 	if _, err := ParseInput(bad); err == nil || !strings.Contains(err.Error(), "unknown field extra") {
 		t.Fatalf("expected unknown field still rejected, got %v", err)
@@ -349,7 +325,6 @@ func TestInputEventImagesRoundTripAndOmitempty(t *testing.T) {
 		t.Fatalf("images lost in round-trip: %+v", back.Images)
 	}
 
-	// omitempty: a text-only event must not emit the new key.
 	bare, _ := json.Marshal(InputEvent{SchemaVersion: SchemaVersion, Type: InputPrompt, Content: "hi"})
 	if strings.Contains(string(bare), "images") {
 		t.Fatalf("expected images omitted on text-only event, got %s", bare)
@@ -366,7 +341,6 @@ func TestParseInputThenResolveImagesRoundTrip(t *testing.T) {
 		t.Fatalf("ParseInput: %v", err)
 	}
 
-	// prompt resolution is unaffected by images
 	prompt, err := ResolvePrompt(events)
 	if err != nil {
 		t.Fatalf("ResolvePrompt: %v", err)
@@ -383,7 +357,6 @@ func TestParseInputThenResolveImagesRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip image mismatch: %+v", images)
 	}
 
-	// text-only input still resolves to nil images, non-empty prompt
 	textOnly, err := ParseInput(`{"schemaVersion":2,"type":"prompt","content":"hello"}`)
 	if err != nil {
 		t.Fatalf("ParseInput text-only: %v", err)
@@ -426,7 +399,6 @@ func TestEventRoundTripsStructuredToolResultFields(t *testing.T) {
 	if back.Display == nil || back.Display.Kind != "diff" {
 		t.Errorf("display lost: %+v", back.Display)
 	}
-	// omitempty: a bare event must not emit the new keys
 	bare, _ := json.Marshal(Event{SchemaVersion: SchemaVersion, Type: EventText})
 	for _, k := range []string{"redacted", "changedFiles", "display"} {
 		if strings.Contains(string(bare), k) {

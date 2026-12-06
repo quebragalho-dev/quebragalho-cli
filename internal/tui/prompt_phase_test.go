@@ -8,8 +8,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 )
 
-// Table test: every (phase x event) fixes which transitions are legal.
-// Mirrors promptLegal; any change to the machine must update this table.
 func TestPromptPhaseTableAllCombinations(t *testing.T) {
 	allPhases := []PromptPhase{PromptNone, PromptPermission, PromptPermissionTyping, PromptAskUser, PromptSpecReview, PromptPeerApproval}
 	allEvents := []PromptEvent{
@@ -92,7 +90,6 @@ func modelInPromptPhase(t *testing.T, phase PromptPhase) model {
 }
 
 func TestPromptIllegalTransitionKeepsState(t *testing.T) {
-	// Opening a second prompt while busy is the critical illegal case.
 	m := modelInPromptPhase(t, PromptPermission)
 	before := m.promptPhase()
 	err := m.promptTransition(PromptEvOpenAskUser, promptArgs{askReq: &agent.AskUserRequest{}})
@@ -102,7 +99,6 @@ func TestPromptIllegalTransitionKeepsState(t *testing.T) {
 	if m.promptPhase() != before || m.pendingPermission == nil {
 		t.Fatal("illegal transition must keep state")
 	}
-	// Expire of an unknown peer id is legal but a no-op.
 	m2 := newModel(context.Background(), Options{})
 	if err := m2.promptTransition(PromptEvExpirePeer, promptArgs{expireID: "nope"}); err != nil {
 		t.Fatalf("expire unknown should be legal no-op: %v", err)
@@ -122,7 +118,6 @@ func TestPromptDecideAnswerExactlyOnce(t *testing.T) {
 	if decides != 1 {
 		t.Fatalf("decide calls=%d want 1", decides)
 	}
-	// Second resolve has no prompt: illegal, no second call.
 	if err := m.promptTransition(PromptEvResolvePermission, promptArgs{decision: permissionDecisionAllow}); err == nil {
 		t.Fatal("second resolve should be illegal")
 	}
@@ -150,8 +145,6 @@ func TestPromptDecideAnswerExactlyOnce(t *testing.T) {
 	}
 }
 
-// Spec review survives cancelRun by design: it is an idle modal, not part of
-// the run. This test proves M1 item (3) is intentional, so no fix is applied.
 func TestPromptSpecReviewSurvivesCancelRun(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	review := pendingSpecReviewPrompt{SpecID: "s1"}
@@ -170,7 +163,6 @@ func TestPromptSpecReviewSurvivesCancelRun(t *testing.T) {
 	if m.promptPhase() != PromptSpecReview || m.pendingSpecReview == nil {
 		t.Fatal("spec review must survive settleEnd")
 	}
-	// And cancelRun (which routes through CancelAll) keeps it too.
 	m.pending = false
 	m.activeRunID = 0
 	m.cancelRun()
@@ -189,8 +181,6 @@ func TestPromptGatesConsultPhase(t *testing.T) {
 		t.Fatal("askUser must block via phase")
 	}
 	if m.loopBusy() == false {
-		// loopBusy is true when idle? No: pending false, no queue, no compact,
-		// but modal blocks -> busy true.
 		t.Fatal("loopBusy must see the prompt phase")
 	}
 }

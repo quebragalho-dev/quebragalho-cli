@@ -99,8 +99,8 @@ var (
 	}
 )
 
-func ResolvePermissionPath(env map[string]string) (string, error) {
-	override := strings.TrimSpace(envstr.Value(env, "QG_MCP_PERMISSIONS_PATH"))
+func resolveMCPConfigPath(env map[string]string, overrideEnv string, fileName string) (string, error) {
+	override := strings.TrimSpace(envstr.Value(env, overrideEnv))
 	if override != "" {
 		if filepath.IsAbs(override) {
 			return filepath.Clean(override), nil
@@ -126,7 +126,11 @@ func ResolvePermissionPath(env map[string]string) (string, error) {
 		}
 		configHome = resolved
 	}
-	return filepath.Join(configHome, "qg", "mcp-permissions.json"), nil
+	return filepath.Join(configHome, "qg", fileName), nil
+}
+
+func ResolvePermissionPath(env map[string]string) (string, error) {
+	return resolveMCPConfigPath(env, "QG_MCP_PERMISSIONS_PATH", "mcp-permissions.json")
 }
 
 func NewPermissionStore(options StoreOptions) (*PermissionStore, error) {

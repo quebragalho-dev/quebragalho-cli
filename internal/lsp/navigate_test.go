@@ -29,7 +29,6 @@ func TestDecodeLocationsSingleLocation(t *testing.T) {
 }
 
 func TestDecodeLocationsLocationLink(t *testing.T) {
-	// definition can return LocationLink (targetUri/targetRange) instead of Location.
 	raw := json.RawMessage(`[{"targetUri":"file:///c.go","targetRange":{"start":{"line":9,"character":1},"end":{"line":9,"character":5}}}]`)
 	locs, err := decodeLocations(raw)
 	if err != nil {
@@ -75,7 +74,6 @@ func TestNavigateUnknownOp(t *testing.T) {
 }
 
 func TestNavigateUnsupportedExtensionDegrades(t *testing.T) {
-	// A file type with no configured server degrades to ok=false, no error.
 	m := NewManager(t.TempDir())
 	_, _, ok, err := m.Navigate(context.TODO(), NavRequest{Op: NavDefinition, Path: "notes.unknownext", Line: 1, Character: 1})
 	if err != nil {

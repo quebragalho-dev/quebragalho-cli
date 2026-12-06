@@ -4,8 +4,6 @@ package sandbox
 
 import "os"
 
-// detectWSL reads /proc/version once and classifies the WSL environment. A read
-// error (no /proc) yields the qg WSLInfo (not WSL).
 func detectWSL() WSLInfo {
 	data, err := os.ReadFile("/proc/version")
 	if err != nil {

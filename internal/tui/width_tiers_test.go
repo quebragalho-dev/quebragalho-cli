@@ -12,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// The spec's adaptive acceptance criteria: a table across widths asserting
-// which segments render at each tier.
 func TestWidthTierSegments(t *testing.T) {
 	diff := strings.Join([]string{
 		"+++ b/internal/cli/root.go",
@@ -25,10 +23,10 @@ func TestWidthTierSegments(t *testing.T) {
 
 	cases := []struct {
 		width      int
-		wantCtx    bool // header context window ("1M")
-		wantCwd    bool // header cwd segment
-		wantArg    bool // tool-card arg column
-		wantGutter bool // diff line-number gutter
+		wantCtx    bool
+		wantCwd    bool
+		wantArg    bool
+		wantGutter bool
 	}{
 		{width: 58, wantCtx: false, wantCwd: false, wantArg: false, wantGutter: false},
 		{width: 70, wantCtx: false, wantCwd: false, wantArg: false, wantGutter: false},
@@ -71,8 +69,6 @@ func TestWidthTierSegments(t *testing.T) {
 		}
 
 		status := plainRender(t, m.statusLine(tc.width))
-		// Status line now carries the run-state chip (permission mode), NOT the
-		// surface or model (those live in the title bar / composer rule).
 		if strings.Contains(status, "interactive") || strings.Contains(status, "muse-spark-1.3-contributor") {
 			t.Errorf("width %d: status should not include surface or model (%q)", tc.width, status)
 		}
@@ -80,9 +76,6 @@ func TestWidthTierSegments(t *testing.T) {
 			t.Errorf("width %d: status should show the permission mode (%q)", tc.width, status)
 		}
 		divider := plainRender(t, m.composerTopBorder(tc.width))
-		// The model label moved to the composer's top rule; the bottom rule
-		// is the live context meter now.
-		// The composer rule is model-only now; mode/effort moved to the status line.
 		if !strings.Contains(divider, "muse-spark-1.3-contributor") {
 			t.Errorf("width %d: composer divider must keep the model label (%q)", tc.width, divider)
 		}
@@ -97,8 +90,6 @@ func TestTinyTierSingleSegmentAndRailLessCards(t *testing.T) {
 	m.width, m.height = 40, 20
 
 	status := plainRender(t, m.statusLine(40))
-	// Tiny status shows the permission-mode chip (the safety-relevant run-state),
-	// not the provider or model.
 	if !strings.Contains(status, "automático") {
 		t.Fatalf("tiny status = %q, want the permission-mode chip", status)
 	}
@@ -151,8 +142,6 @@ func TestComposerDividerRendersMetaAtExactFit(t *testing.T) {
 		ModelName:      "gpt-4o",
 		PermissionMode: agent.PermissionModeAsk,
 	})
-	// The top-border meta is model-only now (mode/effort moved to the status line,
-	// the usage fill to the bottom meter).
 	meta := qgTheme.muted.Render("gpt-4o")
 	width := lipgloss.Width(meta) + 4
 
@@ -162,10 +151,6 @@ func TestComposerDividerRendersMetaAtExactFit(t *testing.T) {
 	}
 }
 
-// The spec's hard rendering invariant: never emit a styled line wider than
-// the terminal, across the whole frame at every tier — including the empty
-// state, ask-user rows, permission details, and pending image chips, which
-// each overflowed at some width before being fitted.
 func TestViewNeverExceedsTerminalWidth(t *testing.T) {
 	diff := "+++ b/a.go\n@@ -1,1 +1,1 @@\n-old line that is reasonably long for the card\n+new line that is reasonably long for the card"
 	for _, width := range []int{24, 40, 58, 70, 80, 100, 120} {
@@ -176,7 +161,6 @@ func TestViewNeverExceedsTerminalWidth(t *testing.T) {
 		})
 		m.width, m.height = width, 24
 
-		// Empty state first: the centered tagline/hint must also fit.
 		for index, line := range strings.Split(viewString(m.View()), "\n") {
 			if got := lipgloss.Width(line); got > width {
 				t.Fatalf("width %d: empty-state line %d is %d cells wide: %q", width, index, got, line)

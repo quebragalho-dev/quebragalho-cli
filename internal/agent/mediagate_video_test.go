@@ -14,8 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeVideoGateway serves a video catalog, balance and creations for the
-// agent-level tests. Counters prove what the run did and did not touch.
 type fakeVideoGateway struct {
 	modelsHits      *int32
 	generationsHits *int32
@@ -120,9 +118,6 @@ func videoTestProviderFor(toolName, toolArgs string) *mockProvider {
 	}
 }
 
-// TestVideoGateApprovesNamedModelEndToEnd runs the whole path: a named model
-// in the human text, an approval carrying model, duration, resolution, price
-// and balance, and a single tracked creation.
 func TestVideoGateApprovesNamedModelEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	tracker := &fakeVideoTracker{}
@@ -171,8 +166,6 @@ func TestVideoGateApprovesNamedModelEndToEnd(t *testing.T) {
 	}
 }
 
-// TestVideoGateRefusesUnnamedModelEndToEnd refuses before touching the
-// gateway: no model named, no catalog read, no creation.
 func TestVideoGateRefusesUnnamedModelEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	tool, modelsHits, generationsHits, tracker := videoTestServer(t, &fakeVideoGateway{balance: videoTestBalance}, root, nil)
@@ -203,9 +196,6 @@ func TestVideoGateRefusesUnnamedModelEndToEnd(t *testing.T) {
 	}
 }
 
-// TestVideoRunRefusesWithoutTrackerEndToEnd covers the ACP shape: the tool is
-// registered but nobody follows the job, so the run refuses in Portuguese
-// without touching the network and without asking for approval.
 func TestVideoRunRefusesWithoutTrackerEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	gateway := &fakeVideoGateway{balance: videoTestBalance}
@@ -281,8 +271,6 @@ func TestVideoRunRefusedHeadless(t *testing.T) {
 	_ = modelsHits
 }
 
-// mixedKindCatalog carries one image and one video entry, like the real
-// gateway catalog published by fetchMediaModels.
 func mixedKindCatalog() []MediaModel {
 	return []MediaModel{
 		{ID: "gpt-image-2.6", DisplayNames: []string{"GPT Image 2.6"}, Kind: MediaKindImage},
@@ -290,9 +278,6 @@ func mixedKindCatalog() []MediaModel {
 	}
 }
 
-// TestMediaGateFiltersByKind pins the kind filter at the gate layer: a tool
-// that declares its media kind only matches same-kind entries, and an
-// unkinded call keeps the legacy unfiltered behavior.
 func TestMediaGateFiltersByKind(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -325,8 +310,6 @@ func TestMediaGateFiltersByKind(t *testing.T) {
 	}
 }
 
-// TestMediaGateRefusalCitesOnlySameKind pins the refusal layer: each tool
-// cites only its own kind and points at its own command.
 func TestMediaGateRefusalCitesOnlySameKind(t *testing.T) {
 	catalog := mixedKindCatalog()
 	video := explicitModelRefusal("generate_video", MediaKindVideo, catalog)
@@ -351,8 +334,6 @@ func TestMediaGateRefusalCitesOnlySameKind(t *testing.T) {
 	}
 }
 
-// TestVideoToolRefusesImageModelEndToEnd runs the loop: a named IMAGE model
-// for generate_video fails closed at the gate, before approval or network.
 func TestVideoToolRefusesImageModelEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	tool, modelsHits, generationsHits, _ := videoTestServer(t, &fakeVideoGateway{balance: videoTestBalance}, root, nil)
@@ -391,8 +372,6 @@ func TestVideoToolRefusesImageModelEndToEnd(t *testing.T) {
 	}
 }
 
-// TestImageToolRefusesVideoModelEndToEnd mirrors the video side: a named
-// VIDEO model for generate_image fails closed at the gate.
 func TestImageToolRefusesVideoModelEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	account := qgaccount.NewClient("test-key")
@@ -426,8 +405,6 @@ func TestImageToolRefusesVideoModelEndToEnd(t *testing.T) {
 	}
 }
 
-// videoTestCatalogBoth carries two video models: the human picks one of
-// them through ask_user in the tests below.
 func videoTestCatalogBoth() []MediaModel {
 	return []MediaModel{
 		{ID: "minimax-h3", DisplayNames: []string{"Minimax H3"}, Kind: MediaKindVideo},
@@ -435,9 +412,6 @@ func videoTestCatalogBoth() []MediaModel {
 	}
 }
 
-// askThenVideoProvider emits an ask_user call first and a generate_video
-// call after, reproducing the reported flow: the human picks the model in
-// the TUI instead of typing it in the turn's message.
 func askThenVideoProvider(askArgs, videoArgs string) *mockProvider {
 	return &mockProvider{
 		turns: [][]qgruntime.StreamEvent{
@@ -463,10 +437,6 @@ func askThenVideoProvider(askArgs, videoArgs string) *mockProvider {
 
 const askVideoModelArgs = `{"questions":[{"question":"Qual modelo devo usar?","options":["seedance-2.5","minimax-h3"]}]}`
 
-// TestVideoAskUserHumanAnswerUnlocksGate reproduces the paid-Mac report:
-// the turn never names a model, the human picks seedance-2.5 in ask_user,
-// and the following generate_video passes the gate — then approval and
-// tracking run as usual.
 func TestVideoAskUserHumanAnswerUnlocksGate(t *testing.T) {
 	root := t.TempDir()
 	tracker := &fakeVideoTracker{}
@@ -513,9 +483,6 @@ func TestVideoAskUserHumanAnswerUnlocksGate(t *testing.T) {
 	}
 }
 
-// TestVideoAskUserAutoAnswerDoesNotUnlock: a non-human answer (automatic,
-// default, headless) carrying a model name must NOT unlock the gate — the
-// refusal comes with zero network, before any approval.
 func TestVideoAskUserAutoAnswerDoesNotUnlock(t *testing.T) {
 	root := t.TempDir()
 	tool, modelsHits, generationsHits, _ := videoTestServer(t, &fakeVideoGateway{balance: videoTestBalance}, root, nil)
@@ -557,10 +524,6 @@ func TestVideoAskUserAutoAnswerDoesNotUnlock(t *testing.T) {
 	}
 }
 
-// TestVideoAskUserQuestionNeverUnlocks: the question text is written by the
-// agent and may name models — only the human's answer counts. Here the
-// question names seedance-2.5 but the human answer does not, so the gate
-// refuses even though the model name crossed the transcript.
 func TestVideoAskUserQuestionNeverUnlocks(t *testing.T) {
 	root := t.TempDir()
 	tool, modelsHits, generationsHits, _ := videoTestServer(t, &fakeVideoGateway{balance: videoTestBalance}, root, nil)
@@ -603,8 +566,6 @@ func TestVideoAskUserQuestionNeverUnlocks(t *testing.T) {
 	}
 }
 
-// TestScrubHumanAnswerFoldsOnlyAnswers: blanks and dismissals contribute
-// nothing; question text is never an input here (only answers reach it).
 func TestScrubHumanAnswerFoldsOnlyAnswers(t *testing.T) {
 	if got := scrubHumanAnswer(nil); got != "" {
 		t.Fatalf("scrubHumanAnswer(nil) = %q, want vazio", got)

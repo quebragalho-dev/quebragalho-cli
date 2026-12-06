@@ -63,8 +63,6 @@ func TestSandboxedCredentialFailureHintsRequireEscalated(t *testing.T) {
 				t.Fatalf("exec_command meta missing shell_issue")
 			}
 
-			// When not wrapped (already running outside the sandbox) or exitCode == 0,
-			// the hint must NOT appear.
 			unwrappedOut := formatBashOutputWithShellHintForRuntime("", tc.output, 1, false, shellRuntime{GOOS: "linux", Kind: shellKindPOSIX}, map[string]string{})
 			if strings.Contains(unwrappedOut, `require_escalated`) {
 				t.Fatalf("unwrapped bash output should not hint require_escalated:\n%s", unwrappedOut)

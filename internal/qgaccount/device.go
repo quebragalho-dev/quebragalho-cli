@@ -16,9 +16,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 )
 
-// Terminal (and retryable) states of the QG device-flow poll. The two
-// retryable RFC 8628 states are oauth's own sentinels, so both device flows
-// answer errors.Is the same way; the rest are QG-specific.
 var (
 	ErrAuthorizationPending = oauth.ErrAuthorizationPending
 	ErrSlowDown             = oauth.ErrSlowDown
@@ -27,28 +24,18 @@ var (
 	ErrRateLimited          = errors.New("qg account: device endpoint rate limited")
 )
 
-// defaultDevicePollFloor caps the poll rate at 60 reads/min even when the
-// server advertises a shorter interval.
 const defaultDevicePollFloor = time.Second
 
-// defaultDeviceCodeLifetime bounds a code response that omits expires_in. The
-// bound and the type below are oauth's: one RFC 8628 implementation to share.
 const defaultDeviceCodeLifetime = oauth.DefaultDeviceCodeLifetime
 
-// DeviceAuth is the result of the device-code request: what to show the
-// user, and what to poll with. It is oauth.DeviceAuth, not a copy of it.
 type DeviceAuth = oauth.DeviceAuth
 
-// DevicePollOptions makes the poll loop testable: Now replaces the clock and
-// Wait replaces sleeping. Zero values select the production behavior.
 type DevicePollOptions struct {
 	Now         func() time.Time
 	Wait        func(context.Context, time.Duration) error
 	MinInterval time.Duration
 }
 
-// RequestDeviceCode starts the QG device flow: the app issues a short code
-// the user approves at /connect/cli; no browser is required on this side.
 func (c *Client) RequestDeviceCode(ctx context.Context) (DeviceAuth, error) {
 	endpoint := strings.TrimRight(c.AuthBaseURL, "/") + "/auth/device/code"
 	form := url.Values{}
@@ -107,9 +94,6 @@ func (c *Client) RequestDeviceCode(ctx context.Context) (DeviceAuth, error) {
 	}, nil
 }
 
-// PollDeviceToken polls until the user approves the code in the browser and
-// the app returns the account API key. 429 answers are waited out via
-// Retry-After; the loop never exceeds 60 reads/min.
 func (c *Client) PollDeviceToken(ctx context.Context, auth DeviceAuth, opts DevicePollOptions) (string, error) {
 	now := opts.Now
 	if now == nil {
@@ -142,7 +126,6 @@ func (c *Client) PollDeviceToken(ctx context.Context, auth DeviceAuth, opts Devi
 		case err == nil:
 			return key, nil
 		case errors.Is(err, ErrAuthorizationPending):
-			// keep waiting at the current interval
 		case errors.Is(err, ErrSlowDown):
 			interval += 5 * time.Second
 			if interval < floor {
@@ -153,8 +136,6 @@ func (c *Client) PollDeviceToken(ctx context.Context, auth DeviceAuth, opts Devi
 			if backoff < interval {
 				backoff = interval
 			}
-			// Never wait past the code's own expiry: a huge Retry-After would
-			// sleep the full window and only then report the code as expired.
 			if !auth.ExpiresAt.IsZero() {
 				remaining := auth.ExpiresAt.Sub(now())
 				if remaining <= 0 {
@@ -173,8 +154,6 @@ func (c *Client) PollDeviceToken(ctx context.Context, auth DeviceAuth, opts Devi
 	}
 }
 
-// pollDeviceOnce makes a single token poll. The device_code never appears in
-// returned errors.
 func (c *Client) pollDeviceOnce(ctx context.Context, auth DeviceAuth) (string, time.Duration, error) {
 	endpoint := strings.TrimRight(c.AuthBaseURL, "/") + "/auth/device/token"
 	form := url.Values{}
@@ -222,8 +201,6 @@ func (c *Client) pollDeviceOnce(ctx context.Context, auth DeviceAuth) (string, t
 		}
 	}
 	var parsed struct {
-		// api_key is a string in older servers; the current one returns the
-		// key's metadata as an object there and the secret in access_token.
 		APIKey      json.RawMessage `json:"api_key"`
 		Key         string          `json:"key"`
 		AccessToken string          `json:"access_token"`
@@ -241,7 +218,6 @@ func (c *Client) pollDeviceOnce(ctx context.Context, auth DeviceAuth) (string, t
 	return "", 0, errors.New("qg account: device-token response missing the API key")
 }
 
-// parseErrorCode digs the error string out of the auth app's JSON shapes.
 func parseErrorCode(body []byte) string {
 	var envelope struct {
 		Error json.RawMessage `json:"error"`
@@ -256,8 +232,6 @@ func parseErrorCode(body []byte) string {
 	return ""
 }
 
-// parseRetryAfter reads the Retry-After header in the only form the auth app
-// emits (delta-seconds). Anything else falls back to zero.
 func parseRetryAfter(value string) time.Duration {
 	seconds, err := strconv.Atoi(strings.TrimSpace(value))
 	if err != nil || seconds < 0 {
@@ -266,7 +240,6 @@ func parseRetryAfter(value string) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// waitWithContext sleeps unless the context is canceled first.
 func waitWithContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		select {
@@ -286,14 +259,8 @@ func waitWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// errUnsafeRedirect is oauth's own refusal, reused so credential endpoints
-// fail identically in both packages.
 var errUnsafeRedirect = oauth.ErrUnsafeRedirect
 
-// httpClient returns a shallow copy of the client whose redirect policy
-// refuses to follow ANY redirect. A credential-bearing request (Bearer +
-// x-api-key, or a device-flow POST body) must never let a 307/308 replay its
-// headers/body to an unvalidated origin. The caller's client is unmodified.
 func (c *Client) httpClient() *http.Client {
 	base := c.HTTP
 	if base == nil {

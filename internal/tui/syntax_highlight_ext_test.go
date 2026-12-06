@@ -16,10 +16,6 @@ func lexerDisplayName(t *testing.T, lexer chroma.Lexer) string {
 	return lexer.Config().Name
 }
 
-// cachedLexerForPath must resolve exactly what lexers.Match returns for every
-// name: distinct files sharing an extension skip the registry scan, while
-// exact names (Makefile), prefix globs (Dockerfile.*), double extensions
-// (.tar.gz) and case variants (FOO.GO) keep today's outcome.
 func TestCachedLexerForPathMatchesChromaMatch(t *testing.T) {
 	names := []string{
 		"handler_1.go", "handler_2.go", "Dockerfile.go", "Makefile.go",
@@ -52,8 +48,6 @@ func TestCachedLexerForPathMatchesChromaMatch(t *testing.T) {
 	}
 }
 
-// Every registry glob contributes one example filename, so future chroma
-// updates that add or reshape globs fail here instead of silently diverging.
 func TestCachedLexerForPathMatchesEveryRegistryGlob(t *testing.T) {
 	for _, lexer := range lexers.GlobalLexerRegistry.Lexers {
 		for _, glob := range lexer.Config().Filenames {
@@ -68,8 +62,6 @@ func TestCachedLexerForPathMatchesEveryRegistryGlob(t *testing.T) {
 	}
 }
 
-// exampleNameForGlob builds a filename that tries to match glob by replacing
-// each wildcard with a representative character.
 func exampleNameForGlob(glob string) string {
 	var builder strings.Builder
 	for i := 0; i < len(glob); i++ {
@@ -110,8 +102,6 @@ func exampleNameForGlob(glob string) string {
 	return builder.String()
 }
 
-// Distinct basenames sharing an extension must not grow the per-basename slow
-// cache: the first file already proves the extension path never scans.
 func TestCachedLexerForPathDistinctFilesSkipSlowScan(t *testing.T) {
 	const files = 50
 	prefix := "costprobeext7_"
@@ -131,7 +121,6 @@ func TestCachedLexerForPathDistinctFilesSkipSlowScan(t *testing.T) {
 		t.Errorf("resolving %d distinct .go files added %d per-basename cache entries, want none",
 			files, after-before)
 	}
-	// A basename matching a competitor glob still takes the slow path once.
 	if got := cachedLexerForPath("Dockerfile.go"); got == nil || got.Config().Name != "Docker" {
 		t.Fatalf("cachedLexerForPath(%q) should be Docker, got %v", "Dockerfile.go", got)
 	}

@@ -11,10 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// sandboxBackendCheck reports whether the selected platform has a native
-// sandbox backend ready. A missing backend is a WARN because setup may be
-// optional for non-shell workflows, but sandboxed shell execution remains
-// unavailable until a native backend is installed.
 func sandboxBackendCheck(goos string, lookup func(string) (string, error), workspaceRoot string, sandboxConfig config.SandboxConfig) Check {
 	if goos == "" {
 		goos = runtime.GOOS
@@ -57,17 +53,6 @@ func sandboxBackendWarning(goos string, backend sandbox.Backend) string {
 	return fmt.Sprintf("Native sandbox backend unavailable on %s; sandboxed shell execution is unavailable.", goos)
 }
 
-// linuxSandboxPieceMessage maps the backend's machine diagnostic to the
-// Portuguese human warning naming which Linux sandbox piece is missing (or
-// broken) and what to do: a missing helper means reinstalling qg (the
-// installer and npm layouts ship qg-linux-sandbox beside the qg binary), a
-// missing bwrap means installing the system package, and a broken bwrap is
-// already a full Portuguese remediation (matched by prefix because it carries
-// the probe's stderr), so it is returned as is. It switches on the backend
-// message the selection already produced — the doctor never resolves the
-// helper a second time. Empty means the backend failed for another reason, so
-// the generic warning applies. The JSON details (including remedy) stay in
-// canonical English; only this human message is Portuguese.
 func linuxSandboxPieceMessage(backendMessage string) string {
 	switch backendMessage {
 	case sandbox.LinuxSandboxHelperMissingMessage:
@@ -82,8 +67,6 @@ func linuxSandboxPieceMessage(backendMessage string) string {
 	}
 }
 
-// sandboxRemedy returns the platform-specific, actionable step to obtain a
-// native sandbox backend or complete required setup.
 func sandboxRemedy(goos string, backend sandbox.Backend) string {
 	switch goos {
 	case "linux":
@@ -138,10 +121,6 @@ func windowsSandboxSetupCheck(goos string, backend sandbox.Backend, workspaceRoo
 		PermissionProfile: profile,
 	}
 	if err := sandbox.ValidateWindowsSandboxSetupMarker(setupConfig); err != nil {
-		// A bare plan-mismatch is not a warning: the runner applies the new
-		// workspace's plan on demand and records it, so the next command
-		// validates. Setup is genuinely needed only when the marker is
-		// missing, corrupt, or its network infrastructure no longer matches.
 		if sandbox.IsWindowsSandboxSetupPlanMismatch(err) {
 			return nil
 		}
@@ -167,13 +146,6 @@ func doctorSandboxPolicy(cfg config.SandboxConfig) sandbox.Policy {
 	return policy
 }
 
-// lspServersCheck reports which language servers QG would use are present on
-// PATH. Missing servers are not a failure — QG degrades to text-only edits for
-// those languages — so the worst status is WARN, and each missing server gets an
-// actionable install command keyed by its binary name. Only the tier-1 servers
-// (lsp.CoreServerBinaries) drive the status: the long-tail servers configured
-// for breadth are listed informationally under missingOptional, because warning
-// about a missing zls on a machine with no Zig code would be permanent noise.
 func lspServersCheck(lookup func(string) (string, error)) Check {
 	if lookup == nil {
 		lookup = exec.LookPath
@@ -211,9 +183,6 @@ func lspServersCheck(lookup func(string) (string, error)) Check {
 	return check("lsp.servers", "LSP servers", StatusWarn, fmt.Sprintf("%d language server(s) missing from PATH; affected files degrade to text-only edits.", len(missing)), details)
 }
 
-// lspRemedy returns an actionable install command for a missing language-server
-// binary. It is provider/tooling neutral and names the ecosystem's standard
-// installer.
 func lspRemedy(binary string) string {
 	switch binary {
 	case "gopls":

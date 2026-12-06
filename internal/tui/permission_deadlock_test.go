@@ -16,11 +16,6 @@ func permissionModel(t *testing.T) model {
 	return m
 }
 
-// The deadlock: a permission request whose Action is NOT prompt (e.g. a
-// sandbox-allowed command that still blocked to request additional permissions)
-// must be resolved immediately — the agent goroutine is parked awaiting a
-// decision. Before the fix the handler dropped it, and the run hung forever
-// (the reported "stuck for 33 minutes"). Fail closed: a non-prompt allow denies.
 func TestPermissionRequestNonPromptResolvesFailClosed(t *testing.T) {
 	m := permissionModel(t)
 	var got *agent.PermissionDecision
@@ -44,16 +39,13 @@ func TestPermissionRequestNonPromptResolvesFailClosed(t *testing.T) {
 	}
 }
 
-// A superseded/stale run's request (runID mismatch) must also be resolved
-// (cancelled) so its parked goroutine unblocks instead of depending on
-// context-cancel ordering.
 func TestPermissionRequestStaleRunResolvesCancel(t *testing.T) {
-	m := permissionModel(t) // activeRunID = 7
+	m := permissionModel(t)
 	var got *agent.PermissionDecision
 	decide := func(d agent.PermissionDecision) { got = &d }
 
 	m.Update(permissionRequestMsg{
-		runID:   3, // != activeRunID
+		runID:   3,
 		request: agent.PermissionRequest{ToolCallID: "c1", ToolName: "bash", Action: agent.PermissionActionPrompt},
 		decide:  decide,
 	})
@@ -66,7 +58,6 @@ func TestPermissionRequestStaleRunResolvesCancel(t *testing.T) {
 	}
 }
 
-// An explicit-cancel action is honored as a cancel (not denied).
 func TestPermissionRequestCancelActionResolvesCancel(t *testing.T) {
 	m := permissionModel(t)
 	var got *agent.PermissionDecision
@@ -82,9 +73,6 @@ func TestPermissionRequestCancelActionResolvesCancel(t *testing.T) {
 	}
 }
 
-// A genuine prompt request stores the pending prompt and does NOT resolve yet —
-// the decision comes from the user's reply. (Regression guard: the fix must not
-// accidentally auto-resolve real prompts.)
 func TestPermissionRequestPromptDefersToUser(t *testing.T) {
 	m := permissionModel(t)
 	resolved := false

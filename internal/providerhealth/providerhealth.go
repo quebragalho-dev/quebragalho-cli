@@ -1,5 +1,3 @@
-// Package providerhealth validates provider configuration and optionally probes
-// the configured provider endpoint with a bounded, non-generating request.
 package providerhealth
 
 import (
@@ -330,9 +328,6 @@ func healthRequest(ctx context.Context, profile config.ProviderProfile, kind con
 	if override, ok := overrideHealthEndpoint(profile, baseURL); ok {
 		endpoint = override
 	}
-	// Loopback is permitted only when the user's OWN configured base_url is loopback
-	// (a local provider like Ollama/LM Studio) — never for a redirect target. This is
-	// the flag returned to the caller so the dial path applies the same policy. (AUDIT-H1)
 	allowLoopbackOrPrivate := endpointIsLoopbackOrPrivate(endpoint)
 	if err := validateEndpoint(ctx, endpoint, options.Resolver, allowLoopbackOrPrivate); err != nil {
 		return nil, false, err
@@ -367,11 +362,6 @@ func resolvedBaseURL(profile config.ProviderProfile, kind config.ProviderKind) (
 	}
 }
 
-// validateEndpoint enforces the SSRF policy for the provider connectivity probe.
-// allowLoopbackOrPrivate permits loopback hosts (localhost / 127.0.0.0/8 / ::1)
-// and private-network hosts (192.168.0.0/16 / 10.0.0.0/8 / 172.16.0.0/12) — it
-// is set true exclusively for the user's own explicitly-configured base_url
-// (e.g. Ollama/LM Studio on the LAN), never for redirect targets.
 func validateEndpoint(ctx context.Context, endpoint string, resolver Resolver, allowLoopbackOrPrivate bool) error {
 	parsed, err := url.Parse(endpoint)
 	if err != nil {
@@ -387,7 +377,7 @@ func validateEndpoint(ctx context.Context, endpoint string, resolver Resolver, a
 	normalized := strings.TrimSuffix(strings.ToLower(host), ".")
 	if normalized == "localhost" || strings.HasSuffix(normalized, ".localhost") {
 		if allowLoopbackOrPrivate {
-			return nil // user-configured local provider; loopback is intentional
+			return nil
 		}
 		return endpointSafetyError{message: "provider connectivity URL is unsafe: localhost hosts are blocked"}
 	}
@@ -415,11 +405,6 @@ func validateEndpoint(ctx context.Context, endpoint string, resolver Resolver, a
 	return nil
 }
 
-// endpointIsLoopbackOrPrivate reports whether the configured endpoint's host is a loopback
-// or private-network host the user typed themselves — a local provider on the LAN
-// (e.g. 192.168.x.y / 10.x.y.z) or localhost. Used to decide whether the
-// connectivity probe may relax address-blocking and reach the user's own
-// explicitly-configured provider.
 func endpointIsLoopbackOrPrivate(endpoint string) bool {
 	parsed, err := url.Parse(endpoint)
 	if err != nil {
@@ -435,20 +420,8 @@ func endpointIsLoopbackOrPrivate(endpoint string) bool {
 	return false
 }
 
-// maxConnectivityRedirects bounds redirect following so a chain of redirects
-// cannot be used to amplify probing or stall the check.
 const maxConnectivityRedirects = 5
 
-// newConnectivityClient builds the HTTP client used for the default (no
-// caller-supplied client) connectivity probe. It is hardened against SSRF:
-//
-//   - CheckRedirect re-validates every redirect target with the same address
-//     rules as the initial endpoint, so a 3xx pointing at an internal address
-//     (e.g. 169.254.169.254) is refused rather than followed blindly.
-//   - the transport's DialContext re-resolves and validates the host at dial
-//     time and then dials the validated IP literal, closing the TOCTOU window
-//     between the pre-flight validateEndpoint check and the actual connection
-//     (DNS rebinding).
 func newConnectivityClient(timeout time.Duration, resolver Resolver, sensitiveHeaders []string, allowLoopbackOrPrivate bool) *http.Client {
 	if resolver == nil {
 		resolver = defaultResolver{}
@@ -460,12 +433,6 @@ func newConnectivityClient(timeout time.Duration, resolver Resolver, sensitiveHe
 		transport = &http.Transport{}
 	}
 	transport.DialContext = safeDialContext(resolver, allowLoopbackOrPrivate)
-	// WRAPPED, SO THE DIALER LEARNS THE ROUTE THIS TRANSPORT CHOSE. The wrapper
-	// records the proxy selected for each request on that request, and the
-	// dialer reads it back on the dial that request causes; installing the bare
-	// transport instead would leave a proxied dial looking like a loopback
-	// target and fail the probe (#569). The cloned default transport already
-	// reads HTTPS_PROXY and friends; nothing new is enabled.
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: proxydial.Wrap(transport),
@@ -473,30 +440,16 @@ func newConnectivityClient(timeout time.Duration, resolver Resolver, sensitiveHe
 			if len(via) >= maxConnectivityRedirects {
 				return fmt.Errorf("provider connectivity exceeded %d redirects", maxConnectivityRedirects)
 			}
-			// A redirect that leaves the original host must not carry the provider
-			// credential with it. Go's stdlib only auto-strips Authorization/Cookie/
-			// WWW-Authenticate on a host change — NOT x-api-key, x-goog-api-key, or
-			// arbitrary custom auth headers — so a 3xx to an attacker-controlled host
-			// would otherwise receive the API key verbatim (credential exfil). Strip
-			// every auth-bearing header on any host:port change (fail-safe). (AUDIT-M10)
 			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
 				for _, h := range sensitiveHeaders {
 					req.Header.Del(h)
 				}
 			}
-			// Redirects are NEVER allowed to reach loopback, even for a local provider:
-			// allowLoopbackOrPrivate covers only the user's own configured base_url,
-			// not a 3xx target (which could be attacker-controlled SSRF). (AUDIT-H1)
 			return validateEndpoint(req.Context(), req.URL.String(), resolver, false)
 		},
 	}
 }
 
-// sensitiveAuthHeaderNames returns every request header applyAuth may set as a
-// credential for this profile/kind: the kind's default auth header, the profile's
-// custom auth header, and all CustomHeaders keys, plus the well-known auth headers
-// as defense in depth. Used to scrub credentials before following a cross-host
-// redirect on the health probe.
 func sensitiveAuthHeaderNames(profile config.ProviderProfile, kind config.ProviderKind) []string {
 	names := map[string]struct{}{
 		"Authorization": {}, "Proxy-Authorization": {}, "Cookie": {},
@@ -525,20 +478,9 @@ func sensitiveAuthHeaderNames(profile config.ProviderProfile, kind config.Provid
 	return out
 }
 
-// safeDialContext returns a dial function that resolves the target host, refuses
-// the connection if any resolved address is blocked, then dials the validated IP
-// literal so the kernel cannot re-resolve to a different address after the check.
 func safeDialContext(resolver Resolver, allowLoopbackOrPrivate bool) func(context.Context, string, string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		// THE PROXY IS NOT THE TARGET. With HTTPS_PROXY set to a local forward
-		// proxy, the transport dials the proxy first and tunnels the request
-		// through it, and this dialer used to refuse that dial as a loopback
-		// address: "proxyconnect tcp: ... loopback hosts are blocked" for a
-		// request whose real target had already been validated (#569). The
-		// target validation is unchanged; only the dial the transport opens to
-		// the proxy it picked for this very request is let past the guard, and a
-		// direct dial is checked as it always was.
 		if proxydial.IsProxyDial(ctx) {
 			return dialer.DialContext(ctx, network, address)
 		}
@@ -564,19 +506,12 @@ func safeDialContext(resolver Resolver, allowLoopbackOrPrivate bool) func(contex
 				return nil, endpointSafetyError{message: "provider connectivity URL is unsafe: " + reason}
 			}
 		}
-		// Every resolved address passed validation; dial them in order until one
-		// connects so a dual-stack or multi-record provider isn't failed by a
-		// single dead/unroutable address (e.g. an unreachable IPv6 first record).
 		return dialValidatedAddrs(ctx, addrs, port, func(ctx context.Context, address string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, address)
 		})
 	}
 }
 
-// dialValidatedAddrs dials the already-validated addresses in order and returns
-// the first connection that succeeds, so one dead address among a dual-stack or
-// multi-record answer doesn't fail the whole probe. The last dial error is
-// returned when every address fails.
 func dialValidatedAddrs(ctx context.Context, addrs []netip.Addr, port string, dial func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
 	var dialErr error
 	for _, addr := range addrs {
@@ -615,11 +550,6 @@ func blockedAddrReason(addr netip.Addr) string {
 	return ""
 }
 
-// overrideHealthEndpoint returns a provider-specific connectivity probe URL when
-// the default {baseURL}+/models path does not exist. GitLawb OpenGateway is a
-// smart-routing gateway whose flat /v1/models endpoint 404s by design ("Use
-// /v1/<provider>/<path>"), so probe its public /health endpoint at the host root
-// instead, which reports real reachability without a per-model call.
 func overrideHealthEndpoint(profile config.ProviderProfile, baseURL string) (string, bool) {
 	if profile.CatalogID != "gitlawb-opengateway" {
 		return "", false

@@ -22,12 +22,6 @@ import (
 
 const protectedCreatePollInterval = 10 * time.Millisecond
 
-// An absent protected path cannot be mounted read-only without making it
-// appear inside the child. The monitor preserves workspace path fidelity and
-// treats the kernel's create/move event as the denial signal. The path can
-// briefly appear on the host before the command is killed and it is removed;
-// parsing the event ensures a fast create+unlink is still reported.
-
 type protectedCreateMonitor struct {
 	targets   []string
 	stderr    io.Writer

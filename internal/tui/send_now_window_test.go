@@ -11,10 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// The window between an interrupting send-now and the dead run's drain must
-// behave like a turn that is still running: never two concurrent runs, the
-// parked batch launches first, and whatever the user types in the window
-// rides the FIFO behind it — nothing fires around the batch.
 func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("ANSWER-ONE", "ANSWER-TWO")}
 	m := newQueuedMessageTestModel(t)
@@ -40,8 +36,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 		t.Fatalf("no request may fire before the batch launches, got %d", len(provider.requests))
 	}
 
-	// Plain Enter during the window rides the FIFO behind the batch —
-	// never a second run.
 	m.input.SetValue("QF-WINDOW")
 	updated, cmd := m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -52,7 +46,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 		t.Fatalf("the window's prompt rides the FIFO behind the batch, got %v", got)
 	}
 
-	// Ctrl+Enter during the window joins the parked batch, in order.
 	m.input.SetValue("QF-WINDOW-CTRL")
 	updated, _ = m.Update(testInterleaveEnter(t, true))
 	m = updated.(model)
@@ -63,7 +56,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 		t.Fatalf("still no request may fire, got %d", got)
 	}
 
-	// /agora during the window joins the parked batch too.
 	m.input.SetValue("/agora QF-WINDOW-AGORA")
 	updated, _ = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -71,7 +63,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 		t.Fatalf("expected /agora to join the batch, got %v", got)
 	}
 
-	// The dead run drains; the batch launches with everything in order.
 	updated, cmd = m.Update(agentResponseMsg{runID: 1})
 	m = updated.(model)
 	if cmd == nil {
@@ -95,7 +86,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 		t.Fatalf("QF-WINDOW stays queued for the next turn, got %v", got)
 	}
 
-	// The batch turn ends; only then does QF-WINDOW launch.
 	updated, cmd = m.Update(agentResponseMsg{runID: m.activeRunID})
 	m = updated.(model)
 	m.titledSessions = map[string]bool{m.activeSession.SessionID: true}
@@ -109,9 +99,6 @@ func TestParkedSendNowBlocksNewRunsAndLaunchesFirst(t *testing.T) {
 	}
 }
 
-// The parked batch never leaves the screen: it renders as pending rows next
-// to the queue notice, and ↑ edits the last parked message back into the
-// composer.
 func TestParkedSendNowStaysVisibleAndEditable(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true
@@ -133,7 +120,6 @@ func TestParkedSendNowStaysVisibleAndEditable(t *testing.T) {
 		t.Fatalf("the queue notice must count the parked batch, got:\n%s", view)
 	}
 
-	// ↑ edits the parked draft back into the composer.
 	updated, _ = m.Update(testKey(tea.KeyUp))
 	m = updated.(model)
 	if got := m.composerValue(); got != "QF-DRAFT" {
@@ -146,7 +132,6 @@ func TestParkedSendNowStaysVisibleAndEditable(t *testing.T) {
 		t.Fatal("the window ends once the parked batch is fully edited back")
 	}
 
-	// A drain with nothing parked launches nothing.
 	updated, cmd := m.Update(agentResponseMsg{runID: 1})
 	m = updated.(model)
 	if cmd != nil {
@@ -154,10 +139,6 @@ func TestParkedSendNowStaysVisibleAndEditable(t *testing.T) {
 	}
 }
 
-// A dead run whose goroutine never returns must not strand the batch
-// forever: after the drain timeout the batch launches anyway. A message the
-// loop already drained into the dead run's wire is replayed from the
-// tracker, without the dead run's continuation.
 func TestParkedSendNowLaunchesAfterDrainTimeout(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("ANSWER-ONE", "ANSWER-TWO")}
 	m := newQueuedMessageTestModel(t)
@@ -169,10 +150,6 @@ func TestParkedSendNowLaunchesAfterDrainTimeout(t *testing.T) {
 	m.runCancel = func() {}
 	m.yieldNow = &fakeSendNowSignal{result: false}
 
-	// The loop drained a message into the dying run's wire; the goroutine
-	// then died without handing over anything. The drain already logged
-	// the EventMessage and emitted the live row (the session log writer
-	// persists it synchronously) — simulated the same way.
 	m, err := m.ensureActiveSession("seed")
 	if err != nil {
 		t.Fatalf("ensure session: %v", err)
@@ -193,7 +170,6 @@ func TestParkedSendNowLaunchesAfterDrainTimeout(t *testing.T) {
 		t.Fatalf("expected the batch parked, got %v", m.pendingSendNow)
 	}
 
-	// The drain timeout fires; the batch launches anyway.
 	updated, cmd := m.Update(sendNowDrainTimeoutMsg{seq: m.pendingSendNowSeq})
 	m = updated.(model)
 	if cmd == nil {
@@ -218,12 +194,6 @@ func TestParkedSendNowLaunchesAfterDrainTimeout(t *testing.T) {
 	}
 }
 
-// P1: when the dead run never hands over its continuation (the goroutine is
-// stuck or the run is ineligible), the timeout path replays the delivered
-// message via the tracker. Its row carries the ORIGINAL id, so the dead
-// run's late flush (rows with interleave-<runID>-<seq>) dedupes against it:
-// exactly once on the transcript, exactly once on the wire, exactly once in
-// the session log.
 func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("ANSWER")}
 	store := testSessionStore(t)
@@ -239,10 +209,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	updated, _ := m.Update(testInterleaveEnter(t, true))
 	m = updated.(model)
 
-	// The loop drained a message into the dying run's wire; the goroutine
-	// then died without handing over anything. The drain already logged
-	// the EventMessage and emitted the live row (the session log writer
-	// persists it synchronously) — simulated the same way.
 	m, err := m.ensureActiveSession("seed")
 	if err != nil {
 		t.Fatalf("ensure session: %v", err)
@@ -256,8 +222,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	}
 	m.interleave.noteDelivered([]deliveredInterleave{{id: "interleave-7-1", text: "DRAINED-x"}})
 
-	// The drain timeout fires with no continuation available: the batch
-	// launches, replaying the delivered message with its tracked id.
 	updated, cmd := m.Update(sendNowDrainTimeoutMsg{seq: m.pendingSendNowSeq})
 	m = updated.(model)
 	if cmd == nil {
@@ -265,8 +229,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	}
 	_ = execCmd(cmd)
 
-	// The dead run's late flush lands: rows carry interleave-7-1 too; the
-	// transcript must show the message exactly once.
 	updated, _ = m.Update(agentResponseMsg{
 		runID: 7,
 		rows:  []transcriptRow{{kind: rowUser, text: "DRAINED-x", runID: 7, id: "interleave-7-1"}},
@@ -279,7 +241,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("the delivered message appears %d times in the transcript, want exactly 1", count)
 	}
-	// The wire carries it exactly once (the prepend, the only place it can).
 	count = 0
 	for _, message := range provider.requests[len(provider.requests)-1].Messages {
 		count += strings.Count(message.Content, "DRAINED-x")
@@ -287,9 +248,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("the delivered message appears %d times on the wire, want exactly 1", count)
 	}
-	// The session log holds it exactly once: the drain-time event I
-	// seeded, and no second user EventMessage for the relaunch's tracked
-	// message.
 	userEvents := 0
 	for _, event := range m.sessionEvents {
 		if event.Type != sessions.EventMessage {
@@ -304,11 +262,6 @@ func TestTimeoutThenLateFlushShowsDeliveredMessageOnce(t *testing.T) {
 	}
 }
 
-// P3, child/side/spec sessions: the wire cannot rebuild from the log
-// (ineligible kind), so the tracker prepend is the only carrier. The
-// relaunch tags the rows with the tracked ids — the late flush dedupes by
-// kind+id instead of scope-id — and the message appears exactly once on the
-// transcript, once on the wire.
 func TestTimeoutThenLateFlush_InIneligibleSessionShowsMessageOnce(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("ANSWER", "ANSWER2")}
 	m := newQueuedMessageTestModel(t)
@@ -319,8 +272,6 @@ func TestTimeoutThenLateFlush_InIneligibleSessionShowsMessageOnce(t *testing.T) 
 	m.width = 96
 	m.runCancel = func() {}
 	m.yieldNow = &fakeSendNowSignal{result: false}
-	// Ineligible kind: the wire will not rebuild from the log, so the
-	// transfer rides the tracker alone.
 	m.activeSession.SessionKind = sessions.SessionKindChild
 	m.interleave.noteDelivered([]deliveredInterleave{{id: "interleave-1-1", text: "DRAINED-x"}})
 
@@ -362,10 +313,6 @@ func TestTimeoutThenLateFlush_InIneligibleSessionShowsMessageOnce(t *testing.T) 
 	}
 }
 
-// P2: compaction in flight blocks the parked batch from launching — the
-// same run/c compactResultMsg rewrites transcript/sessionEvents wholesale;
-// the batch stays parked, visible and pending, and launches when the
-// compact finishes, on both the flush path and the timeout path.
 func TestParkedBatchDefersDuringCompaction_OnFlushPath(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("ANSWER", "ANSWER2")}
 	m := newQueuedMessageTestModel(t)
@@ -397,7 +344,6 @@ func TestParkedBatchDefersDuringCompaction_OnFlushPath(t *testing.T) {
 		t.Fatal("the parked window must stay pending during compaction")
 	}
 
-	// Compaction finishes (error branch): the batch launches then.
 	updated, cmd = m.Update(compactResultMsg{err: errors.New("boom")})
 	m = updated.(model)
 	if cmd == nil {
@@ -425,9 +371,6 @@ func TestParkedBatchDefersDuringCompaction_OnTimeoutPath(t *testing.T) {
 	m.compactInFlight = true
 
 	m.interleave.noteDelivered([]deliveredInterleave{{id: "interleave-7-1", text: "DRAINED-x"}})
-	// The session must exist and the drain must have logged the EventMessage
-	// (the real drain writes through synchronously) for the rebuilt wire to
-	// carry the delivered message.
 	var err error
 	m, err = m.ensureActiveSession("seed")
 	if err != nil {
@@ -459,8 +402,6 @@ func TestParkedBatchDefersDuringCompaction_OnTimeoutPath(t *testing.T) {
 		t.Fatal("the parked window must stay pending during compaction")
 	}
 
-	// Compaction finishes (success branch): the batch launches, replaying
-	// the delivered message exactly once.
 	updated, cmd = m.Update(compactResultMsg{})
 	m = updated.(model)
 	if cmd == nil {
@@ -479,9 +420,6 @@ func TestParkedBatchDefersDuringCompaction_OnTimeoutPath(t *testing.T) {
 	}
 }
 
-// A session boundary during the window must not drop the parked batch:
-// /new, /resume and /clear return everything undelivered to the composer,
-// like a cancellation.
 func TestStartNewSessionReturnsParkedSendNowToComposer(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.pending = true

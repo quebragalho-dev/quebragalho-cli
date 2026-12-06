@@ -297,9 +297,6 @@ func TestPromptSubmitPersistsPermissionSessionEvents(t *testing.T) {
 		runtimeMsg := receiveRuntimeMessage(t, runtimeMessageCh)
 		updated, _ = next.Update(runtimeMsg)
 		next = updated.(model)
-		// Live tool-call streaming-preview messages (the file being written) are
-		// not one of the 4 semantic steps this test drives — process them so the
-		// model state advances, but don't count them toward the budget.
 		switch runtimeMsg.(type) {
 		case agentUsageProgressMsg, toolCallStreamStartMsg, toolCallStreamDeltaMsg, interactiveExecStartMsg:
 			continue
@@ -512,7 +509,6 @@ func TestPermissionPromptAlwaysPersistsGrantAndSkipsLaterPrompt(t *testing.T) {
 
 	next := submitAndDrivePermissionRun(t, m, "write first", "y", runtimeMessageCh, 4)
 
-	// The always-decision persists a grant scoped to exactly the file written.
 	lookup, err := grantStore.Lookup("write_file", filepath.Join(root, "notes.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -769,9 +765,6 @@ func TestResumeCommandHydratesSessionTranscript(t *testing.T) {
 	}
 }
 
-// Regression: after /rewind the in-memory session state must be reloaded so the
-// rewound-away events don't linger in the transcript or get re-sent to the agent
-// as ContextEvents on the next prompt.
 func TestRewindRefreshesInMemorySessionState(t *testing.T) {
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{Title: "Rewind me", Cwd: t.TempDir(), ModelID: "gpt-4.1", Provider: "openai"})
@@ -779,7 +772,6 @@ func TestRewindRefreshesInMemorySessionState(t *testing.T) {
 		t.Fatalf("Create returned error: %v", err)
 	}
 	appendTestEvent(t, store, session.SessionID, sessions.EventMessage, map[string]any{"role": "user", "content": "first request"})
-	// A checkpoint to rewind back through, then events that must be dropped.
 	appendTestEvent(t, store, session.SessionID, sessions.EventSessionCheckpoint, map[string]any{"tool": "write_file", "files": []any{}})
 	appendTestEvent(t, store, session.SessionID, sessions.EventMessage, map[string]any{"role": "assistant", "content": "DROPPED-AFTER-CHECKPOINT"})
 
@@ -808,7 +800,6 @@ func TestRewindRefreshesInMemorySessionState(t *testing.T) {
 	if transcriptContains(m.transcript, "DROPPED-AFTER-CHECKPOINT") {
 		t.Fatalf("rewound-away message still visible in transcript: %#v", m.transcript)
 	}
-	// The crux: the next prompt must NOT re-send the rewound-away content.
 	if prompt := m.sessionPrompt("next request"); strings.Contains(prompt, "DROPPED-AFTER-CHECKPOINT") {
 		t.Fatalf("rewound-away content leaked into the next prompt: %q", prompt)
 	}
@@ -848,8 +839,6 @@ func TestResumePickerExcludesSubRunSessions(t *testing.T) {
 	if _, err := store.Create(sessions.CreateInput{Title: "Real Conversation"}); err != nil {
 		t.Fatalf("Create conversation: %v", err)
 	}
-	// A specialist/sub-agent run and a spec draft both create sessions; neither is
-	// a standalone conversation and must not flood the /resume picker.
 	if _, err := store.Create(sessions.CreateInput{Title: "Specialist Run", SessionKind: sessions.SessionKindChild}); err != nil {
 		t.Fatalf("Create child: %v", err)
 	}
@@ -966,18 +955,12 @@ func TestCancelledRunFlushesCheckpointSessionEvents(t *testing.T) {
 		finalCh <- execCmd(cmd)
 	}()
 
-	// Drain live runtime messages until the permission prompt is up. The tool call
-	// (and its checkpoint snapshot) is captured into the goroutine's in-flight
-	// sessionEvents before the run blocks on the permission decision.
 	cancelled := false
 	for !cancelled {
 		runtimeMsg := receiveRuntimeMessage(t, runtimeMessageCh)
 		updated, _ = next.Update(runtimeMsg)
 		next = updated.(model)
 		if _, ok := runtimeMsg.(permissionRequestMsg); ok {
-			// Cancel mid-run via Esc while the permission prompt is pending: this
-			// unblocks the goroutine through ctx cancellation. Esc now requires a
-			// second press within the confirmation window to actually cancel.
 			updated, _ = next.Update(testKey(tea.KeyEsc))
 			next = updated.(model)
 			updated, _ = next.Update(testKey(tea.KeyEsc))
@@ -992,9 +975,6 @@ func TestCancelledRunFlushesCheckpointSessionEvents(t *testing.T) {
 		t.Fatal("expected cancelled run to be flagged for session-event flush")
 	}
 
-	// The cancelled goroutine still returns its accumulated session events. Deliver
-	// that final message; the checkpoint must be persisted even though activeRunID
-	// is already zeroed.
 	finalMsg := receiveFinalMessage(t, finalCh)
 	updated, _ = next.Update(finalMsg)
 	next = updated.(model)
@@ -1009,8 +989,6 @@ func TestCancelledRunFlushesCheckpointSessionEvents(t *testing.T) {
 	if countSessionEvents(events, sessions.EventToolCall) != 1 {
 		t.Fatalf("expected the in-flight tool call to be persisted on cancel, got %#v", eventTypes(events))
 	}
-	// The cancel path records exactly one "Run cancelled." error; the goroutine's
-	// trailing cancellation error must be dropped, not double-recorded.
 	if got := countSessionEvents(events, sessions.EventError); got != 1 {
 		t.Fatalf("expected exactly one cancellation error event, got %d in %#v", got, eventTypes(events))
 	}
@@ -1043,19 +1021,12 @@ func TestCtrlCCancelsAndFlushesCheckpointSessionEvents(t *testing.T) {
 		finalCh <- execCmd(cmd)
 	}()
 
-	// Drain live runtime messages until the permission prompt is up; the tool call
-	// and its checkpoint snapshot are captured into the goroutine's in-flight
-	// sessionEvents before the run blocks on the permission decision.
 	cancelled := false
 	for !cancelled {
 		runtimeMsg := receiveRuntimeMessage(t, runtimeMessageCh)
 		updated, _ = next.Update(runtimeMsg)
 		next = updated.(model)
 		if _, ok := runtimeMsg.(permissionRequestMsg); ok {
-			// Ctrl+C while the permission prompt is pending: this must cancel the
-			// in-flight run (unblocking the goroutine via ctx), arm the second-press
-			// exit confirmation, and still avoid quitting before the in-flight run's
-			// final message has been drained, or the captured checkpoint is orphaned.
 			updated, _ = next.Update(testKeyCtrl('c'))
 			next = updated.(model)
 			if next.exiting {
@@ -1083,9 +1054,6 @@ func TestCtrlCCancelsAndFlushesCheckpointSessionEvents(t *testing.T) {
 		t.Fatal("second Ctrl+C should wait for the cancelled run's flush before quitting")
 	}
 
-	// The cancelled goroutine still returns its accumulated session events. Deliver
-	// that final message; the checkpoint must be persisted even though activeRunID
-	// is already zeroed, and the second Ctrl+C's deferred quit must fire now.
 	finalMsg := receiveFinalMessage(t, finalCh)
 	updated, quitCmd = next.Update(finalMsg)
 	next = updated.(model)
@@ -1103,8 +1071,6 @@ func TestCtrlCCancelsAndFlushesCheckpointSessionEvents(t *testing.T) {
 	if countSessionEvents(events, sessions.EventToolCall) != 1 {
 		t.Fatalf("expected the in-flight tool call to be persisted on Ctrl+C, got %#v", eventTypes(events))
 	}
-	// The cancel path records exactly one "Run cancelled." error; the goroutine's
-	// trailing cancellation error must be dropped, not double-recorded.
 	if got := countSessionEvents(events, sessions.EventError); got != 1 {
 		t.Fatalf("expected exactly one cancellation error event, got %d in %#v", got, eventTypes(events))
 	}
@@ -1146,9 +1112,6 @@ func TestResumedPromptIncludesSessionContext(t *testing.T) {
 	if len(messages) == 0 {
 		t.Fatal("expected provider request to include messages")
 	}
-	// The resumed turn replays history as messages, never the textual
-	// summary: the last message is the clean prompt and prior turns ride
-	// along as structured history.
 	last := messages[len(messages)-1]
 	if last.Content != "continue" {
 		t.Fatalf("expected clean resumed prompt %q, got %q", "continue", last.Content)
@@ -1326,7 +1289,6 @@ func TestSessionPickerDetailComposesProjectAndModel(t *testing.T) {
 			t.Fatalf("detail %q missing %q", detail, want)
 		}
 	}
-	// Missing fields are omitted rather than rendered as empty segments.
 	if sparse := m.sessionPickerDetail(sessions.Metadata{Title: "bare"}); sparse != "" {
 		t.Fatalf("empty metadata should produce no detail line, got %q", sparse)
 	}
@@ -1399,7 +1361,6 @@ func TestResumePickerFilterMatchesDetailFields(t *testing.T) {
 	if next.picker == nil {
 		t.Fatal("expected /resume to open the session picker")
 	}
-	// The model id lives only on the detail line; it must still filter rows.
 	next.picker.query = "claude-sonnet"
 	next.picker.applyQuery()
 	if len(next.picker.items) != 1 || !strings.Contains(next.picker.items[0].Label, "beta") {
@@ -1408,10 +1369,6 @@ func TestResumePickerFilterMatchesDetailFields(t *testing.T) {
 }
 
 func TestResumePickerSanitizesMultilineMetadata(t *testing.T) {
-	// Persisted session metadata is user-controlled: a title or model id can
-	// legally contain newlines, which must not break the picker's fixed
-	// one-or-two-line row geometry (a stray line shifts every row below it and
-	// misaligns mouse hit-testing).
 	store := testSessionStore(t)
 	sess, err := store.Create(sessions.CreateInput{
 		Title:   "alpha\nbravo",
@@ -1458,9 +1415,6 @@ func TestGenericPickerMouseSelectsItemFromDetailLine(t *testing.T) {
 	width := chatWidth(m.width)
 	overlay := m.pickerOverlay(width)
 	rect := m.overlayMouseRect(len(viewLines(overlay)), width)
-	// Rows begin at y=3 inside the overlay; item 1's detail line is y=6.
-	// Click near the horizontal middle so the point lands inside the
-	// centered overlay block.
 	target, ok := m.selectGenericPickerAtMouse(testMouseClick(tea.MouseLeft, width/2, rect.y+6))
 	if !ok {
 		t.Fatal("click on a detail line should select its item")
@@ -1470,10 +1424,6 @@ func TestGenericPickerMouseSelectsItemFromDetailLine(t *testing.T) {
 	}
 }
 
-// /new starts a session with no shared history: the interleave buffer is
-// per-run state, so the fresh session gets its own. Otherwise a mid-turn
-// push stranded in the old buffer would ride the new session's next
-// provider request.
 func TestNewSessionStartsWithEmptyInterleaveBuffer(t *testing.T) {
 	m := newQueuedMessageTestModel(t)
 	m.interleave.push("SECRET FROM OLD SESSION")

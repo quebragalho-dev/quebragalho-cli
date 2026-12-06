@@ -27,18 +27,15 @@ func TestTokenAuthenticator(t *testing.T) {
 }
 
 func TestTokenFromEnv(t *testing.T) {
-	// Clear both so the no-config path errors.
 	t.Setenv(EnvToken, "")
 	t.Setenv(EnvTokenFile, "")
 	if _, err := TokenFromEnv(); err == nil {
 		t.Fatal("TokenFromEnv with neither var set must error")
 	}
-	// Direct env.
 	t.Setenv(EnvToken, "from-env")
 	if tok, err := TokenFromEnv(); err != nil || tok != "from-env" {
 		t.Fatalf("TokenFromEnv(env) = %q, %v", tok, err)
 	}
-	// File (env takes precedence, so clear env first).
 	t.Setenv(EnvToken, "")
 	file := filepath.Join(t.TempDir(), "tok")
 	if err := os.WriteFile(file, []byte("  from-file\n"), 0o600); err != nil {
@@ -48,7 +45,6 @@ func TestTokenFromEnv(t *testing.T) {
 	if tok, err := TokenFromEnv(); err != nil || tok != "from-file" {
 		t.Fatalf("TokenFromEnv(file) = %q, %v", tok, err)
 	}
-	// Empty file fails closed.
 	if err := os.WriteFile(file, []byte("   \n"), 0o600); err != nil {
 		t.Fatalf("rewrite token file: %v", err)
 	}

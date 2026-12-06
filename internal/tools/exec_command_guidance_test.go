@@ -6,19 +6,6 @@ import (
 	"testing"
 )
 
-// THE BUDGET TEST REMOVES THIS TEXT, SO IT HAS TO BE EXACTLY WHAT IS ADDED.
-//
-// internal/agent's eager-schema ratchet charges the tool schemas and this
-// host's shell guidance separately, and it separates them by stripping
-// HostExecCommandShellGuidance off exec_command's description before
-// estimating. That is only valid while the guidance is appended verbatim as the
-// tail of that description, and only while a platform that reports no guidance
-// really appends none. If the two drift apart the ratchet keeps reporting a
-// number, just not the one it claims.
-//
-// Checked for all three platforms rather than for the running one: the
-// appending is itself conditional on GOOS, so a host-only check is the shape of
-// bug this pins. Off Windows it would pass while reporting nothing at all.
 func TestExecCommandDescriptionMatchesReportedGuidance(t *testing.T) {
 	for _, goos := range []string{"windows", "linux", "darwin"} {
 		t.Run(goos, func(t *testing.T) {
@@ -37,13 +24,6 @@ func TestExecCommandDescriptionMatchesReportedGuidance(t *testing.T) {
 				t.Fatalf("no shell guidance is appended off Windows, but the accessor reported %q", guidance)
 			}
 
-			// Whatever guidance THIS platform would produce, none of it may be
-			// left in the description once the reported guidance is removed.
-			// Off Windows the accessor reports nothing, so this is the check
-			// that the description really carries nothing: drop the GOOS
-			// condition in execCommandDescription and a POSIX host starts
-			// appending its own guidance (about 150 characters on darwin) with
-			// the ratchet still charging every byte of it to the schemas.
 			platformGuidance := shellGuidanceForGOOS(goos)
 			if platformGuidance == "" {
 				t.Fatalf("SETUP INVALID: %s produces no shell guidance at all, so the check below cannot fail", goos)
@@ -56,8 +36,6 @@ func TestExecCommandDescriptionMatchesReportedGuidance(t *testing.T) {
 	}
 }
 
-// And the running host agrees with the table above, so the exported accessor
-// and the real constructor cannot drift away from the platform contract.
 func TestHostExecCommandShellGuidanceMatchesTheDescription(t *testing.T) {
 	tool := NewExecCommandTool(t.TempDir(), nil)
 	if got, want := tool.Description(), execCommandDescription(runtime.GOOS); got != want {
@@ -68,8 +46,6 @@ func TestHostExecCommandShellGuidanceMatchesTheDescription(t *testing.T) {
 	}
 }
 
-// And the guidance a Windows host gets is never empty, whichever shell was
-// detected, since an empty one would mean the model gets no syntax rule at all.
 func TestWindowsShellGuidanceIsNeverEmpty(t *testing.T) {
 	for _, shell := range []shellRuntime{
 		{GOOS: "windows", Executable: `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, Kind: shellKindPowerShell, Syntax: "PowerShell"},

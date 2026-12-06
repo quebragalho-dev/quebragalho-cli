@@ -65,19 +65,12 @@ func (header SessionHeader) Apply(request *http.Request, sessionID string) {
 	if header.name == "" {
 		return
 	}
-	// The gateway contract rejects values over 128 bytes and values with
-	// leading/trailing space or control bytes; the server ignores such a
-	// header silently, so an invalid value is simply not sent — never
-	// replaced with an invented one.
 	if !validConversationID(sessionID) {
 		return
 	}
 	request.Header.Set(header.name, sessionID)
 }
 
-// validConversationID reports whether value may ride a session-affinity
-// header: printable text, at most 128 bytes, no surrounding space, no
-// control characters.
 func validConversationID(value string) bool {
 	if value == "" || len(value) > 128 {
 		return false

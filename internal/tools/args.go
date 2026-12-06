@@ -30,9 +30,6 @@ func stringArgWithEmpty(args map[string]any, key string, fallback string, requir
 	return text, nil
 }
 
-// boolArg reads a boolean argument, tolerating the string/number forms models
-// commonly emit ("true"/"false", "yes"/"no", "on"/"off", 1/0) since not every
-// model sends a JSON boolean.
 func boolArg(args map[string]any, key string, fallback bool) (bool, error) {
 	value, ok := args[key]
 	if !ok || value == nil {
@@ -67,14 +64,7 @@ func boolArg(args map[string]any, key string, fallback bool) (bool, error) {
 	return false, fmt.Errorf("%s must be a boolean", key)
 }
 
-// floatToInt converts a float to int only when it is finite, integral, and in
-// range; NaN/Inf/non-integer/out-of-range return ok=false so callers fail closed
-// before an implementation-defined cast.
 func floatToInt(f float64) (int, bool) {
-	// Use >= against float64(math.MaxInt): that constant rounds UP to 2^63, so a
-	// strict > would let exactly 2^63 through to an out-of-range int(f) cast. The
-	// largest representable in-range float (2^63-1024) is still < it, so nothing
-	// valid is excluded. MinInt (-2^63) is exactly representable, so > is correct there.
 	if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f || f >= float64(math.MaxInt) || f < float64(math.MinInt) {
 		return 0, false
 	}
@@ -102,7 +92,6 @@ func intArg(args map[string]any, key string, fallback int, min int, max int) (in
 		}
 		number = n
 	case string:
-		// Some models send numbers as strings ("5"); accept whole numbers.
 		trimmed := strings.TrimSpace(typed)
 		if parsed, perr := strconv.Atoi(trimmed); perr == nil {
 			number = parsed

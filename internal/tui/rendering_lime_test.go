@@ -19,13 +19,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// ansiPattern strips SGR styling and OSC sequences (hyperlinks) so
-// assertions run against the visible text.
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m|\x1b\][^\a\x1b]*(?:\a|\x1b\\)`)
 
-// plainRender strips styling so assertions run against text, not styled
-// bytes. (Without a TTY lipgloss already renders plain; this keeps the tests
-// honest either way.)
 func plainRender(t *testing.T, rendered any) string {
 	t.Helper()
 	return ansiPattern.ReplaceAllString(renderContent(rendered), "")
@@ -35,17 +30,12 @@ func limeTestModel() model {
 	return newModel(context.Background(), Options{ProviderName: "test-provider", ModelName: "test-model"})
 }
 
-// Already-styled markdown lines (highlighted code, headings, tables carry real
-// ANSI) must pass through styleAssistantMarkdownLine VERBATIM, not get their
-// escape bytes treated as runes and the whole line re-wrapped in base.Render —
-// that double-wrapping inflated SGR density and let a downstream truncation slice
-// mid-escape, leaking "[38;2;…" / "[1;4;…" garbage into the visible transcript.
 func TestStyleAssistantMarkdownLinePassesAnsiVerbatim(t *testing.T) {
 	old := lipgloss.Writer.Profile
 	lipgloss.Writer.Profile = colorprofile.TrueColor
 	defer func() { lipgloss.Writer.Profile = old }()
 
-	in := "\x1b[31mtoken\x1b[0m" // an already-colored code token
+	in := "\x1b[31mtoken\x1b[0m"
 	out := styleAssistantMarkdownLine(in, lipgloss.NewStyle().Bold(true))
 
 	if out != in {
@@ -53,8 +43,6 @@ func TestStyleAssistantMarkdownLinePassesAnsiVerbatim(t *testing.T) {
 	}
 }
 
-// Task and TaskOutput render through specialist cards. update_plan hides only
-// while in flight; its successful result is the durable transcript checklist.
 func TestToolCallCardSuppressedInTranscript(t *testing.T) {
 	for _, name := range []string{"Task", "update_plan", "TaskOutput", "tool_search"} {
 		if !toolCallCardSuppressedInTranscript(name) {
@@ -256,8 +244,6 @@ func TestEffortCommandCardRendersAsTitledCard(t *testing.T) {
 	if strings.Contains(got, "actions: use /effort") {
 		t.Fatalf("effort card kept English actions label:\n%s", got)
 	}
-	// Status card for unsupported models should still surface the no-controls
-	// hint rather than falling back to the grey commandOutput panel.
 	row.text = renderCommandCardTranscript(commandCard{
 		Title:   "Effort",
 		Summary: []string{"active effort: auto", "no reasoning controls on this model"},
@@ -312,7 +298,6 @@ func TestInterimBlockShowsStreamingTextWithCursor(t *testing.T) {
 		t.Fatalf("interim block = %q, want streamed text with trailing cursor", got)
 	}
 
-	// Before the first delta the block falls back to the liveness spinner.
 	m.streamingText = nil
 	if got := plainRender(t, m.interimBlock(96)); !strings.Contains(got, "Trabalhando") {
 		t.Fatalf("empty interim block = %q, want the liveness label", got)
@@ -594,17 +579,14 @@ func TestSelectableAssistantRowKeepsMarkdownSemanticsPlain(t *testing.T) {
 }
 
 func TestStripMarkdownRenderControlsStripsAllANSI(t *testing.T) {
-	// Bold markers that renderAssistantMarkdownText embeds for prose formatting.
 	withBold := "\x1b[1mhello\x1b[22m world"
 	if got := stripMarkdownRenderControls(withBold); got != "hello world" {
 		t.Fatalf("stripMarkdownRenderControls(%q) = %q, want %q", withBold, got, "hello world")
 	}
-	// Color sequences from highlightCodeAuto for fenced code blocks.
 	withColor := "\x1b[38;2;236;236;238mdef\x1b[0m hello():"
 	if got := stripMarkdownRenderControls(withColor); got != "def hello():" {
 		t.Fatalf("stripMarkdownRenderControls(%q) = %q, want %q", withColor, got, "def hello():")
 	}
-	// Sequences that combine both (bold + underline + color).
 	withBoldColor := "\x1b[1;4;38;2;236;236;238mW\x1b[m"
 	if got := stripMarkdownRenderControls(withBoldColor); got != "W" {
 		t.Fatalf("stripMarkdownRenderControls(%q) = %q, want %q", withBoldColor, got, "W")
@@ -627,8 +609,6 @@ func main() {
 	m.transcript = append(m.transcript, row)
 	m.flushed = len(m.transcript)
 
-	// The highlighted code block contains ANSI color sequences from chroma;
-	// verify none survive in the selectable text used for clipboard copy.
 	_, selectable := m.renderSelectableAssistantRow(0, row, 72, 0)
 	for _, line := range selectable {
 		if ansiPattern.MatchString(line.text) {
@@ -874,8 +854,6 @@ func TestFinalAnswerRendersCrowdedMarkdownTablesAsTables(t *testing.T) {
 	}
 }
 
-// Short turns get no terminator (the next user prompt is the separator); only a
-// long turn earns a faint "durou …" bookend.
 func TestDoneLineOnlyOnLongTurns(t *testing.T) {
 	short := plainRender(t, renderAssistantRow(transcriptRow{final: true, text: "hi", turnElapsed: 2 * time.Second}, 80))
 	if strings.Contains(short, "worked for") {
@@ -899,9 +877,6 @@ func TestInterimAssistantRowRendersAsPlainProse(t *testing.T) {
 	}
 }
 
-// TestNarrationSelectionGeometry locks narration column math: interim prose and
-// final answers both start at textStart 0, no line overflows the width, and copy
-// metadata stays free of display-only chrome.
 func TestNarrationSelectionGeometry(t *testing.T) {
 	m := limeTestModel()
 	narr := transcriptRow{kind: rowAssistant, text: "Now the stylesheet. " + strings.Repeat("word ", 60)}
@@ -953,7 +928,6 @@ func TestSystemNoteRendersPlainLine(t *testing.T) {
 	m := limeTestModel()
 	row := transcriptRow{kind: rowSystem, text: "Mode set to ask."}
 	got := plainRender(t, m.renderRow(row, 60, buildRowContext(nil)))
-	// System notices are plain marked lines now, not boxes.
 	if strings.ContainsAny(got, "╭╮╰╯│") {
 		t.Fatalf("system row = %q, want a plain line (no box border)", got)
 	}
@@ -1022,7 +996,6 @@ func TestDiffCardBodyRendersCountsNumbersAndCap(t *testing.T) {
 		t.Fatalf("diff card should hide raw hunk metadata, got %q", got)
 	}
 
-	// The 16-line cap keeps long diffs bounded.
 	long := []string{"+++ b/big.go", "@@ -0,0 +1,40 @@"}
 	for i := 0; i < 40; i++ {
 		long = append(long, "+line")
@@ -1085,7 +1058,6 @@ func TestEditedDiffCardHandlesBareBlankHunkContext(t *testing.T) {
 
 func TestReadCardBodyShowsExploredSummary(t *testing.T) {
 	m := limeTestModel()
-	// Mirrors the real read_file output shape: "N→<text>".
 	detail := "File: internal/agent/loop.go\n\n12→func Run() {\n13→}\n"
 	row := transcriptRow{kind: rowToolResult, id: "call_1", tool: "read_file", status: tools.StatusOK, detail: detail}
 	rc := buildRowContext([]transcriptRow{{kind: rowToolCall, id: "call_1", tool: "read_file", detail: "internal/agent/loop.go"}})
@@ -1358,7 +1330,6 @@ func TestToolCardMarksAutoApprovedCalls(t *testing.T) {
 		t.Fatalf("auto-approved card = %q, must not carry the removed [auto] tag", got)
 	}
 
-	// A prompted-then-allowed call was a manual decision: no auto tag.
 	manual := []transcriptRow{
 		{kind: rowToolCall, id: "call_2", tool: "bash", detail: "rm -rf ./tmp"},
 		{kind: rowPermission, id: "call_2", permission: &agent.PermissionEvent{
@@ -1432,8 +1403,6 @@ func TestComposerBoxFramesInputAndBottomModelLabel(t *testing.T) {
 	m.input.SetValue("add a flag")
 
 	got := plainRender(t, m.composerBox(96))
-	// The box bottom rule shows the model only; the permission mode moved to the
-	// status line below the box.
 	for _, want := range []string{"╭", "│", "❯ add a flag", "╰", "test-model"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("composer box = %q, missing %q", got, want)
@@ -1514,8 +1483,6 @@ func TestMalformedToolArgumentResultIsHiddenFromChatSurface(t *testing.T) {
 func TestStatusLineGroups(t *testing.T) {
 	m := limeTestModel()
 	got := plainRender(t, m.statusLine(110))
-	// Status line shows the run-state chip (permission mode), NOT the provider,
-	// surface, or model — those live in the title bar / composer rule.
 	if !strings.Contains(got, "● automático") {
 		t.Fatalf("status line = %q, missing the permission-mode chip", got)
 	}
@@ -1544,11 +1511,6 @@ func TestStatusLineOmitsEffortWhenAuto(t *testing.T) {
 	m := limeTestModel()
 	m.cwd = "/workspace/qg"
 	m.gitBranch = "main"
-	// reasoningEffort == "" (auto) by default — the effort segment is omitted.
-	// The cwd and branch are pinned to neutral values: the status line
-	// renders both, and the check below scans the whole line for effort
-	// words, so any environment text (a branch or path containing "slow",
-	// "allow", "flow", ...) would read as a false effort segment.
 	status := plainRender(t, m.statusLine(110))
 	for _, effort := range []string{"low", "medium", "high", "minimal", "xhigh", "none", "baixo", "médio", "alto", "muito alto", "máximo"} {
 		if strings.Contains(status, effort) {
@@ -1607,11 +1569,7 @@ func TestFormatContextWindow(t *testing.T) {
 	}
 }
 
-// --- Regression tests for review-confirmed Stage 2 findings -----------------
-
 func TestWrapPlainTextHandlesWideRunes(t *testing.T) {
-	// CJK prose has no spaces: one giant double-width "word". This used to
-	// panic (rune-count slicing) or emit lines ~2x the measure.
 	lines := wrapPlainText(strings.Repeat("漢", 40), 20)
 	if len(lines) == 0 {
 		t.Fatal("expected wrapped output")
@@ -1627,7 +1585,7 @@ func displayWidth(line string) int {
 	width := 0
 	for _, glyph := range line {
 		width += len([]rune{glyph})
-		if glyph > 0x2E80 { // rough CJK double-width check for the test
+		if glyph > 0x2E80 {
 			width++
 		}
 	}
@@ -1657,7 +1615,6 @@ func TestToolResultCardRendersInlineWithoutRail(t *testing.T) {
 	}
 	card := plainRender(t, m.renderRow(row, 80, buildRowContext(nil)))
 	lines := strings.Split(card, "\n")
-	// No line carries the old left rail or box borders.
 	for i, line := range lines {
 		if strings.HasPrefix(line, "│ ") {
 			t.Fatalf("line %d = %q, must not carry left-rule prefix", i, line)
@@ -1666,7 +1623,6 @@ func TestToolResultCardRendersInlineWithoutRail(t *testing.T) {
 			t.Fatalf("line %d = %q, must not carry box borders", i, line)
 		}
 	}
-	// The status glyph still sits on the head line.
 	if !strings.Contains(lines[0], "•") {
 		t.Fatalf("head line = %q, want the status glyph on the head line", lines[0])
 	}
@@ -1685,7 +1641,6 @@ func TestCancelRunClearsStreamingText(t *testing.T) {
 
 func TestOrphanToolCardDoesNotAnimateOnLaterRuns(t *testing.T) {
 	m := limeTestModel()
-	// A call row from run 1 that never resolved; run 2 is now live.
 	orphan := transcriptRow{kind: rowToolCall, id: "old", tool: "bash", runID: 1}
 	m.pending = true
 	m.activeRunID = 2
@@ -1714,8 +1669,6 @@ func TestDiffPreambleLinesCarryNoGutterNumbers(t *testing.T) {
 	if strings.Contains(got, "   0") {
 		t.Fatalf("diff card = %q, preamble lines must not be numbered from 0", got)
 	}
-	// "+new" is the second line of the new file: the no-newline marker must
-	// not have advanced the counter past 2.
 	if !strings.Contains(got, "   2 + new") {
 		t.Fatalf("diff card = %q, expected +new numbered 2", got)
 	}
@@ -1723,8 +1676,6 @@ func TestDiffPreambleLinesCarryNoGutterNumbers(t *testing.T) {
 
 func TestSuggestionDigitsTypeNormallyWhilePending(t *testing.T) {
 	m := limeTestModel()
-	// /clear mid-run leaves the transcript empty while pending, so digits must
-	// keep typing into the composer.
 	m.pending = true
 	m = typeRunes(t, m, "1")
 	if got := m.input.Value(); got != "1" {
@@ -1752,8 +1703,6 @@ func TestGrepCardHeadShowsTargetAndPatternColumns(t *testing.T) {
 		t.Fatal("grep regex arguments must not be treated as paths")
 	}
 }
-
-// --- Stage 3: interactive surfaces ------------------------------------------
 
 func TestFocusedPermissionCardShowsBadgeAndKeys(t *testing.T) {
 	request := agent.PermissionRequest{
@@ -1886,8 +1835,6 @@ func TestModelPickerRowsCarryCapabilityMeta(t *testing.T) {
 }
 
 func TestModelPickerRowOmitsProviderTag(t *testing.T) {
-	// The provider is shown as a section header above each group, so a row renders
-	// just the model label — no repeated right-aligned provider tag.
 	item := pickerItem{Label: "Claude Sonnet 4.6", Value: "claude-sonnet-4-6", Provider: "anthropic", Remote: true}
 	got := plainRender(t, renderModelPickerRow(60, false, item))
 	if !strings.Contains(got, "Claude Sonnet 4.6") {
@@ -1932,9 +1879,6 @@ func TestSpecReviewCardShowsBadgePathAndKeys(t *testing.T) {
 }
 
 func TestPermissionCollapseIsRunScoped(t *testing.T) {
-	// Some providers synthesize repeating ToolCallIDs (provider_tool_1 in
-	// every turn). A decision from run 2 must not collapse run 1's undecided
-	// prompt or steal its [auto]/hint attribution.
 	runOnePrompt := transcriptRow{kind: rowPermission, id: "provider_tool_1", runID: 1, permission: &agent.PermissionEvent{
 		ToolCallID: "provider_tool_1", ToolName: "bash", Action: agent.PermissionActionPrompt,
 	}}
@@ -1946,13 +1890,10 @@ func TestPermissionCollapseIsRunScoped(t *testing.T) {
 	if rc.skip(runOnePrompt) {
 		t.Fatal("run 1's undecided prompt must not collapse on run 2's decision")
 	}
-	// Run 2's allow had no prompt in run 2, so it reads as auto there.
 	if !rc.skip(runTwoDecision) {
 		t.Fatal("run 2's unprompted allow should fold into its tool card's [auto] tag")
 	}
 
-	// Same-run prompt+decision collapses the prompt but keeps the manual decision
-	// as an audit line.
 	sameRunPrompt := transcriptRow{kind: rowPermission, id: "gemini_tool_1", runID: 3, permission: &agent.PermissionEvent{
 		ToolCallID: "gemini_tool_1", ToolName: "bash", Action: agent.PermissionActionPrompt,
 	}}

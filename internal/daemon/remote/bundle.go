@@ -18,22 +18,15 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/daemon"
 )
 
-// gitTimeout bounds a single git invocation (bundle create/verify, clone) so a
-// hung git process cannot pin a connection or the upload path indefinitely.
 const gitTimeout = 2 * time.Minute
 
-// bundleChunkSize is the per-frame payload when streaming a bundle file. It is
-// kept comfortably under daemon.MaxFrameSize (1 MiB).
 const bundleChunkSize = 512 << 10
 
-// bundleHeader is the first control frame of a bundle upload (after the auth
-// handshake): it declares the link id and the exact byte size that follows.
 type bundleHeader struct {
 	LinkID string `json:"link_id"`
 	Size   int64  `json:"size"`
 }
 
-// bundleResult is the bridge's reply once the bundle is received and extracted.
 type bundleResult struct {
 	OK      bool   `json:"ok"`
 	Path    string `json:"path,omitempty"`
@@ -86,10 +79,6 @@ func readBundleResult(r io.Reader) (bundleResult, error) {
 	return res, nil
 }
 
-// ---- server side -----------------------------------------------------------
-
-// handleBundle receives an uploaded bundle, extracts it into a per-link working
-// tree, and reports the outcome. It always closes conn.
 func (b *Bridge) handleBundle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	res := b.receiveBundle(conn)
@@ -99,9 +88,6 @@ func (b *Bridge) handleBundle(conn net.Conn) {
 	_ = writeBundleResult(conn, res)
 }
 
-// receiveBundle reads the header + framed bundle bytes, verifies the bundle, and
-// extracts it under bundleDir. Every failure returns a non-OK result rather than
-// panicking, and the staged temp file is always removed.
 func (b *Bridge) receiveBundle(conn net.Conn) bundleResult {
 	hdr, err := readBundleHeader(conn)
 	if err != nil {
@@ -144,9 +130,6 @@ func (b *Bridge) receiveBundle(conn net.Conn) bundleResult {
 	return bundleResult{OK: true, Path: dest}
 }
 
-// streamFramesToFile copies exactly size bytes from KindData frames on r into w.
-// A non-data frame, or any frame that would overrun the declared size, is an
-// error (fail closed) so a peer cannot write past the cap.
 func streamFramesToFile(r io.Reader, w io.Writer, size int64) error {
 	remaining := size
 	for remaining > 0 {
@@ -168,9 +151,6 @@ func streamFramesToFile(r io.Reader, w io.Writer, size int64) error {
 	return nil
 }
 
-// extractBundle clones bundleFile into a staging dir, then atomically renames it
-// over dest (replacing any prior extraction for this link id). git clone needs a
-// non-existent target, so the staging+rename keeps the live dest intact on error.
 func extractBundle(ctx context.Context, bundleFile, dest string) error {
 	parent := filepath.Dir(dest)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
@@ -191,12 +171,6 @@ func extractBundle(ctx context.Context, bundleFile, dest string) error {
 	return os.Rename(cloneDest, dest)
 }
 
-// ---- client side -----------------------------------------------------------
-
-// UploadRepoBundle creates a git bundle of repoDir's full history and uploads it
-// to the remote bridge over an authenticated, bundle-mode TLS connection. The
-// bridge extracts it into a per-link working tree and returns its path, captured
-// in the returned SessionLink. repoDir must be a git work tree.
 func UploadRepoBundle(cfg RemoteConfig, repoDir, linkID string) (*SessionLink, error) {
 	id, err := sanitizeLinkID(linkID)
 	if err != nil {
@@ -210,7 +184,6 @@ func UploadRepoBundle(cfg RemoteConfig, repoDir, linkID string) (*SessionLink, e
 		return nil, fmt.Errorf("remote: %s não é um repositório git", repoDir)
 	}
 
-	// Reserve a unique temp name, then let git create the bundle fresh at it.
 	tmp, err := os.CreateTemp("", "qg-bundle-*.bundle")
 	if err != nil {
 		return nil, fmt.Errorf("remote: preparar bundle: %w", err)
@@ -260,7 +233,6 @@ func UploadRepoBundle(cfg RemoteConfig, repoDir, linkID string) (*SessionLink, e
 	}, nil
 }
 
-// streamFileFrames writes the file at path to w as a sequence of KindData frames.
 func streamFileFrames(w io.Writer, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -284,8 +256,6 @@ func streamFileFrames(w io.Writer, path string) error {
 	}
 }
 
-// ---- git + path helpers ----------------------------------------------------
-
 func gitBundleCreate(ctx context.Context, repoDir, outFile string) error {
 	return runGit(ctx, repoDir, "bundle", "create", outFile, "--all")
 }
@@ -298,14 +268,12 @@ func gitClone(ctx context.Context, bundleFile, destDir string) error {
 	return runGit(ctx, "", "clone", "--quiet", bundleFile, destDir)
 }
 
-// isGitWorktree reports whether dir is inside a git work tree.
 func isGitWorktree(dir string) bool {
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "--is-inside-work-tree")
 	out, err := cmd.CombinedOutput()
 	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
 
-// runGit runs a git subcommand, returning a concise single-line error on failure.
 func runGit(ctx context.Context, dir string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	if dir != "" {
@@ -322,9 +290,6 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 	return nil
 }
 
-// sanitizeLinkID validates a link id used as a single path component under the
-// bundle dir. It allows letters, digits, '-', '_', '.', forbids the traversal
-// names, and caps the length — so it can never escape the bundle dir.
 func sanitizeLinkID(id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -346,7 +311,6 @@ func sanitizeLinkID(id string) (string, error) {
 	return id, nil
 }
 
-// withinDir reports whether target resolves to a path inside root.
 func withinDir(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	if err != nil {
@@ -355,7 +319,6 @@ func withinDir(root, target string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
-// hashFile returns the hex SHA-256 and byte size of the file at path.
 func hashFile(path string) (sum string, size int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {

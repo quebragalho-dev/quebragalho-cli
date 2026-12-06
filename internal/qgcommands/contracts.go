@@ -49,12 +49,9 @@ type ProviderSnapshot struct {
 	APIModel     string `json:"apiModel,omitempty"`
 	Active       bool   `json:"active"`
 	APIKeySet    bool   `json:"apiKeySet"`
-	// OAuthLogin marks a keyless profile whose credential is a stored OAuth login
-	// (e.g. ChatGPT). Filled by callers with access to the oauth store — the
-	// snapshot builder itself does no secret I/O.
-	OAuthLogin bool   `json:"oauthLogin,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Message    string `json:"message,omitempty"`
+	OAuthLogin   bool   `json:"oauthLogin,omitempty"`
+	Status       string `json:"status,omitempty"`
+	Message      string `json:"message,omitempty"`
 }
 
 type ModelSnapshotOptions struct {
@@ -160,14 +157,8 @@ func ProviderSnapshotFromProfile(profile config.ProviderProfile, active bool) Pr
 		BaseURL:      redactProviderBaseURL(profile.BaseURL, profile.APIKey, profile.AuthHeaderValue),
 		Model:        profile.Model,
 		Active:       active,
-		// HasConfiguredCredential is the shared definition of "this profile is
-		// key-authed": inline key, raw auth-header value, or a key in the encrypted
-		// credential store (APIKeyStored). The resolver is pure and never loads
-		// stored keys into APIKey, so checking only the inline key rendered every
-		// stored-key profile as "api key: not set" — a healthy provider that read
-		// as broken.
-		APIKeySet: profile.HasConfiguredCredential(),
-		Status:    "ok",
+		APIKeySet:    profile.HasConfiguredCredential(),
+		Status:       "ok",
 	}
 	metadata, err := providers.ResolveRuntimeMetadata(profile, providers.Options{})
 	if err != nil {
@@ -189,8 +180,6 @@ func ModelSnapshots(registry modelregistry.Registry, options ModelSnapshotOption
 	models := registry.List(modelregistry.ListOptions{IncludeDeprecated: options.IncludeDeprecated})
 	snapshots := make([]ModelSnapshot, 0, len(models))
 	for _, model := range models {
-		// Decision, image and video models never hold a conversation: they
-		// resolve (cost, history) but stay out of the conversation list.
 		if !model.ConversationUsable() {
 			continue
 		}
@@ -348,8 +337,6 @@ func redactProviderBaseURL(baseURL string, secrets ...string) string {
 		return ""
 	}
 	safeURL := stripURLCredentials(baseURL)
-	// Redact any configured credential (APIKey and/or a raw auth-header value) if
-	// it leaked into the URL. Drop empties so an unset credential can't match.
 	extra := make([]string, 0, len(secrets))
 	for _, secret := range secrets {
 		if strings.TrimSpace(secret) != "" {

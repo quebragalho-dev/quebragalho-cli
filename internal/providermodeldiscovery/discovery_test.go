@@ -133,8 +133,6 @@ func TestDiscoverSendsAuthAndCustomHeadersWithoutAttribution(t *testing.T) {
 }
 
 func TestDiscoverOpenAICompatibleModelsHonorsAuthHeaderValue(t *testing.T) {
-	// A profile can authenticate via a raw auth-header value instead of APIKey;
-	// discovery must send it rather than probe unauthenticated.
 	const headerValue = "Bearer raw-header-secret"
 	var gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -340,8 +338,6 @@ func TestBatchFourCapabilitiesDoNotInventEffortLevels(t *testing.T) {
 
 func TestDiscoverCatalogDropsTypedMediaAndDecisionModels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Gateway shapes: chat entries carry no type, media and decision
-		// entries do. whisper-1 exercises the legacy name heuristic.
 		_, _ = w.Write([]byte(`{"data":[
 			{"id":"muse-spark-1.3-contributor","capabilities":{"tools":true,"vision":true,"reasoning":true}},
 			{"id":"nano-banana-2","type":"image","capabilities":{},"image_pricing":[{"operation":"generate","resolution":"1K","currency":"USD","price":"0.09"}]},
@@ -375,8 +371,6 @@ func TestDiscoverCatalogDropsTypedMediaAndDecisionModels(t *testing.T) {
 }
 
 func TestDiscoverCatalogNameHeuristicStillFiltersWithoutType(t *testing.T) {
-	// Entries without gateway metadata (other OpenAI-compatible providers)
-	// keep the previous behavior: only the name heuristic filters.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-image-1"},{"id":"plain-chat"}]}`))
 	}))

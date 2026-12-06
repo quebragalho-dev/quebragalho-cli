@@ -7,26 +7,12 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// brand_art.go draws the quebragalho brand with terminal cells: the
-// mascot's head in profile, the icon of the empty state's welcome card, and
-// the name in heavy pixel letters, which `qg --version` prints. Both use half
-// blocks (▀ ▄ █): one cell holds two stacked pixels, and a terminal cell is
-// about twice as tall as it is wide, so every pixel comes out square.
-
-// brandFont is a lowercase pixel font for the wordmark; only the letters of
-// "quebragalho" exist. Every glyph has the same rows (ascender, x-height,
-// descender) and one width for all its rows. '#' is ink and '.' is empty.
 type brandFont struct {
-	glyphs map[rune][]string
-	// baseline is the glyph row at the bottom of the x-height.
+	glyphs   map[rune][]string
 	baseline int
-	// wordGap is the empty pixel columns between "quebra" and "galho".
-	wordGap int
+	wordGap  int
 }
 
-// brandFontSmall is a heavy pixel cut of the lettering at a five-pixel
-// x-height: two-pixel stems, one-pixel bars. `qg --version` prints the name
-// in it. Rows: two ascender, five x-height, two descender.
 var brandFontSmall = brandFont{baseline: 6, wordGap: brandLetterGap, glyphs: map[rune][]string{
 	'q': {".....", ".....", ".####", "##.##", "##.##", "##.##", ".####", "...##", "...##"},
 	'u': {".....", ".....", "##.##", "##.##", "##.##", "##.##", ".####", ".....", "....."},
@@ -40,18 +26,10 @@ var brandFontSmall = brandFont{baseline: 6, wordGap: brandLetterGap, glyphs: map
 	'o': {".....", ".....", ".###.", "##.##", "##.##", "##.##", ".###.", ".....", "....."},
 }}
 
-// brandWords are the two words of the wordmark.
 var brandWords = [2]string{"quebra", "galho"}
 
-// brandLetterGap is the empty pixel columns between the letters of a word.
 const brandLetterGap = 1
 
-// brandMascotArt is the mascot's head in profile, as on the brand sticker,
-// turned to face the card's text and drawn as an icon: light from the top in
-// a dotted band, a green shade along the back and the jaw, the eyes with
-// their shine, the dark nose at the tip of the snout and a dark-green outline
-// that keeps the lime shape apart from a light background. Letters index
-// brandMascotColors; '.' is transparent.
 var brandMascotArt = [...]string{
 	"..OO.OO.............",
 	".OLLOLLO............",
@@ -73,24 +51,17 @@ var brandMascotArt = [...]string{
 	".....OOOOOOO........",
 }
 
-// brandMascotWidth is the mascot's cell width; brandMascotCellRows its height.
 var brandMascotWidth = len(brandMascotArt[0])
 
 const brandMascotCellRows = (len(brandMascotArt) + 1) / 2
 
-// brandWordmark is the wordmark at one size, as a pixel grid with an even
-// number of rows.
 type brandWordmark struct {
-	// pixels holds whether each pixel is ink.
-	pixels [][]bool
-	// width and cellRows are its size in cells.
+	pixels          [][]bool
 	width, cellRows int
 }
 
 var brandWordmarkSmall = newBrandWordmark(brandFontSmall)
 
-// newBrandWordmark lays out the wordmark in a pixel font. A grid with an odd
-// number of rows gets a blank pixel row on top, so the art fills whole cells.
 func newBrandWordmark(font brandFont) *brandWordmark {
 	height := len(font.glyphs['q'])
 	rows := make([][]bool, height)
@@ -120,8 +91,6 @@ func newBrandWordmark(font brandFont) *brandWordmark {
 	return &brandWordmark{pixels: pixels, width: width, cellRows: len(pixels) / 2}
 }
 
-// halfBlock picks the glyph for a cell whose upper and lower pixels are set
-// or not.
 func halfBlock(upper, lower bool) string {
 	switch {
 	case upper && lower:
@@ -135,8 +104,6 @@ func halfBlock(upper, lower bool) string {
 	}
 }
 
-// rows renders the wordmark's letters, uncolored, as w.cellRows lines all
-// w.width cells wide.
 func (w *brandWordmark) rows() []string {
 	rows := make([]string, 0, w.cellRows)
 	for y := 0; y+1 < len(w.pixels); y += 2 {
@@ -149,15 +116,10 @@ func (w *brandWordmark) rows() []string {
 	return rows
 }
 
-// brandMascotLines renders the mascot once: its colors are artwork, not theme
-// tokens, so they never change at runtime.
 var brandMascotLines = sync.OnceValue(func() []string {
 	return renderBrandPixels(brandMascotArt[:])
 })
 
-// renderBrandPixels draws pixel art in brandMascotColors codes ('.' is
-// transparent), two pixel rows per cell. Cells whose two pixels differ paint
-// the upper one as foreground and the lower one as background.
 func renderBrandPixels(art []string) []string {
 	color := func(code byte) (string, bool) {
 		hex, ok := brandMascotColors[code]

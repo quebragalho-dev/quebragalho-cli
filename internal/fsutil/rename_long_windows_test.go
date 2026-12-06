@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-// On Windows a rename cannot replace a destination another handle has open:
-// MoveFileEx with MOVEFILE_REPLACE_EXISTING refuses even when every handle
-// carries FILE_SHARE_DELETE, so the writer side is fixed by retrying, not by
-// how readers open the file. This test holds the destination open with a
-// plain read handle (a concurrent marker read caught mid-flight) and proves
-// the failure is transient: the single rename fails, while RenameWithLongRetry
-// issued against the held file completes as soon as the reader closes, inside
-// the budget.
 func TestRenameWithLongRetryOutlastsOpenReader(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "marker.json")
@@ -32,9 +24,6 @@ func TestRenameWithLongRetryOutlastsOpenReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hold destination open: %v", err)
 	}
-	// The single rename over the open destination fails with a transient
-	// lock error (this is the "Acesso negado" the marker writers hit when
-	// two sandbox runners start together).
 	if err := os.Rename(src, dst); err == nil {
 		held.Close()
 		t.Fatal("rename over an open destination succeeded; want a transient lock failure")
@@ -43,8 +32,6 @@ func TestRenameWithLongRetryOutlastsOpenReader(t *testing.T) {
 		t.Fatalf("rename error = %v; want a transient lock error", err)
 	}
 
-	// Rewrite the source in case the failed rename left the tree in any
-	// doubt, then retry against the held destination like a racing writer.
 	if err := os.WriteFile(src, []byte(`v2`), 0o600); err != nil {
 		held.Close()
 		t.Fatalf("rewrite source: %v", err)
@@ -52,8 +39,6 @@ func TestRenameWithLongRetryOutlastsOpenReader(t *testing.T) {
 	start := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- RenameWithLongRetry(src, dst, nil) }()
-	// Let the retry spin against the held handle, then release it the way a
-	// finished concurrent read does.
 	time.Sleep(300 * time.Millisecond)
 	if err := held.Close(); err != nil {
 		t.Fatalf("release destination: %v", err)

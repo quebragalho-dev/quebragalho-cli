@@ -8,10 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openStatuslineFileNoFollow opens path without following a final-component
-// symlink, so a staged entry can never be a stand-in for a file elsewhere.
-// The caller still Lstats first for a clear refusal message; O_NOFOLLOW is
-// the TOCTOU-safe enforcement.
 func openStatuslineFileNoFollow(path string, write bool) (*os.File, error) {
 	flag := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	var perm uint32

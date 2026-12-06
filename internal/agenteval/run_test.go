@@ -63,8 +63,6 @@ func TestRunnerBoundsCommandsWithDefaultTimeout(t *testing.T) {
 		},
 	}
 
-	// No CommandTimeout set: a per-command deadline must still apply by default so a
-	// hung verification command cannot run unbounded.
 	report := runner.Run(context.Background(), runnerSuite(), RunInput{
 		TaskID:        "two-commands",
 		WorkspacePath: workspace,

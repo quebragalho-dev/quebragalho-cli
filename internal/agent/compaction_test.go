@@ -11,8 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/trace"
 )
 
-// --- Pure Compact() tests -------------------------------------------------
-
 func TestCompactKeepsSystemAndPreservedSuffix(t *testing.T) {
 	messages := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "system prompt"},
@@ -40,11 +38,9 @@ func TestCompactKeepsSystemAndPreservedSuffix(t *testing.T) {
 		t.Fatalf("expected Summarize to be called once, got %d", summarizeCalls)
 	}
 
-	// Head is the original system message.
 	if result[0].Role != qgruntime.MessageRoleSystem || result[0].Content != "system prompt" {
 		t.Fatalf("expected system message preserved at head, got %#v", result[0])
 	}
-	// Next is the injected summary as a single user message.
 	if result[1].Role != qgruntime.MessageRoleUser {
 		t.Fatalf("expected summary injected as user role, got %#v", result[1])
 	}
@@ -54,13 +50,10 @@ func TestCompactKeepsSystemAndPreservedSuffix(t *testing.T) {
 	if !strings.Contains(result[1].Content, "DENSE SUMMARY") {
 		t.Fatalf("expected summary body, got %q", result[1].Content)
 	}
-	// Tail is the preserved suffix, verbatim.
 	last := result[len(result)-1]
 	if last.Content != "most recent question" {
 		t.Fatalf("expected most recent message preserved, got %q", last.Content)
 	}
-	// The summarizer receives a compact semantic projection of the middle rather
-	// than reconstructible raw tool output.
 	if len(captured) != 1 || captured[0].Role != qgruntime.MessageRoleUser {
 		t.Fatalf("expected one projected summary input, got %#v", captured)
 	}
@@ -69,16 +62,12 @@ func TestCompactKeepsSystemAndPreservedSuffix(t *testing.T) {
 			t.Fatalf("projected summary input missing %q: %q", want, captured[0].Content)
 		}
 	}
-	// Compaction must shrink the conversation.
 	if estimateTokens(result) >= estimateTokens(messages) {
 		t.Fatalf("expected compaction to reduce estimated tokens")
 	}
 }
 
 func TestCompactSuffixNeverStartsWithToolResult(t *testing.T) {
-	// An assistant tool-call followed by its tool result sits exactly on the
-	// naive preserve boundary. Compact must walk back so the suffix begins at a
-	// safe user/assistant boundary, never a dangling tool result.
 	messages := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "system prompt"},
 		{Role: qgruntime.MessageRoleUser, Content: "do the thing"},
@@ -88,7 +77,6 @@ func TestCompactSuffixNeverStartsWithToolResult(t *testing.T) {
 		{Role: qgruntime.MessageRoleTool, Content: "more contents", ToolCallID: "2"},
 	}
 
-	// PreserveLast=1 would naively keep only the trailing tool result — illegal.
 	result, err := Compact(messages, CompactionOptions{
 		PreserveLast: 1,
 		Summarize: func(toSummarize []qgruntime.Message) (string, error) {
@@ -99,8 +87,6 @@ func TestCompactSuffixNeverStartsWithToolResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Find the first message after the summary (index 2 onward) and ensure it
-	// is not a tool/tool_result message.
 	for index, message := range result {
 		if index <= 1 {
 			continue // system + summary
@@ -156,9 +142,6 @@ func TestCompactPropagatesSummarizeError(t *testing.T) {
 	}
 }
 
-// scriptedSummaryProvider returns, per StreamCompletion call, either an error
-// event (when the script entry is non-empty) or a success text, so a test can
-// drive the recursive summarizeWithPlanner split/reduce path deterministically.
 type scriptedSummaryProvider struct {
 	calls   int
 	scripts []string
@@ -182,9 +165,6 @@ func TestSummarizeWithFallbackPropagatesNonContextReduceError(t *testing.T) {
 		{Role: qgruntime.MessageRoleAssistant, Content: "b"},
 	}
 	ctxLimit := "This model's maximum context length is 1000 tokens. Please reduce the length of the messages."
-	// call 1 (full slice): context-limit → split; calls 2,3 (halves): succeed;
-	// call 4 (reduce of the two partials): a NON-context provider error that must
-	// surface unchanged rather than be masked by the joined-text fallback.
 	provider := &scriptedSummaryProvider{scripts: []string{ctxLimit, "", "", "provider request failed: 401 unauthorized"}}
 	if _, err := summarizeWithPlanner(context.Background(), provider, msgs, func(Usage) {}, newContextPlanner(contextPlannerConfig{}), nil); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("a non-context reduce error must surface, got %v", err)
@@ -197,8 +177,6 @@ func TestSummarizeWithFallbackUsesJoinedTextOnContextLimitReduce(t *testing.T) {
 		{Role: qgruntime.MessageRoleAssistant, Content: "b"},
 	}
 	ctxLimit := "This model's maximum context length is 1000 tokens. Please reduce the length of the messages."
-	// Same split, but the reduce also hits a context-limit: fall back to the joined
-	// partial summaries instead of failing.
 	provider := &scriptedSummaryProvider{scripts: []string{ctxLimit, "", "", ctxLimit}}
 	got, err := summarizeWithPlanner(context.Background(), provider, msgs, func(Usage) {}, newContextPlanner(contextPlannerConfig{}), nil)
 	if err != nil {
@@ -209,15 +187,12 @@ func TestSummarizeWithFallbackUsesJoinedTextOnContextLimitReduce(t *testing.T) {
 	}
 }
 
-// --- estimateTokens tests -------------------------------------------------
-
 func TestEstimateTokensMonotonic(t *testing.T) {
 	small := []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "short"}}
 	large := []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: strings.Repeat("x", 4000)}}
 	if estimateTokens(large) <= estimateTokens(small) {
 		t.Fatalf("expected larger content to estimate more tokens: small=%d large=%d", estimateTokens(small), estimateTokens(large))
 	}
-	// Adding a message must not decrease the estimate.
 	grown := append([]qgruntime.Message{}, large...)
 	grown = append(grown, qgruntime.Message{Role: qgruntime.MessageRoleAssistant, Content: "more"})
 	if estimateTokens(grown) < estimateTokens(large) {
@@ -238,9 +213,6 @@ func TestEstimateTokensCountsToolCallsAndResults(t *testing.T) {
 }
 
 func TestEstimateTokensCountsImages(t *testing.T) {
-	// A tiny image carries far more model tokens than its text content suggests;
-	// the estimate must rise with each image so an image-heavy context still
-	// trends toward compaction instead of reading as ~0.
 	plain := []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "look"}}
 	withImage := []qgruntime.Message{{
 		Role:    qgruntime.MessageRoleUser,
@@ -306,11 +278,6 @@ func TestEstimateToolDefTokensCountsDefinitions(t *testing.T) {
 	}
 }
 
-// --- Loop integration: provider mocks -------------------------------------
-
-// summarizeRecordingProvider returns scripted turns for the main agent loop
-// and records the message count of any request that carries no tools (the
-// summary request issued by the compaction Summarize closure).
 type summarizeRecordingProvider struct {
 	turns          [][]qgruntime.StreamEvent
 	requests       []qgruntime.CompletionRequest
@@ -320,8 +287,6 @@ type summarizeRecordingProvider struct {
 func (provider *summarizeRecordingProvider) StreamCompletion(ctx context.Context, request qgruntime.CompletionRequest) (<-chan qgruntime.StreamEvent, error) {
 	provider.requests = append(provider.requests, request)
 
-	// A summary request advertises no tools and is issued out-of-band by the
-	// compaction closure; respond with summary text and don't consume a turn.
 	if len(request.Tools) == 0 {
 		provider.summarizeCalls++
 		return streamEvents([]qgruntime.StreamEvent{
@@ -350,9 +315,6 @@ func streamEvents(events []qgruntime.StreamEvent) <-chan qgruntime.StreamEvent {
 func TestRunProactiveCompactionTriggers(t *testing.T) {
 	bigText := strings.Repeat("x", 8000) // ~2000 estimated tokens
 
-	// Turn 1 emits a big response AND a tool call so the loop keeps going (a
-	// turn with tool calls is never final). The bloated history then trips the
-	// proactive top-of-turn check before turn 2 builds its request.
 	provider := &summarizeRecordingProvider{
 		turns: [][]qgruntime.StreamEvent{
 			toolTurnWithText(bigText, "1", "read_file", `{"path":"x"}`),
@@ -442,10 +404,6 @@ func TestMaybeCompactStopsAfterSupersededReadsReachThreshold(t *testing.T) {
 	}
 }
 
-// reactiveProvider builds up history with a tool call on turn 1, then errors
-// with a context-limit message on turn 2 (once the history is large enough that
-// compaction can shrink it), then succeeds on the same-turn retry. Summary
-// requests (no tools) always succeed and are counted.
 type reactiveProvider struct {
 	requests       []qgruntime.CompletionRequest
 	summarizeCalls int
@@ -468,8 +426,6 @@ func (provider *reactiveProvider) StreamCompletion(ctx context.Context, request 
 	provider.turnRequests++
 	switch {
 	case provider.turnRequests == 1:
-		// Turn 1: a tool call whose big result bloats the history so a later
-		// context-limit error has something to compact.
 		return streamEvents(toolTurnWithText(provider.bigText, "1", "read_file", `{"path":"x"}`)), nil
 	case provider.turnRequests == 2 && !provider.failedOnce:
 		provider.failedOnce = true
@@ -522,17 +478,11 @@ func TestRunReactiveCompactionRecovers(t *testing.T) {
 		bigText:   strings.Repeat("b", 6000),
 		finalText: "recovered",
 	}
-	// A registered tool makes the main turn requests advertise tools, so the
-	// provider can distinguish them from the tool-less summary request issued by
-	// the compaction closure. read_file also returns a sizeable result that
-	// bloats the history.
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewScopedReadFileTool(t.TempDir(), nil))
 	recorder := trace.NewRecorder("reactive-compaction", "run-1", "test")
 	var contextPlans []ContextBreakdown
 
-	// ContextWindow large enough that proactive compaction never triggers, so
-	// only the reactive path can save the run.
 	result, err := Run(context.Background(), strings.Repeat("z", 6000), provider, Options{
 		Registry:               registry,
 		PermissionMode:         PermissionModeUnsafe,
@@ -573,9 +523,6 @@ func TestRunReactiveCompactionRecovers(t *testing.T) {
 	}
 }
 
-// midStreamReactiveProvider forwards some text BEFORE surfacing a context-limit
-// error mid-stream, then succeeds on the same-turn retry. It exists to prove the
-// reactive retry collect does not re-stream OnText/OnUsage (double output).
 type midStreamReactiveProvider struct {
 	summarizeCalls int
 	turnRequests   int
@@ -599,7 +546,6 @@ func (provider *midStreamReactiveProvider) StreamCompletion(_ context.Context, r
 		return streamEvents(toolTurnWithText(provider.bigText, "1", "read_file", `{"path":"x"}`)), nil
 	case provider.turnRequests == 2 && !provider.failedOnce:
 		provider.failedOnce = true
-		// Some text is forwarded to OnText BEFORE the mid-stream error.
 		return streamEvents([]qgruntime.StreamEvent{
 			{Type: qgruntime.StreamEventText, Content: provider.partialText},
 			{Type: qgruntime.StreamEventError, Error: "This model's maximum context length is 1000 tokens. Please reduce the length of the messages."},
@@ -635,9 +581,6 @@ func TestRunReactiveRetryDoesNotDoubleEmitText(t *testing.T) {
 	if provider.summarizeCalls == 0 {
 		t.Fatal("expected reactive compaction to run")
 	}
-	// The retried turn's text must NOT be re-streamed to OnText. Before the fix it
-	// was emitted on both the original (mid-stream) collect AND the retry collect,
-	// double-emitting the retried response.
 	joined := strings.Join(deltas, "")
 	if got := strings.Count(joined, "recovered"); got != 0 {
 		t.Fatalf("retried-turn text must NOT be re-streamed to OnText, saw %d occurrences in %q", got, joined)
@@ -670,8 +613,6 @@ func TestIsContextLimitError(t *testing.T) {
 	}
 }
 
-// toolTurnWithText produces a turn that emits visible text AND a tool call so
-// the loop keeps going (a turn with tool calls is not final).
 func toolTurnWithText(text string, callID string, toolName string, args string) []qgruntime.StreamEvent {
 	return []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: text},
@@ -711,8 +652,6 @@ func TestRecoverNoopDoesNotConsumeReactiveBudget(t *testing.T) {
 		{Type: qgruntime.StreamEventText, Content: "SUMMARY"}, {Type: qgruntime.StreamEventDone},
 	}}}
 
-	// First recover: history is too small to compact, so it is a no-op (not
-	// retried). This must NOT consume the one-shot reactive budget.
 	tiny := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "sys"},
 		{Role: qgruntime.MessageRoleUser, Content: "hi"},
@@ -728,7 +667,6 @@ func TestRecoverNoopDoesNotConsumeReactiveBudget(t *testing.T) {
 		t.Fatal("a no-op recover must not consume the one-shot reactive budget")
 	}
 
-	// Second recover: now there is a compactible middle, so it must still fire.
 	big := []qgruntime.Message{
 		{Role: qgruntime.MessageRoleSystem, Content: "sys"},
 		{Role: qgruntime.MessageRoleUser, Content: strings.Repeat("u", 4000)},
@@ -756,8 +694,6 @@ func TestRecoverDisabledIsNoop(t *testing.T) {
 	st := newCompactionState(Options{ContextWindow: 0}, nil)
 	msgs := []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "x"}}
 	called := false
-	// recover must not invoke the provider/summarize when disabled, even on a
-	// context-limit error string.
 	got, retried, err := st.recover(context.Background(), &mockProvider{turns: [][]qgruntime.StreamEvent{{
 		{Type: qgruntime.StreamEventText, Content: "should not be called"}, {Type: qgruntime.StreamEventDone},
 	}}}, msgs, nil, "context length exceeded")

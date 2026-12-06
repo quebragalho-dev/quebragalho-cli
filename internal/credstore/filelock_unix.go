@@ -29,8 +29,6 @@ func (s *Store) acquireFileLock(exclusive bool) (func() error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credstore: open lock: %w", err)
 	}
-	// Writers take LOCK_EX; readers take LOCK_SH so they run concurrently with
-	// each other but still serialize against a writer's publish (see Get).
 	how := unix.LOCK_SH
 	if exclusive {
 		how = unix.LOCK_EX
@@ -40,11 +38,6 @@ func (s *Store) acquireFileLock(exclusive bool) (func() error, error) {
 		return nil, fmt.Errorf("credstore: lock: %w", err)
 	}
 	return func() error {
-		// Close alone drops the flock, so the explicit unlock is belt-and-braces —
-		// but its failure is reported rather than swallowed, because a cleanup that
-		// did not complete must not be indistinguishable from one that did. The
-		// callers join this into their result, so it annotates a successful write
-		// instead of masking it.
 		unlockErr := unix.Flock(int(file.Fd()), unix.LOCK_UN)
 		closeErr := file.Close()
 		if err := errors.Join(unlockErr, closeErr); err != nil {

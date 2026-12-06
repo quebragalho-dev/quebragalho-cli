@@ -128,8 +128,6 @@ func TestEnabled(t *testing.T) {
 	}
 }
 
-// recordingSink captures every event/message it receives. It is the test double
-// used to assert fan-out from the Notifier to its attached sinks.
 type recordingSink struct {
 	mu     sync.Mutex
 	events []Event
@@ -169,8 +167,6 @@ func TestNotifierFanOutHitsTerminalAndSink(t *testing.T) {
 }
 
 func TestNotifierSinkFiresEvenWithoutTerminalWriter(t *testing.T) {
-	// A headless caller may have no terminal writer but still want a webhook to
-	// fire. A nil writer must not suppress sink delivery.
 	sink := &recordingSink{}
 	n := New(nil, Config{Mode: ModeNotify, FocusMode: FocusAlways})
 	n.AddSink(sink)
@@ -208,7 +204,6 @@ func TestNotifierSinkRespectsFocusPolicy(t *testing.T) {
 	}
 }
 
-// panickingSink models a misbehaving sink. A sink fault must never crash the run.
 type panickingSink struct{}
 
 func (panickingSink) Emit(Event, string) { panic("sink boom") }
@@ -220,7 +215,6 @@ func TestNotifierSinkFailSoft(t *testing.T) {
 	good := &recordingSink{}
 	n.AddSink(good)
 
-	// Must not propagate the panic, and a sibling sink must still receive the event.
 	n.Notify(Completion, "hi")
 
 	if buf.String() != "\x07" {
@@ -231,8 +225,6 @@ func TestNotifierSinkFailSoft(t *testing.T) {
 	}
 }
 
-// panicLoggingSink panics in Emit and records recovered panics through the
-// sinkPanicLogger seam, modeling how WebhookSink reports its own faults.
 type panicLoggingSink struct {
 	mu     sync.Mutex
 	logged []string
@@ -249,7 +241,6 @@ func (s *panicLoggingSink) logSinkPanic(recovered any, event Event) {
 func TestEmitToSinkRecordsPanic(t *testing.T) {
 	sink := &panicLoggingSink{}
 
-	// Must not propagate the panic.
 	emitToSink(sink, Completion, "hi")
 
 	sink.mu.Lock()

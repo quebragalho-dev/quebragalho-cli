@@ -79,7 +79,7 @@ func TestFinalBarePythonCodeRendersHighlighted(t *testing.T) {
 func TestSelectablePaletteUsesItsSyntaxTheme(t *testing.T) {
 	for _, entry := range themeRegistry {
 		if entry.Name == string(themeDark) || entry.Name == string(themeLight) {
-			continue // legacy aliases resolve to System and are not user-selectable
+			continue
 		}
 		t.Run(entry.Name, func(t *testing.T) {
 			_, theme := themeForMode(themeMode(entry.Name), entry.IsDark)
@@ -194,9 +194,6 @@ func TestStreamingBuffersOpenFencedCodeBlock(t *testing.T) {
 	}
 }
 
-// highlightCode must fall back (ok=false) on a missing/unknown language so the
-// caller renders the block plain — never worse than today — and must preserve
-// the line structure of a known language.
 func TestHighlightCodeFallbackAndLineCount(t *testing.T) {
 	if _, ok := highlightCode([]string{"x := 1"}, "", 80); ok {
 		t.Error("empty language must fall back (ok=false) so the caller renders plain")
@@ -213,7 +210,6 @@ func TestHighlightCodeFallbackAndLineCount(t *testing.T) {
 	}
 }
 
-// A line longer than the measure wraps at the token level (never loses content).
 func TestHighlightCodeWraps(t *testing.T) {
 	long := "x := 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12"
 	out, ok := highlightCode([]string{long}, "go", 20)

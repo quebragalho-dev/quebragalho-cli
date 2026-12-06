@@ -12,21 +12,8 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// Leitura nativa da área de transferência no macOS: NSPasteboard direto no
-// processo, pelo runtime Objective-C (purego, sem cgo). Substitui o osascript,
-// que custava 50–100 ms por Ctrl+V. A regra de conteúdo é a de
-// darwinClipboardContentScript: arquivo copiado suprime a imagem, a não ser
-// que quem pede seja a leitura explícita de imagem; PNG segue direto; TIFF,
-// JPEG e GIF passam pelo NSBitmapImageRep.
-//
-// Chamadas do AppKit que lançam exceção Objective-C não podem ser pegas em Go,
-// então nenhuma mensagem é enviada a nil, e cada resultado é checado antes do
-// próximo passo.
-
-// nsBitmapImageFileTypePNG é o valor de NSBitmapImageFileTypePNG.
 const nsBitmapImageFileTypePNG = 4
 
-// darwinImageTypes são os tipos de imagem na ordem de preferência.
 var darwinImageTypes = []string{"public.png", "public.tiff", "public.jpeg", "com.compuserve.gif"}
 
 var (
@@ -37,8 +24,6 @@ var (
 	objcAutoreleasePoolPop  func(pool uintptr)
 )
 
-// loadAppKit abre o AppKit uma única vez. Sem ele não há NSPasteboard no
-// processo, e quem chama cai no osascript.
 func loadAppKit() error {
 	appKitOnce.Do(func() {
 		if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
@@ -62,9 +47,6 @@ func loadAppKit() error {
 	return appKitErr
 }
 
-// withAutoreleasePool roda fn numa thread fixa dentro de um pool de
-// autorelease. Os objetos devolvidos pelo AppKit morrem ao sair do pool, então
-// fn copia para a memória do Go tudo o que quer guardar antes de voltar.
 func withAutoreleasePool(fn func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -73,8 +55,6 @@ func withAutoreleasePool(fn func()) {
 	fn()
 }
 
-// readClipboardContentNative lê a área de transferência geral sob o prazo
-// compartilhado com as outras leituras.
 func readClipboardContentNative(imageWithFiles bool) (ClipboardContent, error) {
 	if err := loadAppKit(); err != nil {
 		return ClipboardContent{}, errNativeClipboardUnavailable
@@ -86,9 +66,6 @@ func readClipboardContentNative(imageWithFiles bool) (ClipboardContent, error) {
 	})
 }
 
-// readPasteboardContent aplica a regra do paste ao pasteboard que `pasteboard`
-// devolve. A função é chamada dentro do pool, então o pasteboard pode ser um
-// nomeado (usado pelos testes) sem tocar a área de transferência da pessoa.
 func readPasteboardContent(imageWithFiles bool, pasteboard func() objc.ID) (content ClipboardContent, err error) {
 	if err := loadAppKit(); err != nil {
 		return ClipboardContent{}, errNativeClipboardUnavailable
@@ -114,7 +91,6 @@ func readPasteboardContentInPool(imageWithFiles bool, pb objc.ID) (ClipboardCont
 			if u == 0 || !objc.Send[bool](u, objc.RegisterName("isFileURL")) {
 				continue
 			}
-			// Um NSURL de arquivo sem caminho não é arquivo copiado: sem texto, não entra.
 			path := nsStringGo(u.Send(objc.RegisterName("path")))
 			if path == "" {
 				continue
@@ -144,7 +120,6 @@ func readPasteboardContentInPool(imageWithFiles bool, pb objc.ID) (ClipboardCont
 		png = pngFromBitmapData(png)
 	}
 	if png == 0 {
-		// A imagem foi declarada, mas não há bytes legíveis: é erro acionável.
 		return ClipboardContent{}, ErrClipboardImageUnreadable
 	}
 	img, err := imageContentFromBytes(nsDataCopy(png))
@@ -155,8 +130,6 @@ func readPasteboardContentInPool(imageWithFiles bool, pb objc.ID) (ClipboardCont
 	return img, nil
 }
 
-// pngFromBitmapData converte TIFF/JPEG/GIF em PNG pelo NSBitmapImageRep. Zero
-// quando o AppKit não consegue decodificar.
 func pngFromBitmapData(data objc.ID) objc.ID {
 	rep := objc.ID(objc.GetClass("NSBitmapImageRep")).Send(objc.RegisterName("imageRepWithData:"), data)
 	if rep == 0 {
@@ -167,8 +140,6 @@ func pngFromBitmapData(data objc.ID) objc.ID {
 		objc.ID(objc.GetClass("NSDictionary")).Send(objc.RegisterName("dictionary")))
 }
 
-// nsDataCopy copia o conteúdo do NSData para a memória do Go. Não guarda o
-// ponteiro do AppKit, que morre com o pool.
 func nsDataCopy(data objc.ID) []byte {
 	n := objc.Send[uint](data, objc.RegisterName("length"))
 	if n == 0 {
@@ -179,14 +150,11 @@ func nsDataCopy(data objc.ID) []byte {
 	return buf
 }
 
-// nsStringFrom cria um NSString a partir de texto Go (copiado pelo AppKit).
 func nsStringFrom(s string) objc.ID {
 	cstr := append([]byte(s), 0)
 	return objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.Pointer(&cstr[0]))
 }
 
-// nsStringGo lê um NSString como texto Go, pelo UTF8String, sem guardar o
-// ponteiro do AppKit.
 func nsStringGo(s objc.ID) string {
 	if s == 0 {
 		return ""

@@ -59,7 +59,6 @@ func CalculateCost(model ModelEntry, usage qgruntime.Usage) (CostBreakdown, erro
 	if err != nil {
 		return CostBreakdown{}, err
 	}
-	// Cache-read and cache-write are disjoint subsets of the input.
 	if requestedCacheWriteTokens > inputTokens-requestedCachedInputTokens {
 		requestedCacheWriteTokens = inputTokens - requestedCachedInputTokens
 		if requestedCacheWriteTokens < 0 {
@@ -81,9 +80,6 @@ func CalculateCost(model ModelEntry, usage qgruntime.Usage) (CostBreakdown, erro
 	if cachedRate > 0 {
 		cachedInputTokens = requestedCachedInputTokens
 	}
-	// Only split cache-write tokens out at the premium rate when one is
-	// configured; otherwise they stay billed at the full input rate (the prior
-	// behavior for every model that lacks a cache-write rate).
 	cacheWriteTokens := 0
 	if cacheWriteRate > 0 {
 		cacheWriteTokens = requestedCacheWriteTokens
@@ -180,8 +176,6 @@ func costRates(cost ModelCost, tier *ModelCostTier) (float64, float64, float64, 
 	if !validRate(cachedRate) {
 		return 0, 0, 0, 0, fmt.Errorf("invalid model cached input pricing rate")
 	}
-	// Cache-write is optional; 0 means "not priced separately". Only reject a
-	// genuinely invalid (NaN/Inf/negative) rate.
 	if !validRate(cacheWriteRate) {
 		return 0, 0, 0, 0, fmt.Errorf("invalid model cache write pricing rate")
 	}

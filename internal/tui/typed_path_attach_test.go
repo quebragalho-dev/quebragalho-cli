@@ -10,19 +10,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// O Windows Terminal não entrega bracketed paste: um caminho copiado no
-// Explorer chega como teclas digitadas, uma por caractere, então routePaste e
-// droppedAttachmentPath nunca rodam e o caminho ficava como texto no composer
-// até o usuário apertar Enter. Uma rajada de teclas (vários caracteres em
-// poucos ms) que deixa o composer inteiro igual a um caminho anexável agora
-// anexa como o Ctrl+V/arrastar faz.
 func TestTypedPathBurstAttachesImage(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "Captura de Tela teste.png")
 	m := newModel(context.Background(), Options{Cwd: dir, ModelName: "muse-spark-1.3-contributor"})
 
 	next, cmd := typeBurst(m, img, time.Unix(100, 0))
-	// A checagem é adiada depois da última tecla: nada é convertido antes dela.
 	if len(next.pendingImages) != 0 {
 		t.Fatalf("anexou no meio da rajada: %d pendentes", len(next.pendingImages))
 	}
@@ -44,8 +37,6 @@ func TestTypedPathBurstAttachesImage(t *testing.T) {
 	}
 }
 
-// Digitar o caminho devagar é digitação humana, não colagem: continua texto no
-// composer, e o Enter anexa como hoje.
 func TestTypedPathWithHumanPaceStaysText(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "Captura de Tela teste.png")
@@ -58,7 +49,7 @@ func TestTypedPathWithHumanPaceStaysText(t *testing.T) {
 		var next tea.Model
 		next, cmd = m.Update(testKeyText(string(r)))
 		m = next.(model)
-		now = now.Add(120 * time.Millisecond) // mais que a janela de rajada
+		now = now.Add(120 * time.Millisecond)
 	}
 	if _, ok := typedPathCheckOfOK(cmd); ok {
 		t.Fatal("digitação lenta não deveria agendar a checagem de caminho")
@@ -71,8 +62,6 @@ func TestTypedPathWithHumanPaceStaysText(t *testing.T) {
 	}
 }
 
-// Rajada de texto comum (uma frase) não muda nada: fica texto, mesmo que a
-// checagem adiada rode.
 func TestPlainTextBurstStaysText(t *testing.T) {
 	dir := t.TempDir()
 	m := newModel(context.Background(), Options{Cwd: dir, ModelName: "muse-spark-1.3-contributor"})
@@ -90,8 +79,6 @@ func TestPlainTextBurstStaysText(t *testing.T) {
 	}
 }
 
-// Rajada de um caminho que não existe fica como texto: o usuário pode estar
-// colando um caminho para a conversa.
 func TestTypedPathBurstWithoutExistingFileStaysText(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "nao existe.png")
@@ -110,7 +97,6 @@ func TestTypedPathBurstWithoutExistingFileStaysText(t *testing.T) {
 	}
 }
 
-// PDF colado como rajada segue o mesmo caminho do handleImageCommand.
 func TestTypedPathBurstAttachesPDF(t *testing.T) {
 	dir := t.TempDir()
 	doc := writeTestPDF(t, dir, "relatorio.pdf", "conteúdo do relatório")
@@ -128,9 +114,6 @@ func TestTypedPathBurstAttachesPDF(t *testing.T) {
 	}
 }
 
-// A checagem adiada chega depois do atraso real, quando o relógio já passou da
-// janela de rajada: ela ainda precisa anexar. Este é o caminho que o teste de
-// rajada acima não cobre, porque lá o relógio fica parado na última tecla.
 func TestTypedPathCheckFiresAfterTheDelay(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "print.png")
@@ -139,10 +122,6 @@ func TestTypedPathCheckFiresAfterTheDelay(t *testing.T) {
 	next, cmd := typeBurst(m, img, time.Unix(100, 0))
 	check := typedPathCheckOf(t, cmd)
 
-	// O tea.Tick entrega o msg só depois de typedPathCheckDelay: quando a
-	// checagem roda, o relógio já passou da janela de rajada contada da última
-	// tecla. O avanço é grande o suficiente para não depender do tempo que o
-	// teste levou até aqui.
 	later := next.typedPathLastAt.Add(typedPathCheckDelay + 5*time.Second)
 	next.now = func() time.Time { return later }
 
@@ -156,8 +135,6 @@ func TestTypedPathCheckFiresAfterTheDelay(t *testing.T) {
 	}
 }
 
-// Uma tecla depois da rajada cancela a checagem pendente: o caminho deixou de
-// ser o composer inteiro, então nada é convertido.
 func TestTypedPathCheckCancelledByLaterKey(t *testing.T) {
 	dir := t.TempDir()
 	img := writeTestPNG(t, dir, "print.png")
@@ -166,7 +143,6 @@ func TestTypedPathCheckCancelledByLaterKey(t *testing.T) {
 	next, cmd := typeBurst(m, img, time.Unix(100, 0))
 	check := typedPathCheckOf(t, cmd)
 
-	// O usuário continua digitando (dentro da janela de rajada) antes do tick.
 	now := time.Unix(100, 0).Add(5 * time.Millisecond)
 	next.now = func() time.Time { return now }
 	typed, _ := next.Update(testKeyText("x"))
@@ -182,9 +158,6 @@ func TestTypedPathCheckCancelledByLaterKey(t *testing.T) {
 	}
 }
 
-// typeBurst entrega o texto como teclas individuais dentro da janela de rajada
-// e devolve o modelo e o comando da última tecla. O relógio é injetado, sem
-// sleeps.
 func typeBurst(m model, text string, at time.Time) (model, tea.Cmd) {
 	now := at
 	m.now = func() time.Time { return now }
@@ -200,8 +173,6 @@ func typeBurst(m model, text string, at time.Time) (model, tea.Cmd) {
 	return m, cmd
 }
 
-// typedPathCheckOfOK runs the command (unwrapping a batch) and reports the
-// deferred path check, if the command scheduled one.
 func typedPathCheckOfOK(cmd tea.Cmd) (typedPathCheckMsg, bool) {
 	if cmd == nil {
 		return typedPathCheckMsg{}, false

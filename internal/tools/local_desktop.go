@@ -46,9 +46,6 @@ var (
 	}
 )
 
-// NewLocalDesktopTools returns the deferred desktop automation tools backed by
-// agent-desktop. list-apps and list-windows live inside desktop_action to keep
-// the deferred tool catalog compact.
 func NewLocalDesktopTools(options localcontrol.DesktopOptions) []Tool {
 	return []Tool{newDesktopSnapshotTool(options), newDesktopActionTool(options)}
 }

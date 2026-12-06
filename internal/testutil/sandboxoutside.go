@@ -1,18 +1,3 @@
-// TempDirOutsideDefaultTemp creates a scratch directory OUTSIDE the default
-// temporary write roots and returns its symlink-resolved absolute path.
-//
-// The directory is created under the test's working directory (the package
-// dir) so sandbox-boundary tests can prove a path escapes the workspace.
-// When the checkout itself lives under a default temp write root (/tmp on
-// Unix, $TMPDIR, %TEMP%/%TMP% on Windows), that outside directory is writable
-// by default: NewScope seeds those roots, so a test expecting a deny would
-// see an allow instead of exercising the boundary. That makes the test
-// vacuous, not passing, so skip with an explicit reason instead of running
-// it: rerun from a checkout outside the temp tree.
-//
-// The root list mirrors the product rule (sandbox.defaultTempWriteRootCandidates:
-// /tmp plus $TMPDIR on Unix, %TEMP% plus %TMP% on Windows), resolved the same
-// way the scope resolves them (absolute, symlinks evaluated).
 package testutil
 
 import (
@@ -23,9 +8,6 @@ import (
 	"testing"
 )
 
-// TempDirOutsideDefaultTemp creates a scratch directory under the current
-// working directory, outside the default temporary write roots. It skips the
-// calling test when the checkout lives under one of those roots.
 func TempDirOutsideDefaultTemp(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp(".", ".qg-sandbox-outside-")
@@ -47,11 +29,6 @@ func TempDirOutsideDefaultTemp(t *testing.T) string {
 	return resolved
 }
 
-// enclosingTempRoot reports the default temporary write root path lies under,
-// or "" when it is outside them all. The input is symlink-resolved first,
-// mirroring TempDirOutsideDefaultTemp: t.TempDir() hands out the unresolved
-// spelling (macOS /var/folders/...) while the roots are stored resolved
-// (/private/var/folders/...), and comparing them raw never matches.
 func enclosingTempRoot(path string) (string, bool) {
 	resolved := path
 	if eval, err := filepath.EvalSymlinks(path); err == nil {
@@ -65,11 +42,6 @@ func enclosingTempRoot(path string) (string, bool) {
 	return "", false
 }
 
-// defaultTempWriteRoots mirrors the product's default temporary write roots:
-// /tmp plus $TMPDIR on Unix, %TEMP% plus %TMP% on Windows. Entries are made
-// absolute and symlink-resolved the way the scope resolves them; entries that
-// do not resolve to an existing directory are dropped, matching the product
-// behavior of ignoring unusable defaults.
 func defaultTempWriteRoots() []string {
 	var candidates []string
 	if runtime.GOOS == "windows" {
@@ -95,9 +67,6 @@ func defaultTempWriteRoots() []string {
 	return roots
 }
 
-// resolveTempRoot makes a candidate absolute (~-expanded) and symlink-resolved,
-// returning "" when it is not an existing directory or is the filesystem root
-// (both are rejected as scope roots by the product).
 func resolveTempRoot(candidate string) string {
 	trimmed := strings.TrimSpace(candidate)
 	if trimmed == "" {
@@ -128,7 +97,6 @@ func resolveTempRoot(candidate string) string {
 	return resolved
 }
 
-// pathWithinRoot reports whether candidate sits inside root.
 func pathWithinRoot(root string, candidate string) bool {
 	if root == "" {
 		return false

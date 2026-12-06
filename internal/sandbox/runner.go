@@ -30,16 +30,12 @@ func nativeSandboxUnavailableError(backend Backend) error {
 }
 
 type CommandSpec struct {
-	Name string
-	Args []string
-	Dir  string
-	Env  []string
-	// sensitiveEnvKeys is populated by Engine from config-derived credential
-	// variable names and carried through SandboxManager to the platform plan.
+	Name             string
+	Args             []string
+	Dir              string
+	Env              []string
 	sensitiveEnvKeys []string
-	// skipHeuristicEnvScrub disables redaction.IsSensitiveKey heuristic matching
-	// for callers (such as OriginMCPServer) that deliberately pass user-configured
-	// env vars like ACCEPT_TOKEN or SERVER_TOKEN.
+	// skipHeuristicEnvScrub keeps caller-approved credential env (e.g. MCP servers) out of heuristic redaction.
 	skipHeuristicEnvScrub bool
 }
 
@@ -59,41 +55,19 @@ type CommandPlan struct {
 	Dir                     string            `json:"dir,omitempty"`
 	Env                     []string          `json:"env,omitempty"`
 	SandboxDir              string            `json:"sandboxDir,omitempty"`
-	// MonitorTag, when non-empty, is the unique marker embedded in the
-	// sandbox-exec profile's denial messages; the plan's StartMonitor feeds
-	// it to the matching log-stream monitor. Empty unless the macOS plan is
-	// explicitly opted in (Policy.MonitorDenials) or denies network, in
-	// which case the network rule carries the tag.
-	MonitorTag string `json:"monitorTag,omitempty"`
-	// monitorNarrow selects the tag-only network monitor over the broad
-	// violation feed. Set for auto-monitored deny-network runs; the explicit
-	// MonitorDenials opt-in keeps the broad feed.
-	monitorNarrow bool
-	// Notes records auditable least-privilege downgrade notes, such as native
-	// isolation being unavailable in the selected environment. Surfaced to the
-	// operator; never affects enforcement.
-	Notes []string `json:"notes,omitempty"`
-	// cleanup releases resources tied to the plan's lifetime. It is never
-	// serialized; callers invoke it via Cleanup() once the command has finished.
-	cleanup func()
-	// executionReportPath is an adapter-owned side channel outside the
-	// workspace. It carries structured policy facts; command output is never
-	// parsed as the control protocol.
-	executionReportPath string
+	MonitorTag              string            `json:"monitorTag,omitempty"`
+	monitorNarrow           bool
+	Notes                   []string `json:"notes,omitempty"`
+	cleanup                 func()
+	executionReportPath     string
 }
 
-// Cleanup releases any resources the plan holds. It is safe to call on a qg
-// plan and to call more than once.
 func (plan CommandPlan) Cleanup() {
 	if plan.cleanup != nil {
 		plan.cleanup()
 	}
 }
 
-// StartMonitor starts the denial monitor matching this plan: the narrow
-// tag-only network feed for auto-monitored deny-network runs, the broad
-// violation feed for the explicit MonitorDenials opt-in, a no-op when the
-// plan carries no tag.
 func (plan CommandPlan) StartMonitor(ctx context.Context) *DenialMonitor {
 	if strings.TrimSpace(plan.MonitorTag) == "" {
 		return StartDenialMonitor(ctx, "")
@@ -104,8 +78,6 @@ func (plan CommandPlan) StartMonitor(ctx context.Context) *DenialMonitor {
 	return StartDenialMonitor(ctx, plan.MonitorTag)
 }
 
-// ExecutionReport reads the structured platform-adapter report for a finished
-// command. A command with no adapter report returns an empty report.
 func (plan CommandPlan) ExecutionReport() (execution.AdapterReport, error) {
 	if strings.TrimSpace(plan.executionReportPath) == "" {
 		return execution.AdapterReport{}, nil
@@ -138,9 +110,6 @@ func (engine *Engine) CommandContext(ctx context.Context, spec CommandSpec) (*ex
 	return command, plan, nil
 }
 
-// PrepareExecution adapts the platform-neutral execution interface to the
-// sandbox engine. Callers never need to construct native sandbox commands or
-// interpret adapter reports themselves.
 func (engine *Engine) PrepareExecution(ctx context.Context, request execution.Request) (execution.PreparedCommand, error) {
 	if err := request.Validate(); err != nil {
 		return execution.PreparedCommand{}, err
@@ -193,23 +162,13 @@ func (engine *Engine) BuildCommandPlan(spec CommandSpec) (CommandPlan, error) {
 	}
 	backend = inferBackendCapabilities(backend)
 	preference := SandboxPreferenceAuto
-	// Re-entrancy guard: a command spawned by a process we already wrapped (both
-	// QG_SANDBOXED=1 and QG_SANDBOX_BACKEND set in its env — see
-	// IsAlreadySandboxed) must not be wrapped again — nested platform wrappers
-	// fail and a second sandbox wrapper would be redundant. Return a pass-through
-	// plan.
 	if IsAlreadySandboxed() {
 		preference = SandboxPreferenceForbid
 	}
 	if policy.Mode == ModeDisabled {
 		preference = SandboxPreferenceForbid
 	}
-	// The profile is platform-shaped for the backend that will enforce it, not
-	// for this host: a Windows host planning a Linux command must not plant
-	// host-shaped paths into the other platform's plan.
 	profile := permissionProfileFromPolicy(workspaceRoot, policy, engine.scope, spec.Dir, spec.Env, resolveProfileTargetGOOS(backend.Platform, backend.Name))
-	// Validate in the main process before creating runtime state or launching a
-	// potentially version-skewed helper. Keep the helper check as defense in depth.
 	if preference != SandboxPreferenceForbid && backend.Name == BackendLinuxBwrap && backend.Available && backend.CommandWrapping && backend.NativeIsolation {
 		if err := validateLinuxBwrapPermissionProfile(profile); err != nil {
 			return CommandPlan{}, err
@@ -331,8 +290,6 @@ func linuxSandboxHelperCommandPlan(execRequest SandboxExecutionRequest, policy P
 	return withSandboxExecutionMetadata(plan, execRequest), nil
 }
 
-// newSandboxExecutionReportPath mints a side-channel path for a structured
-// adapter report. The Linux helper and the macOS denial monitor share it.
 func newSandboxExecutionReportPath() (string, error) {
 	var token [16]byte
 	if _, err := rand.Read(token[:]); err != nil {
@@ -369,18 +326,9 @@ func directCommandPlan(spec CommandSpec, backend Backend, policy Policy, workspa
 	}
 }
 
-// directCommandEnv scrubs sensitive credentials from the environment for a
-// direct (unwrapped) command plan: the platform sandbox backend is
-// unavailable, disabled, or not required, so this is the actual environment
-// the child process inherits. Without scrubbing here, config-derived
-// apiKeyEnv and dynamic OAuth client-secret variables would leak into
-// commands that fall back to this path (e.g. EnforcementDegraded).
 func directCommandEnv(spec CommandSpec) []string {
 	env := cloneStrings(spec.Env)
 	if spec.Env == nil {
-		// Match the wrapped-plan behavior: an unset spec.Env means "inherit the
-		// caller's environment," so scrub a snapshot of it rather than passing
-		// nil through to exec.Cmd, which would skip scrubbing entirely.
 		env = os.Environ()
 	}
 	return scrubSensitiveEnvWithHeuristic(env, !spec.skipHeuristicEnvScrub, spec.sensitiveEnvKeys...)
@@ -438,10 +386,6 @@ func seatbeltCommandPlan(execRequest SandboxExecutionRequest, policy Policy, bac
 
 func seatbeltCommandPlanWithProfile(spec CommandSpec, workspaceRoot string, profile PermissionProfile, policy Policy, backend Backend) CommandPlan {
 	denialTag := ""
-	// Monitored runs attribute kernel denials to this exact command via the
-	// tag. Besides an explicit opt-in, monitoring is on for network-denying
-	// plans: only they can produce the network denial the agent loop turns
-	// into a permission retry, so allow-network commands pay nothing.
 	if policy.MonitorDenials || NormalizeNetworkMode(profile.Network.Mode) == NetworkDeny {
 		denialTag = nextSandboxDenialTag()
 	}
@@ -467,14 +411,9 @@ func seatbeltCommandPlanWithProfile(spec CommandSpec, workspaceRoot string, prof
 		Env:               env,
 		SandboxDir:        spec.Dir,
 	}
-	// The plan's monitor tag MUST equal the one embedded in the profile above so the
-	// monitor matches exactly this run's denials.
 	plan.MonitorTag = denialTag
 	plan.monitorNarrow = denialTag != "" && !policy.MonitorDenials
 	if denialTag != "" {
-		// Monitored runs get a report slot for a structured denial, the same
-		// channel the Linux helper uses. The tools fill it from the monitor
-		// output; an empty slot reads as no denial.
 		if reportPath, err := newSandboxExecutionReportPath(); err == nil {
 			plan.executionReportPath = reportPath
 			plan.cleanup = combineSandboxCleanups(plan.cleanup, func() {
@@ -485,10 +424,6 @@ func seatbeltCommandPlanWithProfile(spec CommandSpec, workspaceRoot string, prof
 	return plan
 }
 
-// WriteNetworkDenialReport inspects attributed seatbelt denial messages and,
-// on a network denial, records the structured report the agent loop turns
-// into a permission retry. It never touches command output: the report file
-// is a side channel outside the workspace. A no-op without a report slot.
 func (plan CommandPlan) WriteNetworkDenialReport(blocks []string) error {
 	if strings.TrimSpace(plan.executionReportPath) == "" {
 		return nil
@@ -507,24 +442,14 @@ func (plan CommandPlan) WriteNetworkDenialReport(blocks []string) error {
 	return nil
 }
 
-func sandboxEnvironmentForCommandWithSensitiveEnv(specEnv []string, policy Policy, backend BackendName, workspaceRoot string, sensitiveEnvKeys []string) []string {
-	return sandboxEnvironmentForCommandWithScrubMode(specEnv, policy, backend, workspaceRoot, true, sensitiveEnvKeys)
-}
-
 func sandboxEnvironmentForCommandWithScrubMode(specEnv []string, policy Policy, backend BackendName, workspaceRoot string, useRedactionHeuristic bool, sensitiveEnvKeys []string) []string {
 	env := cloneStrings(specEnv)
 	if specEnv == nil {
-		// Preserve the caller environment for sandboxed commands. The sandbox
-		// boundary is the filesystem/network policy, not env scrubbing; explicit
-		// command env values still replace inherited values below.
 		env = os.Environ()
 	}
 	env = scrubSensitiveEnvWithHeuristic(env, useRedactionHeuristic, sensitiveEnvKeys...)
 	pathValue := envListValue(env, "PATH", defaultPath())
 	if runtime.GOOS == "darwin" {
-		// Preserve standard user tool locations so a bare `python3`/`node`
-		// resolves to the user's installed tool while the sandbox profile keeps
-		// filesystem access narrow via explicit allowances for those trees.
 		pathValue = ensureMacToolPaths(pathValue)
 	}
 	overrides := []string{
@@ -571,10 +496,6 @@ func defaultPath() string {
 	return "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
-// macToolPaths are the user-package bin dirs that hold node/python/etc. on macOS
-// (Homebrew on Apple Silicon under /opt/homebrew, and /usr/local for Intel/older
-// installs). They are NOT in the scrubbed default PATH, so the sandbox would
-// otherwise miss user-installed interpreters.
 var macToolPaths = []string{
 	"/opt/homebrew/bin",
 	"/opt/homebrew/sbin",
@@ -582,9 +503,6 @@ var macToolPaths = []string{
 	"/usr/local/sbin",
 }
 
-// ensureMacToolPaths prepends any missing macToolPaths to a PATH value so a
-// sandboxed command can find Homebrew/usr-local tools. Existing entries are kept
-// in place (no duplicates, original order preserved after the prepended dirs).
 func ensureMacToolPaths(path string) string {
 	present := make(map[string]bool)
 	for _, entry := range strings.Split(path, ":") {
@@ -607,10 +525,6 @@ func ensureMacToolPaths(path string) string {
 	return strings.Join(missing, ":") + ":" + path
 }
 
-// sandboxWritableDevices are the standard character devices that virtually every
-// command needs to write to (e.g. `> /dev/null`). The bubblewrap backend exposes
-// these via `--dev /dev`; the sandbox-exec profile must allow them explicitly or
-// the equivalent operations fail with "Operation not permitted".
 var sandboxWritableDevices = []string{
 	"/dev/null",
 	"/dev/zero",
@@ -623,11 +537,6 @@ var sandboxWritableDevices = []string{
 	"/dev/dtracehelper",
 }
 
-// sandboxWritableSubpaths are non-workspace trees the sandbox-exec profile must
-// keep writable for parity with the shared host temp roots used by the Linux
-// bubblewrap backend.
-// macOS resolves /tmp and /var to their /private counterparts before the sandbox
-// check, so both forms are listed. /dev/fd covers process-substitution writes.
 var sandboxWritableSubpaths = []string{
 	"/tmp",
 	"/private/tmp",
@@ -638,14 +547,6 @@ var sandboxWritableSubpaths = []string{
 	"/dev/fd",
 }
 
-// sandboxMachServices is the curated allowlist of Mach services a sandboxed
-// command may look up. Under the seatbelt default-deny, XPC to common system
-// daemons is otherwise blocked, so tools that touch the keychain
-// (securityd/trustd), user/group lookup (opendirectoryd), preferences
-// (cfprefsd), network config (SystemConfiguration), launch services, or the
-// pasteboard fail. None of these grant filesystem or network access — those stay
-// governed by the file-write and network rules below — so the workspace boundary
-// is unaffected.
 var sandboxMachServices = []string{
 	"com.apple.system.opendirectoryd.libinfo",
 	"com.apple.system.opendirectoryd.membership",
@@ -666,20 +567,10 @@ var sandboxMachServices = []string{
 	"com.apple.pasteboard.1",
 }
 
-// sandboxDenialLogTag is the base marker for a sandbox-exec denial in the unified
-// log when Policy.MonitorDenials is set; nextSandboxDenialTag derives a unique
-// per-plan tag from it so the runtime monitor can find this run's denials via
-// `log stream`.
 const sandboxDenialLogTag = "qg-sandbox-denied-v1"
 
-// sandboxDenialTagSeq makes each monitored plan's denial tag unique.
 var sandboxDenialTagSeq atomic.Uint64
 
-// nextSandboxDenialTag returns a process-unique denial tag. Without uniqueness,
-// two concurrent monitored commands share one marker and StartDenialMonitor —
-// which filters `log stream` only by tag — would ingest each other's denials,
-// leaking unrelated paths/hosts into the wrong <sandbox_blocks> block. The pid
-// disambiguates across processes; the counter across plans within a process.
 func nextSandboxDenialTag() string {
 	return fmt.Sprintf("%s-%d-%d", sandboxDenialLogTag, os.Getpid(), sandboxDenialTagSeq.Add(1))
 }
@@ -692,8 +583,6 @@ func sandboxMachLookupRule() string {
 	return "(allow mach-lookup\n  " + strings.Join(filters, "\n  ") + ")"
 }
 
-// sandboxNetworkDenialTag derives the network-only tag from a plan denial
-// tag. A hit on this tag proves a network denial of that exact run.
 func sandboxNetworkDenialTag(denialTag string) string {
 	return denialTag + "-net"
 }
@@ -704,26 +593,15 @@ func seatbeltProfileFromPermissionProfile(profile PermissionProfile, policy Poli
 	writeRule := seatbeltWriteRule(profile.FileSystem)
 	denyDefault := "(deny default)"
 	if policy.MonitorDenials && denialTag != "" {
-		// Explicit opt-in: tag every denial so the runtime log monitor can
-		// attribute them to THIS run; the message is emitted to the unified
-		// log on every deny and StartDenialMonitor filters `log stream` for
-		// this exact (per-plan) tag.
 		denyDefault = `(deny default (with message "` + sandboxProfileString(denialTag) + `"))`
 	}
 	if denialTag != "" && NormalizeNetworkMode(profile.Network.Mode) == NetworkDeny {
-		// The network rule carries its own tag, so a tag hit alone proves a
-		// network denial of this exact run: no positional pairing with
-		// violation lines, and the stream predicate filters on the tag only.
 		networkRule = `(deny network* (with message "` + sandboxProfileString(sandboxNetworkDenialTag(denialTag)) + `"))`
 	}
 	rules := []string{
 		"(version 1)",
 		denyDefault,
 		"(allow process*)",
-		// Process info for all processes so `ps`, `lsof`, `pgrep` and friends can find
-		// the processes the user asks the agent to inspect or terminate (e.g. a stale
-		// dev server). Read-only inspection; actually signalling them is governed by
-		// the signal rule below, and the kernel enforces UID ownership either way.
 		"(allow process-info*)",
 		"(allow sysctl-read)",
 		"(allow sysctl-write (sysctl-name \"kern.grade_cputype\"))",
@@ -736,13 +614,6 @@ func seatbeltProfileFromPermissionProfile(profile PermissionProfile, policy Poli
 		`(allow file-ioctl (regex #"^/dev/ttys[0-9]+"))`,
 		"(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))",
 		"(allow user-preference-read)",
-		// Let a sandboxed command send signals. This covers its own children (test
-		// runners, timeouts, `sleep 30 & kill %1`) AND user-owned processes the user
-		// asks the agent to terminate — e.g. a stale dev server left listening on a
-		// port by a previous session, which lives in a different process group and so
-		// was previously unkillable. The kernel still enforces UID ownership: a
-		// sandboxed command runs as the user, so it can only signal the user's own
-		// processes, never root's or another user's.
 		"(allow signal)",
 		sandboxMachLookupRule(),
 		seatbeltPlatformRuntimeRules(),
@@ -750,14 +621,7 @@ func seatbeltProfileFromPermissionProfile(profile PermissionProfile, policy Poli
 		writeRule,
 	}
 	rules = append(rules, denyReadRules(profile.FileSystem)...)
-	// SBPL is last-match-wins, so the carveouts MUST follow the deny rules above:
-	// they re-include the supported non-secret subtrees of a directory-level
-	// credential deny (QG's user plugin/specialist/command roots).
 	rules = append(rules, denyReadCarveoutRules(profile.FileSystem)...)
-	// A token override may live below a carveout. Reapply only those nested
-	// denies after the broad allow so credentials remain protected under
-	// Seatbelt's last-match-wins evaluation without hiding ordinary extension
-	// files.
 	rules = append(rules, denyReadRulesInsideCarveouts(profile.FileSystem)...)
 	rules = append(rules, writeRootCarveoutDenyRules(profile.FileSystem)...)
 	rules = append(rules, denyWriteRulesFromPaths(profile.FileSystem.DenyWrite)...)
@@ -769,10 +633,6 @@ func seatbeltReadRule(fs FileSystemPolicy) string {
 	if fs.Kind == FileSystemUnrestricted {
 		return "(allow file-read*)"
 	}
-	// The user's global git config files so a sandboxed git can read identity and
-	// config. Granted here (macOS seatbelt) rather than the cross-platform
-	// PermissionProfile so the HOME-dependent paths don't leak into the platform-
-	// agnostic policy snapshot.
 	gitConfig := normalizeProfilePaths(userGitConfigReadPaths())
 	filters := make([]string, 0, len(fs.ReadRoots)+len(macosPlatformReadRoots())+len(gitConfig))
 	for _, root := range fs.ReadRoots {
@@ -790,16 +650,6 @@ func seatbeltReadRule(fs FileSystemPolicy) string {
 		return ""
 	}
 	rule := "(allow file-read* file-test-existence\n  " + strings.Join(filters, "\n  ") + ")"
-	// Grant stat/existence on the ANCESTOR chain of every granted read root so path
-	// resolution can traverse down to it. A (subpath "/a/b/ws") filter grants the
-	// root and its descendants but NOT its parents (/a, /a/b), so resolving an
-	// absolute path like `cd /a/b/ws` (or any path the kernel canonicalises) is
-	// denied at the first ungranted parent — and macOS seatbelt surfaces that
-	// denial as the misleading "cd: …: Not a directory" (ENOTDIR), not a clear
-	// permission error. This is metadata only: ancestor directory *contents* stay
-	// unreadable. Platform read roots are included too: not all are top-level —
-	// /Library/Developer (the CLT toolchain) needs /Library stat-able, or a `cd`
-	// into it (and any chdir-style traversal) ENOTDIRs even though reads succeed.
 	ancestorRoots := append([]string{}, fs.ReadRoots...)
 	if fs.IncludePlatformRoots {
 		ancestorRoots = append(ancestorRoots, macosPlatformReadRoots()...)
@@ -811,9 +661,6 @@ func seatbeltReadRule(fs FileSystemPolicy) string {
 	return rule
 }
 
-// seatbeltAncestorMetadataRule allows stat/test-existence on the ancestor
-// directories of each root via the path-ancestors filter, so chdir and
-// absolute-path resolution can traverse to a deeply-nested granted root.
 func seatbeltAncestorMetadataRule(roots []string) string {
 	filters := make([]string, 0, len(roots))
 	for _, root := range roots {
@@ -821,9 +668,6 @@ func seatbeltAncestorMetadataRule(roots []string) string {
 		if root == "" {
 			continue
 		}
-		// A filesystem/volume root (e.g. "/") has no ancestors, and (path-ancestors
-		// "/") is INVALID SBPL — sandbox-exec aborts and the command can't launch at
-		// all. Skip it; the root itself is already covered by its subpath read grant.
 		if clean := filepath.Clean(root); filepath.Dir(clean) == clean {
 			continue
 		}
@@ -888,22 +732,10 @@ func seatbeltProtectedMetadataRegex(root string, name string) string {
 func denyReadRules(fs FileSystemPolicy) []string {
 	denied := dedupeStrings(append(append([]string{}, fs.DenyRead...), fs.DenyReadIfExists...))
 	rules := denySeatbeltPathRules("file-read*", denied)
-	// Process-trusted final names have already had only their parent
-	// canonicalized. Preserve that terminal pathname here: normalizing it again
-	// would follow a terminal symlink and lose the atomic-replacement deny. The
-	// command-supplied finals get the same treatment: seatbelt denies a pathname
-	// whether or not it exists, so unlike bubblewrap it has no reason to refuse
-	// the command over them.
 	finals := dedupeStrings(append(append([]string{}, fs.ProcessTrustedDenyReadFiles...), fs.CommandDenyReadFinalFiles...))
 	return dedupeStrings(append(rules, denySeatbeltNormalizedPathRules("file-read*", finals)...))
 }
 
-// denyReadCarveoutRules re-allows reads for the non-secret subtrees of a denied
-// credential directory. Writes are untouched: the credential directory is not a
-// write root, so the profile's write rule keeps denying them. Only
-// DenyReadCarveouts entries are emitted, and the profile builder derives those
-// exclusively from QG's own config directory (never from a user-configured
-// DenyRead root), so no user deny is weakened here.
 func denyReadCarveoutRules(fs FileSystemPolicy) []string {
 	denied := dedupeStrings(append(append([]string{}, fs.DenyRead...), fs.DenyReadIfExists...))
 	resolved := credentialCarveoutPaths(denied, fs.DenyReadCarveouts)
@@ -918,10 +750,6 @@ func denyReadCarveoutRules(fs FileSystemPolicy) []string {
 			`(allow file-read* file-test-existence (literal "`+escaped+`"))`,
 		)
 	}
-	// Resolving a path into the carveout also needs stat on its ancestors, and the
-	// deny rule above covers the denied directory itself. This grants metadata
-	// only, so the denied directory stays unreadable and unlistable — the same
-	// split seatbeltReadRule already relies on for deeply nested read roots.
 	if ancestors := seatbeltAncestorMetadataRule(resolved); ancestors != "" {
 		out = append(out, ancestors)
 	}
@@ -1012,9 +840,6 @@ func networkRuleForProfile(network NetworkPolicy) string {
 	case NetworkAllow:
 		return "(allow network*)"
 	default:
-		// Seatbelt has no private network namespace. Its localhost filters can
-		// reach services on the host and host interfaces, so the restricted
-		// profile must deny the entire network surface.
 		return "(deny network*)"
 	}
 }
@@ -1050,17 +875,8 @@ func macosPlatformReadRoots() []string {
 		"/usr/lib",
 		"/usr/libexec",
 		"/usr/share",
-		// User-installed package trees (Homebrew on Apple Silicon, /usr/local on
-		// Intel / older installs). Broadened from the bare lib dirs to the whole
-		// tree so the interpreters in .../bin and their Cellar/opt dylibs are
-		// readable; writes stay confined to the workspace.
 		"/usr/local",
 		"/opt/homebrew",
-		// Xcode Command Line Tools toolchain. /usr/bin/git (and clang, make, etc.)
-		// are thin stubs that resolve the real binary under the active developer
-		// dir — usually /Library/Developer/CommandLineTools. Without read+exec here
-		// the stub can't reach the real tool and fails with the misleading
-		// "xcode-select: No developer tools were found" error.
 		"/Library/Developer",
 		"/etc",
 		"/private/etc",
@@ -1090,9 +906,6 @@ func seatbeltPlatformRuntimeRules() string {
 		`  (subpath "/System/iOSSupport/System/Library/PrivateFrameworks")`,
 		`  (subpath "/System/iOSSupport/System/Library/SubFrameworks")`,
 		`  (subpath "/usr/lib")`,
-		// User-installed tools load their own dylibs (e.g. node -> libnode/libuv,
-		// python3 -> its framework) from these trees; without map-executable here
-		// a Homebrew/usr-local binary fails to start even when it is on PATH.
 		`  (subpath "/usr/local")`,
 		`  (subpath "/opt/homebrew"))`,
 		`(allow system-mac-syscall (mac-policy-name "vnguard"))`,
@@ -1103,13 +916,6 @@ func seatbeltPlatformRuntimeRules() string {
 		`  (literal "/var")`,
 		`  (literal "/private/etc/localtime"))`,
 		`(allow file-read-metadata file-test-existence (path-ancestors "/System/Volumes/Data/private"))`,
-		// realpath()/getcwd() lstat every ancestor of a path, so resolving a tool
-		// under /opt/homebrew or /usr/local also stats the parent dirs (e.g. /opt,
-		// /usr). The subpath read rules above cover the trees themselves but not
-		// those ancestors, so without this a Homebrew python3 fails at startup with
-		// "realpath: /opt/homebrew/bin/: Operation not permitted" even though it is
-		// on PATH and readable. node only exec()s (kernel traversal) so it is not
-		// affected — which is exactly how this asymmetry was diagnosed.
 		`(allow file-read-metadata file-test-existence (path-ancestors "/opt/homebrew") (path-ancestors "/usr/local"))`,
 		`(allow file-read* file-test-existence (literal "/"))`,
 		`(allow system-fsctl (fsctl-command FSIOC_CAS_BSDFLAGS))`,
@@ -1174,17 +980,7 @@ func regexpQuoteMeta(value string) string {
 	return replacer.Replace(value)
 }
 
-func scrubSensitiveEnv(env []string, additionalKeys ...string) []string {
-	return scrubSensitiveEnvWithHeuristic(env, true, additionalKeys...)
-}
-
 func scrubSensitiveEnvWithHeuristic(env []string, useRedactionHeuristic bool, additionalKeys ...string) []string {
-	// Secrets not covered by the provider catalog: cloud/VCS credentials and
-	// providers QG talks to through generic OpenAI-compatible endpoints. The
-	// well-known provider keys below stay here (not catalog-derived) because
-	// the catalog is single-provider now while the host environment may still
-	// carry ambient credentials for other providers — those must never enter
-	// the sandbox either.
 	sensitiveKeys := []string{
 		"COHERE_API_KEY",
 		"PERPLEXITY_API_KEY",
@@ -1205,47 +1001,20 @@ func scrubSensitiveEnvWithHeuristic(env []string, useRedactionHeuristic bool, ad
 		"XAI_API_KEY",
 		"HUGGINGFACE_API_KEY",
 		"AWS_ACCESS_KEY_ID",
-		// GOOGLE_APPLICATION_CREDENTIALS points at a service-account key file
-		// at an arbitrary path, so hiding the pointer complements the deny-read
-		// rule on the file itself.
 		"GOOGLE_APPLICATION_CREDENTIALS",
 		"QG_WEBSEARCH_API_KEY",
 		"QG_DAEMON_REMOTE_TOKEN",
-		// The notify webhook URL typically embeds a token (see
-		// internal/notify/webhook_wire.go: a webhook URL is a bearer
-		// secret). Sandbox children are arbitrary commands, so they must
-		// not inherit it. QG_NOTIFY_WEBHOOK_SUMMARY stays: it is a
-		// free-text run label ("nightly audit run"), not a credential.
-		// qg's own delivery reads the URL in the parent process (see
-		// internal/notify.MaybeAddWebhookSink) and is unaffected.
 		"QG_NOTIFY_WEBHOOK_URL",
-		// The file form of the same bridge token. TokenFromEnv accepts either,
-		// so scrubbing only the inline variable left the pointer readable, and
-		// the default sandbox posture is read-all. There is no fallback
-		// location to guess at, the path comes from this variable alone, so
-		// removing it closes the leak rather than half of it. Same reasoning as
-		// GOOGLE_APPLICATION_CREDENTIALS below.
 		"QG_DAEMON_REMOTE_TOKEN_FILE",
 	}
 	for _, descriptor := range providercatalog.All() {
 		for _, key := range descriptor.AuthEnvVars {
-			// AWS_PROFILE is a profile name, not a secret, and scrubbing it
-			// protects nothing: the SDKs fall back to the default profile in
-			// ~/.aws/credentials, which credentialDenyReadPaths blocks at the
-			// filesystem level instead. GOOGLE_APPLICATION_CREDENTIALS IS
-			// scrubbed: it points at a service-account key file at an
-			// arbitrary path, so hiding the pointer complements the deny-read
-			// rule on the file itself.
 			if key == "AWS_PROFILE" {
 				continue
 			}
 			sensitiveKeys = append(sensitiveKeys, key)
 		}
 	}
-	// The QG key pair by name, not only via the catalog: the catalog lists
-	// QUEBRAGALHO_API_KEY, but QG_API_KEY (the documented first choice, read by
-	// config.ProviderProfile.EnvAPIKey) is not a catalog auth var, and a
-	// stored-key profile has no apiKeyEnv to pass in additionalKeys.
 	sensitiveKeys = append(sensitiveKeys, providercatalog.QGCredentialEnvVars()...)
 	sensitiveKeys = append(sensitiveKeys, normalizeSensitiveEnvKeys(additionalKeys)...)
 
@@ -1277,8 +1046,6 @@ func normalizeSensitiveEnvKeys(keys []string) []string {
 	seen := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
 		key = strings.TrimSpace(key)
-		// A misconfigured value like "COMPANY_LLM_SECRET=..." would never
-		// match a real env key during scrubbing; keep only the name part.
 		if name, _, found := strings.Cut(key, "="); found {
 			key = strings.TrimSpace(name)
 		}

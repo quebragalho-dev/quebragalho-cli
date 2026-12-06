@@ -15,9 +15,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const statuslineStillActive = uint32(259) // STILL_ACTIVE
+const statuslineStillActive = uint32(259)
 
-// statuslineTestProcessAlive reports whether pid is still active on Windows.
 func statuslineTestProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -35,9 +34,6 @@ func statuslineTestProcessAlive(pid int) bool {
 	return code == statuslineStillActive
 }
 
-// TestStatuslineCommandKillsDetachedBackgroundChildOnWindowsExit verifies that
-// a statusline script leaving a detached background child behind on normal exit
-// has that child terminated by the Job Object before execStatuslineRun returns.
 func TestStatuslineCommandKillsDetachedBackgroundChildOnWindowsExit(t *testing.T) {
 	exePath, err := os.Executable()
 	if err != nil {
@@ -77,8 +73,6 @@ func TestStatuslineCommandKillsDetachedBackgroundChildOnWindowsExit(t *testing.T
 	}
 }
 
-// TestStatuslineCommandKillsBackgroundChildOnWindowsTimeout verifies that a
-// statusline timeout kills both the script and any backgrounded descendant.
 func TestStatuslineCommandKillsBackgroundChildOnWindowsTimeout(t *testing.T) {
 	exePath, err := os.Executable()
 	if err != nil {
@@ -116,8 +110,6 @@ func TestStatuslineCommandKillsBackgroundChildOnWindowsTimeout(t *testing.T) {
 	}
 }
 
-// TestStatuslineQuitKillsInFlightRunWindows verifies that cancelling an
-// in-flight statusline run via quit terminates the entire Job Object tree.
 func TestStatuslineQuitKillsInFlightRunWindows(t *testing.T) {
 	exePath, err := os.Executable()
 	if err != nil {

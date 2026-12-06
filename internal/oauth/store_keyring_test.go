@@ -7,27 +7,12 @@ import (
 	"testing"
 )
 
-// fakeKR is an in-memory KeyringClient for exercising the keyring backend
-// without touching a real OS keychain.
 type fakeKR struct {
-	data map[string]string
-	// budget mimics a backend that caps a single entry, as macOS does by
-	// carrying the secret on the `security -i` command line. 0 leaves the
-	// backend unbounded, which is Linux's secret-tool. The account is charged
-	// against the budget for the same reason the real one charges it: both
-	// share one command line, so a longer account name leaves less for the
-	// secret.
-	budget int
-	// failSet, when non-nil, decides whether a write to account fails, standing
-	// in for a locked or full keychain.
-	failSet func(account string) error
-	// sets counts successful writes per account, so a test can assert the order
-	// a write publishes in.
-	sets map[string]int
-	// deletes counts delete calls per account.
-	deletes map[string]int
-	// failDelete, when non-nil, decides whether removing account fails, standing
-	// in for a keychain that refuses a delete while it is busy or locked.
+	data       map[string]string
+	budget     int
+	failSet    func(account string) error
+	sets       map[string]int
+	deletes    map[string]int
 	failDelete func(account string) error
 }
 
@@ -35,8 +20,6 @@ func newFakeKR() *fakeKR {
 	return &fakeKR{data: map[string]string{}, sets: map[string]int{}, deletes: map[string]int{}}
 }
 
-// newCappedFakeKR returns a fake whose entries hold at most budget bytes once
-// the account name is charged, mimicking the macOS keychain.
 func newCappedFakeKR(budget int) *fakeKR {
 	f := newFakeKR()
 	f.budget = budget
@@ -86,7 +69,6 @@ func (f *fakeKR) MaxSecretLen(_, account string) (int, bool) {
 	return limit, true
 }
 
-// chunkAccounts returns the stored chunk accounts for family, in index order.
 func (f *fakeKR) chunkAccounts(family string) []string {
 	var accounts []string
 	for index := 0; index < keyringMaxChunks; index++ {
@@ -99,7 +81,6 @@ func (f *fakeKR) chunkAccounts(family string) []string {
 }
 
 func TestStoreKeyringBackendRoundTrip(t *testing.T) {
-	// Keep the cross-process keyring lock file inside a temp dir.
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
@@ -123,7 +104,6 @@ func TestStoreKeyringBackendRoundTrip(t *testing.T) {
 		t.Fatalf("Load = %#v", got)
 	}
 
-	// The blob is stored base64-encoded, so the raw JSON field names never appear.
 	raw := kr.data[keyringService+"/"+keyringAccount]
 	if raw == "" {
 		t.Fatal("nothing stored in keyring")
@@ -142,11 +122,9 @@ func TestStoreKeyringBackendRoundTrip(t *testing.T) {
 }
 
 func TestNewStoreStorageSelection(t *testing.T) {
-	// Unknown storage is rejected (fail closed).
 	if _, err := NewStore(StoreOptions{Storage: "bogus"}); err == nil {
 		t.Fatal("unknown storage should error")
 	}
-	// QG_OAUTH_STORAGE selects the keyring (with an injected client).
 	s, err := NewStore(StoreOptions{
 		Env:     map[string]string{"QG_OAUTH_STORAGE": "keyring"},
 		Keyring: newFakeKR(),
@@ -157,7 +135,6 @@ func TestNewStoreStorageSelection(t *testing.T) {
 	if !strings.HasPrefix(s.FilePath(), "keyring:") {
 		t.Fatalf("env did not select keyring backend: %q", s.FilePath())
 	}
-	// Default is the file backend.
 	fileStore, err := NewStore(StoreOptions{FilePath: t.TempDir() + "/oauth-tokens.json"})
 	if err != nil {
 		t.Fatalf("NewStore(file): %v", err)

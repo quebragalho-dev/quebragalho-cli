@@ -7,9 +7,6 @@ import (
 	"strings"
 )
 
-// budgetSemanticOutput applies the deterministic policy for category. The
-// caller supplies output after secret redaction. Small results pass through
-// byte-identically; only oversized results are semantically reduced.
 func budgetSemanticOutput(output string, category outputCategory, budget outputBudget) budgetedOutput {
 	if category == "" {
 		category = outputCategoryDefault
@@ -72,8 +69,6 @@ func truncatedBudgetedOutput(original, retained string, category outputCategory,
 func budgetFileLines(output string, budget outputBudget) string {
 	lines := outputLines(output)
 	priorities := make([]int, 0, len(lines))
-	// Keep the existing file/range header first, then alternate from the start
-	// and end so both requested-location boundaries survive.
 	if len(lines) > 0 {
 		priorities = append(priorities, 0)
 	}
@@ -86,10 +81,6 @@ func budgetFileLines(output string, budget outputBudget) string {
 	units := lineDiffUnits(lines)
 	selected := selectPrioritizedUnits(units, priorities, budget)
 	for index := range selected {
-		// Index qg is the file/range header. If no non-blank requested
-		// content line fits as a complete line, let the common caller fall
-		// back to its UTF-8-safe head/tail policy rather than returning only
-		// a header and omission marker for a minified single-line file.
 		if index > 0 && strings.TrimSpace(lines[index]) != "" {
 			return renderSelectedUnits(units, selected)
 		}
@@ -102,9 +93,6 @@ func budgetSearchLines(output string, budget outputBudget) string {
 	priorities := make([]int, 0, len(lines))
 	for index, line := range lines {
 		lower := strings.ToLower(line)
-		// A match body naturally contains the search term (often literally
-		// "match"); treat only non-result lines as summaries so one busy file
-		// cannot consume the budget before cross-file representatives are chosen.
 		if searchResultFile(line) == "" && (strings.Contains(lower, "match") || strings.Contains(lower, "truncated") || strings.Contains(lower, "result")) {
 			priorities = append(priorities, index)
 		}
@@ -133,7 +121,6 @@ func budgetTestLines(output string, budget outputBudget) string {
 			}
 		}
 	}
-	// Final summaries and process status usually live at the tail.
 	for index := max(0, len(lines)-16); index < len(lines); index++ {
 		priorities = append(priorities, index)
 	}
@@ -174,7 +161,6 @@ func budgetWorkerLines(output string, budget outputBudget) string {
 			priorities = append(priorities, index)
 		}
 	}
-	// A specialist's final conclusion is conventionally at the end.
 	for index := max(0, len(lines)-20); index < len(lines); index++ {
 		priorities = append(priorities, index)
 	}
@@ -206,8 +192,6 @@ func budgetDiffUnits(output string, budget outputBudget) string {
 	return retainPrioritizedUnits(units, priority, budget)
 }
 
-// splitDiffUnits keeps each hunk indivisible. File headers/stat text are key
-// units so broad file coverage is selected before secondary hunks.
 func splitDiffUnits(output string) []diffUnit {
 	lines := outputLines(output)
 	units := make([]diffUnit, 0)
@@ -297,10 +281,6 @@ func selectPrioritizedUnits(units []diffUnit, priorities []int, budget outputBud
 	return selected
 }
 
-// retainedUnitCost tracks the exact rendered size of selected units without
-// repeatedly rebuilding the full candidate text. Newlines between rendered
-// parts add bytes but no estimated tokens, so the token components remain
-// additive even as priorities select units out of source order.
 type retainedUnitCost struct {
 	textBytes     int
 	asciiNonSpace int
@@ -398,9 +378,6 @@ func collapseConsecutiveDuplicateLines(lines []string) []string {
 }
 
 func searchResultFile(line string) string {
-	// Search output is path:line: text. Locate the first numeric field from
-	// the left after an optional Windows drive prefix. Match text may itself
-	// contain numeric colon-delimited fields, which are not record structure.
 	searchFrom := 0
 	if len(line) >= 2 && line[1] == ':' && ((line[0] >= 'A' && line[0] <= 'Z') || (line[0] >= 'a' && line[0] <= 'z')) {
 		searchFrom = 2

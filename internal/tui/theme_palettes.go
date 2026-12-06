@@ -2,17 +2,6 @@ package tui
 
 import "strings"
 
-// theme_palettes.go is the sole home of raw color hex in the TUI: every UI and
-// code palette literal and the ordered theme registry live here, so theme.go stays hex-free
-// (just the palette struct, buildTheme, and the resolved tuiTheme). Adding a theme
-// is a new palette{...} literal plus one themeRegistry entry — nothing else.
-//
-// Contrast discipline: every palette must satisfy the same WCAG invariants the
-// built-ins do (asserted across the whole registry in theme_select_test.go): ink
-// and faintest ≥ AA on panel; onAccent ≥ AA on accent; addInk/delInk readable on
-// their diff bands and word spans; the muted>faint>faintest ramp monotonic toward
-// the surface; and selBg visibly separated from panel while its label stays legible.
-
 type systemSurfacePalette struct {
 	selection string
 	add       string
@@ -37,37 +26,28 @@ var lightSystemSurfaces = systemSurfacePalette{
 	delWord:   "#ffcecb",
 }
 
-// brandMascotColors paints the empty-state mascot icon (brand_art.go). It is
-// artwork, not a theme token, so it stays the same under every palette: the
-// brand lime with a lighter tint and a yellow rim light, two greens for the
-// shade, near-black features, the white shine of the eyes, the gray shine of
-// the nose and the dark-green outline.
 var brandMascotColors = map[byte]string{
-	'L': "#b7fe60", // head
-	'l': "#dcff9e", // light
-	'y': "#eaff7a", // rim light
-	'G': "#80ec30", // shade
-	'g': "#4fcb0b", // deep shade
-	'K': "#0a0a0a", // eyes, nose and mouth
-	'W': "#fafafa", // shine of the eyes
-	'S': "#454545", // shine of the nose
-	'O': "#1f4a0a", // outline
+	'L': "#b7fe60",
+	'l': "#dcff9e",
+	'y': "#eaff7a",
+	'G': "#80ec30",
+	'g': "#4fcb0b",
+	'K': "#0a0a0a",
+	'W': "#fafafa",
+	'S': "#454545",
+	'O': "#1f4a0a",
 }
 
-// darkPalette is the default QG palette, aligned with the dashboard's
-// (apps/web globals.css, .qg-theme): neutral grays, the #b7fe60 lime and the
-// same ok/err/warn signals. bg (#0a0a0a) is the terminal's own canvas —
-// deliberately never painted — so no token references it.
 var darkPalette = palette{
-	panel:     "#111111", // dashboard card
+	panel:     "#111111",
 	promptBg:  "#262626",
-	line:      "#222222", // dashboard border
-	line2:     "#3a3a3a", // dashboard border on hover
+	line:      "#222222",
+	line2:     "#3a3a3a",
 	ink:       "#fafafa",
-	muted:     "#a3a3a3", // secondary text (dashboard tx2)
-	faint:     "#8a8a8a", // hints/metadata (dashboard dim)
-	faintest:  "#7c7c7c", // line numbers/separators — the dashboard's tx3 lifted to the WCAG-AA floor on the panel
-	accent:    "#b7fe60", // brand lime (dashboard and landing)
+	muted:     "#a3a3a3",
+	faint:     "#8a8a8a",
+	faintest:  "#7c7c7c",
+	accent:    "#b7fe60",
 	green:     "#34d399",
 	red:       "#f87171",
 	amber:     "#f5b83d",
@@ -76,20 +56,18 @@ var darkPalette = palette{
 	gitDel:    "#b87a7a",
 	addBg:     "#18352c",
 	delBg:     "#241819",
-	addBgWord: "#2e654d", // changed span within an added line — brighter green (sep 1.83 vs addBg, addInk 7.1:1)
-	delBgWord: "#502d30", // changed span within a deleted line — brighter red (sep 1.44 vs delBg, delInk 7.7:1)
+	addBgWord: "#2e654d",
+	delBgWord: "#502d30",
 	permBg:    "#1c1915",
-	selBg:     "#32401b", // selected row bg — brightened from #1d2114 so the highlighted row separates from the panel (sep 1.18→1.73) while ink label contrast stays ~9.4:1
+	selBg:     "#32401b",
 	addInk:    "#bdeed7",
 	delInk:    "#f2c4c4",
-	onAccent:  "#0a0a0a", // dashboard ink on lime
-	cardRun:   "#566f38", // accent mixed into line
+	onAccent:  "#0a0a0a",
+	cardRun:   "#566f38",
 	cardErr:   "#6b3434",
 	cardPerm:  "#6b5a2e",
 }
 
-// draculaPalette — the Dracula scheme (dracula.com): muted-violet surface, purple
-// accent, high-chroma pink/green/cyan signals.
 var draculaPalette = palette{
 	panel:     "#282a36",
 	promptBg:  "#383c4d",
@@ -120,8 +98,6 @@ var draculaPalette = palette{
 	cardPerm:  "#9a7c62",
 }
 
-// nordPalette — the Nord scheme (nordtheme.com): cool polar-night slate with a
-// frost-blue accent and desaturated aurora signals.
 var nordPalette = palette{
 	panel:     "#3b4252",
 	promptBg:  "#464f62",
@@ -152,8 +128,6 @@ var nordPalette = palette{
 	cardPerm:  "#6a564d",
 }
 
-// gruvboxPalette — Gruvbox dark (medium): warm retro browns with an olive-green
-// accent and high-contrast cream ink.
 var gruvboxPalette = palette{
 	panel:     "#32302f",
 	promptBg:  "#3c3836",
@@ -184,8 +158,6 @@ var gruvboxPalette = palette{
 	cardPerm:  "#a5833a",
 }
 
-// tokyoNightPalette — Tokyo Night (storm): deep indigo surface, soft blue accent,
-// cool high-contrast ink.
 var tokyoNightPalette = palette{
 	panel:     "#1e2030",
 	promptBg:  "#2c3149",
@@ -216,8 +188,6 @@ var tokyoNightPalette = palette{
 	cardPerm:  "#7d6954",
 }
 
-// catppuccinPalette — Catppuccin Mocha: soft lavender surface with a mauve accent
-// and pastel signals.
 var catppuccinPalette = palette{
 	panel:     "#1e1e2e",
 	promptBg:  "#34364b",
@@ -248,7 +218,6 @@ var catppuccinPalette = palette{
 	cardPerm:  "#8d8274",
 }
 
-// oneDarkPalette — Atom One Dark: slate-gray surface with a blue accent.
 var oneDarkPalette = palette{
 	panel:     "#2e323b",
 	promptBg:  "#3a3f4a",
@@ -279,8 +248,6 @@ var oneDarkPalette = palette{
 	cardPerm:  "#7e735e",
 }
 
-// solarizedDarkPalette — Solarized Dark (Ethan Schoonover): the signature teal
-// base03/base02 surface with a cyan accent and the fixed accent wheel.
 var solarizedDarkPalette = palette{
 	panel:     "#073642",
 	promptBg:  "#0b3b46",
@@ -290,7 +257,7 @@ var solarizedDarkPalette = palette{
 	muted:     "#a9b3b3",
 	faint:     "#9ba5a5",
 	faintest:  "#929c9c",
-	accent:    "#3bb3a6", // solarized cyan, brightened to clear AA on the lifted base02 panel
+	accent:    "#3bb3a6",
 	green:     "#859900",
 	red:       "#dc322f",
 	amber:     "#b58900",
@@ -311,8 +278,6 @@ var solarizedDarkPalette = palette{
 	cardPerm:  "#5b6028",
 }
 
-// rosePinePalette — Rosé Pine (main): muted rose-quartz base with a soft-rose
-// accent and cool pine/foam signals.
 var rosePinePalette = palette{
 	panel:     "#1f1d2e",
 	promptBg:  "#2f2b47",
@@ -343,8 +308,6 @@ var rosePinePalette = palette{
 	cardPerm:  "#806857",
 }
 
-// everforestPalette — Everforest dark (medium): warm forest-gray surface with a
-// sage-green accent.
 var everforestPalette = palette{
 	panel:     "#333c43",
 	promptBg:  "#3d484d",
@@ -375,8 +338,6 @@ var everforestPalette = palette{
 	cardPerm:  "#96896b",
 }
 
-// neonPalette is a neon-on-black color scheme: pitch-black surface with
-// neon green ink and a cyan accent.
 var neonPalette = palette{
 	panel:     "#050b06",
 	promptBg:  "#0c180d",
@@ -385,7 +346,7 @@ var neonPalette = palette{
 	ink:       "#c9ffd2",
 	muted:     "#80db8f",
 	faint:     "#6eca7d",
-	faintest:  "#74c468", // brightened from #58af69 so line numbers quantize to #87d75f and stay AA on the xterm-green addBg (#005f00); still dimmer than faint, keeping the ramp monotonic
+	faintest:  "#74c468",
 	accent:    "#00e5c8",
 	green:     "#39ff6a",
 	red:       "#ff4d6d",
@@ -393,26 +354,20 @@ var neonPalette = palette{
 	blue:      "#22e0ff",
 	gitAdd:    "#4fdc6a",
 	gitDel:    "#ff6f80",
-	addBg:     "#083c10", // quantizes to xterm green #005f00 instead of the same gray as delBg, keeping add/del rows distinct on 256-color terminals
-	delBg:     "#3c0810", // quantizes to xterm red #5f0000 (see addBg)
-	addBgWord: "#147828", // quantizes to xterm green #008700, distinct from both addBg's #005f00 and delBgWord's red
-	delBgWord: "#74202e", // quantizes to xterm red #870000 (see addBgWord)
+	addBg:     "#083c10",
+	delBg:     "#3c0810",
+	addBgWord: "#147828",
+	delBgWord: "#74202e",
 	permBg:    "#2a2a0c",
 	selBg:     "#123a1e",
-	addInk:    "#ecffdc", // quantizes to #ffffd7, which keeps AA on addBgWord's xterm #008700 (the old #c8ffcf quantized to #d7ffd7 at 4.29:1)
+	addInk:    "#ecffdc",
 	delInk:    "#ffd0d6",
 	onAccent:  "#001410",
 	cardRun:   "#1f8a6e",
-	cardErr:   "#9a4042", // raised from #8a2f42 for the 3:1 non-text border threshold against the panel (2.43:1 before), holding after xterm-256 quantization too
+	cardErr:   "#9a4042",
 	cardPerm:  "#8a8a1f",
 }
 
-// lightPalette is dark-on-light: a warm cream surface (so cards lift off the
-// terminal page, which QG never paints) with near-black ink and an olive-lime
-// accent that keeps the brand identity while clearing AA on the light panel. The
-// muted/faint/faintest grays get progressively LIGHTER toward the surface; diff and
-// permission tints are light surfaces. Replaces the old flat cool-gray light set
-// whose muddy panel, sub-AA diff spans, and near-invisible selBg read as broken.
 var lightPalette = palette{
 	panel:     "#efebd4",
 	promptBg:  "#e3ddc2",
@@ -443,8 +398,6 @@ var lightPalette = palette{
 	cardPerm:  "#d6c496",
 }
 
-// solarizedLightPalette — Solarized Light: the base3/base2 cream surface with the
-// same fixed accent wheel as Solarized Dark, dark-on-light.
 var solarizedLightPalette = palette{
 	panel:     "#eee8d5",
 	promptBg:  "#e1d9be",
@@ -454,29 +407,27 @@ var solarizedLightPalette = palette{
 	muted:     "#495b61",
 	faint:     "#506469",
 	faintest:  "#576b72",
-	accent:    "#0c665c", // solarized cyan, darkened for AA on the cream panel (with white onAccent)
+	accent:    "#0c665c",
 	green:     "#859900",
 	red:       "#dc322f",
-	amber:     "#7a5c00", // solarized yellow, darkened so white onAccent works on amber fills
+	amber:     "#7a5c00",
 	blue:      "#268bd2",
 	gitAdd:    "#788d34",
 	gitDel:    "#ac4f50",
 	addBg:     "#dde8c6",
 	delBg:     "#f1ddd2",
-	addBgWord: "#b9d488", // deepened so the changed span separates from addBg (sep 1.28)
+	addBgWord: "#b9d488",
 	delBgWord: "#edc4b4",
 	permBg:    "#f0e6bd",
 	selBg:     "#a6d6c4",
 	addInk:    "#38480a",
 	delInk:    "#6f1614",
-	onAccent:  "#ffffff", // white — accent and amber are both dark on this light theme
+	onAccent:  "#ffffff",
 	cardRun:   "#7fbaaf",
 	cardErr:   "#d8837a",
 	cardPerm:  "#c4ae63",
 }
 
-// dunePalette is a warm sand-and-cream color scheme: sand/cream surface,
-// charcoal ink, and a soft amber accent.
 var dunePalette = palette{
 	panel:     "#f2e9d8",
 	promptBg:  "#e9dcbf",
@@ -486,11 +437,11 @@ var dunePalette = palette{
 	muted:     "#473e32",
 	faint:     "#554a3a",
 	faintest:  "#655648",
-	accent:    "#724028", // darkened from #8f5215 for AA on selBg (5.46:1) that also survives ANSI-256 downsampling (quantizes to #444444, 6.47:1 on quantized selBg; the previous #7c4712 quantized to #875f00 at 3.81:1)
+	accent:    "#724028",
 	green:     "#38572a",
-	red:       "#872d24", // darkened from #963328 so delBg contrast survives ANSI-256 downsampling (true 6.57:1, 256 7.86:1)
+	red:       "#872d24",
 	amber:     "#6d4600",
-	blue:      "#2f5680", // darkened from #3d6a9e for AA on selBg (was 3.61:1, now 4.90:1)
+	blue:      "#2f5680",
 	gitAdd:    "#38572a",
 	gitDel:    "#963328",
 	addBg:     "#dcecd0",
@@ -507,9 +458,6 @@ var dunePalette = palette{
 	cardPerm:  "#c2a04a",
 }
 
-// codeThemes provide syntax-token colors for named palettes. QG continues to
-// use its cached Chroma lexers; this compact table avoids initializing an
-// unrelated global syntax-theme registry just to select a palette.
 var codeThemes = map[themeMode]codeSyntaxTheme{
 	"dracula": {
 		text:         codeStyle("#f8f8f2"),
@@ -666,9 +614,6 @@ var codeThemes = map[themeMode]codeSyntaxTheme{
 	},
 }
 
-// themeEntry is one registered theme: Name is the /theme value + QG_THEME/--theme
-// token (lowercase, kebab), Label is the picker display text, and IsDark groups the
-// picker into Dark/Light sections.
 type themeEntry struct {
 	Name    string
 	Label   string
@@ -676,10 +621,6 @@ type themeEntry struct {
 	IsDark  bool
 }
 
-// themeRegistry is the ordered source of truth for every selectable theme. Order is
-// the picker order: all Dark themes first, then all Light, with the brand
-// dark/light built-ins leading their groups. themeModes (theme_select.go) prepends
-// `system` to this. Append here to add a theme — nothing else needs editing.
 var themeRegistry = []themeEntry{
 	{Name: "dark", Label: "dark", Palette: darkPalette, IsDark: true},
 	{Name: "dracula", Label: "Dracula", Palette: draculaPalette, IsDark: true},
@@ -697,7 +638,6 @@ var themeRegistry = []themeEntry{
 	{Name: "dune", Label: "Dune", Palette: dunePalette, IsDark: false},
 }
 
-// themeByName indexes the registry by lowercased name for O(1) lookup.
 var themeByName = func() map[string]themeEntry {
 	byName := make(map[string]themeEntry, len(themeRegistry))
 	for _, entry := range themeRegistry {
@@ -706,7 +646,6 @@ var themeByName = func() map[string]themeEntry {
 	return byName
 }()
 
-// lookupTheme resolves a theme name (case/space-insensitive) to its entry.
 func lookupTheme(name string) (themeEntry, bool) {
 	entry, ok := themeByName[strings.ToLower(strings.TrimSpace(name))]
 	return entry, ok

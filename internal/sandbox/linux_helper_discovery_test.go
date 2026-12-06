@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// TestSelectLinuxBackendResolvesHelper pins the single Linux helper resolution
-// (beside the running binary first, then PATH) through backend selection: an
-// executable adjacent helper wins even when PATH offers another, a
-// non-executable adjacent entry is skipped in favor of PATH, and the missing
-// pieces report their exact machine diagnostics.
 func TestSelectLinuxBackendResolvesHelper(t *testing.T) {
 	restore := osExecutable
 	defer func() { osExecutable = restore }()
@@ -26,22 +21,14 @@ func TestSelectLinuxBackendResolvesHelper(t *testing.T) {
 	}
 
 	tests := []struct {
-		name string
-		// adjacent is the fixture placed beside the fake qg binary: "exec" (an
-		// executable file), "plain" (a 0644 file), or "" (absent).
-		adjacent string
-		lookup   func(string) (string, error)
-		// wantExecutable is "adjacent" for the beside-the-binary helper, a
-		// literal PATH entry, or "" when unavailable.
+		name           string
+		adjacent       string
+		lookup         func(string) (string, error)
 		wantExecutable string
 		wantAvailable  bool
 		wantName       BackendName
 		wantMessage    string
-		// skipWindows names why the case cannot run on Windows: the
-		// adjacent-executable fixture relies on Unix exec bits
-		// (executableRegularFile checks Perm&0111, always zero there), so
-		// the beside-the-binary branch is unreachable on Windows.
-		skipWindows string
+		skipWindows    string
 	}{
 		{
 			name:           "adjacent executable wins over PATH",
@@ -69,11 +56,9 @@ func TestSelectLinuxBackendResolvesHelper(t *testing.T) {
 			wantName:       BackendLinuxBwrap,
 		},
 		{
-			name:     "non-executable adjacent entry falls back to PATH",
-			adjacent: "plain",
-			lookup:   pathLookup,
-			// A 0644 file beside the binary must NOT be chosen: only an
-			// executable regular file counts, so resolution falls through.
+			name:           "non-executable adjacent entry falls back to PATH",
+			adjacent:       "plain",
+			lookup:         pathLookup,
 			wantExecutable: "/usr/bin/" + LinuxSandboxHelperName,
 			wantAvailable:  true,
 			wantName:       BackendLinuxBwrap,

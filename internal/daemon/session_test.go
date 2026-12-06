@@ -28,19 +28,14 @@ func drain(t *testing.T, buffered []string, live <-chan string) []string {
 }
 
 func TestSessionSlowSubscriberGetsGapNotice(t *testing.T) {
-	// A subscriber that stops reading must not silently lose lines: once its channel
-	// fills, Line counts the drops and flushes a single gap notice the moment the
-	// channel drains, so the consumer learns its stream is incomplete (D8).
 	sess := newSession("s", "", 0)
 	_, live, cancel := sess.Subscribe()
 	defer cancel()
 
 	capacity := cap(live)
-	// Fill the channel, then push extra lines that must be dropped (not block).
 	for i := 0; i < capacity+4; i++ {
 		sess.Line("x")
 	}
-	// Drain everything currently buffered.
 	drained := 0
 	for {
 		select {
@@ -55,7 +50,6 @@ func TestSessionSlowSubscriberGetsGapNotice(t *testing.T) {
 		t.Fatalf("drained %d lines, want %d (the channel capacity)", drained, capacity)
 	}
 
-	// The next line triggers the gap notice (4 lines were dropped) ahead of itself.
 	sess.Line("resume")
 	first := <-live
 	if first != gapNotice(4) {
@@ -116,7 +110,6 @@ func TestSessionLeaseQueuesWhenPoolFull(t *testing.T) {
 	testutil.WaitFor(t, "session running", func() bool { return sa.State() == SessionRunning })
 
 	sb, _ := mgr.Start(context.Background(), WorkerSpec{Session: "b"})
-	// b must stay queued (its worker not yet launched) while a holds the slot.
 	time.Sleep(50 * time.Millisecond)
 	if sb.State() != SessionQueued {
 		t.Fatalf("session b state = %s, want queued while pool full", sb.State())
@@ -125,7 +118,7 @@ func TestSessionLeaseQueuesWhenPoolFull(t *testing.T) {
 		t.Fatalf("launcher calls = %d, want 1 (b not launched yet)", n)
 	}
 
-	close(block) // a finishes, slot frees, b proceeds
+	close(block)
 	<-sb.Done()
 	if sb.State() != SessionDone {
 		t.Fatalf("session b state = %s, want done", sb.State())
@@ -170,11 +163,9 @@ func TestSessionManagerEvictsFinishedOverCap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Start(%s): %v", id, err)
 		}
-		<-s.Done() // finish before starting the next so prune can evict it
+		<-s.Done()
 	}
 
-	// Past the cap of 2, the oldest FINISHED session (s1) is evicted; the two
-	// newest are retained.
 	if _, ok := mgr.Get("s1"); ok {
 		t.Fatal("oldest finished session must be evicted past the cap")
 	}
@@ -187,7 +178,6 @@ func TestSessionManagerEvictsFinishedOverCap(t *testing.T) {
 }
 
 func TestSessionManagerKeepsRunningOverCap(t *testing.T) {
-	// All sessions are running (workers block), so none are evicted even past cap.
 	block := make(chan struct{})
 	defer close(block)
 	launcher, _ := seqLauncher(

@@ -30,8 +30,8 @@ const (
 	AgentDesktopVersion = "v1.3.1"
 
 	defaultAgentDesktopBaseURL           = "https://github.com/vercel-labs/agent-desktop/releases/download/" + AgentDesktopVersion
-	defaultAgentDesktopMaxBytes          = 64 << 20  // 64 MiB (tar.gz comprimido)
-	defaultAgentDesktopMaxExtractedBytes = 256 << 20 // 256 MiB (conteúdo extraído)
+	defaultAgentDesktopMaxBytes          = 64 << 20
+	defaultAgentDesktopMaxExtractedBytes = 256 << 20
 	defaultAgentDesktopTimeout           = 2 * time.Minute
 
 	agentDesktopLockFileName = ".agent-desktop.lock"
@@ -39,7 +39,6 @@ const (
 	toolInstalledMarker      = ".qg-complete"
 )
 
-// AgentDesktopAsset descreve o pacote oficial do agent-desktop para um par GOOS/GOARCH.
 type AgentDesktopAsset struct {
 	AssetName       string
 	SHA256          string
@@ -56,7 +55,6 @@ var agentDesktopAssets = map[[2]string]AgentDesktopAsset{
 	{"windows", "amd64"}: {"agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz", "6ee4b1e078f4e78792e79f16e32e4a78b9919464aa3c55629b7e27ed53a08c13", "agent-desktop.exe", ""},
 }
 
-// AgentDesktopInstallOptions configura a instalação/reaproveitamento do agent-desktop.
 type AgentDesktopInstallOptions struct {
 	Root       string
 	HTTPClient *http.Client
@@ -69,14 +67,11 @@ type AgentDesktopInstallOptions struct {
 	timeout        time.Duration
 }
 
-// AgentDesktopAssetFor devolve os metadados do asset fixado para goos/goarch.
 func AgentDesktopAssetFor(goos, goarch string) (AgentDesktopAsset, bool) {
 	asset, ok := agentDesktopAssets[[2]string{strings.TrimSpace(goos), strings.TrimSpace(goarch)}]
 	return asset, ok
 }
 
-// DefaultAgentDesktopRoot devolve a pasta padrão do QG para o agent-desktop baixado,
-// na mesma raiz de configuração usada pelo motor de ditado (<config do qg>/tools/agent-desktop).
 func DefaultAgentDesktopRoot() (string, error) {
 	return defaultQGToolRoot("agent-desktop")
 }
@@ -89,8 +84,6 @@ func defaultQGToolRoot(toolDir string) (string, error) {
 	return filepath.Join(userConfigDir, "qg", "tools", toolDir), nil
 }
 
-// EnsureAgentDesktop garante que o agent-desktop na versão fixada esteja instalado
-// em opts.Root (ou DefaultAgentDesktopRoot) e devolve o caminho absoluto do executável.
 func EnsureAgentDesktop(ctx context.Context, opts AgentDesktopInstallOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

@@ -13,9 +13,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// autoCompactPanelModel builds a key-driven session model with the panel open:
-// charTestModel for a working Update path, an unknown model name for the 200k
-// fallback window, and a scratch user config when the test persists.
 func autoCompactPanelModel(t *testing.T, limit int, withConfig bool) (model, string) {
 	t.Helper()
 	m := charTestModel(t, time.Now())
@@ -67,7 +64,6 @@ func TestAutoCompactPanelRenders(t *testing.T) {
 			}
 		}
 	}
-	// Every explanatory line must survive the minimum overlay width.
 	for _, line := range []string{
 		"Compacta a conversa sozinho ao chegar perto do",
 		"limite escolhido, mesmo que o modelo aceite mais.",
@@ -188,8 +184,6 @@ func TestAutoCompactPanelRejectsInvalid(t *testing.T) {
 	if m.autoCompactPrompt.err != "Valor inválido: número a partir de 20k, off ou auto." {
 		t.Fatalf("error line = %q", m.autoCompactPrompt.err)
 	}
-	// The rejection line must reach the screen in full even at the minimum
-	// overlay width.
 	for _, width := range []int{100, 56} {
 		plain := plainRender(t, m.autoCompactPromptOverlay(width))
 		if !strings.Contains(plain, "Valor inválido: número a partir de 20k, off ou auto.") {
@@ -278,8 +272,6 @@ func TestAutoCompactPanelBlocksModal(t *testing.T) {
 	}
 }
 
-// The current setting is never cut: each of its two lines fits the minimum
-// overlay width in every form, including the clamped one.
 func TestAutoCompactPanelShowsSettingInFullAtMinimumWidth(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -308,7 +300,6 @@ func TestAutoCompactPanelShowsSettingInFullAtMinimumWidth(t *testing.T) {
 	}
 }
 
-// The panel input is capped: typed and pasted text beyond 12 runes is dropped.
 func TestAutoCompactPanelCapsInputLength(t *testing.T) {
 	m, _ := autoCompactPanelModel(t, 0, false)
 	for range 15 {
@@ -344,7 +335,6 @@ func TestAutoCompactPanelWarnsBelow50kAndKeeps20kMinimum(t *testing.T) {
 		}
 	}
 
-	// Prefilled session limit below 50k also warns on open, and stepping up to 50k clears it.
 	prefilled, _ := autoCompactPanelModel(t, 35_000, false)
 	if !strings.Contains(plainRender(t, prefilled.autoCompactPromptOverlay(100)), "gastar mais chamadas") {
 		t.Fatalf("prefilled 35k should warn on open:\n%s", plainRender(t, prefilled.autoCompactPromptOverlay(100)))
@@ -365,7 +355,6 @@ func TestAutoCompactPanelWarnsBelow50kAndKeeps20kMinimum(t *testing.T) {
 		t.Fatalf("persisted autoCompactLimit = %v, want 20000", prefs["autoCompactLimit"])
 	}
 
-	// Below 20k is still rejected.
 	belowMin, _ := autoCompactPanelModel(t, 0, false)
 	for _, key := range []string{"1", "9", "k"} {
 		belowMin = updateAutoCompactPrompt(t, belowMin, testKeyText(key))

@@ -10,13 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// Permanent differential fuzz for the streaming markdown renderer: every
-// streamed frame must render byte-identical to the integral render of the
-// same prefix. Fixed seed and size in CI (fast); FUZZ_SEED/FUZZ_DOCS override
-// for wider manual sweeps, FUZZ_BYTES=1 splits chunks at raw bytes. Prose
-// stays capped at 96 while the table measure roams (100/150/200), so a
-// table-only resize mid-stream exercises the tableMeasure guard; the theme
-// flips once per doc to pin the reset path.
 var fuzzWords = []string{"a", "palavra", "comprida", "**negrito**", "*ênfase*", "`code`", "[link](http://x.y)",
 	"中文字符", "👍🏽", "👨‍👩‍👧", "é", "ação", "x", "supercalifragilisticexpialidocious-muito-longa-sem-espaco",
 	"**abre", "fecha**", "`abre", "\t", "  ", "1.", "-", ">", "#", "|", "~~~", "```"}
@@ -167,7 +160,6 @@ func TestStreamingDifferentialFuzz(t *testing.T) {
 			}
 			snap := !byteMode
 			if snap && r.Intn(9) == 0 {
-				// Split inside a multi-byte rune on purpose now and then.
 				snap = false
 			}
 			if snap {

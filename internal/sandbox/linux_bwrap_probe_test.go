@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// stubLinuxBwrapProbe replaces the live bwrap usability probe for the test,
-// restoring it afterwards. Tests that stub the executable lookup with a
-// non-existent /usr/bin/bwrap must stub the probe too: selection now runs the
-// real binary, and a stubbed path would fail the probe.
 func stubLinuxBwrapProbe(t *testing.T, err error) {
 	t.Helper()
 	previous := linuxBwrapProbe
@@ -20,9 +16,6 @@ func stubLinuxBwrapProbe(t *testing.T, err error) {
 	t.Cleanup(func() { linuxBwrapProbe = previous })
 }
 
-// writeFakeBwrap writes an executable stub standing in for the bwrap binary:
-// a "working" stub execs its arguments (so the probe's `true` succeeds),
-// while a "broken" stub replays the Ubuntu 24.04 AppArmor failure on stderr.
 func writeFakeBwrap(t *testing.T, broken bool) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -31,8 +24,6 @@ func writeFakeBwrap(t *testing.T, broken bool) string {
 	if broken {
 		body = "#!/bin/sh\necho 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted' >&2\nexit 1\n"
 	} else {
-		// Mimic bwrap's option separator: drop every flag up to `--`, then
-		// exec the command, so the probe's `true` decides the exit status.
 		body = "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"--\" ]; then shift; break; fi; shift; done\nexec \"$@\"\n"
 	}
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
@@ -53,14 +44,7 @@ func linuxProbeLookup(helperPath, bwrapPath string) func(string) (string, error)
 	}
 }
 
-// TestLinuxBwrapProbeRejectsBrokenBubblewrap pins the regression: a bwrap
-// binary that exists but cannot build namespaces (Ubuntu 24.04 AppArmor
-// default) must NOT select the native backend. Selection must stay honest —
-// unavailable with a Portuguese remediation — instead of handing every
-// wrapped command a backend that fails them all.
 func TestLinuxBwrapProbeRejectsBrokenBubblewrap(t *testing.T) {
-	// The fake bwrap is a shell script: it cannot execute on Windows, so the
-	// Linux probe subject does not exist there.
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bwrap is a shell script; the Linux probe cannot run on Windows")
 	}
@@ -86,8 +70,6 @@ func TestLinuxBwrapProbeRejectsBrokenBubblewrap(t *testing.T) {
 		"apparmor_restrict_unprivileged_userns",
 		"sysctl",
 		"loopback",
-		// Full GitHub link: installed copies (npm, installer) do not ship
-		// the repo, so a relative docs/ path would point nowhere.
 		"https://github.com/quebragalho-dev/quebragalho-cli/blob/main/docs/INSTALL.md#linux--ubuntu-2404-ambiente-isolado",
 	} {
 		if !strings.Contains(backend.Message, want) {
@@ -96,11 +78,7 @@ func TestLinuxBwrapProbeRejectsBrokenBubblewrap(t *testing.T) {
 	}
 }
 
-// TestLinuxBwrapProbeAcceptsWorkingBubblewrap guards the other side: a bwrap
-// that passes the probe keeps selecting the native backend, so the probe does
-// not brick healthy machines.
 func TestLinuxBwrapProbeAcceptsWorkingBubblewrap(t *testing.T) {
-	// Same shell-script fake as above: skip on Windows.
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bwrap is a shell script; the Linux probe cannot run on Windows")
 	}
@@ -122,11 +100,7 @@ func TestLinuxBwrapProbeAcceptsWorkingBubblewrap(t *testing.T) {
 	}
 }
 
-// TestRunLinuxBwrapProbe PropagatesStderr proves the probe surfaces bwrap's
-// own diagnostic (the loopback line operators will search for) instead of a
-// bare exit status.
 func TestRunLinuxBwrapProbePropagatesStderr(t *testing.T) {
-	// Same shell-script fake as above: skip on Windows.
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bwrap is a shell script; the Linux probe cannot run on Windows")
 	}

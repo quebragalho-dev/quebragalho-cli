@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// A model that invents a specialist name (e.g. "validator-runner", "file-writer")
-// must get a corrective error listing the real specialists, so it self-corrects to a
-// capable one instead of looping on made-up names that spawn doomed sub-agents.
 func TestLoadManifestUnknownNameListsAvailable(t *testing.T) {
 	executor := Executor{
 		Load: func(LoadOptions) (LoadResult, error) {

@@ -713,8 +713,6 @@ func zipArchiveNames(t *testing.T, archivePath string) map[string]bool {
 	return names
 }
 
-// Cross packaging is flag-gated: without AllowCross a foreign target keeps the
-// host-mismatch error (pinned by TestPackageRejectsCrossTargetBecauseItSmokesTheBinary).
 func TestValidatePackageTargetAllowsCrossOnlyWithFlag(t *testing.T) {
 	crossGOOS := runtime.GOOS
 	if crossGOOS == "linux" {
@@ -735,7 +733,6 @@ func TestValidatePackageTargetAllowsCrossOnlyWithFlag(t *testing.T) {
 	}
 }
 
-// The packaged binary can only be smoke-run when it matches the host.
 func TestPackageShouldSmokeOnlyHostTarget(t *testing.T) {
 	crossGOOS := runtime.GOOS
 	if crossGOOS == "linux" {
@@ -751,8 +748,6 @@ func TestPackageShouldSmokeOnlyHostTarget(t *testing.T) {
 	}
 }
 
-// Packaging one target must not wipe a sibling archive already in releaseDir —
-// `make release` loops four targets into the same directory.
 func TestCleanPackageOutputsKeepsSiblingArchives(t *testing.T) {
 	releaseDir := t.TempDir()
 	stagingRoot := t.TempDir()
@@ -784,7 +779,6 @@ func TestCleanPackageOutputsKeepsSiblingArchives(t *testing.T) {
 	}
 }
 
-// The distribution ships a real on-disk alias: `quebragalho` -> `qg`.
 func TestCopyPackageFilesAddsRealAliasSymlink(t *testing.T) {
 	root := t.TempDir()
 	staging := t.TempDir()

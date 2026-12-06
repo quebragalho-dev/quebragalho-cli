@@ -11,10 +11,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// TestScopeValidateMultiRootSymlinkTraversalPreferred pins Fix 1: when a
-// symlink inside an extra root escapes outside all roots, validate must return
-// BlockSymlinkTraversal (not BlockOutsideWorkspace) with the original
-// requested path and without the --add-dir hint.
 func TestScopeValidateMultiRootSymlinkTraversalPreferred(t *testing.T) {
 	workspace := t.TempDir()
 	extra := t.TempDir()
@@ -43,11 +39,6 @@ func TestScopeValidateMultiRootSymlinkTraversalPreferred(t *testing.T) {
 	}
 }
 
-// TestValidateResolvesAliasedPathPrefixes is a deterministic cross-platform
-// test for normalizePrefixForRoot: builds aliasing by hand via a symlink from
-// an alias parent directory to the real workspace root, then verifies that
-// paths under the alias are accepted (platform alias resolved) and that an
-// in-root symlink escaping outside is still caught as BlockSymlinkTraversal.
 func TestValidateResolvesAliasedPathPrefixes(t *testing.T) {
 	real := t.TempDir()
 	aliasParent := testutil.TempDirOutsideDefaultTemp(t)
@@ -72,8 +63,6 @@ func TestValidateResolvesAliasedPathPrefixes(t *testing.T) {
 	}
 }
 
-// TestScopeAddNormalizesSymlinkedRoot verifies that Add resolves symlinks so
-// the stored root is the real path.
 func TestScopeAddNormalizesSymlinkedRoot(t *testing.T) {
 	real := testutil.TempDirOutsideDefaultTemp(t)
 	linkParent := testutil.TempDirOutsideDefaultTemp(t)
@@ -102,11 +91,7 @@ func TestScopeAddNormalizesSymlinkedRoot(t *testing.T) {
 	}
 }
 
-// TestScopeAddTildeExpansion verifies that ~ paths are expanded to the home
-// directory. When home is not accessible or writable for a subdir, we assert
-// only that a clearly invalid tilde-variant returns a clean error.
 func TestScopeAddTildeExpansion(t *testing.T) {
-	// Verify that a nonsensical ~-variant fails cleanly rather than panicking.
 	workspace := t.TempDir()
 	scope, err := NewScope(workspace, nil)
 	if err != nil {
@@ -132,9 +117,6 @@ func TestNewScopeNormalizesAndValidatesExtraRoots(t *testing.T) {
 	if !stringSliceContains(roots, normalizeWorkspaceRootBestEffort(extra)) {
 		t.Fatalf("Roots()=%v want extra root %q", roots, normalizeWorkspaceRootBestEffort(extra))
 	}
-	// /tmp is a default temp write root on POSIX only (see
-	// defaultTempWriteRootCandidatesForGOOS); on Windows the bare path resolves
-	// against the current drive, so a stray C:\tmp must not turn this on.
 	if runtime.GOOS != "windows" && pathExists("/tmp") && !stringSliceContains(roots, normalizeWorkspaceRootBestEffort("/tmp")) {
 		t.Fatalf("Roots()=%v want default /tmp write root", roots)
 	}

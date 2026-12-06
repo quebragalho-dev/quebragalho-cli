@@ -378,8 +378,6 @@ Prompt.`)
 }
 
 func TestKnownToolNamesMatchCoreRegistry(t *testing.T) {
-	// web_search is only registered when a search backend is configured; set one so
-	// CoreToolsScoped(, nil) exposes the full set this list is meant to mirror.
 	t.Setenv("QG_WEBSEARCH_BASE_URL", "https://search.example/api")
 	core := tools.CoreToolsScoped(t.TempDir(), nil)
 	got := make([]string, 0, len(knownToolNames))

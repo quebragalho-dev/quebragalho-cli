@@ -1,4 +1,3 @@
-// Package repomap scans a workspace into a compact, deterministic repository map.
 package repomap
 
 import (
@@ -14,9 +13,7 @@ const (
 )
 
 type Options struct {
-	MaxFiles int
-	// MaxDepth is measured as path separators below the root. QG means root
-	// files only; negative values use DefaultMaxDepth.
+	MaxFiles            int
 	MaxDepth            int
 	MaxBytesPerFileName int
 }
@@ -34,8 +31,6 @@ type Snapshot struct {
 	Truncated       bool     `json:"truncated,omitempty"`
 }
 
-// RepoMap is kept as a semantic alias for call sites/tests that use the product
-// term instead of the storage term.
 type RepoMap = Snapshot
 
 type File struct {

@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-// Repro for M2 bugs: FAIL on code without the turn cleanup fix.
 func TestReproCancelRunLeaksRetryWait(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.pending = true
@@ -32,7 +31,6 @@ func TestReproCancelRunLeaksPendingStreamClear(t *testing.T) {
 	if m.pendingStreamClear {
 		t.Fatalf("cancelRun leaked pendingStreamClear")
 	}
-	// Observable: a deferred clear must not fire ClearScreen while idle.
 	m.pending = false
 	m.activeRunID = 0
 	updated, cmd := m.Update(streamClearFlushMsg{})

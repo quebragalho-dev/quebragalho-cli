@@ -18,12 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// media_image_test.go cobre a miniatura inline do generate_image (PR de
-// miniatura): legenda + desenho quando há suporte a imagem, só legenda sem
-// suporte, releitura do arquivo no /resume, recusa fora do workspace, e nada
-// para vídeo. Nada toca a rede: os bytes vêm de PNGs gerados no teste.
-
-// testPNGBytes renders a WxH test image to PNG bytes (no fixture files).
 func testSizedPNGBytes(t *testing.T, width, height int) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
@@ -82,7 +76,6 @@ func TestMediaImageRowFromLiveBytes(t *testing.T) {
 }
 
 func TestMediaImageRowGeometryKeepsAspect(t *testing.T) {
-	// 64x32 px over 18x36 cells: 3.55 x 0.88 cells → 4 cols x 1 row.
 	m := kittyImageModel()
 	anim, err := mediaThumbnailFromBytes(testSizedPNGBytes(t, 64, 32))
 	if err != nil {
@@ -95,7 +88,6 @@ func TestMediaImageRowGeometryKeepsAspect(t *testing.T) {
 	if cols != 4 || rows != 1 {
 		t.Fatalf("geometry = %dx%d, want 4x1 (aspect kept)", cols, rows)
 	}
-	// Tall image hits the 12-row cap instead of stretching.
 	anim, err = mediaThumbnailFromBytes(testSizedPNGBytes(t, 30, 300))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
@@ -109,7 +101,6 @@ func TestMediaImageRowGeometryKeepsAspect(t *testing.T) {
 func TestMediaImageCaptionOnlyWithoutSupport(t *testing.T) {
 	m := newModelForMediaTest()
 	m.altScreen = true
-	// No renderers: no image support, so no geometry and no blank block.
 	anim, err := mediaThumbnailFromBytes(testSizedPNGBytes(t, 64, 32))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
@@ -132,7 +123,6 @@ func TestMediaImageRenderBlankBlock(t *testing.T) {
 	row := transcriptRow{kind: rowMediaImage, id: "x/img", mediaImage: anim}
 	got := m.renderMediaImageRow(row, 100)
 	lines := strings.Split(got, "\n")
-	// 64x32 → 4x1 block: exactly one line of spaces.
 	if len(lines) != 1 || strings.TrimSpace(strings.Join(lines, "")) != "" {
 		t.Fatalf("rendered %q, want one blank line", got)
 	}
@@ -280,14 +270,12 @@ func TestMediaImageDrawGeometry(t *testing.T) {
 		t.Fatalf("draws = %d, want exactly the media row", len(draws))
 	}
 	draw := draws[0]
-	// Media block is item 1: caption card (item 0) occupies the rows above.
 	if draw.Y <= len(frame.headerLines) {
 		t.Fatalf("draw Y = %d, want below the tool card", draw.Y)
 	}
 	if draw.Columns != 4 || draw.Rows != 1 {
 		t.Fatalf("draw = %dx%d, want 4x1", draw.Columns, draw.Rows)
 	}
-	// Scrolled past: no draw (never paints over the footer).
 	windowPast := transcriptViewportWindow{start: metrics.totalLines(), end: metrics.totalLines() + 10}
 	if draws := m.mediaImageDraws(width, frame, items, metrics, windowPast); len(draws) != 0 {
 		t.Fatalf("scrolled-past draws = %d, want none", len(draws))

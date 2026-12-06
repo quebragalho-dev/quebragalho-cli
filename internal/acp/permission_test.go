@@ -15,14 +15,13 @@ func TestBuildPermissionOptions(t *testing.T) {
 			agent.PermissionDecisionAllowForSession,
 			agent.PermissionDecisionAlwaysAllow,
 			agent.PermissionDecisionDeny,
-			agent.PermissionDecisionCancel, // must be dropped (expressed as outcome)
+			agent.PermissionDecisionCancel,
 		},
 	}
 	opts := buildPermissionOptions(req)
 	if len(opts) != 4 {
 		t.Fatalf("expected 4 options (cancel dropped), got %d: %+v", len(opts), opts)
 	}
-	// optionId must carry the QG action verbatim for a clean round trip.
 	if opts[0].OptionID != string(agent.PermissionDecisionAllow) || opts[0].Kind != PermAllowOnce {
 		t.Errorf("allow option = %+v", opts[0])
 	}
@@ -56,11 +55,9 @@ func TestDecisionFromOutcome(t *testing.T) {
 	if d := decisionFromOutcome(RequestPermissionOutcome{Outcome: OutcomeSelected, OptionID: "always_allow"}, offered); d.Action != agent.PermissionDecisionAlwaysAllow {
 		t.Errorf("selected always_allow -> %q", d.Action)
 	}
-	// Unknown option fails closed to deny.
 	if d := decisionFromOutcome(RequestPermissionOutcome{Outcome: OutcomeSelected, OptionID: "bogus"}, offered); d.Action != agent.PermissionDecisionDeny {
 		t.Errorf("unknown option -> %q, want deny", d.Action)
 	}
-	// Missing/empty outcome fails closed to deny.
 	if d := decisionFromOutcome(RequestPermissionOutcome{}, offered); d.Action != agent.PermissionDecisionDeny {
 		t.Errorf("empty outcome -> %q, want deny", d.Action)
 	}

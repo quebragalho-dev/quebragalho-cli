@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// A 1x1 PNG. Small enough to inline, real enough to pass media-type sniffing.
 var onePixelPNG = []byte{
 	0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a,
 	0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R',
@@ -87,10 +86,6 @@ func TestViewImageReportsAMissingFileClearly(t *testing.T) {
 	if result.Status == StatusOK {
 		t.Fatal("a missing file reported success")
 	}
-	// The error names the path the caller asked for, matching read_file. Both
-	// also carry the resolved absolute path from the underlying syscall error;
-	// that is pre-existing behaviour shared with read_file, not something this
-	// tool introduces, so it is not asserted either way here.
 	if !strings.Contains(result.Output, "nope.png") {
 		t.Errorf("error should name the file, got %q", result.Output)
 	}

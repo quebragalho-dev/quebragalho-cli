@@ -12,17 +12,12 @@ import (
 	"time"
 )
 
-// defaultCommandTimeout bounds a single verification command so a hung command
-// (e.g. a test that waits on input) cannot run unbounded. Generous enough for
-// real build/test commands; overridable per run via RunInput.CommandTimeout.
 const defaultCommandTimeout = 10 * time.Minute
 
 type RunInput struct {
-	TaskID        string
-	WorkspacePath string
-	TraceStdout   string
-	// CommandTimeout bounds each verification command. Non-positive applies
-	// defaultCommandTimeout.
+	TaskID         string
+	WorkspacePath  string
+	TraceStdout    string
 	CommandTimeout time.Duration
 }
 

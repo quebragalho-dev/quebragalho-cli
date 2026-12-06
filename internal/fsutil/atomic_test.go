@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// TestWriteFileAtomicallySyncsBeforeRename fails if the temp file is renamed
-// before it is synced: the injected rename asserts the sync flag is set, so a
-// mutant that drops the Sync call (or reorders it after the rename) fails.
 func TestWriteFileAtomicallySyncsBeforeRename(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")
@@ -44,8 +41,6 @@ func TestWriteFileAtomicallySyncsBeforeRename(t *testing.T) {
 	}
 }
 
-// TestWriteFileAtomicallySyncErrorFailsClosed proves the Sync result is
-// honored: a failing Sync must abort before the rename, leaving no target.
 func TestWriteFileAtomicallySyncErrorFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")
@@ -63,8 +58,6 @@ func TestWriteFileAtomicallySyncErrorFailsClosed(t *testing.T) {
 	}
 }
 
-// TestWriteFileAtomicallyPreservesPerm checks the 0600/0400 contract callers
-// rely on for secrets.
 func TestWriteFileAtomicallyPreservesPerm(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "secret")
@@ -79,9 +72,6 @@ func TestWriteFileAtomicallyPreservesPerm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Unix permission bits do not exist on Windows (Go reports 0666/0444
-	// there), so the 0600 assertion is Unix-only. The atomic write above
-	// still runs everywhere.
 	if runtime.GOOS != "windows" {
 		if perm := info.Mode().Perm(); perm != 0o600 {
 			t.Fatalf("perm = %o, want 600", perm)
@@ -89,10 +79,6 @@ func TestWriteFileAtomicallyPreservesPerm(t *testing.T) {
 	}
 }
 
-// PublishTempFile durably publishes an already-written temporary file at
-// target: it fsyncs the file, closes it, renames it over target with retry on
-// transient Windows sharing violations, and fsyncs the parent directory.
-// Test-only: no production path publishes a caller-held temp file.
 func PublishTempFile(tmp *os.File, target string) error {
 	if tmp == nil {
 		return fmt.Errorf("fsutil: publish nil temp file for %s", target)
@@ -113,8 +99,6 @@ func PublishTempFile(tmp *os.File, target string) error {
 	return nil
 }
 
-// TestPublishTempFileSyncsBeforeRename covers the already-open-temp path with
-// the same ordering assertion as the full helper.
 func TestPublishTempFileSyncsBeforeRename(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")
@@ -150,10 +134,6 @@ func TestPublishTempFileSyncsBeforeRename(t *testing.T) {
 	}
 }
 
-// TestWriteFileAtomicallyIgnoresParentDirSyncError: a parent-directory fsync
-// failure (EINVAL/ENOTSUP on some network and FUSE filesystems) must not fail
-// a write whose file is already published. The file Sync stays fail-closed
-// (see TestWriteFileAtomicallySyncErrorFailsClosed).
 func TestWriteFileAtomicallyIgnoresParentDirSyncError(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")
@@ -171,8 +151,6 @@ func TestWriteFileAtomicallyIgnoresParentDirSyncError(t *testing.T) {
 	}
 }
 
-// TestPublishTempFileIgnoresParentDirSyncError covers the same best-effort
-// contract for the already-open-temp path.
 func TestPublishTempFileIgnoresParentDirSyncError(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "state.json")

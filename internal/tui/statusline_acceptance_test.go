@@ -26,14 +26,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// Acceptance suite for the custom statusline and /statusline, written from
-// the spec, driven only through the model's Init/Update/View loop, the files
-// the user owns (user/project config.json, the statusline scripts directory)
-// and the provider request. The interface contract (config schema, staging
-// format, how the TUI receives the resolved config) is the one documented in
-// docs/TUI_TELEMETRY.md; it lives only in slConfigJSON, slProposalJSON,
-// slStagingPath and newSLModel.
-
 const (
 	slProjectWarning  = "Statusline: comando do projeto ignorado (aviso de teste)"
 	slBranch          = "feat/rodape-x"
@@ -41,14 +33,6 @@ const (
 	slProfileSentinel = "profile-key-SENTINEL-91bd"
 )
 
-// slSetupWait is the deadline for anything these tests wait on as a
-// condition: a preview appearing, a script installed, a config written, a
-// command run. It is generous on purpose. A turn, a process spawn or a file
-// write that takes milliseconds on a quiet machine can take seconds on a
-// loaded one, and a condition either happens or it does not: a tight deadline
-// only turns a slow machine into a false failure. Waits that measure that
-// nothing happened, or that bound a timeout the product promises, keep their
-// own tighter clocks.
 const slSetupWait = 15 * time.Second
 
 type slEnv struct {
@@ -84,8 +68,6 @@ func newSLEnv(t *testing.T) slEnv {
 	t.Setenv("QG_CRED_STORAGE", "file")
 	t.Setenv("QG_THEME", "")
 	t.Setenv("NO_COLOR", "")
-	// An exported provider (a shell spawned by qg, or a test that switched
-	// profiles) would re-point Resolve at a profile this sandbox lacks.
 	t.Setenv(config.ActiveProviderEnv, "")
 
 	base, err := config.UserConfigDir()
@@ -112,22 +94,18 @@ func newSLEnv(t *testing.T) slEnv {
 	}
 }
 
-// slLine is one statusline row: built-in field ids on each side, in order.
 type slLine struct {
 	left  []string
 	right []string
 }
 
 type slLayout struct {
-	lines     []slLine
-	separator string
-	command   string
-	timeoutMS int
-	refreshMS int
-	// script is what a /statusline proposal stages next to proposal.json.
-	script slScript
-	// dropCommand writes "command": null into a proposal: the explicit
-	// removal of the current command (an absent key keeps it).
+	lines       []slLine
+	separator   string
+	command     string
+	timeoutMS   int
+	refreshMS   int
+	script      slScript
 	dropCommand bool
 }
 
@@ -136,16 +114,10 @@ type slScript struct {
 	body string
 }
 
-// "command" in a test layout marks where the command output is wanted. The
-// contract has no such field id: the output renders as its own footer lines
-// after the field lines, so the encoders drop it.
 const slCommandMarker = "command"
 
-// slConfigKey is the config.json key of the statusline block.
 const slConfigKey = "statusline"
 
-// slLinesJSON encodes the field lines, dropping the command marker and any
-// line left empty by it.
 func slLinesJSON(layout slLayout) []map[string]any {
 	var lines []map[string]any
 	for _, line := range layout.lines {
@@ -168,15 +140,6 @@ func slLinesJSON(layout slLayout) []map[string]any {
 	return lines
 }
 
-// slConfigJSON encodes the config block per docs/TUI_TELEMETRY.md:
-//
-//	"statusline": {
-//	  "lines": [{"left": ["mode", "effort"], "right": ["context"]}],
-//	  "separator": " │ ",
-//	  "command": {"command": "meu-statusline"},
-//	  "timeoutMs": 2000,
-//	  "refreshMs": 5000
-//	}
 func slConfigJSON(layout slLayout) map[string]any {
 	body := map[string]any{}
 	if lines := slLinesJSON(layout); len(lines) > 0 {
@@ -197,8 +160,6 @@ func slConfigJSON(layout slLayout) map[string]any {
 	return body
 }
 
-// slProposalJSON encodes a /statusline proposal (staging proposal.json): the
-// same layout keys plus "script", a file name inside the staging dir.
 func slProposalJSON(layout slLayout) map[string]any {
 	body := map[string]any{}
 	if lines := slLinesJSON(layout); len(lines) > 0 {
@@ -222,8 +183,6 @@ func slProposalJSON(layout slLayout) map[string]any {
 	return body
 }
 
-// slStatusLineFrom extracts the statusline block from a config document,
-// case-insensitively (encoding/json matches keys that way too).
 func slStatusLineFrom(t *testing.T, data []byte) (json.RawMessage, bool) {
 	t.Helper()
 	var doc map[string]json.RawMessage
@@ -242,8 +201,6 @@ func slStatusLineFrom(t *testing.T, data []byte) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// slUserConfigBase is a realistic pre-existing user config: provider wiring
-// and preferences that a statusline write must never clobber.
 func slUserConfigBase() map[string]any {
 	return map[string]any{
 		"activeProvider": "accept-gw",
@@ -279,8 +236,6 @@ func writeUserStatusLine(t *testing.T, env slEnv, layout slLayout) {
 	writeJSONFile(t, env.userConfig, doc)
 }
 
-// writeScript drops an executable sh script into the user statusline dir and
-// returns the command line that runs it.
 func writeScript(t *testing.T, env slEnv, name, body string) string {
 	t.Helper()
 	if err := os.MkdirAll(env.scriptsDir, 0o700); err != nil {
@@ -293,14 +248,11 @@ func writeScript(t *testing.T, env slEnv, name, body string) string {
 	return "sh '" + path + "'"
 }
 
-// slProvider is a scripted model. onRequest runs inside the agent turn, which
-// is where a real model would call write_file on the staging path.
 type slProvider struct {
 	mu        sync.Mutex
 	requests  []qgruntime.CompletionRequest
 	onRequest func(request qgruntime.CompletionRequest)
-	// usage, when set, is reported on every call before the stream ends.
-	usage *qgruntime.Usage
+	usage     *qgruntime.Usage
 }
 
 func (p *slProvider) StreamCompletion(_ context.Context, request qgruntime.CompletionRequest) (<-chan qgruntime.StreamEvent, error) {
@@ -347,8 +299,6 @@ func newSLModel(t *testing.T, env slEnv, provider *slProvider) model {
 	if provider == nil {
 		provider = &slProvider{}
 	}
-	// Same resolution as the CLI launch (internal/cli/app.go): discover the
-	// config files, Resolve them, hand the resolved statusline to the TUI.
 	opts, err := config.DefaultResolveOptions(env.workspace)
 	if err != nil {
 		t.Fatal(err)
@@ -361,9 +311,6 @@ func newSLModel(t *testing.T, env slEnv, provider *slProvider) model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Same join as the CLI launch: the ignored project command note, then the
-	// adjustments Resolve reported. The CLI side is pinned in
-	// internal/cli/statusline_acceptance_test.go.
 	var notes []string
 	if resolved.ProjectStatusLineCommandIgnored {
 		notes = append(notes, slProjectWarning)
@@ -390,16 +337,10 @@ func newSLModel(t *testing.T, env slEnv, provider *slProvider) model {
 		ReasoningEffort: "high",
 		AltScreen:       true,
 	})
-	// No SessionStore above, so turns take their presence lease in the
-	// default store under the fake XDG_DATA_HOME; drop it before TempDir
-	// removal (an open locked presence.lock cannot be unlinked on Windows).
 	releaseSessionLocksUnder(t, sessions.DefaultRoot(nil))
 	return m
 }
 
-// slPump drives the model the way tea.Program does: every tea.Cmd runs on its
-// own goroutine, every message comes back through Update on the test
-// goroutine, and View is called between messages.
 type slPump struct {
 	t             *testing.T
 	m             tea.Model
@@ -414,9 +355,6 @@ func startSLPump(t *testing.T, m model, width, height int) *slPump {
 	t.Helper()
 	p := &slPump{t: t, m: m, msgs: make(chan tea.Msg, 1<<14), done: make(chan struct{}), width: width}
 	t.Cleanup(func() {
-		// A turn still in flight keeps writing session files under the test
-		// dirs; let it land before t.TempDir removes them (cleanups run in
-		// reverse order, so this one runs first).
 		p.waitFor(5*time.Second, func(string) bool {
 			current, ok := p.m.(model)
 			return !ok || !current.pending
@@ -451,7 +389,6 @@ func (p *slPump) deliver(msg tea.Msg) {
 		}
 		return
 	}
-	// tea.Sequence's message is an unexported []tea.Cmd; keep its order.
 	if value := reflect.ValueOf(msg); value.Kind() == reflect.Slice && value.Type().Elem() == reflect.TypeOf(tea.Cmd(nil)) {
 		cmds := make([]tea.Cmd, value.Len())
 		for i := range cmds {
@@ -481,7 +418,6 @@ func (p *slPump) deliver(msg tea.Msg) {
 	p.dispatch(cmd)
 }
 
-// view renders a frame and records how long View took.
 func (p *slPump) view() string {
 	start := time.Now()
 	out := renderContent(p.m.View())
@@ -604,8 +540,6 @@ func frameLinesContaining(frame, marker string) []string {
 	return out
 }
 
-// slFooter is what sits below the composer box: the statusline rows. With no
-// box in the frame it returns the whole frame, so the check never weakens.
 func slFooter(frame string) string {
 	lines := strings.Split(frame, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -621,9 +555,6 @@ func lastLine(frame string) string {
 	return lines[len(lines)-1]
 }
 
-// Captured on 172d6231: alt screen (as tui.Run always uses), TrueColor
-// profile, workspace ~/workspace on branch feat/rodape-x, effort high, no
-// statusline config.
 var slGoldenDefault = []struct {
 	ask   bool
 	width int
@@ -645,17 +576,10 @@ var slGoldenDefault = []struct {
 	{true, 120, "  \x1b[1;38;2;183;254;96m●\x1b[m \x1b[38;2;245;184;61maprovação\x1b[m\x1b[38;2;163;163;163m · \x1b[m\x1b[1;38;2;183;254;96malto\x1b[m\x1b[38;2;34;34;34m │ \x1b[m\x1b[38;2;163;163;163m\ue0a0 feat/rodape-x\x1b[m\x1b[38;2;34;34;34m │ \x1b[m\x1b[38;2;138;138;138m~/workspace\x1b[m                                                             \x1b[38;2;163;163;163mcache —\x1b[m"},
 }
 
-// slNativeCwd is how shortenPath renders the workspace on this OS: "~"
-// plus the OS separator plus "workspace". The goldens below are written
-// with the Unix "/", so comparisons go through this: on Windows the footer
-// shows `~\workspace`, which is the correct product behaviour (a literal "/"
-// would fail spuriously in positive checks and pass vacuously in negative
-// ones there).
 func slNativeCwd() string {
 	return filepath.Join("~", "workspace")
 }
 
-// 1. Sem config, a statusline é a de hoje, byte a byte.
 func TestStatusLineAcceptance_NoConfigIsByteIdentical(t *testing.T) {
 	useTrueColor(t)
 	for _, variant := range []string{"no user config file", "user config without statusLine"} {
@@ -671,8 +595,6 @@ func TestStatusLineAcceptance_NoConfigIsByteIdentical(t *testing.T) {
 				}
 				next, _ := m.Update(tea.WindowSizeMsg{Width: tc.width, Height: 30})
 				got := lastLine(renderContent(next.(model).View()))
-				// The golden rows render "~/workspace"; the footer uses the
-				// OS separator, so compare against the native form.
 				want := strings.ReplaceAll(tc.want, "~/workspace", slNativeCwd())
 				if got != want {
 					t.Errorf("ask=%v width=%d: statusline changed without config\n got=%q\nwant=%q", tc.ask, tc.width, got, want)
@@ -682,7 +604,6 @@ func TestStatusLineAcceptance_NoConfigIsByteIdentical(t *testing.T) {
 	}
 }
 
-// 2. Campos, ordem, lado e separador vêm da config.
 func TestStatusLineAcceptance_ConfigOrdersFieldsSidesAndSeparator(t *testing.T) {
 	env := newSLEnv(t)
 	writeUserStatusLine(t, env, slLayout{
@@ -710,7 +631,6 @@ func TestStatusLineAcceptance_ConfigOrdersFieldsSidesAndSeparator(t *testing.T) 
 	}
 }
 
-// 3. Até 3 linhas, cada uma com seus campos.
 func TestStatusLineAcceptance_ConfigRendersThreeLines(t *testing.T) {
 	env := newSLEnv(t)
 	writeUserStatusLine(t, env, slLayout{lines: []slLine{
@@ -746,7 +666,6 @@ func TestStatusLineAcceptance_ConfigRendersThreeLines(t *testing.T) {
 	}
 }
 
-// 4. Comando da config do usuário roda e a saída aparece.
 func TestStatusLineAcceptance_UserCommandOutputRenders(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -758,7 +677,6 @@ func TestStatusLineAcceptance_UserCommandOutputRenders(t *testing.T) {
 	}
 }
 
-// 5. JSON no stdin com o schema da spec e sem credencial.
 func TestStatusLineAcceptance_StdinJSONHasSchemaAndNoCredentials(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -806,9 +724,6 @@ func TestStatusLineAcceptance_StdinJSONHasSchemaAndNoCredentials(t *testing.T) {
 			t.Errorf("stdin JSON lacks %q: %s", key, raw)
 		}
 	}
-	// Unknown values are null, never missing: a null object passes (no call
-	// measured the context yet; the cache rate may be unwired), but an object
-	// always carries its full shape.
 	nested := map[string][]string{"context": {"used", "window", "pct"}, "cache": {"hit_pct"}}
 	for parent, keys := range nested {
 		value, present := doc[parent]
@@ -834,8 +749,6 @@ func TestStatusLineAcceptance_StdinJSONHasSchemaAndNoCredentials(t *testing.T) {
 	}
 }
 
-// 5b. Valor desconhecido é null: nem chave ausente (fora do git) nem zero falso
-// (nenhuma chamada mediu o cache ainda).
 func TestStatusLineAcceptance_StdinUnknownsAreNull(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -865,7 +778,6 @@ func TestStatusLineAcceptance_StdinUnknownsAreNull(t *testing.T) {
 	}
 }
 
-// 6. Ambiente do filho sem QG_API_KEY e sem variáveis de credencial.
 func TestStatusLineAcceptance_ChildEnvHasNoCredentials(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -908,7 +820,6 @@ func TestStatusLineAcceptance_ChildEnvHasNoCredentials(t *testing.T) {
 	}
 }
 
-// 7. Comando do projeto é ignorado com aviso; campos do projeto valem.
 func TestStatusLineAcceptance_ProjectCommandIgnoredWithWarning(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -943,7 +854,6 @@ func TestStatusLineAcceptance_ProjectCommandIgnoredWithWarning(t *testing.T) {
 	}
 }
 
-// 8. Timeout mata o comando e mantém o último valor bom.
 func TestStatusLineAcceptance_TimeoutKillsAndKeepsLastGood(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -953,9 +863,6 @@ func TestStatusLineAcceptance_TimeoutKillsAndKeepsLastGood(t *testing.T) {
 if [ "$n" -eq 1 ]; then printf 'SL-GOOD-1\n'; exit 0; fi
 echo $$ > '`+pidFile+`'
 exec sleep 30`)
-	// The first run must succeed on a loaded machine too, so its budget is far
-	// above what the script needs; the timeout this test is about is the second,
-	// hanging run.
 	writeUserStatusLine(t, env, slLayout{lines: []slLine{{left: []string{"command"}}}, command: command, timeoutMS: 2000, refreshMS: 1000})
 	p := startSLPump(t, newSLModel(t, env, nil), 100, 30)
 	if frame, ok := p.waitFor(20*time.Second, containsPlain("SL-GOOD-1")); !ok {
@@ -965,9 +872,6 @@ exec sleep 30`)
 		t.Fatal("the refresh never re-ran the command")
 	}
 	pid := readPID(t, pidFile)
-	// The kill must land, but how long it takes to be observable depends on how
-	// busy the machine is: poll up to 10s and fail only if the process is still
-	// there, instead of assuming a fixed 1.5s is enough.
 	deadline := time.Now().Add(10 * time.Second)
 	for processAlive(pid) && time.Now().Before(deadline) {
 		p.runFor(100 * time.Millisecond)
@@ -975,17 +879,12 @@ exec sleep 30`)
 	if processAlive(pid) {
 		t.Errorf("timeoutMs=2000 but the command (pid %d) is still alive after 10s", pid)
 	}
-	// The process being gone is not the same as the TUI having folded the
-	// timeout result: keep the loop running past the deadline before checking
-	// the value, so the assertion is on the frame after the timeout landed.
 	frame := p.runFor(1500 * time.Millisecond)
 	if !strings.Contains(plainFrame(frame), "SL-GOOD-1") {
 		t.Errorf("after a timeout the statusline must keep the last good value:\n%s", plainFrame(frame))
 	}
 }
 
-// 8b. O kill alcança os filhos do script (senão o pipe herdado prende a execução).
-// 9. Timeout mata a árvore inteira do comando, netos do mesmo grupo inclusive.
 func TestStatusLineAcceptance_TimeoutKillsProcessTree(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1005,7 +904,6 @@ wait`)
 	}
 }
 
-// 10. View e Update nunca bloqueiam enquanto o comando roda.
 func TestStatusLineAcceptance_ViewNeverBlocksWhileCommandRuns(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1029,7 +927,6 @@ func TestStatusLineAcceptance_ViewNeverBlocksWhileCommandRuns(t *testing.T) {
 	}
 }
 
-// 11. No máximo uma execução em voo, mesmo com refresh e mudanças de estado.
 func TestStatusLineAcceptance_AtMostOneRunInFlight(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1056,7 +953,6 @@ printf 'SL-SERIAL\n'`)
 	}
 }
 
-// 12. Refresh mínimo de 1s, e o View não dispara execuções.
 func TestStatusLineAcceptance_RefreshFloorIsOneSecond(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1074,7 +970,6 @@ func TestStatusLineAcceptance_RefreshFloorIsOneSecond(t *testing.T) {
 	}
 }
 
-// 13. Timeout padrão de 2s: 1.2s passa, algo travado morre até ~3s.
 func TestStatusLineAcceptance_DefaultTimeoutIsTwoSeconds(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1099,9 +994,6 @@ exec sleep 30`)
 	}
 }
 
-// 14. Escapes não-SGR removidos, SGR mantido, até 3 linhas. The two
-// "\033\033..." pieces are split sequences: stripping OSC then CSI (or the
-// reverse) in fixed passes rejoins one of them into a live escape.
 func TestStatusLineAcceptance_OutputSanitizedAndCapped(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1151,7 +1043,6 @@ printf 'SL-L5\n'`)
 	})
 }
 
-// 15. Largura medida sem ANSI: corta pela largura visível, nem antes nem depois.
 func TestStatusLineAcceptance_WidthMeasuredWithoutANSI(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1178,7 +1069,6 @@ func TestStatusLineAcceptance_WidthMeasuredWithoutANSI(t *testing.T) {
 	}
 }
 
-// 16. /statusline existe no /help.
 func TestStatusLineAcceptance_HelpListsStatusline(t *testing.T) {
 	env := newSLEnv(t)
 	p := startSLPump(t, newSLModel(t, env, nil), 120, 60)
@@ -1188,7 +1078,6 @@ func TestStatusLineAcceptance_HelpListsStatusline(t *testing.T) {
 	}
 }
 
-// 17. /statusline sem texto mostra a config atual e a ajuda, sem turno do modelo.
 func TestStatusLineAcceptance_BareCommandShowsConfigAndHelp(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1211,7 +1100,6 @@ func TestStatusLineAcceptance_BareCommandShowsConfigAndHelp(t *testing.T) {
 
 var slCatalog = []string{"mode", "effort", "voice", "background", "goal", "context", "branch", "update", "cwd", "cache", "model", "speed", "cost", "time"}
 
-// 18. /statusline <pedido> dispara um turno com a instrução dedicada.
 func TestStatusLineAcceptance_RequestStartsDedicatedTurn(t *testing.T) {
 	env := newSLEnv(t)
 	t.Setenv("QG_API_KEY", slQGKeySentinel)
@@ -1233,8 +1121,6 @@ func TestStatusLineAcceptance_RequestStartsDedicatedTurn(t *testing.T) {
 	if text == "" {
 		t.Fatalf("/statusline <pedido> must start a model turn carrying the request (provider saw %d request(s))", provider.requestCount())
 	}
-	// Control: an ordinary prompt in an identical session. Whatever the
-	// standard system prompt already says does not count as the instruction.
 	controlProvider := &slProvider{}
 	control := startSLPump(t, newSLModel(t, env, controlProvider), 117, 40)
 	control.submit("oi")
@@ -1245,10 +1131,6 @@ func TestStatusLineAcceptance_RequestStartsDedicatedTurn(t *testing.T) {
 	adds := func(want string) bool {
 		return strings.Count(strings.ToLower(text), strings.ToLower(want)) > strings.Count(strings.ToLower(baseline), strings.ToLower(want))
 	}
-	// The stdin example is JSON-encoded: on Windows the workspace backslashes
-	// reach the instruction escaped (C:\\Users\\...), so compare against the
-	// encoded form. Encoding is a no-op for Unix paths, where no byte needs
-	// escaping, so what Linux asserts stays byte-identical.
 	wantCwdJSON, _ := json.Marshal(env.workspace)
 	must := map[string]string{
 		"user request":         request,
@@ -1267,9 +1149,6 @@ func TestStatusLineAcceptance_RequestStartsDedicatedTurn(t *testing.T) {
 			t.Errorf("dedicated instruction does not add the %s (%q)", what, want)
 		}
 	}
-	// Whole words, so "pct" inside "hit_pct" does not count for the context
-	// shape: the instruction must spell the full stdin schema even when the
-	// session example carries null objects.
 	addsWord := func(word string) bool {
 		pattern := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(word) + `\b`)
 		return len(pattern.FindAllStringIndex(text, -1)) > len(pattern.FindAllStringIndex(baseline, -1))
@@ -1293,18 +1172,11 @@ func TestStatusLineAcceptance_RequestStartsDedicatedTurn(t *testing.T) {
 	}
 }
 
-// slStagingPath finds the staging file the instruction tells the model to
-// write: a .json path inside the user statusline directory. The separator in
-// the instruction is the OS one (filepath.Join), so the pattern accepts both
-// slashes: a literal "/" never matches on Windows.
 func slStagingPath(env slEnv, instruction string) string {
 	pattern := regexp.MustCompile(regexp.QuoteMeta(env.scriptsDir) + `[\\/][^\s"'` + "`" + `]+\.json`)
 	return pattern.FindString(instruction)
 }
 
-// slProposer is a model that answers /statusline the way the instruction
-// asks: proposal.json at the staging path it names, plus the script (if any)
-// in that same staging dir.
 func slProposer(t *testing.T, env slEnv, proposal slLayout, staged *string) *slProvider {
 	var mu sync.Mutex
 	return &slProvider{onRequest: func(request qgruntime.CompletionRequest) {
@@ -1357,7 +1229,6 @@ func slAssertUserConfigPreserved(t *testing.T, data []byte) {
 	}
 }
 
-// 19. Prévia com dados reais, nada gravado antes do Enter; Enter aplica.
 func TestStatusLineAcceptance_ProposalPreviewThenEnterApplies(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1402,7 +1273,6 @@ func TestStatusLineAcceptance_ProposalPreviewThenEnterApplies(t *testing.T) {
 	}
 }
 
-// 20. Esc cancela: staging descartado, config intacta, prévia fora do rodapé.
 func TestStatusLineAcceptance_ProposalEscDiscardsStaging(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1435,8 +1305,6 @@ func TestStatusLineAcceptance_ProposalEscDiscardsStaging(t *testing.T) {
 	}
 }
 
-// 21. Id fora do catálogo: a prévia avisa antes de perguntar, e o id nunca
-// chega à config (o resto da proposta pode ser aplicado).
 func TestStatusLineAcceptance_UnknownFieldNeverReachesConfig(t *testing.T) {
 	env := newSLEnv(t)
 	writeJSONFile(t, env.userConfig, slUserConfigBase())
@@ -1464,7 +1332,6 @@ func TestStatusLineAcceptance_UnknownFieldNeverReachesConfig(t *testing.T) {
 	slAssertUserConfigPreserved(t, now)
 }
 
-// 22. Script da proposta que estoura o timeout é recusado.
 func TestStatusLineAcceptance_SlowScriptProposalRejected(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1478,23 +1345,17 @@ func TestStatusLineAcceptance_SlowScriptProposalRejected(t *testing.T) {
 	if _, ok := p.waitFor(slSetupWait, func(string) bool { return provider.requestCount() > 0 }); !ok {
 		t.Fatal("/statusline <pedido> must start a model turn")
 	}
-	// Past the script's own 2s: a dry run that ignored the 300ms bound would
-	// have finished by now and be waiting for Enter, so Enter would apply it.
-	// The 2s is the script's own sleep, not a wait for something to happen.
 	frame := p.runFor(3 * time.Second)
 	if strings.Contains(plainFrame(frame), "SL-TOO-SLOW") {
 		t.Errorf("the slow script's output reached the preview:\n%s", plainFrame(frame))
 	}
 	p.key(tea.KeyEnter)
-	// A refused proposal writes nothing: this waits for the absence of a
-	// write, so it keeps a short window instead of a deadline.
 	p.runFor(time.Second)
 	if now, _ := os.ReadFile(env.userConfig); string(now) != string(before) {
 		t.Errorf("a proposal whose script exceeds its timeout reached the user config:\n%s", now)
 	}
 }
 
-// 23. /statusline reset volta ao padrão, ao vivo, sem perder o resto da config.
 func TestStatusLineAcceptance_ResetRestoresDefault(t *testing.T) {
 	requireSh(t)
 	useTrueColor(t)
@@ -1506,8 +1367,6 @@ func TestStatusLineAcceptance_ResetRestoresDefault(t *testing.T) {
 		t.Fatalf("precondition: the current command never rendered:\n%s", plainFrame(frame))
 	}
 	p.submit("/statusline reset")
-	// The spec does not say whether reset asks first; a second Enter on an
-	// empty composer is inert when it does not.
 	p.key(tea.KeyEnter)
 	frame, _ := p.waitFor(slSetupWait, func(frame string) bool {
 		data, _ := os.ReadFile(env.userConfig)
@@ -1531,7 +1390,6 @@ func TestStatusLineAcceptance_ResetRestoresDefault(t *testing.T) {
 	}
 }
 
-// 24. Fim de chamada re-executa o comando sem esperar o refresh.
 func TestStatusLineAcceptance_TurnEndRefreshesCommand(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1552,9 +1410,6 @@ func TestStatusLineAcceptance_TurnEndRefreshesCommand(t *testing.T) {
 	}
 }
 
-// 26. Um neto que sai do grupo de processos não prende o executor: o timeout
-// mais a folga de encerramento liberam a próxima execução, mesmo com o neto
-// ainda vivo segurando o stdout.
 func TestStatusLineAcceptance_EscapedGrandchildDoesNotStallRunner(t *testing.T) {
 	requireSh(t)
 	cases := []struct{ name, redirect string }{
@@ -1566,15 +1421,6 @@ func TestStatusLineAcceptance_EscapedGrandchildDoesNotStallRunner(t *testing.T) 
 			env := newSLEnv(t)
 			counter := filepath.Join(env.root, "count")
 			grandchildPID := filepath.Join(env.root, "grandchild.pid")
-			// The grandchild only counts as escaped once it reports its own
-			// pid AFTER setpgrp: a $!-file written by the shell races the
-			// 300ms group kill (the kill can land before perl runs setpgrp,
-			// leaving a pid file for a dead child). Retrying every run while
-			// the file is missing turns that race into a slow first escape
-			// instead of a precondition failure. The pid file appears via an
-			// atomic rename, so existence implies complete content (no
-			// empty-file race between creat and write under load). The same
-			// holds for the counter below.
 			command := writeScript(t, env, "escape.sh", `n=$(cat '`+counter+`' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '`+counter+`.tmp' && mv '`+counter+`.tmp' '`+counter+`'
 if [ ! -f '`+grandchildPID+`' ]; then
   perl -e 'setpgrp(0,0); open my $fh, ">", $ARGV[0].".tmp"; print $fh "$$\n"; close $fh; rename $ARGV[0].".tmp", $ARGV[0]; sleep 30' '`+grandchildPID+`' `+tc.redirect+` &
@@ -1601,8 +1447,6 @@ printf 'SL-GC-RUN-%s\n' "$n"`)
 	}
 }
 
-// slGCRunAfter reports whether the frame shows a statusline run newer than
-// base: SL-GC-RUN-<n> with n > base.
 func slGCRunAfter(plain string, base int) bool {
 	for _, m := range slGCRunPattern.FindAllStringSubmatch(plain, -1) {
 		if n, err := strconv.Atoi(m[1]); err == nil && n > base {
@@ -1627,8 +1471,6 @@ func slReadCounter(t *testing.T, path string) int {
 	return n
 }
 
-// 27. Comando aplicado pelo /statusline roda na hora e segue o refreshMs, sem
-// esperar um turno nem reiniciar o qg.
 func TestStatusLineAcceptance_AppliedCommandRunsOnItsCadence(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1639,25 +1481,18 @@ func TestStatusLineAcceptance_AppliedCommandRunsOnItsCadence(t *testing.T) {
 	provider := slProposer(t, env, slLayout{lines: []slLine{{left: []string{"mode"}}}, script: script, refreshMS: 1000}, &staged)
 	p := startSLPump(t, newSLModel(t, env, provider), 120, 40)
 	p.submit("/statusline quero uma linha que se atualiza")
-	// The preview only exists once the turn lands and the staged script has
-	// been dry-run: a condition, not a deadline.
 	if frame, ok := p.waitFor(slSetupWait, containsPlain("Enter aplica")); !ok {
 		t.Fatalf("no preview to apply (staging=%q):\n%s", staged, plainFrame(frame))
 	}
 	turns := provider.requestCount()
 	afterPreview := len(fileLines(runs))
 	p.key(tea.KeyEnter)
-	// The applied command must show up by itself; the cadence check below
-	// measures how often it runs.
 	frame, ok := p.waitFor(slSetupWait, func(frame string) bool {
 		return strings.Contains(slFooter(plainFrame(frame)), "SL-CADENCE")
 	})
 	if !ok {
 		t.Errorf("the applied command must render right away, not at the next turn:\n%s", slFooter(plainFrame(frame)))
 	}
-	// Three more runs at refreshMs=1000 is the cadence actually starting
-	// without a restart: wait for them (a loaded machine delays each run, it
-	// does not drop it) and only then stop the clock.
 	window := time.Now()
 	got, _ := p.waitFor(slSetupWait, func(string) bool {
 		return len(fileLines(runs))-afterPreview >= 3
@@ -1671,8 +1506,6 @@ func TestStatusLineAcceptance_AppliedCommandRunsOnItsCadence(t *testing.T) {
 	}
 }
 
-// 28. Filho em background que herda o stdout: a saída vale e o filho morre com
-// o grupo. Senão cada refresh deixa um órfão.
 func TestStatusLineAcceptance_BackgroundChildKeepsOutputAndDies(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1707,8 +1540,6 @@ func TestStatusLineAcceptance_BackgroundChildKeepsOutputAndDies(t *testing.T) {
 	}
 }
 
-// 29. Proposta sem script mexe só nos campos: o comando e os tempos atuais
-// ficam.
 func TestStatusLineAcceptance_FieldsOnlyProposalKeepsCommand(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1757,8 +1588,6 @@ func TestStatusLineAcceptance_FieldsOnlyProposalKeepsCommand(t *testing.T) {
 	slAssertUserConfigPreserved(t, data)
 }
 
-// 30. Separador vindo do projeto não quebra a tela: sem controles (C0 com ESC,
-// C1, quebras de linha), até 8 células, e um aviso no startup.
 func TestStatusLineAcceptance_ProjectSeparatorIsSanitized(t *testing.T) {
 	env := newSLEnv(t)
 	writeJSONFile(t, env.userConfig, slUserConfigBase())
@@ -1795,8 +1624,6 @@ func TestStatusLineAcceptance_ProjectSeparatorIsSanitized(t *testing.T) {
 	}
 }
 
-// 31. Script do staging que é symlink é recusado, e o alvo fica intocado: não
-// roda, não ganha chmod, não vira o comando do usuário.
 func TestStatusLineAcceptance_SymlinkedStagedScriptRefused(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1825,8 +1652,6 @@ func TestStatusLineAcceptance_SymlinkedStagedScriptRefused(t *testing.T) {
 		if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 			return
 		}
-		// The target is written during the turn, like any file the model
-		// writes in the workspace, so it is as fresh as a staged script.
 		if os.WriteFile(outside, body, 0o644) != nil || os.Chmod(outside, 0o644) != nil {
 			return
 		}
@@ -1843,14 +1668,11 @@ func TestStatusLineAcceptance_SymlinkedStagedScriptRefused(t *testing.T) {
 	if _, ok := p.waitFor(slSetupWait, func(string) bool { return provider.requestCount() > 0 }); !ok {
 		t.Fatal("/statusline <pedido> must start a model turn")
 	}
-	// The refusal must land before Enter can apply anything: wait for the
-	// turn to settle, then give the setup its window to report.
 	p.waitFor(slSetupWait, func(string) bool {
 		current, isModel := p.m.(model)
 		return isModel && !current.pending
 	})
 	p.key(tea.KeyEnter)
-	// Nothing may happen after Enter: a short window, not a deadline.
 	frame := p.runFor(time.Second)
 	mu.Lock()
 	staged := done
@@ -1875,8 +1697,6 @@ func TestStatusLineAcceptance_SymlinkedStagedScriptRefused(t *testing.T) {
 	}
 }
 
-// 32. Id desconhecido na config avisa já no startup, inclusive "command", que
-// não é campo: a saída do comando sai uma vez só, depois dos campos.
 func TestStatusLineAcceptance_UnknownConfigIdWarnsAtStartup(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1920,9 +1740,6 @@ func TestStatusLineAcceptance_UnknownConfigIdWarnsAtStartup(t *testing.T) {
 	}
 }
 
-// 33. "command": null na proposta remove o comando: a instrução ensina isso, o
-// card diz "comando: removido", a prévia não usa a saída antiga e, aplicado, o
-// comando sai da config, do rodapé e para de rodar. Chave ausente mantém (29).
 func TestStatusLineAcceptance_NullCommandProposalRemovesCommand(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -1980,8 +1797,6 @@ func TestStatusLineAcceptance_NullCommandProposalRemovesCommand(t *testing.T) {
 		t.Errorf("\"command\": null must remove the command from the config; got %s", block)
 	}
 	slAssertUserConfigPreserved(t, data)
-	// The removed command must stop: both waits below measure that nothing
-	// happened, so they keep their short windows.
 	p.runFor(500 * time.Millisecond)
 	before := len(fileLines(runs))
 	frame = p.runFor(2500 * time.Millisecond)
@@ -1993,10 +1808,6 @@ func TestStatusLineAcceptance_NullCommandProposalRemovesCommand(t *testing.T) {
 	}
 }
 
-// 34. Id "cache" reusa o segmento do cache da sessão: "cache —" antes da 1ª
-// chamada, "cache 75%" depois de uma chamada com 3000 de 4000 tokens de
-// entrada em cache. No stdin, cache.hit_pct é null antes e 75 depois, na
-// escala 0–100 de context.pct.
 func TestStatusLineAcceptance_CacheFieldAndStdinHitPct(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -2013,8 +1824,6 @@ func TestStatusLineAcceptance_CacheFieldAndStdinHitPct(t *testing.T) {
 		}
 		return ""
 	}
-	// hitPct reads cache.hit_pct from the last stdin the command saw; a null
-	// cache object reads as a null rate, like test 5 allows.
 	hitPct := func() (any, bool) {
 		raw, err := os.ReadFile(captured)
 		if err != nil {
@@ -2054,8 +1863,6 @@ func TestStatusLineAcceptance_CacheFieldAndStdinHitPct(t *testing.T) {
 	}
 }
 
-// 35. Staging trocado por link durante o turno: a proposta é recusada e nada
-// fora do staging é executado, alterado ou apagado.
 func TestStatusLineAcceptance_SwappedStagingDirRefused(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -2108,8 +1915,6 @@ func TestStatusLineAcceptance_SwappedStagingDirRefused(t *testing.T) {
 	}
 	if strings.Contains(plainFrame(frame), "Enter aplica") {
 		p.key(tea.KeyEscape)
-		// Esc must leave the swapped-in dir alone: a short window, not a
-		// deadline.
 		p.runFor(time.Second)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -2133,8 +1938,6 @@ func TestStatusLineAcceptance_SwappedStagingDirRefused(t *testing.T) {
 	}
 }
 
-// 36. Script que sai com erro deixando um filho em background: nenhum
-// processo do grupo sobrevive à execução (o 28 cobre a saída 0).
 func TestStatusLineAcceptance_FailingRunBackgroundChildDies(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)
@@ -2162,9 +1965,6 @@ func TestStatusLineAcceptance_FailingRunBackgroundChildDies(t *testing.T) {
 	}
 }
 
-// 37. "command" literal (objeto) na proposta nunca chega à config nem roda:
-// comando novo só entra por script no staging, que passa pelo dry run e
-// fica dentro da pasta de scripts.
 func TestStatusLineAcceptance_LiteralCommandProposalNeverApplies(t *testing.T) {
 	requireSh(t)
 	env := newSLEnv(t)

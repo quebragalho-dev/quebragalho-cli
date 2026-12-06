@@ -8,8 +8,6 @@ func TestSupportsVision(t *testing.T) {
 		t.Fatalf("DefaultRegistry returned error: %v", err)
 	}
 
-	// A registry containing exactly one non-vision model so the false case is
-	// covered even though every entry in the default catalog has vision.
 	nonVision := validModelEntry()
 	nonVision.ID = "no-vision-model"
 	nonVision.APIModel = "no-vision-model"

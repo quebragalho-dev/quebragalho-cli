@@ -124,12 +124,6 @@ func TestBuildCommandPlanDegradesUnavailableFallback(t *testing.T) {
 	}
 }
 
-// TestBuildCommandPlanDegradedFallbackScrubsInheritedEnv covers the
-// EnforcementDegraded fallback path: when the native backend is
-// unavailable, BuildCommandPlan falls back to a direct (unwrapped) plan
-// whose spec.Env is nil, so exec.Cmd would otherwise inherit the caller's
-// environment — including configured and dynamically named credentials —
-// unscrubbed.
 func TestBuildCommandPlanDegradedFallbackScrubsInheritedEnv(t *testing.T) {
 	t.Setenv("COMPANY_LLM_SECRET", "custom-secret")
 	t.Setenv("QG_OAUTH_ACME_CLIENT_SECRET", "oauth-secret")
@@ -199,10 +193,6 @@ func assertArgsContainSequence(t *testing.T, args []string, sequence ...string) 
 	t.Fatalf("args %#v do not contain sequence %#v", args, sequence)
 }
 
-// TestSandboxExecProfileAllowsDevNullAndTemp reproduces the audit finding that
-// the generated sandbox-exec profile blocked `> /dev/null` and mktemp because
-// only the workspace was writable. It runs real commands through sandbox-exec
-// when that backend is available on the host.
 func TestSandboxExecProfileAllowsDevNullAndTemp(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("sandbox-exec is macOS-only")
@@ -233,19 +223,14 @@ func TestSandboxExecProfileAllowsDevNullAndTemp(t *testing.T) {
 		}
 	}
 
-	// The workspace remains writable; a sibling write still lands.
 	if out, err := run("echo ok > probe.txt && cat probe.txt"); err != nil {
 		t.Fatalf("workspace write failed: %v\noutput: %s", err, out)
 	}
 
-	// A sandboxed script must be able to kill the children it spawns; without the
-	// signal allowance seatbelt denies kill() with "Operation not permitted".
 	if out, err := run("sleep 5 & child=$!; sleep 0.2; kill $child"); err != nil {
 		t.Fatalf("sandboxed self-kill failed (signal allowance missing?): %v\noutput: %s", err, out)
 	}
 
-	// A write outside the workspace must still be denied — the richer profile must
-	// not have loosened the boundary.
 	if out, err := run("echo leak > /etc/qg_sandbox_should_fail 2>/dev/null"); err == nil {
 		t.Fatalf("write outside workspace unexpectedly succeeded: output: %s", out)
 	}
@@ -265,25 +250,17 @@ func TestSandboxExecProfileIncludesExtraWriteRoots(t *testing.T) {
 	if !strings.Contains(profile, "(allow file-write*") {
 		t.Fatalf("profile missing file-write rule:\n%s", profile)
 	}
-	// Every granted write root is its own (subpath ...) filter.
 	for _, root := range []string{"/ws", "/extra root"} {
 		if !strings.Contains(profile, `(subpath "`+root+`")`) {
 			t.Fatalf("profile missing write root %q:\n%s", root, profile)
 		}
 	}
-	// The baseline temp tree + standard device nodes (parity with the bubblewrap
-	// backend) are kept alongside the granted roots.
 	if !strings.Contains(profile, `(subpath "/tmp")`) || !strings.Contains(profile, `(literal "/dev/null")`) {
 		t.Fatalf("profile missing baseline temp/device write allowances:\n%s", profile)
 	}
 }
 
 func TestSeatbeltProfileGrantsAncestorMetadataForTraversal(t *testing.T) {
-	// A deeply-nested workspace: the (subpath …) read filter grants the root and
-	// its descendants but not its parents, so resolving `cd /Users/me/proj/app`
-	// must stat /Users, /Users/me, /Users/me/proj — none of which are granted by
-	// the subpath alone. Seatbelt then denies the chdir and reports the misleading
-	// "Not a directory". The path-ancestors metadata grant fixes the traversal.
 	profile := PermissionProfile{
 		FileSystem: FileSystemPolicy{
 			Kind:                 FileSystemRestricted,
@@ -300,9 +277,7 @@ func TestSeatbeltProfileGrantsAncestorMetadataForTraversal(t *testing.T) {
 	if !strings.Contains(sbpl, `(path-ancestors "/Users/me/proj/app")`) {
 		t.Fatalf("profile missing path-ancestors for the workspace read root:\n%s", sbpl)
 	}
-	// Metadata only — the ancestors must NOT get a content-read (subpath) grant.
 	if strings.Contains(sbpl, `file-read-data`) && strings.Contains(sbpl, `(path-ancestors`) {
-		// guard against a future change that widens the ancestor grant to data
 		if strings.Contains(sbpl, `file-read* file-test-existence file-read-data`) {
 			t.Fatalf("ancestor grant must stay metadata-only:\n%s", sbpl)
 		}
@@ -310,12 +285,9 @@ func TestSeatbeltProfileGrantsAncestorMetadataForTraversal(t *testing.T) {
 }
 
 func TestSeatbeltAncestorRuleSkipsFilesystemRoot(t *testing.T) {
-	// A "/" read root has no ancestors; (path-ancestors "/") is invalid SBPL and
-	// makes sandbox-exec abort (exit 65), so the rule must skip it entirely.
 	if rule := seatbeltAncestorMetadataRule([]string{"/"}); rule != "" {
 		t.Fatalf(`expected no ancestor rule for "/", got: %q`, rule)
 	}
-	// Mixed roots: a real root still gets its grant; "/" is dropped.
 	rule := seatbeltAncestorMetadataRule([]string{"/", "/Users/me/app"})
 	if strings.Contains(rule, `(path-ancestors "/")`) {
 		t.Fatalf(`rule must not contain (path-ancestors "/"): %q`, rule)
@@ -323,8 +295,6 @@ func TestSeatbeltAncestorRuleSkipsFilesystemRoot(t *testing.T) {
 	if !strings.Contains(rule, `(path-ancestors "/Users/me/app")`) {
 		t.Fatalf("expected ancestor grant for the real root: %q", rule)
 	}
-	// The compat builder hard-codes ReadRoots=["/"] and flips to restricted under
-	// EnforceWorkspace — the generated profile must not contain the malformed rule.
 	compat := sandboxExecProfile([]string{"/ws"}, Policy{Mode: ModeEnforce, EnforceWorkspace: true}, "")
 	if strings.Contains(compat, `(path-ancestors "/")`) {
 		t.Fatalf("compat profile must not contain (path-ancestors \"/\"):\n%s", compat)
@@ -332,10 +302,6 @@ func TestSeatbeltAncestorRuleSkipsFilesystemRoot(t *testing.T) {
 }
 
 func TestSeatbeltProfileGrantsCLTToolchain(t *testing.T) {
-	// /usr/bin/git, clang, make, etc. are stubs that resolve the real binary under
-	// the active developer dir (/Library/Developer/CommandLineTools). The platform
-	// read roots must include it or the stub fails with "xcode-select: No developer
-	// tools were found".
 	profile := PermissionProfile{
 		FileSystem: FileSystemPolicy{Kind: FileSystemRestricted, ReadRoots: []string{"/ws"}, IncludePlatformRoots: true},
 		Network:    NetworkPolicy{Mode: NetworkDeny},
@@ -344,9 +310,6 @@ func TestSeatbeltProfileGrantsCLTToolchain(t *testing.T) {
 	if !strings.Contains(sbpl, `(subpath "/Library/Developer")`) {
 		t.Fatalf("profile must grant read on the CLT toolchain (/Library/Developer):\n%s", sbpl)
 	}
-	// /Library/Developer is not top-level, so its ancestor (/Library) must be
-	// stat-able or a chdir-style traversal into the toolchain ENOTDIRs even though
-	// reads succeed. Platform read roots must get the ancestor-metadata grant too.
 	if !strings.Contains(sbpl, `(path-ancestors "/Library/Developer")`) {
 		t.Fatalf("profile must grant ancestor metadata for /Library/Developer so /Library is traversable:\n%s", sbpl)
 	}
@@ -363,7 +326,6 @@ func TestUserGitConfigReadPathsScopedToConfigFiles(t *testing.T) {
 		if p == filepath.Join(home, ".gitconfig") {
 			found = true
 		}
-		// Must NOT grant the whole ~/.config/git dir — it can hold a credential store.
 		if p == filepath.Join(home, ".config", "git") {
 			t.Fatalf("must not grant the ~/.config/git directory (credential store): %v", paths)
 		}
@@ -510,12 +472,6 @@ func TestSeatbeltProfileProtectsMetadataAndDenyOrdering(t *testing.T) {
 	}
 }
 
-// TestSeatbeltProfileRendersCredentialBaselineAndCarveouts pins the rendering of
-// the credential baseline, which the struct-level tests do not cover: a
-// DenyReadIfExists entry must reach the profile as a real deny rule (dropping
-// the field from denyReadRules would silently make every credential store
-// readable again on macOS), and a DenyReadCarveouts entry must be re-allowed
-// AFTER it, since SBPL is last-match-wins.
 func TestSeatbeltProfileRendersCredentialBaselineAndCarveouts(t *testing.T) {
 	credentialDir := filepath.Join(t.TempDir(), "qg")
 	pluginRoot := filepath.Join(credentialDir, "plugins")
@@ -632,11 +588,6 @@ func TestSeatbeltProfileDoesNotRenderSymlinkCarveout(t *testing.T) {
 	}
 }
 
-// TestSeatbeltProfileAllowsGitWritesExceptHooksAndConfig locks in the fix for
-// git subprocesses (fetch, commit, add, ...) failing under the sandbox: the
-// default profile must stop write-denying the whole .git tree and only carve
-// out .git/hooks and .git/config, which stay dangerous (auto-executing
-// scripts, remote/credential-helper rewrites) regardless of what wrote them.
 func TestSeatbeltProfileAllowsGitWritesExceptHooksAndConfig(t *testing.T) {
 	workspace := t.TempDir()
 	profile := DefaultPermissionProfile(workspace)
@@ -690,8 +641,6 @@ func TestSandboxExecCommandPlanUsesUniquePerPlanDenialTag(t *testing.T) {
 	if p1.MonitorTag == p2.MonitorTag {
 		t.Fatalf("each monitored plan must get a unique tag so monitors can't cross-ingest, both = %q", p1.MonitorTag)
 	}
-	// The profile embedded in each plan must carry that plan's own tag (the monitor
-	// matches on it).
 	if !strings.Contains(strings.Join(p1.Args, " "), p1.MonitorTag) {
 		t.Fatalf("plan profile must embed its own tag %q:\n%v", p1.MonitorTag, p1.Args)
 	}
@@ -702,9 +651,6 @@ func TestSandboxExecCommandPlanUsesUniquePerPlanDenialTag(t *testing.T) {
 		t.Fatalf("a non-monitored plan must carry no tag, got %q", off.MonitorTag)
 	}
 
-	// Deny-network plans self-monitor without an explicit opt-in: only they
-	// can produce the network denial the agent loop turns into a retry, so
-	// allow-network commands pay nothing.
 	denyPolicy := Policy{Mode: ModeEnforce, EnforceWorkspace: true, Network: NetworkDeny}
 	denyProfile := seatbeltCompatibilityPermissionProfile([]string{"/ws"}, denyPolicy)
 	denyPlan := seatbeltCommandPlanWithProfile(spec, "/ws", denyProfile, denyPolicy, backend)
@@ -744,15 +690,9 @@ func TestSeatbeltCompatibilityProfileUsesCredentialEnvironment(t *testing.T) {
 func TestSandboxExecProfileGrantsSignalAndMachLookup(t *testing.T) {
 	profile := sandboxExecProfile([]string{"/ws"}, Policy{Mode: ModeEnforce, EnforceWorkspace: true}, "")
 
-	// Signalling is allowed so a sandboxed command can kill the children it spawns
-	// AND user-owned processes the user asks it to terminate (e.g. a stale dev
-	// server from a previous session, in a different process group). The kernel
-	// still enforces UID ownership, so root/other-user processes stay protected.
 	if !strings.Contains(profile, "(allow signal)") {
 		t.Fatalf("profile missing signal allowance:\n%s", profile)
 	}
-	// Curated mach-lookup so keychain/opendirectory/preferences/network-config
-	// tools work without touching the file or network boundary.
 	if !strings.Contains(profile, "(allow mach-lookup") {
 		t.Fatalf("profile missing mach-lookup rule:\n%s", profile)
 	}
@@ -765,7 +705,6 @@ func TestSandboxExecProfileGrantsSignalAndMachLookup(t *testing.T) {
 			t.Fatalf("profile missing mach service %q:\n%s", service, profile)
 		}
 	}
-	// The security boundary must remain: default-deny plus scoped file-write.
 	if !strings.Contains(profile, "(deny default)") || !strings.Contains(profile, "(allow file-write*\n") {
 		t.Fatalf("profile lost its default-deny / scoped-write boundary:\n%s", profile)
 	}
@@ -867,14 +806,9 @@ func TestScrubSensitiveEnv(t *testing.T) {
 		"XAI_API_KEY=xai-12345",
 		"HUGGINGFACE_API_KEY=hf_12345",
 		"GOOGLE_APPLICATION_CREDENTIALS=/home/user/sa-key.json",
-		// Both forms of the daemon bridge token. The inline one was already
-		// scrubbed; the file form was not, which left a sandboxed command the
-		// path to read it from (#677).
+		// See #677.
 		"QG_DAEMON_REMOTE_TOKEN=bridge-token-inline",
 		"QG_DAEMON_REMOTE_TOKEN_FILE=/home/user/.qg/remote-token",
-		// The QG key pair. QUEBRAGALHO_API_KEY comes from the catalog;
-		// QG_API_KEY is the documented first choice and is not a catalog auth
-		// var, so it leaked into sandboxed and direct commands.
 		"QG_API_KEY=qg-sk-primary",
 		"QUEBRAGALHO_API_KEY=qg-sk-catalog",
 		"COMPANY_LLM_SECRET=custom-secret",
@@ -885,7 +819,7 @@ func TestScrubSensitiveEnv(t *testing.T) {
 		"AWS_PROFILE=staging",
 		"SAFE_VAR=hello",
 	}
-	scrubbed := scrubSensitiveEnv(inputEnv, " COMPANY_LLM_SECRET ", "company_llm_secret", "GITHUB_TOKEN=ghp_pasted-assignment", "=", "")
+	scrubbed := scrubSensitiveEnvWithHeuristic(inputEnv, true, " COMPANY_LLM_SECRET ", "company_llm_secret", "GITHUB_TOKEN=ghp_pasted-assignment", "=", "")
 	expected := map[string]string{
 		"PATH":             "/usr/bin",
 		"SAFE_VAR":         "hello",
@@ -906,12 +840,6 @@ func TestScrubSensitiveEnv(t *testing.T) {
 }
 
 func TestEngineScrubsConfiguredSensitiveEnvKeys(t *testing.T) {
-	// HOME and XDG_CONFIG_HOME travel together: the command-side credential
-	// baseline falls back to $HOME/.config when the command env carries no
-	// XDG override, so pin both to the default relationship. A split layout
-	// (e.g. XDG elsewhere) derives a $HOME/.config/qg that exists in neither
-	// world and trips the bubblewrap fail-closed, which is not what this
-	// test verifies.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))

@@ -27,8 +27,8 @@ const (
 
 type Grant struct {
 	ToolName   string        `json:"toolName"`
-	Scope      string        `json:"scope,omitempty"`     // absolute path, host, or "" for tool-wide
-	ScopeKind  ScopeKind     `json:"scopeKind,omitempty"` // file | dir | host | "" (tool-wide)
+	Scope      string        `json:"scope,omitempty"`
+	ScopeKind  ScopeKind     `json:"scopeKind,omitempty"`
 	Decision   GrantDecision `json:"decision"`
 	ApprovedAt string        `json:"approvedAt"`
 	Reason     string        `json:"reason,omitempty"`
@@ -42,12 +42,9 @@ type StoreOptions struct {
 }
 
 type GrantInput struct {
-	ToolName string
-	Decision GrantDecision
-	Reason   string
-	// Scope is the raw path or host the grant covers; ScopeKind classifies it.
-	// engine.Grant resolves path scopes to absolute paths and normalizes host
-	// scopes before persisting. Both empty means a tool-wide grant.
+	ToolName  string
+	Decision  GrantDecision
+	Reason    string
 	Scope     string
 	ScopeKind ScopeKind
 }
@@ -136,24 +133,12 @@ func (store *GrantStore) FilePath() string {
 	return store.filePath
 }
 
-// ConsumeMigrationNotice returns the legacy-grant migration summary once and
-// atomically records it as seen. Frontends call this during startup so users are
-// told when approvals were invalidated instead of encountering unexplained
-// re-prompts. The original file remains available at the reported backup path.
 func (store *GrantStore) ConsumeMigrationNotice() (string, error) {
 	if store == nil {
 		return "", nil
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	// Look for a pending notice WITHOUT taking the interprocess lock. Acquiring
-	// that lock creates the grants directory and opens <grants>.lockfile, so doing
-	// it unconditionally would make this call require a WRITABLE grants directory
-	// even when it has nothing to write. Every startup and every `qg exec` calls
-	// this, so a user with no grants file whose configured grants path (or its
-	// parent) sits on a read-only mount would fail outright with "failed to
-	// migrate sandbox grants", where reading alone reports an empty state and
-	// writes nothing.
 	state, needsMigration, err := store.readStateFile(false)
 	if err != nil {
 		return "", err
@@ -161,24 +146,11 @@ func (store *GrantStore) ConsumeMigrationNotice() (string, error) {
 	if !needsMigration && (state.Migration == nil || !state.Migration.NoticePending) {
 		return "", nil
 	}
-	// Past here a write is genuinely required — either a schema/policy migration,
-	// which only a lock holder may perform, or clearing NoticePending — so the
-	// lock is warranted and a read-only grants path legitimately fails (as it did
-	// before this lock existed, via readState's own migration path).
-	//
-	// Clearing the pending flag is a read-modify-write like any other mutator, so
-	// it takes the same interprocess lock: two frontends starting at once must not
-	// both read NoticePending, both print the notice, and clobber each other's
-	// write of the rest of the state.
 	unlock, err := store.lockStateFile()
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	// Re-read under the lock. The unlocked peek above is only a snapshot: another
-	// process may have consumed the notice or migrated the file while this one
-	// waited, and when needsMigration was set that snapshot's contents are
-	// meaningless by readStateFile's contract.
 	state, err = store.readStateLocked()
 	if err != nil {
 		return "", err
@@ -214,8 +186,6 @@ func (store *GrantStore) Grant(input GrantInput) (Grant, error) {
 	bucket := state.Grants[grant.ToolName]
 	replaced := false
 	for i := range bucket {
-		// A re-grant of the same (scope, kind) updates the existing record rather
-		// than accumulating duplicates.
 		if bucket[i].Scope == grant.Scope && bucket[i].ScopeKind == grant.ScopeKind {
 			bucket[i] = grant
 			replaced = true
@@ -268,10 +238,6 @@ func (store *GrantStore) GrantCommandPrefix(input CommandPrefixInput) (CommandPr
 	return grant, nil
 }
 
-// Lookup returns the grant that governs a tool call whose normalized scope is
-// reqScope (empty for a tool-wide request, e.g. a shell command with no cwd).
-// Among the tool's grants that cover the request, a covering deny wins outright;
-// otherwise the most-specific covering allow is returned.
 func (store *GrantStore) Lookup(toolName string, reqScope string) (GrantLookup, error) {
 	if err := ValidateToolName(toolName); err != nil {
 		return GrantLookup{}, err
@@ -414,12 +380,6 @@ func (store *GrantStore) Revoke(toolName string) (int, error) {
 	return count, nil
 }
 
-// RevokePath revokes only the grants for toolName whose scope matches scopePath
-// (a file or directory grant), leaving tool-wide and other-path grants intact.
-// scopePath is canonicalized to an absolute, cleaned path the same way stored
-// scopes are, so the caller can pass either an absolute path or one relative to
-// the working directory (or copy it from `grants list`). Returns the number of
-// grants removed.
 func (store *GrantStore) RevokePath(toolName string, scopePath string) (int, error) {
 	if err := ValidateToolName(toolName); err != nil {
 		return 0, err
@@ -505,7 +465,7 @@ func FormatGrantListWithCommandPrefixes(grants []Grant, prefixes []CommandPrefix
 	for _, grant := range grants {
 		scope := grant.Scope
 		if scope == "" {
-			scope = "*" // tool-wide
+			scope = "*"
 		}
 		line := fmt.Sprintf("  %s (%s) [%s] approved %s", grant.ToolName, scope, grant.Decision, grant.ApprovedAt)
 		if grant.Reason != "" {
@@ -573,8 +533,6 @@ func createCommandPrefixGrant(input CommandPrefixInput, now func() time.Time) (C
 	}, nil
 }
 
-// normalizeScopeKind validates and lower-cases a scope kind. An empty kind is the
-// tool-wide grant.
 func normalizeScopeKind(kind ScopeKind) (ScopeKind, error) {
 	switch ScopeKind(strings.ToLower(strings.TrimSpace(string(kind)))) {
 	case ScopeToolWide:
@@ -590,9 +548,6 @@ func normalizeScopeKind(kind ScopeKind) (ScopeKind, error) {
 	}
 }
 
-// reconcileScope keeps scope and kind consistent: a tool-wide kind carries no
-// path, and a file/dir kind with no path degrades to tool-wide (a scoped grant
-// with nothing to scope is meaningless).
 func reconcileScope(scope string, kind ScopeKind) (string, ScopeKind) {
 	if kind == ScopeToolWide || scope == "" {
 		return "", ScopeToolWide
@@ -607,11 +562,6 @@ func reconcileScope(scope string, kind ScopeKind) (string, ScopeKind) {
 	return scope, kind
 }
 
-// readState reads the grant file for a caller that does NOT hold the
-// interprocess lock (the lookup/list paths). A schema or policy migration has to
-// write — a backup plus the migrated state — so it is performed under the lock,
-// and the read is retaken there because another process may have migrated the
-// file while this one waited.
 func (store *GrantStore) readState() (grantFile, error) {
 	state, needsMigration, err := store.readStateFile(false)
 	if err != nil || !needsMigration {
@@ -625,18 +575,11 @@ func (store *GrantStore) readState() (grantFile, error) {
 	return store.readStateLocked()
 }
 
-// readStateLocked reads the grant file for a caller that already holds the
-// interprocess lock, so a migration writes through directly instead of
-// re-acquiring it (which would deadlock against the caller's own lock).
 func (store *GrantStore) readStateLocked() (grantFile, error) {
 	state, _, err := store.readStateFile(true)
 	return state, err
 }
 
-// readStateFile decodes the grant file. needsMigration reports that the state on
-// disk must be rewritten (legacy schema or a changed policy version) and that the
-// caller has to retake this read while holding the interprocess lock; the
-// returned state is meaningless in that case.
 func (store *GrantStore) readStateFile(locked bool) (grantFile, bool, error) {
 	state, err := store.decodeState(locked)
 	if err != nil {
@@ -648,8 +591,6 @@ func (store *GrantStore) readStateFile(locked bool) (grantFile, bool, error) {
 	return state, false, nil
 }
 
-// errGrantMigrationNeedsLock is the internal signal from decodeState that the
-// file needs a migration write, which only a lock holder may perform.
 var errGrantMigrationNeedsLock = errors.New("sandbox grants file needs a migration write")
 
 func (store *GrantStore) decodeState(locked bool) (grantFile, error) {
@@ -660,9 +601,6 @@ func (store *GrantStore) decodeState(locked bool) (grantFile, error) {
 		}
 		return grantFile{}, err
 	}
-	// Peek at the schema version so a legacy (v1) file — whose grants are keyed
-	// directly to a single Grant — can be decoded and migrated separately from the
-	// current (v2) map[tool][]Grant shape.
 	var head struct {
 		SchemaVersion   int             `json:"schemaVersion"`
 		PolicyVersion   int             `json:"policyVersion"`
@@ -705,8 +643,6 @@ func (store *GrantStore) decodeState(locked bool) (grantFile, error) {
 	default:
 		return grantFile{}, fmt.Errorf("invalid sandbox grants file at %s: unsupported schemaVersion", store.filePath)
 	}
-	// Validate and normalize every grant, canonicalizing tool keys (trimmed) so a
-	// whitespace-padded key in the file still matches at lookup time.
 	normalized := map[string][]Grant{}
 	for name, bucket := range buckets {
 		key := strings.TrimSpace(name)
@@ -910,8 +846,6 @@ func (store *GrantStore) writeState(state grantFile) error {
 	if err != nil {
 		return err
 	}
-	// Durable publish: fsync before the atomic rename (with retry on transient
-	// Windows sharing violations) so a power loss cannot leave an empty file.
 	if err := fsutil.WriteFileAtomically(store.filePath, append(data, '\n'), 0o600); err != nil {
 		return err
 	}

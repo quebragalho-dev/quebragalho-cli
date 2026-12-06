@@ -17,7 +17,6 @@ func TestDefaultRunGitSeparatesStdoutAndStderr(t *testing.T) {
 	}
 	dir := t.TempDir()
 
-	// A successful command writes to Stdout, leaving Stderr clean.
 	ok, err := defaultRunGit(context.Background(), dir, "--version")
 	if err != nil {
 		t.Fatalf("git --version returned error: %v", err)
@@ -29,8 +28,6 @@ func TestDefaultRunGitSeparatesStdoutAndStderr(t *testing.T) {
 		t.Fatalf("Stderr should be empty on success, got %q", ok.Stderr)
 	}
 
-	// A failing command's diagnostic must land on Stderr, not Stdout - the prior
-	// CombinedOutput merged them and left Stderr empty.
 	bad, err := defaultRunGit(context.Background(), dir, "not-a-real-subcommand")
 	if err != nil {
 		t.Fatalf("a non-zero git exit must not be a runner error, got %v", err)
@@ -46,13 +43,6 @@ func TestDefaultRunGitSeparatesStdoutAndStderr(t *testing.T) {
 func TestPrepareCreatesDetachedGitWorktree(t *testing.T) {
 	root := physicalTestPath(t, t.TempDir())
 	base := physicalTestPath(t, t.TempDir())
-	// autoAbsoluteGitDir answers Prepare's post-lock ownership-marker write
-	// (`git rev-parse --absolute-git-dir`) for the newly created worktree
-	// without a canned result: without it, the fake runner falls off the end
-	// of results and returns an empty CommandResult, so writeOwnershipMarker
-	// resolves gitDir to "" and os.WriteFile writes "qg-owner" as a
-	// relative path into the test process's actual working directory instead
-	// of failing loudly.
 	runner := &fakeRunner{
 		autoAbsoluteGitDir: true,
 		results: []CommandResult{
@@ -88,18 +78,12 @@ func TestPrepareCreatesDetachedGitWorktree(t *testing.T) {
 	if got := runner.commandLine(4); got != "git worktree add --detach "+result.Path+" HEAD" {
 		t.Fatalf("git worktree command = %q", got)
 	}
-	// Prepare must lock every worktree it creates: this is what makes
-	// entry.locked inside Clean protect qg's own worktrees, not just ones a
-	// human locked by hand (see TestCleanSkipsLockedZeroOwnedWorktree).
 	if got := runner.commandLine(5); got != "git worktree lock --reason qg: active task worktree "+result.Path {
 		t.Fatalf("git worktree lock command = %q", got)
 	}
 	if !result.LockAcquired {
 		t.Fatalf("LockAcquired = false, want true for a worktree this call created")
 	}
-	// Prepare must also persist the ownership marker so Release/Clean can
-	// tell this worktree apart from one a user created and locked by hand
-	// under the same predictable qg-worktree-<repoKey> path convention.
 	if got := runner.commandLine(6); got != "git rev-parse --absolute-git-dir" {
 		t.Fatalf("marker write command = %q", got)
 	}
@@ -109,29 +93,13 @@ func TestPrepareCreatesDetachedGitWorktree(t *testing.T) {
 }
 
 func TestReleaseUnlocksWorktree(t *testing.T) {
-	// repoRoot must be resolved to its physical spelling up front: on a
-	// platform where the temp dir is itself a symlink (macOS /var ->
-	// /private/var), real `git worktree list --porcelain` reports the
-	// physical spelling, so computing repoKey from the lexical spelling here
-	// would produce a different key than verifyZeroOwnedWorktree derives in
-	// production, and Release would reject this genuinely QG-owned fixture
-	// as not-qg-managed. The worktree path itself is physicalized for the
-	// same reason: Release compares the registered entry against the
-	// canonical user path, and a lexical /var spelling would not match.
 	repoRoot := physicalTestPath(t, t.TempDir())
-	// path must carry the qg-worktree-<repoKey> ancestor component Prepare
-	// actually creates: Release now refuses to unlock anything else.
 	base := physicalTestPath(t, t.TempDir())
 	path := filepath.Join(base, "qg-worktree-"+repoKey(repoRoot), "task-a")
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	plantOwnershipMarker(t, path)
-	// The target entry carries QG's own lease reason (as Prepare's lock
-	// call sets it), so the lock-reason check added alongside the ancestor
-	// check must let this release through rather than treating every locked
-	// entry as a manual, non-zero lock (see
-	// TestReleaseRejectsManuallyLockedWorktree for the rejecting case).
 	runner := &fakeRunner{
 		autoAbsoluteGitDir: true,
 		results: []CommandResult{
@@ -143,7 +111,6 @@ func TestReleaseUnlocksWorktree(t *testing.T) {
 	if err := Release(context.Background(), Options{RunGit: runner.Run}, path); err != nil {
 		t.Fatalf("Release returned error: %v", err)
 	}
-	// list + absolute-git-dir (marker) + unlock
 	if len(runner.calls) != 3 {
 		t.Fatalf("expected list, marker check, then unlock, got %#v", runner.calls)
 	}
@@ -161,15 +128,6 @@ func TestReleaseUnlocksWorktree(t *testing.T) {
 	}
 }
 
-// TestReleaseRejectsForgedZeroLeaseWithoutOwnershipMarker pins the fix for
-// ownership being inferred from the public qg-worktree-<repoKey> path
-// convention plus a lock reason that merely starts with leaseReasonPrefix: a
-// user (or another tool) can create a same-repository worktree at that
-// predictable path and lock it by hand with a reason like "qg: active task
-// worktree manually-owned", which passes both the ancestor-component and
-// HasPrefix checks. Only the ownership marker Prepare itself writes can tell
-// that apart from a genuine QG lease, so Release must still refuse to
-// unlock it when the worktree directory exists but carries no marker.
 func TestReleaseRejectsForgedZeroLeaseWithoutOwnershipMarker(t *testing.T) {
 	repoRoot := physicalTestPath(t, t.TempDir())
 	base := physicalTestPath(t, t.TempDir())
@@ -177,9 +135,6 @@ func TestReleaseRejectsForgedZeroLeaseWithoutOwnershipMarker(t *testing.T) {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Deliberately no plantOwnershipMarker call: this worktree exists and is
-	// locked with a reason that starts with leaseReasonPrefix, exactly what a
-	// user could reproduce by hand, but Prepare never created it.
 	runner := &fakeRunner{
 		autoAbsoluteGitDir: true,
 		results: []CommandResult{
@@ -191,24 +146,12 @@ func TestReleaseRejectsForgedZeroLeaseWithoutOwnershipMarker(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "missing qg ownership marker") {
 		t.Fatalf("Release error = %v, want a missing-ownership-marker rejection", err)
 	}
-	// list + marker check, no unlock call.
 	if len(runner.calls) != 2 {
 		t.Fatalf("expected only the ownership check and marker read, no unlock call, got %#v", runner.calls)
 	}
 }
 
 func TestReleaseFallsBackToCwdWhenWorktreeDirMissing(t *testing.T) {
-	// A caller who deletes a locked worktree directory by hand instead of
-	// releasing it first leaves path itself gone; Release must still be able
-	// to run `git worktree unlock` (from the main repo, via options.Cwd) so
-	// the orphaned lock can be cleared and the entry later pruned.
-	// repoRoot is resolved to its physical spelling for the same reason as
-	// TestReleaseUnlocksWorktree: real `git worktree list --porcelain`
-	// reports the physical spelling, so a lexical temp-dir spelling here
-	// would derive a different repoKey than production and reject this
-	// fixture. The deleted path must still appear in the porcelain list
-	// (git keeps a prunable entry after a manual rm -rf) with QG's lease
-	// reason, or the ownership check refuses the unlock.
 	repoRoot := physicalTestPath(t, t.TempDir())
 	missingPath := filepath.Join(physicalTestPath(t, t.TempDir()), "qg-worktree-"+repoKey(repoRoot), "already-deleted")
 	runner := &fakeRunner{results: []CommandResult{
@@ -230,11 +173,6 @@ func TestReleaseFallsBackToCwdWhenWorktreeDirMissing(t *testing.T) {
 	}
 }
 
-// TestReleaseRejectsNonZeroOwnedWorktree pins the fix for Release being
-// usable to clear the lock on a worktree a user (or another tool) manages by
-// hand: the command is documented as releasing a worktree `prepare` created,
-// not an arbitrary git worktree lock, so a path with no qg-worktree-<repoKey>
-// ancestor component must be refused before any unlock is attempted.
 func TestReleaseRejectsNonZeroOwnedWorktree(t *testing.T) {
 	repoRoot := t.TempDir()
 	manualWorktree := filepath.Join(t.TempDir(), "my-manual-worktree")
@@ -254,17 +192,8 @@ func TestReleaseRejectsNonZeroOwnedWorktree(t *testing.T) {
 	}
 }
 
-// TestReleaseRejectsManuallyLockedWorktree pins the fix for Release being
-// usable to clear a lock a user (or another tool) applied by hand to a
-// worktree that otherwise sits inside QG's qg-worktree-<repoKey>
-// subtree: the ancestor-component check alone can't tell that lock apart
-// from one of QG's own leases, so Release must also refuse to unlock an
-// entry whose recorded lock reason doesn't carry QG's lease prefix.
 func TestReleaseRejectsManuallyLockedWorktree(t *testing.T) {
 	repoRoot := physicalTestPath(t, t.TempDir())
-	// Use a physical base so the porcelain entry path matches the
-	// canonicalizePath comparison Release uses against git's physical
-	// spelling (macOS /var vs /private/var, symlink TMPDIR layouts).
 	base := physicalTestPath(t, t.TempDir())
 	path := filepath.Join(base, "qg-worktree-"+repoKey(repoRoot), "task-a")
 	if err := os.MkdirAll(path, 0o700); err != nil {
@@ -283,10 +212,6 @@ func TestReleaseRejectsManuallyLockedWorktree(t *testing.T) {
 	}
 }
 
-// TestReleaseRejectsUnregisteredWorktree pins the requirement that Release
-// only unlocks a path git currently has registered for the repository. A
-// same-looking qg-worktree-<repoKey> path that never appeared in
-// `git worktree list` must not reach unlock.
 func TestReleaseRejectsUnregisteredWorktree(t *testing.T) {
 	repoRoot := physicalTestPath(t, t.TempDir())
 	base := physicalTestPath(t, t.TempDir())
@@ -360,13 +285,9 @@ func TestPrepareReusesExistingGitWorktree(t *testing.T) {
 	if result.Path != existing {
 		t.Fatalf("Path = %q, want existing %q", result.Path, existing)
 	}
-	// metadata calls + lock + ownership marker write (absolute-git-dir)
 	if len(runner.calls) != 8 {
 		t.Fatalf("expected metadata git calls plus lock and marker write, got %#v", runner.calls)
 	}
-	// The original lock may have been released by a prior run's exit, which
-	// would leave the reused worktree exposed to Clean's staleness heuristic
-	// while this caller is still using it: reuse must re-establish the lease.
 	if got := runner.commandLine(6); got != "git worktree lock --reason qg: active task worktree "+existing {
 		t.Fatalf("git worktree lock command = %q", got)
 	}
@@ -379,11 +300,6 @@ func TestPrepareReusesExistingGitWorktree(t *testing.T) {
 }
 
 func TestPrepareRejectsWorktreeLockedByAnotherRun(t *testing.T) {
-	// A reused worktree that is still locked belongs to another live run.
-	// Handing that checkout to a second caller would let two runs edit one
-	// supposedly isolated tree, and whichever exits first would release the
-	// single Git lock out from under the other, so Prepare must reject the
-	// in-use lease instead of returning the path.
 	root := physicalTestPath(t, t.TempDir())
 	base := physicalTestPath(t, t.TempDir())
 	sourceGit := filepath.Join(root, ".git")
@@ -403,7 +319,6 @@ func TestPrepareRejectsWorktreeLockedByAnotherRun(t *testing.T) {
 			{Stdout: sourceGit + "\n"},
 			{Stdout: sourceGit + "\n"},
 			{ExitCode: 128, Stderr: "fatal: '" + existing + "' is already locked, reason: qg: active task worktree"},
-			// reclaimDeadOwnerLease must preserve a lease owned by a live PID.
 			{Stdout: "worktree " + root + "\nworktree " + existing + "\nlocked " + leaseReason(os.Getpid()) + "\n"},
 		},
 	}
@@ -424,9 +339,6 @@ func TestPrepareRejectsWorktreeLockedByAnotherRun(t *testing.T) {
 	}
 }
 
-// TestPrepareReclaimsDeadOwnerLeaseOnReuse: a QG lease whose recorded PID is
-// dead must not brick the worktree name. Prepare's reuse path unlocks and
-// re-locks so a SIGKILLed prior run does not force a manual release.
 func TestPrepareReclaimsDeadOwnerLeaseOnReuse(t *testing.T) {
 	root := physicalTestPath(t, t.TempDir())
 	base := physicalTestPath(t, t.TempDir())
@@ -449,10 +361,9 @@ func TestPrepareReclaimsDeadOwnerLeaseOnReuse(t *testing.T) {
 			{Stdout: sourceGit + "\n"},
 			{Stdout: sourceGit + "\n"},
 			{ExitCode: 128, Stderr: "fatal: '" + existing + "' is already locked"},
-			// reclaimDeadOwnerLease: list shows a dead-owner QG lease
 			{Stdout: "worktree " + root + "\nworktree " + existing + "\nlocked " + leaseReason(deadPID) + "\n"},
-			{ExitCode: 0}, // unlock
-			{ExitCode: 0}, // re-lock
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -484,12 +395,6 @@ func TestPrepareReclaimsDeadOwnerLeaseOnReuse(t *testing.T) {
 	}
 }
 
-// TestPrepareRollsBackWorktreeOnLockFailure pins the fix for a newly created
-// worktree being left behind, unleased, when the lock call after `git
-// worktree add` fails for a reason other than a concurrent racer (an actual
-// git failure, not "already locked"): nothing else can own a worktree this
-// call just created, so Prepare must remove it rather than leaking it until
-// Clean's staleness window eventually reclaims it.
 func TestPrepareRollsBackWorktreeOnLockFailure(t *testing.T) {
 	root := t.TempDir()
 	base := t.TempDir()
@@ -499,9 +404,9 @@ func TestPrepareRollsBackWorktreeOnLockFailure(t *testing.T) {
 			{Stdout: "worktree " + root + "\n"},
 			{Stdout: "main\n"},
 			{Stdout: "abc1234\n"},
-			{}, // worktree add
-			{ExitCode: 1, Stderr: "fatal: disk full"}, // worktree lock
-			{}, // worktree remove --force (rollback)
+			{},
+			{ExitCode: 1, Stderr: "fatal: disk full"},
+			{},
 		},
 	}
 
@@ -523,8 +428,6 @@ func TestPrepareRollsBackWorktreeOnLockFailure(t *testing.T) {
 	}
 }
 
-// physicalTestPath resolves a test directory to its physical spelling
-// (symlinks and Windows 8.3 short names), matching how git records paths.
 func physicalTestPath(t *testing.T, path string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)
@@ -534,14 +437,6 @@ func physicalTestPath(t *testing.T, path string) string {
 	return resolved
 }
 
-// TestPrepareFromLinkedWorktreeCanBeReleased pins the fix for Prepare and
-// Release deriving different repoKeys when Prepare is invoked from a linked
-// worktree instead of the main one. Before the fix, Prepare hashed
-// --show-toplevel (the linked checkout's own root when run there), while
-// Release always hashes the main worktree's root (via git worktree list
-// --porcelain, whose first entry is always the main worktree); a worktree
-// prepared from a linked checkout therefore failed its own ownership check
-// on release and its lease could never be cleared.
 func TestPrepareFromLinkedWorktreeCanBeReleased(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -559,8 +454,6 @@ func TestPrepareFromLinkedWorktreeCanBeReleased(t *testing.T) {
 	mustGit(mainRepo, "init")
 	mustGit(mainRepo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-m", "seed")
 
-	// A linked worktree of mainRepo, checked out elsewhere on disk. Its own
-	// --show-toplevel is this directory, not mainRepo.
 	linkedWorktree := filepath.Join(t.TempDir(), "linked")
 	mustGit(mainRepo, "worktree", "add", "--detach", linkedWorktree, "HEAD")
 
@@ -579,13 +472,6 @@ func TestPrepareFromLinkedWorktreeCanBeReleased(t *testing.T) {
 	}
 }
 
-// TestCleanFromLinkedWorktreePrunesStaleWorktree pins the fix for Clean
-// keying its owned-subtree bucket off repoRoot (--show-toplevel for whatever
-// worktree Clean itself runs from) instead of the main worktree's root:
-// Prepare and Clean must agree on repoKey regardless of which checkout
-// either call runs from, or a Clean invoked from a linked worktree computes
-// a different repoDir than Prepare used and silently skips every
-// qg-owned worktree for the repository.
 func TestCleanFromLinkedWorktreePrunesStaleWorktree(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -603,10 +489,6 @@ func TestCleanFromLinkedWorktreePrunesStaleWorktree(t *testing.T) {
 	mustGit(mainRepo, "init")
 	mustGit(mainRepo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-m", "seed")
 
-	// A linked worktree of mainRepo, checked out elsewhere on disk. Its own
-	// --show-toplevel is this directory, not mainRepo, so Clean run from here
-	// would compute repoKey(linkedWorktree) unless it instead keys off the
-	// main worktree's root the way Prepare does.
 	linkedWorktree := filepath.Join(t.TempDir(), "linked")
 	mustGit(mainRepo, "worktree", "add", "--detach", linkedWorktree, "HEAD")
 
@@ -628,8 +510,6 @@ func TestCleanFromLinkedWorktreePrunesStaleWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Clean itself also runs from the linked worktree here, mirroring a
-	// Prepare/Clean invocation started from a linked checkout.
 	if err := Clean(ctx, Options{Cwd: linkedWorktree, BaseDir: base}, 24*time.Hour); err != nil {
 		t.Fatalf("Clean: %v", err)
 	}
@@ -638,15 +518,6 @@ func TestCleanFromLinkedWorktreePrunesStaleWorktree(t *testing.T) {
 	}
 }
 
-// TestCleanPrunesStaleWorktreeUnderSymlinkedBaseDir pins the fix for a
-// symlinked --worktree-dir: git worktree list --porcelain reports each
-// worktree's PHYSICAL location, resolving any symlink component, so Clean
-// comparing entries against a merely-absolute (not symlink-resolved) baseDir
-// would reject every worktree created under a symlinked base and never prune
-// it. Unlike the other Clean tests, base is deliberately handed to
-// Prepare/Clean via its symlinked spelling, not its physical one (which
-// physicalTestPath would normally produce), so this actually exercises the
-// mismatch.
 func TestCleanPrunesStaleWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 	ctx := context.Background()
 	repo := physicalTestPath(t, t.TempDir())
@@ -674,8 +545,6 @@ func TestCleanPrunesStaleWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 	if _, err := os.Stat(staleDir); err != nil {
 		t.Fatalf("expected worktree created at physical base path %s: %v", staleDir, err)
 	}
-	// Release the lock Prepare took and age every entry past the cutoff, so
-	// the worktree is both unlocked and stale.
 	if err := Release(ctx, Options{Cwd: repo}, staleDir); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
@@ -697,15 +566,6 @@ func TestCleanPrunesStaleWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 	}
 }
 
-// TestReleaseRecoversDeletedWorktreeUnderSymlinkedBaseDir pins the fix for
-// the documented `release -C` recovery path failing when --worktree-dir was
-// a symlink and the worktree itself was then deleted by hand: EvalSymlinks
-// has nothing to resolve on a path that no longer exists, so the prior
-// Abs+Clean fallback kept the symlinked (logical) spelling, which never
-// matched git's physical-path porcelain entry, and the orphaned lock could
-// never be released. canonicalizePath must resolve through the nearest
-// existing ancestor (the symlink itself, since everything under it is gone)
-// and reattach the missing tail.
 func TestReleaseRecoversDeletedWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 	ctx := context.Background()
 	repo := physicalTestPath(t, t.TempDir())
@@ -715,8 +575,6 @@ func TestReleaseRecoversDeletedWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	// The worktree directory under the symlinked base was deleted by hand;
-	// nothing on disk exists below base itself.
 	deletedPath := filepath.Join(base, "qg-worktree-"+repoKey(repo), "already-deleted")
 	physicalPath := filepath.Join(realBase, "qg-worktree-"+repoKey(repo), "already-deleted")
 
@@ -733,17 +591,8 @@ func TestReleaseRecoversDeletedWorktreeUnderSymlinkedBaseDir(t *testing.T) {
 	}
 }
 
-// TestPrepareValidatesRequestBeforeCleanup pins the order of validation and
-// the automatic stale-worktree pruning: a rejected request (an invalid
-// --name) must not have destructive cleanup side effects before it reports
-// its error. The second half proves the assertion has teeth: the same stale
-// worktree IS pruned once a valid request runs.
 func TestPrepareValidatesRequestBeforeCleanup(t *testing.T) {
 	ctx := context.Background()
-	// Canonicalize both roots up front: git records worktree paths in
-	// physical spelling, so a lexically different spelling of the same
-	// directory (macOS /var vs /private/var, Windows 8.3 short names on CI
-	// runners) would make Clean's containment check skip the entry.
 	repo := physicalTestPath(t, t.TempDir())
 	mustGit := func(args ...string) string {
 		t.Helper()
@@ -763,11 +612,6 @@ func TestPrepareValidatesRequestBeforeCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGit("worktree", "add", "--detach", staleDir)
-	// Plant the ownership marker Clean requires before it will force-remove a
-	// path: without it, a hand-created worktree under the predictable
-	// qg-worktree-* layout must not be pruned. Real linked worktrees keep
-	// their admin dir behind a .git file (gitdir: ...), so resolve it the
-	// same way writeOwnershipMarker does rather than mkdir path/.git.
 	gitDir, err := gitOutput(ctx, defaultRunGit, staleDir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		t.Fatalf("resolve stale worktree git dir: %v", err)
@@ -775,7 +619,6 @@ func TestPrepareValidatesRequestBeforeCleanup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(gitDir, zeroOwnerMarkerFile), []byte(zeroOwnerMarkerContent), 0o600); err != nil {
 		t.Fatalf("plant ownership marker: %v", err)
 	}
-	// Age every filesystem entry past the 24h staleness cutoff.
 	old := time.Now().Add(-48 * time.Hour)
 	if err := filepath.WalkDir(staleDir, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
@@ -785,8 +628,6 @@ func TestPrepareValidatesRequestBeforeCleanup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Also age the admin dir (outside the worktree tree) so nested activity
-	// under the marker file does not keep the worktree "fresh".
 	if err := filepath.WalkDir(gitDir, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -906,12 +747,8 @@ func TestDefaultBaseDirFallsBackForWindowsUserProfile(t *testing.T) {
 }
 
 type fakeRunner struct {
-	calls   []gitCall
-	results []CommandResult
-	// autoAbsoluteGitDir answers `rev-parse --absolute-git-dir` without
-	// consuming a queued result: it ensures dir/.git exists and returns that
-	// path. Tests plant qg-owner markers under that dir when they want
-	// Release/Clean to treat the worktree as Prepare-created.
+	calls              []gitCall
+	results            []CommandResult
 	autoAbsoluteGitDir bool
 }
 
@@ -939,9 +776,6 @@ func (runner *fakeRunner) commandLine(index int) string {
 	return "git " + strings.Join(runner.calls[index].args, " ")
 }
 
-// firstStatusCommand returns the first `git status ...` call, if any. Clean
-// inserts ownership-marker checks before the dirty probe, so status is no
-// longer at a fixed call index.
 func (runner *fakeRunner) firstStatusCommand() string {
 	for i := range runner.calls {
 		if line := runner.commandLine(i); strings.HasPrefix(line, "git status ") {
@@ -951,7 +785,6 @@ func (runner *fakeRunner) firstStatusCommand() string {
 	return ""
 }
 
-// hasGitCommand reports whether any recorded call equals want (full "git …" form).
 func (runner *fakeRunner) hasGitCommand(want string) bool {
 	for i := range runner.calls {
 		if runner.commandLine(i) == want {
@@ -961,8 +794,6 @@ func (runner *fakeRunner) hasGitCommand(want string) bool {
 	return false
 }
 
-// plantOwnershipMarker writes Prepare's ownership marker under path's .git
-// admin dir so Release/Clean treat the fixture as zero-created.
 func plantOwnershipMarker(t *testing.T, path string) {
 	t.Helper()
 	gitDir := filepath.Join(path, ".git")
@@ -993,7 +824,6 @@ func TestCleanPrunesStaleWorktrees(t *testing.T) {
 	repoRoot := filepath.Join(tempDir, "repo")
 	repoDir := filepath.Join(baseDir, "qg-worktree-"+repoKey(repoRoot))
 
-	// Create directories representing two worktrees: one young, one stale.
 	youngPath := filepath.Join(repoDir, "young-task")
 	stalePath := filepath.Join(repoDir, "stale-task")
 	if err := os.MkdirAll(youngPath, 0o755); err != nil {
@@ -1005,12 +835,9 @@ func TestCleanPrunesStaleWorktrees(t *testing.T) {
 	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Markers first, then age the whole tree: planting after Chtimes would
-	// refresh the worktree mtime and make worktreeIsStale skip the prune.
 	plantOwnershipMarker(t, youngPath)
 	plantOwnershipMarker(t, stalePath)
 
-	// Change mtime of stale-task (and its marker files) to be in the past.
 	twoDaysAgo := time.Now().Add(-48 * time.Hour)
 	if err := filepath.WalkDir(stalePath, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
@@ -1024,14 +851,13 @@ func TestCleanPrunesStaleWorktrees(t *testing.T) {
 	runner := &fakeRunner{
 		autoAbsoluteGitDir: true,
 		results: []CommandResult{
-			{Stdout: repoRoot}, // rev-parse --show-toplevel
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
+			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + youngPath + "\nworktree " + stalePath + "\n"},
-			{ExitCode: 0},               // status --porcelain <stalePath> (clean)
-			{Stdout: "deadbeef"},        // rev-parse --verify --quiet HEAD <stalePath>
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains=deadbeef (already reachable)
-			{ExitCode: 0},               // worktree remove --force <stalePath>
-			{ExitCode: 0},               // worktree prune
+			{ExitCode: 0},
+			{Stdout: "deadbeef"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1046,8 +872,6 @@ func TestCleanPrunesStaleWorktrees(t *testing.T) {
 		t.Fatalf("Clean failed: %v", err)
 	}
 
-	// young is skipped as not-stale before any status/marker work.
-	// For the stale path: marker check, then status, then HEAD preservation, remove, prune.
 	if runner.commandLine(0) != "git rev-parse --show-toplevel" {
 		t.Errorf("call 0 = %q", runner.commandLine(0))
 	}
@@ -1066,10 +890,6 @@ func TestCleanPrunesStaleWorktrees(t *testing.T) {
 	}
 }
 
-// defaultRunGit deliberately returns a nil error alongside a nonzero
-// CommandResult.ExitCode for a failed git invocation (see its comment), so
-// Clean must check ExitCode itself rather than trusting a nil error to mean
-// the removal succeeded.
 func TestCleanReportsErrorOnFailedRemoval(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1099,10 +919,10 @@ func TestCleanReportsErrorOnFailedRemoval(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + stalePath + "\n"},
-			{ExitCode: 0},               // status --porcelain <stalePath> (clean)
-			{Stdout: "deadbeef"},        // rev-parse --verify --quiet HEAD <stalePath>
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains=deadbeef (already reachable)
-			{ExitCode: 1, Stderr: "fatal: unable to remove worktree: in use"}, // worktree remove --force <stalePath>
+			{ExitCode: 0},
+			{Stdout: "deadbeef"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 1, Stderr: "fatal: unable to remove worktree: in use"},
 			{ExitCode: 0},
 		},
 	}
@@ -1152,15 +972,15 @@ func TestCleanAggregatesMultipleFailedRemovals(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + stalePathA + "\n\nworktree " + stalePathB + "\n"},
-			{ExitCode: 0},               // status --porcelain <stalePathA> (clean)
-			{Stdout: "deadbeefa"},       // rev-parse --verify --quiet HEAD <stalePathA>
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains=deadbeefa (already reachable)
-			{ExitCode: 1, Stderr: "fatal: unable to remove worktree A"}, // remove stalePathA
-			{ExitCode: 0},               // status --porcelain <stalePathB> (clean)
-			{Stdout: "deadbeefb"},       // rev-parse --verify --quiet HEAD <stalePathB>
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains=deadbeefb (already reachable)
-			{ExitCode: 1, Stderr: "fatal: unable to remove worktree B"}, // remove stalePathB
-			{ExitCode: 0}, // final prune
+			{ExitCode: 0},
+			{Stdout: "deadbeefa"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 1, Stderr: "fatal: unable to remove worktree A"},
+			{ExitCode: 0},
+			{Stdout: "deadbeefb"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 1, Stderr: "fatal: unable to remove worktree B"},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1168,9 +988,6 @@ func TestCleanAggregatesMultipleFailedRemovals(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected Clean to report both failed removals")
 	}
-	// Both failures must survive in the returned error, not just the last one
-	// to occur - overwriting lastErr instead of joining would silently drop
-	// worktree A's failure once worktree B's removal is also attempted.
 	if !strings.Contains(err.Error(), "unable to remove worktree A") {
 		t.Errorf("error = %q, missing worktree A's failure", err.Error())
 	}
@@ -1179,9 +996,6 @@ func TestCleanAggregatesMultipleFailedRemovals(t *testing.T) {
 	}
 }
 
-// An inspection failure (the root can't be stat'd or walked) must fail
-// closed: worktreeIsStale reports false rather than true, so an incomplete
-// inspection can never authorize a forced removal.
 func TestWorktreeIsStaleFailsClosedOnInspectionError(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	if worktreeIsStale(missing, time.Now()) {
@@ -1200,10 +1014,6 @@ func TestWorktreeIsStaleTrueForOldUntouchedTree(t *testing.T) {
 	}
 }
 
-// A worktree with a stale top-level mtime but a file that was written deep
-// inside the tree more recently must not be pruned: the directory's own mtime
-// only changes when an entry is added/removed/renamed directly inside it, not
-// when a long-running task edits an existing nested file.
 func TestCleanSkipsWorktreeWithRecentNestedActivity(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1227,18 +1037,11 @@ func TestCleanSkipsWorktreeWithRecentNestedActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The file itself is freshly written (default mtime is now), simulating a
-	// task actively editing code deep in the worktree.
 	nestedFile := filepath.Join(nestedDir, "handler.go")
 	if err := os.WriteFile(nestedFile, []byte("package pkg"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// activePath/internal was created alongside nestedDir by the MkdirAll
-	// above and never backdated, so it would otherwise still carry a fresh
-	// mtime; WalkDir would hit it and report "not stale" before ever reaching
-	// nestedFile, so the test would pass even if the recursive walk stopped
-	// checking after the first directory level.
 	if err := os.Chtimes(filepath.Join(activePath, "internal"), twoDaysAgo, twoDaysAgo); err != nil {
 		t.Fatal(err)
 	}
@@ -1246,9 +1049,8 @@ func TestCleanSkipsWorktreeWithRecentNestedActivity(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + activePath + "\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
@@ -1256,7 +1058,6 @@ func TestCleanSkipsWorktreeWithRecentNestedActivity(t *testing.T) {
 		t.Fatalf("Clean failed: %v", err)
 	}
 
-	// Nested activity makes worktreeIsStale false before any status/remove.
 	if got, want := runner.commandLine(1), "git worktree list --porcelain"; got != want {
 		t.Fatalf("call 1 = %q, want %q", got, want)
 	}
@@ -1273,8 +1074,6 @@ func TestCleanSkipsWorktreeWithRecentNestedActivity(t *testing.T) {
 	}
 }
 
-// A worktree explicitly locked via `git worktree lock` must never be pruned,
-// regardless of how stale its mtime looks.
 func TestCleanSkipsLockedWorktree(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1296,9 +1095,8 @@ func TestCleanSkipsLockedWorktree(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + lockedPath + "\nHEAD abc1234\nlocked in use by qg\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
@@ -1316,13 +1114,6 @@ func TestCleanSkipsLockedWorktree(t *testing.T) {
 	}
 }
 
-// A worktree qg created and locked at Prepare time (see the "worktree lock"
-// call added there) must survive Clean even though it looks idle-but-clean: a
-// task can finish committing and then sit waiting on a model, network, or
-// user for far longer than the staleness window without touching the tree
-// again, and mtime alone can't distinguish that from an abandoned worktree.
-// Before this fix, Prepare never locked its own worktrees, so entry.locked
-// only ever protected worktrees a human locked by hand.
 func TestCleanSkipsLockedZeroOwnedWorktree(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1344,10 +1135,8 @@ func TestCleanSkipsLockedZeroOwnedWorktree(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree first: Clean keys repoDir off entries[0]. PID-less
-			// QG leases are always honored (no dead-owner recovery).
 			{Stdout: "worktree " + repoRoot + "\nworktree " + idlePath + "\nlocked qg: active task worktree\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
@@ -1365,16 +1154,6 @@ func TestCleanSkipsLockedZeroOwnedWorktree(t *testing.T) {
 	}
 }
 
-// A worktree whose only content is matched by .gitignore (credentials,
-// generated drafts, task artifacts) must still block force-removal: plain
-// `git status --porcelain` reports such a worktree as clean, but
-// worktreeIsDirty now also passes --ignored, so Clean must treat it as dirty.
-// TestCleanPreservesUnreachableCommitBeforeRemoval pins the fix for a real
-// data-loss case: Prepare creates every worktree with `worktree add --detach`,
-// so a commit made there is reachable only through that worktree's own HEAD.
-// If the worktree goes stale and clean before the commit is otherwise
-// referenced, force-removing it must not let the commit become unreachable -
-// Clean has to preserve it under a durable ref first.
 func TestCleanPreservesUnreachableCommitBeforeRemoval(t *testing.T) {
 	ctx := context.Background()
 	repo := physicalTestPath(t, t.TempDir())
@@ -1395,8 +1174,6 @@ func TestCleanPreservesUnreachableCommitBeforeRemoval(t *testing.T) {
 	}
 	staleDir := filepath.Join(base, "qg-worktree-"+repoKey(repo), "orphan-task")
 
-	// Commit inside the worktree: this HEAD is not on any branch, so nothing
-	// outside the worktree itself points at it yet.
 	mustGit(staleDir, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-m", "orphaned work")
 	orphanSHA := mustGit(staleDir, "rev-parse", "HEAD")
 
@@ -1429,11 +1206,6 @@ func TestCleanPreservesUnreachableCommitBeforeRemoval(t *testing.T) {
 }
 
 func TestCleanReclaimsReleasedWorktreeWithOnlyIgnoredFiles(t *testing.T) {
-	// An explicit release is the owner's completion signal: an unlocked,
-	// stale worktree holding only gitignored residue (node_modules, build
-	// output) must be reclaimable, or every released worktree with such
-	// artifacts leaks disk forever. The dirty probe for unlocked entries
-	// therefore omits --ignored.
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
 	repoRoot := filepath.Join(tempDir, "repo")
@@ -1462,11 +1234,11 @@ func TestCleanReclaimsReleasedWorktreeWithOnlyIgnoredFiles(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + ignoredOnlyPath + "\n"},
-			{ExitCode: 0},               // status --porcelain: ignored files invisible => clean
-			{Stdout: "deadbeef"},        // rev-parse --verify --quiet HEAD
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains (reachable)
-			{ExitCode: 0},               // worktree remove --force
-			{ExitCode: 0},               // worktree prune
+			{ExitCode: 0},
+			{Stdout: "deadbeef"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1488,11 +1260,6 @@ func TestCleanReclaimsReleasedWorktreeWithOnlyIgnoredFiles(t *testing.T) {
 	}
 }
 
-// TestCleanRecoversExpiredLease: a QG lease that records its owning PID is
-// recoverable - if that process died without releasing (SIGKILL, crash), the
-// lock must not protect the worktree forever. A stale, clean worktree behind
-// a dead-owner lease is unlocked and removed; the dirty probe there keeps
-// --ignored because a crashed task never signaled completion.
 func TestCleanRecoversExpiredLease(t *testing.T) {
 	deadPID := deadProcessPID(t)
 	tempDir := physicalTestPath(t, t.TempDir())
@@ -1523,12 +1290,12 @@ func TestCleanRecoversExpiredLease(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + crashedPath + "\nlocked " + leaseReason(deadPID) + "\n"},
-			{ExitCode: 0},               // status --porcelain --ignored: clean
-			{Stdout: "deadbeef"},        // rev-parse --verify --quiet HEAD
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains (reachable)
-			{ExitCode: 0},               // worktree unlock (lease recovery)
-			{ExitCode: 0},               // worktree remove --force
-			{ExitCode: 0},               // worktree prune
+			{ExitCode: 0},
+			{Stdout: "deadbeef"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 0},
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1547,9 +1314,6 @@ func TestCleanRecoversExpiredLease(t *testing.T) {
 	}
 }
 
-// TestCleanSkipsExpiredLeaseWithIgnoredData: even behind a dead-owner lease,
-// ignored files (credentials, generated drafts) may be all the crashed task
-// left behind, so they still block removal.
 func TestCleanSkipsExpiredLeaseWithIgnoredData(t *testing.T) {
 	deadPID := deadProcessPID(t)
 	tempDir := physicalTestPath(t, t.TempDir())
@@ -1572,18 +1336,15 @@ func TestCleanSkipsExpiredLeaseWithIgnoredData(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + crashedPath + "\nlocked " + leaseReason(deadPID) + "\n"},
-			{Stdout: "!! ignored-data\n"}, // status --porcelain --ignored
-			{ExitCode: 0},                 // worktree prune
+			{Stdout: "!! ignored-data\n"},
+			{ExitCode: 0},
 		},
 	}
 
 	if err := Clean(context.Background(), Options{Cwd: repoRoot, BaseDir: baseDir, RunGit: runner.Run}, 24*time.Hour); err != nil {
 		t.Fatalf("Clean failed: %v", err)
 	}
-	// Prove the dirty probe with --ignored actually ran (the guard under test),
-	// not that Clean skipped the entry for an unrelated ownership reason.
 	if got, want := runner.firstStatusCommand(), "git status --porcelain --ignored"; got != want {
 		t.Fatalf("status call = %q, want %q", got, want)
 	}
@@ -1597,8 +1358,6 @@ func TestCleanSkipsExpiredLeaseWithIgnoredData(t *testing.T) {
 	}
 }
 
-// TestCleanHonorsLiveLease: a lease whose recorded owner is still running is
-// never expired, regardless of staleness.
 func TestCleanHonorsLiveLease(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1620,16 +1379,14 @@ func TestCleanHonorsLiveLease(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + livePath + "\nlocked " + leaseReason(os.Getpid()) + "\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
 	if err := Clean(context.Background(), Options{Cwd: repoRoot, BaseDir: baseDir, RunGit: runner.Run}, 24*time.Hour); err != nil {
 		t.Fatalf("Clean failed: %v", err)
 	}
-	// Live lease short-circuits before status/remove: list then prune only.
 	if got, want := runner.commandLine(1), "git worktree list --porcelain"; got != want {
 		t.Fatalf("call 1 = %q, want %q", got, want)
 	}
@@ -1643,9 +1400,6 @@ func TestCleanHonorsLiveLease(t *testing.T) {
 	}
 }
 
-// deadProcessPID returns the PID of a process that has already exited, for
-// exercising lease expiry. PID reuse in the instant between exit and the
-// assertion is vanishingly unlikely.
 func deadProcessPID(t *testing.T) int {
 	t.Helper()
 	gitPath, err := exec.LookPath("git")
@@ -1659,10 +1413,6 @@ func deadProcessPID(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
-// TestCleanHonorsTouchLiveness verifies that a stale worktree (mtime older
-// than maxAge) is skipped by Clean when it was recently touched by Prepare,
-// so a long-running but idle task that Prepare is still associated with is
-// not wrongly force-removed. Fresh mtime alone is enough; no lock is required.
 func TestCleanHonorsTouchLiveness(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1676,14 +1426,11 @@ func TestCleanHonorsTouchLiveness(t *testing.T) {
 	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Age the worktree past maxAge so it would be pruned without the touch.
 	twoDaysAgo := time.Now().Add(-48 * time.Hour)
 	if err := os.Chtimes(touchedPath, twoDaysAgo, twoDaysAgo); err != nil {
 		t.Fatal(err)
 	}
 	plantOwnershipMarker(t, touchedPath)
-	// Re-age the marker files planted above so only the subsequent touch
-	// refreshes liveness.
 	if err := filepath.WalkDir(touchedPath, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -1696,13 +1443,11 @@ func TestCleanHonorsTouchLiveness(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + touchedPath + "\n"},
-			{ExitCode: 0}, // worktree prune (no-op)
+			{ExitCode: 0},
 		},
 	}
 
-	// Touch the directory now, simulating Prepare being called for this worktree.
 	if err := os.Chtimes(touchedPath, time.Now(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1710,7 +1455,6 @@ func TestCleanHonorsTouchLiveness(t *testing.T) {
 	if err := Clean(context.Background(), Options{Cwd: repoRoot, BaseDir: baseDir, RunGit: runner.Run}, 24*time.Hour); err != nil {
 		t.Fatalf("Clean: %v", err)
 	}
-	// Fresh touch makes worktreeIsStale false before status/remove.
 	if got, want := runner.commandLine(1), "git worktree list --porcelain"; got != want {
 		t.Fatalf("call 1 = %q, want %q", got, want)
 	}
@@ -1727,12 +1471,6 @@ func TestCleanHonorsTouchLiveness(t *testing.T) {
 	}
 }
 
-// worktreeIsDirty must count files matched by .gitignore as dirty content: a
-// worktree holding only ignored task data (credentials, generated drafts) has
-// nothing to show in plain `git status --porcelain` and would otherwise pass
-// as clean and be force-removed by Clean's staleness heuristic. This exercises
-// the real git binary rather than the fake runner, so it also verifies
-// --ignored actually changes git's answer, not just the command we send.
 func TestWorktreeIsDirtyCountsIgnoredFilesAsDirty(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -1767,11 +1505,6 @@ func TestWorktreeIsDirtyCountsIgnoredFilesAsDirty(t *testing.T) {
 	}
 }
 
-// A sibling directory that merely shares the per-repository repoDir as a
-// string prefix (e.g. "<repoDir>-other") must not be treated as qg-owned.
-// This also covers a manually managed worktree for the SAME repository that a
-// user placed directly under a shared baseDir rather than inside qg's
-// repoDir subtree: it must not be treated as qg-owned either.
 func TestCleanRejectsSiblingDirWithSharedPrefix(t *testing.T) {
 	tempDir := t.TempDir()
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1795,7 +1528,7 @@ func TestCleanRejectsSiblingDirWithSharedPrefix(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + siblingPath + "\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
@@ -1810,9 +1543,6 @@ func TestCleanRejectsSiblingDirWithSharedPrefix(t *testing.T) {
 	}
 }
 
-// A manually managed worktree that a user placed directly under a shared
-// baseDir, outside qg's own "qg-worktree-<repoKey>" subtree, must never
-// be pruned even though it is technically inside baseDir.
 func TestCleanIgnoresWorktreeOutsideOwnedSubtree(t *testing.T) {
 	tempDir := t.TempDir()
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1834,7 +1564,7 @@ func TestCleanIgnoresWorktreeOutsideOwnedSubtree(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + manualPath + "\n"},
-			{ExitCode: 0}, // worktree prune
+			{ExitCode: 0},
 		},
 	}
 
@@ -1849,10 +1579,6 @@ func TestCleanIgnoresWorktreeOutsideOwnedSubtree(t *testing.T) {
 	}
 }
 
-// A worktree with a stale top-level mtime but uncommitted or untracked
-// changes must not be force-removed: a task can hold live work in a worktree
-// while waiting on a model, network, or user for far longer than the
-// staleness window, without ever writing to the tree again in that time.
 func TestCleanSkipsDirtyStaleWorktree(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -1874,10 +1600,9 @@ func TestCleanSkipsDirtyStaleWorktree(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
 			{Stdout: repoRoot},
-			// Main worktree must be listed first: Clean keys repoDir off entries[0].
 			{Stdout: "worktree " + repoRoot + "\nworktree " + dirtyPath + "\n"},
-			{Stdout: " M internal/pkg/handler.go\n"}, // status --porcelain: dirty
-			{ExitCode: 0},                            // worktree prune
+			{Stdout: " M internal/pkg/handler.go\n"},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1885,7 +1610,6 @@ func TestCleanSkipsDirtyStaleWorktree(t *testing.T) {
 		t.Fatalf("Clean failed: %v", err)
 	}
 
-	// Prove the dirty status probe actually ran (the guard under test).
 	if got, want := runner.firstStatusCommand(), "git status --porcelain"; got != want {
 		t.Fatalf("status call = %q, want %q", got, want)
 	}
@@ -1899,9 +1623,6 @@ func TestCleanSkipsDirtyStaleWorktree(t *testing.T) {
 	}
 }
 
-// An inspection failure (git status errors out) must fail closed: treat the
-// worktree as dirty rather than clean, so a broken status check can never
-// authorize a forced removal.
 func TestWorktreeIsDirtyFailsClosedOnInspectionError(t *testing.T) {
 	runner := &fakeRunner{results: []CommandResult{{ExitCode: 1, Stderr: "fatal: not a git repository"}}}
 	if !worktreeIsDirty(context.Background(), runner.Run, t.TempDir(), true) {
@@ -1964,8 +1685,8 @@ func TestCleanUnlocksExpiredLeaseBeforePruningMissingDir(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + missingPath + "\nlocked " + leaseReason(deadPID) + "\n"},
-			{ExitCode: 0}, // unlock
-			{ExitCode: 0}, // prune
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -1990,8 +1711,6 @@ func TestCleanUnlocksExpiredLeaseBeforePruningMissingDir(t *testing.T) {
 	}
 }
 
-// A failed unlock on a missing expired lease must surface as an error and must
-// not run prune for that entry, or the lock survives silently forever.
 func TestCleanReportsUnlockErrorForMissingExpiredLease(t *testing.T) {
 	deadPID := deadProcessPID(t)
 	tempDir := physicalTestPath(t, t.TempDir())
@@ -2007,8 +1726,8 @@ func TestCleanReportsUnlockErrorForMissingExpiredLease(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + missingPath + "\nlocked " + leaseReason(deadPID) + "\n"},
-			{ExitCode: 128, Stderr: "fatal: unable to unlock"}, // unlock fails
-			{ExitCode: 0}, // final worktree prune (after the loop)
+			{ExitCode: 128, Stderr: "fatal: unable to unlock"},
+			{ExitCode: 0},
 		},
 	}
 
@@ -2016,8 +1735,6 @@ func TestCleanReportsUnlockErrorForMissingExpiredLease(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "recover expired lease") {
 		t.Fatalf("Clean error = %v, want recover expired lease failure", err)
 	}
-	// Per-entry prune after unlock must be skipped when unlock fails. The
-	// trailing prune at the end of Clean still runs once.
 	pruneCalls := 0
 	for _, call := range runner.calls {
 		if len(call.args) >= 2 && call.args[0] == "worktree" && call.args[1] == "prune" {
@@ -2032,7 +1749,7 @@ func TestCleanReportsUnlockErrorForMissingExpiredLease(t *testing.T) {
 func TestPreserveUnreachableWorktreeHeadSkipsUnbornHEAD(t *testing.T) {
 	runner := &fakeRunner{
 		results: []CommandResult{
-			{ExitCode: 1}, // rev-parse --verify --quiet HEAD: unborn
+			{ExitCode: 1},
 		},
 	}
 	if err := preserveUnreachableWorktreeHead(context.Background(), runner.Run, "/repo", "/wt"); err != nil {
@@ -2068,7 +1785,6 @@ func TestCleanMigratesAndReclaimsLegacyZeroWorktrees(t *testing.T) {
 	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Note: plantOwnershipMarker is explicitly NOT called here, simulating a pre-upgrade worktree
 	twoDaysAgo := time.Now().Add(-48 * time.Hour)
 	if err := filepath.WalkDir(legacyPath, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
@@ -2084,11 +1800,11 @@ func TestCleanMigratesAndReclaimsLegacyZeroWorktrees(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + legacyPath + "\n"},
-			{ExitCode: 0},               // status --porcelain --ignored: clean (legacy gets includeIgnored)
-			{Stdout: "deadbeef"},        // rev-parse --verify --quiet HEAD
-			{Stdout: "refs/heads/main"}, // for-each-ref --contains (reachable)
-			{ExitCode: 0},               // worktree remove --force
-			{ExitCode: 0},               // worktree prune
+			{ExitCode: 0},
+			{Stdout: "deadbeef"},
+			{Stdout: "refs/heads/main"},
+			{ExitCode: 0},
+			{ExitCode: 0},
 		},
 	}
 
@@ -2096,8 +1812,6 @@ func TestCleanMigratesAndReclaimsLegacyZeroWorktrees(t *testing.T) {
 		t.Fatalf("Clean failed: %v", err)
 	}
 
-	// Legacy unlocked worktrees must use --ignored: they predate Release, so
-	// unlocked is not a completion signal.
 	if got, want := runner.firstStatusCommand(), "git status --porcelain --ignored"; got != want {
 		t.Fatalf("status call = %q, want %q (legacy dirty probe must count ignored files)", got, want)
 	}
@@ -2112,9 +1826,6 @@ func TestCleanMigratesAndReclaimsLegacyZeroWorktrees(t *testing.T) {
 	}
 }
 
-// TestCleanSkipsLegacyWorktreeWithIgnoredData: a pre-upgrade unlocked worktree
-// with only gitignored contents (.env, node_modules) must not be force-removed.
-// Clean used to probe without --ignored first and treated legacy as released.
 func TestCleanSkipsLegacyWorktreeWithIgnoredData(t *testing.T) {
 	tempDir := physicalTestPath(t, t.TempDir())
 	baseDir := filepath.Join(tempDir, "qg-worktrees")
@@ -2143,8 +1854,8 @@ func TestCleanSkipsLegacyWorktreeWithIgnoredData(t *testing.T) {
 		results: []CommandResult{
 			{Stdout: repoRoot},
 			{Stdout: "worktree " + repoRoot + "\nworktree " + legacyPath + "\n"},
-			{Stdout: "!! .env\n"}, // status --porcelain --ignored: ignored residue
-			{ExitCode: 0},         // worktree prune
+			{Stdout: "!! .env\n"},
+			{ExitCode: 0},
 		},
 	}
 
@@ -2158,5 +1869,70 @@ func TestCleanSkipsLegacyWorktreeWithIgnoredData(t *testing.T) {
 		if len(call.args) >= 2 && call.args[0] == "worktree" && call.args[1] == "remove" {
 			t.Fatalf("Clean must not remove a legacy worktree with ignored data, calls=%#v", runner.calls)
 		}
+	}
+}
+
+// Prepare must persist the ownership marker inside the worktree's own git
+// admin directory (`git rev-parse --absolute-git-dir`), never as
+// <target>/qg-owner in the working tree: a marker in the tree would show up
+// as untracked noise and defeat Clean's dirty check (or need a .gitignore
+// entry this package has no business adding to a caller's repository).
+// This exercises the real git binary so the admin-dir resolution is the one
+// git itself reports, not a fixture path.
+func TestPrepareWritesOwnershipMarkerIntoGitAdminDir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := physicalTestPath(t, t.TempDir())
+	base := physicalTestPath(t, t.TempDir())
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				t.Fatalf("git %v: %v\n%s", args, err, string(ee.Stderr))
+			}
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return string(out)
+	}
+	run(root, "init", "--quiet")
+	run(root, "config", "user.email", "qg@example.com")
+	run(root, "config", "user.name", "qg")
+	if err := os.WriteFile(filepath.Join(root, "file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(root, "add", "file")
+	run(root, "commit", "--quiet", "-m", "initial")
+
+	result, err := Prepare(context.Background(), Options{
+		Cwd:     root,
+		Name:    "marker-spot",
+		BaseDir: base,
+		Now:     fixedTime("2026-06-05T10:30:00Z"),
+		RunGit:  defaultRunGit,
+	})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	target := physicalTestPath(t, result.Path)
+
+	// The marker must NOT live in the working tree.
+	if _, err := os.Stat(filepath.Join(target, zeroOwnerMarkerFile)); !os.IsNotExist(err) {
+		t.Fatalf("qg-owner must not exist in the working tree: %v", err)
+	}
+	// It must live exactly where git says the admin dir is.
+	gitDir, err := filepath.EvalSymlinks(strings.TrimSpace(run(target, "rev-parse", "--absolute-git-dir")))
+	if err != nil {
+		t.Fatalf("resolve admin dir: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(gitDir, zeroOwnerMarkerFile))
+	if err != nil {
+		t.Fatalf("read marker from admin dir %q: %v", gitDir, err)
+	}
+	if string(content) != zeroOwnerMarkerContent {
+		t.Fatalf("marker content = %q, want %q", content, zeroOwnerMarkerContent)
 	}
 }

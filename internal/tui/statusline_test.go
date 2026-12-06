@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// Without customization the status line must render byte for byte like the
-// built-in one, at every width tier. This pins the default; the custom path
-// below must never alter it.
 func TestStatusLineDefaultIdentical(t *testing.T) {
 	for _, width := range []int{40, 58, 80, 110, 200} {
 		plain := limeTestModel()
@@ -24,8 +21,6 @@ func TestStatusLineDefaultIdentical(t *testing.T) {
 	}
 }
 
-// A custom layout renders the configured ids left and right with the
-// configured separator. Unknown ids are skipped (validation reports them).
 func TestStatusLineCustomLayout(t *testing.T) {
 	m := limeTestModel()
 	m.gitBranch = "main"
@@ -44,9 +39,6 @@ func TestStatusLineCustomLayout(t *testing.T) {
 	}
 }
 
-// The external command's cached output appends as its own footer lines after
-// the field lines, three lines total. A failure mark shows only when there is
-// no cached output to keep.
 func TestStatusLineCustomAppendsCommandOutput(t *testing.T) {
 	m := limeTestModel()
 	m.statuslineCfg = config.StatusLineConfig{
@@ -84,8 +76,6 @@ func TestStatusLineCustomMultiline(t *testing.T) {
 	}
 }
 
-// Only registered ids validate; the reporter names every unknown id so
-// /statusline can show one actionable warning.
 func TestStatusLineFieldValidation(t *testing.T) {
 	for _, id := range []string{"mode", "effort", "voice", "background", "goal", "loop", "context", "branch", "update", "cwd", "cache", "model", "speed", "cost", "time"} {
 		if !statuslineFieldKnown(id) {
@@ -104,8 +94,6 @@ func TestStatusLineFieldValidation(t *testing.T) {
 	}
 }
 
-// The cost segment sums priced BRL usage events across the session (resume
-// included); USD and malformed amounts never inflate it.
 func TestSessionCostBRL(t *testing.T) {
 	m := limeTestModel()
 	m.sessionEvents = []sessions.Event{
@@ -187,7 +175,6 @@ func TestStatusLineCustomShowsMissingNoticesOnOwnLine(t *testing.T) {
 }
 
 func TestStatusLineCustomKeepsIncludedNoticeFieldsUnchanged(t *testing.T) {
-	// Update notice already included in layout stays single-line, byte-identical.
 	withUpdate := limeTestModel()
 	withUpdate.statuslineCfg = config.StatusLineConfig{
 		Lines: []config.StatusLineLine{{Left: []string{"mode"}, Right: []string{"update"}}},
@@ -198,7 +185,6 @@ func TestStatusLineCustomKeepsIncludedNoticeFieldsUnchanged(t *testing.T) {
 		t.Fatalf("layout including update should stay 1 line with update in place, got %d:\n%s", len(gotUpdate), strings.Join(gotUpdate, "\n"))
 	}
 
-	// Voice field already included in layout renders download in-place without extra line.
 	withVoice := limeTestModel()
 	withVoice.statuslineCfg = config.StatusLineConfig{
 		Lines: []config.StatusLineLine{{Left: []string{"mode", "voice"}}},
@@ -212,7 +198,6 @@ func TestStatusLineCustomKeepsIncludedNoticeFieldsUnchanged(t *testing.T) {
 		t.Fatalf("layout including voice should render download in-place on 1 line, got %d:\n%s", len(gotVoice), strings.Join(gotVoice, "\n"))
 	}
 
-	// Loop field already included in layout renders active loop in-place without extra line.
 	withLoop := limeTestModel()
 	withLoop.statuslineCfg = config.StatusLineConfig{
 		Lines: []config.StatusLineLine{{Left: []string{"mode", "loop"}}},

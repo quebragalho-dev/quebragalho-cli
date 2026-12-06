@@ -9,14 +9,8 @@ import (
 	"time"
 )
 
-// macOSLikeBudget is the real macOS ceiling: `security -i` reads at most 4095
-// bytes of command line, and the fake charges the account name against it the
-// way the real command line does.
 const macOSLikeBudget = 4095
 
-// bigToken builds a credential the size of a real OIDC login (a JWT access
-// token, an ID token, and an opaque refresh token), which is what pushes the
-// combined blob past a single keychain entry.
 func bigToken(seed string) Token {
 	return Token{
 		AccessToken:  strings.Repeat(seed, 1200),
@@ -77,9 +71,6 @@ func manifestOf(t *testing.T, kr *fakeKR) keyringManifest {
 	return manifest
 }
 
-// TestStoreKeyringSavesSecondLoginOverEntryLimit is the regression: two OIDC
-// logins do not fit one macOS keychain entry, and storing the blob as a single
-// entry made the second Save fail outright with nothing persisted.
 func TestStoreKeyringSavesSecondLoginOverEntryLimit(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -105,12 +96,7 @@ func TestStoreKeyringSavesSecondLoginOverEntryLimit(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringChunkSizingSurvivesLongerChunkAccounts pins the reason chunks
-// are sized against the highest possible index: on macOS the account shares the
-// command line with the secret, so a budget taken from chunk 0 overflows once
-// the index grows a digit.
 func TestStoreKeyringChunkSizingSurvivesLongerChunkAccounts(t *testing.T) {
-	// A tiny budget forces enough chunks that the index reaches two digits.
 	kr := newCappedFakeKR(keyringMinChunkLen + len(keyringAccount) + 8)
 	s := newCappedKeyringStore(t, kr)
 
@@ -125,9 +111,6 @@ func TestStoreKeyringChunkSizingSurvivesLongerChunkAccounts(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringChunkedReadRejectsMissingChunk covers a torn read: a chunk the
-// manifest names is gone, which must be reported rather than decoded as a
-// truncated blob.
 func TestStoreKeyringChunkedReadRejectsMissingChunk(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -144,10 +127,6 @@ func TestStoreKeyringChunkedReadRejectsMissingChunk(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringChunkedReadRejectsTruncatedChunk covers the corruption that
-// motivated chunking in the first place: `security -i` splits an overlong line
-// into two commands instead of refusing it, so a chunk can come back short. The
-// digest has to catch that even when the result is still valid base64.
 func TestStoreKeyringChunkedReadRejectsTruncatedChunk(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -157,7 +136,6 @@ func TestStoreKeyringChunkedReadRejectsTruncatedChunk(t *testing.T) {
 	manifest := manifestOf(t, kr)
 	account := kr.chunkAccounts(manifest.live)[0]
 	key := keyringService + "/" + account
-	// Drop a whole base64 quantum so the concatenation still decodes cleanly.
 	kr.data[key] = kr.data[key][:len(kr.data[key])-4]
 
 	_, _, err := s.Load(ProviderKey("first"))
@@ -169,9 +147,6 @@ func TestStoreKeyringChunkedReadRejectsTruncatedChunk(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringWriteCommitsOnlyAtTheManifest asserts the commit point: a
-// write that dies while filling chunks must leave the previous generation
-// readable, because the manifest still names it.
 func TestStoreKeyringWriteCommitsOnlyAtTheManifest(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -180,8 +155,6 @@ func TestStoreKeyringWriteCommitsOnlyAtTheManifest(t *testing.T) {
 
 	before := manifestOf(t, kr)
 	boom := errors.New("keychain is locked")
-	// Fail the second chunk of whichever generation the next write targets, so
-	// the write dies partway through filling it.
 	kr.failSet = func(account string) error {
 		if strings.HasSuffix(account, ".1") {
 			return boom
@@ -205,10 +178,6 @@ func TestStoreKeyringWriteCommitsOnlyAtTheManifest(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringWriteFailsOnFinalManifestPublication asserts that when the
-// final manifest publication fails after all chunk writes succeed, the previous
-// manifest and committed blob remain readable, the new login is not visible,
-// and the target generation's written accounts remain tracked for cleanup.
 func TestStoreKeyringWriteFailsOnFinalManifestPublication(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -218,8 +187,6 @@ func TestStoreKeyringWriteFailsOnFinalManifestPublication(t *testing.T) {
 	before := manifestOf(t, kr)
 	boom := errors.New("keychain is locked on manifest publish")
 
-	// Allow reservation and chunk writes to succeed, but fail when publishing
-	// the final manifest with next.live.
 	anchorSets := 0
 	kr.failSet = func(account string) error {
 		if account == keyringAccount {
@@ -255,14 +222,10 @@ func TestStoreKeyringWriteFailsOnFinalManifestPublication(t *testing.T) {
 	}
 	assertNoStrayChunks(t, kr, after)
 
-	// A subsequent write successfully cleans up the orphaned generation chunks
 	mustSave(t, s, "fourth", bigToken("d"))
 	assertNoStrayChunks(t, kr, manifestOf(t, kr))
 }
 
-// TestStoreKeyringAlternatesGenerationsAndRetiresTheOld covers the ping-pong:
-// each write lands in the generation that is not live, and the retired one is
-// removed so a previous login's tokens do not linger in the keychain.
 func TestStoreKeyringAlternatesGenerationsAndRetiresTheOld(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -282,8 +245,6 @@ func TestStoreKeyringAlternatesGenerationsAndRetiresTheOld(t *testing.T) {
 		if left := kr.chunkAccounts(retired); len(left) != 0 {
 			t.Errorf("round %d: retired generation %q still holds %v", round, retired, left)
 		}
-		// The retired count deliberately stays in the manifest. Over-stating is
-		// the safe direction, so the invariant to hold is the one-sided one.
 		assertNoStrayChunks(t, kr, manifest)
 	}
 	if len(seen) != 2 {
@@ -291,9 +252,6 @@ func TestStoreKeyringAlternatesGenerationsAndRetiresTheOld(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringGrowsIntoChunksAndShrinksBack covers both layout transitions,
-// including that shrinking below the cap removes the chunks rather than
-// stranding a logged-out provider's tokens in the keychain.
 func TestStoreKeyringGrowsIntoChunksAndShrinksBack(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -331,9 +289,6 @@ func TestStoreKeyringGrowsIntoChunksAndShrinksBack(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringUnboundedBackendNeverChunks pins that a backend without a
-// size limit (Linux secret-tool reads the secret from stdin) keeps the original
-// single-entry form, so nothing about its stored layout changes.
 func TestStoreKeyringUnboundedBackendNeverChunks(t *testing.T) {
 	kr := newFakeKR()
 	s := newCappedKeyringStore(t, kr)
@@ -349,9 +304,6 @@ func TestStoreKeyringUnboundedBackendNeverChunks(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringReadsLegacyWholeEntry covers the upgrade path: a blob written
-// by a build that only knew the single-entry layout is still read, without a
-// migration step.
 func TestStoreKeyringReadsLegacyWholeEntry(t *testing.T) {
 	kr := newFakeKR()
 	legacy := newCappedKeyringStore(t, kr)
@@ -386,10 +338,6 @@ func TestParseKeyringManifestRejectsMalformed(t *testing.T) {
 	}
 }
 
-// assertNoStrayChunks checks the invariant the whole cleanup design rests on:
-// the manifest may over-state how many chunks a generation holds (a later write
-// deletes the excess) but must never under-state it, because an uncounted chunk
-// is a fragment of a token blob nothing will ever delete.
 func assertNoStrayChunks(t *testing.T, kr *fakeKR, manifest keyringManifest) {
 	t.Helper()
 	for _, family := range []string{keyringChunkFamilyA, keyringChunkFamilyB} {
@@ -416,13 +364,7 @@ func assertNoStrayChunks(t *testing.T, kr *fakeKR, manifest keyringManifest) {
 	}
 }
 
-// TestStoreKeyringReservesChunkRangeBeforeFilling covers the failure path the
-// reservation exists for: a write that dies partway through filling a longer
-// generation must still leave those chunks counted, so the next write deletes
-// them instead of stranding token material in the keychain.
 func TestStoreKeyringReservesChunkRangeBeforeFilling(t *testing.T) {
-	// A small per-entry budget makes the token blob span many chunks, so a
-	// failure can land in the middle of one generation.
 	kr := newCappedFakeKR(keyringMinChunkLen + len(keyringAccount) + 40)
 	s := newCappedKeyringStore(t, kr)
 	mustSave(t, s, "first", bigToken("a"))
@@ -454,8 +396,6 @@ func TestStoreKeyringReservesChunkRangeBeforeFilling(t *testing.T) {
 	}
 	assertNoStrayChunks(t, kr, interrupted)
 
-	// A later, much smaller write into the same generation must reclaim every
-	// chunk the interrupted one left behind.
 	if _, err := s.Delete(ProviderKey("first")); err != nil {
 		t.Fatalf("Delete(first): %v", err)
 	}
@@ -463,17 +403,11 @@ func TestStoreKeyringReservesChunkRangeBeforeFilling(t *testing.T) {
 	assertNoStrayChunks(t, kr, manifestOf(t, kr))
 }
 
-// TestStoreKeyringSweepsStrayChunksOnFirstGrowth covers the one transition the
-// reservation cannot protect: while the anchor still holds the whole blob there
-// is no manifest to reserve into, because writing one would destroy the only
-// copy. Chunks left by an interrupted shrink are swept instead.
 func TestStoreKeyringSweepsStrayChunksOnFirstGrowth(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
 	mustSave(t, s, "small", Token{AccessToken: "short"})
 
-	// Stand in for a shrink whose cleanup was interrupted: the anchor holds a
-	// whole blob, but a previous chunked generation is still on disk.
 	strays := []string{keyringAccount + ".a.3", keyringAccount + ".a.7"}
 	for _, account := range strays {
 		kr.data[keyringService+"/"+account] = "c3RhbGUtdG9rZW4tbWF0ZXJpYWw="
@@ -490,9 +424,6 @@ func TestStoreKeyringSweepsStrayChunksOnFirstGrowth(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringReaderDoesNotBlockOrMissDuringSlowWriter verifies that readers
-// (Load, Status, FirstStored) executing concurrently with a slow writer holding
-// the cross-process lock do not block or treat contention as a missing credential.
 func TestStoreKeyringReaderDoesNotBlockOrMissDuringSlowWriter(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -512,8 +443,6 @@ func TestStoreKeyringReaderDoesNotBlockOrMissDuringSlowWriter(t *testing.T) {
 	mustSave(t, writer, "first", bigToken("a"))
 	mustSave(t, writer, "second", bigToken("b"))
 
-	// Manually acquire the lock to simulate writer holding the lock across
-	// manifest commit and chunk rotation.
 	lockPath := writer.blob.(keyringBlob).lockPath
 	unlock, err := acquireFileLock(lockPath, time.Now)
 	if err != nil {
@@ -531,10 +460,8 @@ func TestStoreKeyringReaderDoesNotBlockOrMissDuringSlowWriter(t *testing.T) {
 		done <- loadResult{tok: tok, ok: ok, err: err}
 	}()
 
-	// Brief pause to ensure reader goroutine has entered acquireFileLock contention loop.
 	time.Sleep(50 * time.Millisecond)
 
-	// Release lock; reader must acquire lock and complete.
 	unlock()
 
 	select {
@@ -563,11 +490,6 @@ func TestStoreKeyringReaderDoesNotBlockOrMissDuringSlowWriter(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringSharedLockAcrossDifferentEnvironmentRoots is the regression for
-// split lock domains when processes run with different QG_OAUTH_TOKENS_PATH,
-// FilePath, or XDG_CONFIG_HOME. Because the OS keychain is single-domain for the
-// user ("qg"/"oauth-tokens"), all stores must share the same lock file so
-// concurrent writes and manifest rotations remain strictly serialized.
 func TestStoreKeyringSharedLockAcrossDifferentEnvironmentRoots(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
@@ -614,8 +536,6 @@ func TestStoreKeyringSharedLockAcrossDifferentEnvironmentRoots(t *testing.T) {
 
 	mustSave(t, storeA, "keyA", bigToken("a"))
 
-	// Force overlapping save/save: write from storeB and storeA consecutively,
-	// verifying both updates are preserved and readable by either store.
 	if err := storeB.Save(ProviderKey("keyB"), bigToken("b")); err != nil {
 		t.Fatalf("storeB.Save: %v", err)
 	}
@@ -633,11 +553,6 @@ func TestStoreKeyringSharedLockAcrossDifferentEnvironmentRoots(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks is the regression for
-// P1: during the first migration from a whole-entry layout to a chunked layout,
-// if a chunk write fails partway through, the written chunks must be cleaned up
-// so future small saves (which do not sweep chunk ranges) do not leave orphaned
-// token material in the keychain.
 func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -649,7 +564,6 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 	}
 	mustSave(t, s, "small", smallToken)
 
-	// Verify initial store is a single whole entry (not chunked).
 	head, ok, err := kr.Get(keyringService, keyringAccount)
 	if err != nil || !ok {
 		t.Fatalf("initial Get failed: %v", err)
@@ -658,7 +572,6 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 		t.Fatal("initial small save unexpectedly created a manifest")
 	}
 
-	// Inject failure on writing the second chunk during the first oversized save.
 	boom := errors.New("keychain write failed on chunk 1")
 	kr.failSet = func(account string) error {
 		if strings.HasSuffix(account, "."+keyringChunkFamilyA+".1") {
@@ -667,7 +580,6 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 		return nil
 	}
 
-	// Try saving an oversized token (triggering first migration to chunked layout).
 	hugeToken := bigToken("x")
 	hugeToken.AccessToken = strings.Repeat("x", 4000)
 	if err := s.Save(ProviderKey("big"), hugeToken); !errors.Is(err, boom) {
@@ -675,12 +587,10 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 	}
 	kr.failSet = nil
 
-	// Verify the original small token remains intact and readable.
 	if got := mustLoad(t, s, "small"); got.AccessToken != smallToken.AccessToken {
 		t.Fatalf("small token was damaged by failed migration: %v", got)
 	}
 
-	// Verify no chunks survived in either chunk family.
 	if chunksA := kr.chunkAccounts(keyringChunkFamilyA); len(chunksA) != 0 {
 		t.Fatalf("chunks for family A survived failed first migration: %v", chunksA)
 	}
@@ -688,7 +598,6 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 		t.Fatalf("chunks for family B survived failed first migration: %v", chunksB)
 	}
 
-	// A subsequent small save succeeds and stays whole without strays.
 	mustSave(t, s, "small2", smallToken)
 	if chunksA := kr.chunkAccounts(keyringChunkFamilyA); len(chunksA) != 0 {
 		t.Fatalf("chunks for family A found after subsequent small save: %v", chunksA)
@@ -701,8 +610,6 @@ func TestStoreKeyringFirstMigrationFailureCleansUpWrittenChunks(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringFirstMigrationFinalManifestFailureCleansUpWrittenChunks verifies that
-// if the final manifest write fails during first migration, written chunks are removed.
 func TestStoreKeyringFirstMigrationFinalManifestFailureCleansUpWrittenChunks(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -729,21 +636,15 @@ func TestStoreKeyringFirstMigrationFinalManifestFailureCleansUpWrittenChunks(t *
 	}
 	kr.failSet = nil
 
-	// Verify original small token is still intact.
 	if got := mustLoad(t, s, "small"); got.AccessToken != smallToken.AccessToken {
 		t.Fatalf("small token was damaged by failed migration: %v", got)
 	}
 
-	// Verify all chunks in family A were cleaned up.
 	if chunksA := kr.chunkAccounts(keyringChunkFamilyA); len(chunksA) != 0 {
 		t.Fatalf("chunks for family A survived failed first migration: %v", chunksA)
 	}
 }
 
-// TestStoreKeyringCorruptStateActionableErrorAndRecovery verifies that corrupt
-// manifests, missing chunks, and digest mismatches fail closed with actionable
-// error messages naming the anchor and remediation command, and that Reset()
-// provides a full recovery path.
 func TestStoreKeyringCorruptStateActionableErrorAndRecovery(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -753,7 +654,6 @@ func TestStoreKeyringCorruptStateActionableErrorAndRecovery(t *testing.T) {
 
 	manifest := manifestOf(t, kr)
 
-	// 1. Missing chunk error test
 	firstChunk := keyringAccount + "." + manifest.live + ".0"
 	savedChunk := kr.data[keyringService+"/"+firstChunk]
 	delete(kr.data, keyringService+"/"+firstChunk)
@@ -772,10 +672,8 @@ func TestStoreKeyringCorruptStateActionableErrorAndRecovery(t *testing.T) {
 		t.Fatalf("Delete with missing chunk did not return actionable recovery error: %v", err)
 	}
 
-	// Restore chunk
 	kr.data[keyringService+"/"+firstChunk] = savedChunk
 
-	// 2. Digest mismatch test: modify one character in the chunk while keeping it valid base64
 	mutated := []byte(savedChunk)
 	if mutated[0] == 'A' {
 		mutated[0] = 'B'
@@ -788,7 +686,6 @@ func TestStoreKeyringCorruptStateActionableErrorAndRecovery(t *testing.T) {
 		t.Fatalf("Load with digest mismatch did not return actionable recovery error: %v", err)
 	}
 
-	// 3. Malformed manifest test
 	kr.data[keyringService+"/"+keyringAccount] = "zc1:invalid-manifest-data"
 	_, _, err = s.Load(ProviderKey("first"))
 	if err == nil || !strings.Contains(err.Error(), "malformed manifest") || !strings.Contains(err.Error(), "qg auth reset") {
@@ -798,36 +695,24 @@ func TestStoreKeyringCorruptStateActionableErrorAndRecovery(t *testing.T) {
 		t.Fatalf("Save with malformed manifest did not fail closed: %v", err)
 	}
 
-	// 4. Test recovery via Reset()
 	if err := s.Reset(); err != nil {
 		t.Fatalf("Reset() failed: %v", err)
 	}
 
-	// Verify all entries in fake keyring were purged.
 	if len(kr.data) != 0 {
 		t.Fatalf("Reset did not clear all keyring entries, remaining: %v", kr.data)
 	}
 
-	// 5. Fresh save and load after reset succeeds
 	mustSave(t, s, "fresh", bigToken("e"))
 	if got := mustLoad(t, s, "fresh"); got.AccessToken != bigToken("e").AccessToken {
 		t.Fatalf("fresh load after reset returned %v", got)
 	}
 }
 
-// TestStoreKeyringShrinkResidueIsReclaimedOnRegrowth is the regression for a
-// retired generation orphaned permanently. Cleanup is hygiene rather than
-// correctness only while a manifest exists to state the counts; writeWhole
-// replaces the anchor with the blob and the counts go with it. A shrink whose
-// delete of the retired generation fails therefore leaves chunks that the next
-// growth would never sweep, because that growth only ever targets family A.
-// The token material in them would sit in the keychain for good.
 func TestStoreKeyringShrinkResidueIsReclaimedOnRegrowth(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
 
-	// Grow until family B is the live generation, so a shrink from here is the
-	// one that retires it.
 	mustSave(t, s, "first", bigToken("a"))
 	mustSave(t, s, "second", bigToken("b"))
 	mustSave(t, s, "third", bigToken("c"))
@@ -835,8 +720,6 @@ func TestStoreKeyringShrinkResidueIsReclaimedOnRegrowth(t *testing.T) {
 		t.Fatalf("live generation = %q, want %q", live, keyringChunkFamilyB)
 	}
 
-	// Shrink back to a whole entry with a keychain that refuses to remove
-	// family B, the generation being retired on the way down.
 	kr.failDelete = func(account string) error {
 		if strings.HasPrefix(account, keyringAccount+"."+keyringChunkFamilyB+".") {
 			return errors.New("keychain busy")
@@ -857,8 +740,6 @@ func TestStoreKeyringShrinkResidueIsReclaimedOnRegrowth(t *testing.T) {
 		t.Fatal("setup did not strand any family-B chunks")
 	}
 
-	// Grow back into the chunked layout. This is the only sweep that can still
-	// reach the stranded generation, because the manifest that named it is gone.
 	mustSave(t, s, "fourth", bigToken("d"))
 
 	manifest := manifestOf(t, kr)
@@ -874,10 +755,6 @@ func TestStoreKeyringShrinkResidueIsReclaimedOnRegrowth(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringFirstMigrationRollbackFailurePreservesReclaimableCleanup tests that
-// if first-migration chunk write fails and compensating deletion also fails, the
-// cleanup error is joined into the return error and cleanup state is durably recorded
-// such that a subsequent small save reclaims the stranded chunks.
 func TestStoreKeyringFirstMigrationRollbackFailurePreservesReclaimableCleanup(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	s := newCappedKeyringStore(t, kr)
@@ -889,7 +766,6 @@ func TestStoreKeyringFirstMigrationRollbackFailurePreservesReclaimableCleanup(t 
 	}
 	mustSave(t, s, "small", smallToken)
 
-	// Inject failure on writing chunk 1, AND failure on deleting chunk 0 during rollback.
 	writeBoom := errors.New("keychain write failed on chunk 1")
 	deleteBoom := errors.New("keychain delete failed on chunk 0 during rollback")
 	kr.failSet = func(account string) error {
@@ -918,24 +794,19 @@ func TestStoreKeyringFirstMigrationRollbackFailurePreservesReclaimableCleanup(t 
 		t.Errorf("expected error to join rollback cleanup failure: %v", err)
 	}
 
-	// Verify the original small token is still intact and readable.
 	if got := mustLoad(t, s, "small"); got.AccessToken != smallToken.AccessToken {
 		t.Fatalf("small token was damaged by failed migration: %v", got)
 	}
 
-	// Clear failure hooks.
 	kr.failSet = nil
 	kr.failDelete = nil
 
-	// Verify chunk 0 was stranded initially.
 	if chunksA := kr.chunkAccounts(keyringChunkFamilyA); len(chunksA) != 1 {
 		t.Fatalf("expected 1 stranded chunk in family A before cleanup, got %v", chunksA)
 	}
 
-	// Perform a subsequent small save (which uses writeWhole).
 	mustSave(t, s, "small2", smallToken)
 
-	// Verify both families are now completely empty of chunks.
 	if chunksA := kr.chunkAccounts(keyringChunkFamilyA); len(chunksA) != 0 {
 		t.Fatalf("chunks for family A survived subsequent small save: %v", chunksA)
 	}
@@ -1018,9 +889,6 @@ func TestStoreKeyringCleanupPreservesChunksWithMalformedManifest(t *testing.T) {
 	}
 }
 
-// TestStoreKeyringResetIsBoundedByBackendAndManifest verifies that Reset only
-// issues the necessary delete operations according to backend capabilities and
-// known manifest layout.
 func TestStoreKeyringResetIsBoundedByBackendAndManifest(t *testing.T) {
 	t.Run("unbounded backend issues only anchor delete", func(t *testing.T) {
 		kr := newFakeKR()
@@ -1038,7 +906,6 @@ func TestStoreKeyringResetIsBoundedByBackendAndManifest(t *testing.T) {
 		for _, count := range kr.deletes {
 			totalDeletes += count
 		}
-		// On unbounded backend (Linux), at most anchor + cleanup marker = 2 deletes, not 129
 		if totalDeletes > 2 {
 			t.Errorf("unbounded reset performed %d delete calls, want <= 2", totalDeletes)
 		}
@@ -1066,7 +933,6 @@ func TestStoreKeyringResetIsBoundedByBackendAndManifest(t *testing.T) {
 		for _, count := range kr.deletes {
 			totalDeletes += count
 		}
-		// Chunk count + anchor + cleanup marker
 		if totalDeletes > expectedChunks+2 {
 			t.Errorf("manifest-bounded reset performed %d delete calls, want <= %d", totalDeletes, expectedChunks+2)
 		}
@@ -1077,7 +943,6 @@ func TestStoreKeyringSweepCleanupAccountBoundsAndValidatesMarker(t *testing.T) {
 	kr := newCappedFakeKR(macOSLikeBudget)
 	blob := keyringBlob{kr: kr, service: keyringService, account: keyringAccount}
 
-	// 1. Invalid family: must not delete any chunks, and marker is removed
 	kr.data[keyringService+"/"+blob.cleanupAccount()] = "invalid_family:5"
 	kr.deletes = map[string]int{}
 	blob.sweepCleanupAccount()
@@ -1085,11 +950,9 @@ func TestStoreKeyringSweepCleanupAccountBoundsAndValidatesMarker(t *testing.T) {
 		t.Errorf("expected only cleanup marker delete for invalid family, got %v", kr.deletes)
 	}
 
-	// 2. Count larger than keyringMaxChunks: must be clamped to keyringMaxChunks
 	kr.data[keyringService+"/"+blob.cleanupAccount()] = keyringChunkFamilyA + ":1000000"
 	kr.deletes = map[string]int{}
 	blob.sweepCleanupAccount()
-	// Should delete chunks 0..keyringMaxChunks-1 plus the cleanup marker
 	expectedDeletes := keyringMaxChunks + 1
 	totalDeletes := 0
 	for _, c := range kr.deletes {
@@ -1099,7 +962,6 @@ func TestStoreKeyringSweepCleanupAccountBoundsAndValidatesMarker(t *testing.T) {
 		t.Errorf("expected %d deletes (clamped to keyringMaxChunks + marker), got %d", expectedDeletes, totalDeletes)
 	}
 
-	// 3. Failed delete preserves the cleanup marker
 	failKR := &erroringFakeKR{
 		fakeKR:    newCappedFakeKR(macOSLikeBudget),
 		deleteErr: errors.New("keychain delete failure"),
@@ -1108,7 +970,6 @@ func TestStoreKeyringSweepCleanupAccountBoundsAndValidatesMarker(t *testing.T) {
 	failKR.data[keyringService+"/"+blobWithErr.cleanupAccount()] = keyringChunkFamilyA + ":3"
 	blobWithErr.sweepCleanupAccount()
 
-	// Marker must still be in keychain
 	if val, ok := failKR.data[keyringService+"/"+blobWithErr.cleanupAccount()]; !ok || val != keyringChunkFamilyA+":3" {
 		t.Errorf("expected cleanup marker preserved after delete failure, got %q, ok=%v", val, ok)
 	}

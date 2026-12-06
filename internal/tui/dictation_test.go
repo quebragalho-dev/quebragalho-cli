@@ -53,8 +53,6 @@ func TestDictationTranscribedSetupErrorGuides(t *testing.T) {
 }
 
 func TestDictationAuthErrorReopensKeyPrompt(t *testing.T) {
-	// A cloud auth failure should offer an inline key prompt for the current
-	// provider (preserving its model), not dead-end on "run qg auth".
 	m := model{}
 	m.dictation.cfg = config.STTConfig{Provider: config.STTProviderGroq, Model: "whisper-large-v3-turbo"}
 	m.dictation.saveKey = func(string, string) error { return nil }
@@ -111,19 +109,13 @@ func TestDictationStartedArmsRecording(t *testing.T) {
 	}
 }
 
-// TestStaleDictationStartedIgnoredWhileLive pins the session gate on batch
-// startup messages. A late Start() result after cancel must not reset() a
-// newer recording (success would leave dictStarting with no recorder; failure
-// would kill the live session).
 func TestStaleDictationStartedIgnoredWhileLive(t *testing.T) {
-	// Active recording on session 2.
 	m := model{}
 	m.dictation.sessionID = 2
 	m.dictation.phase = dictRecording
 	m.dictation.streaming = true
 	m.setComposerState(composerState{text: "live session text", cursor: len("live session text")})
 
-	// Stale failure from session 1 must not reset the live controller.
 	afterFail, _ := m.handleDictationStarted(dictationStartedMsg{
 		sessionID: 1,
 		err:       errors.New("mic busy from previous start"),
@@ -135,7 +127,6 @@ func TestStaleDictationStartedIgnoredWhileLive(t *testing.T) {
 		t.Fatal("stale start failure must not post an error notice")
 	}
 
-	// Stale success from session 1 must not leave the live session stuck mid-start.
 	m2 := model{}
 	m2.dictation.sessionID = 2
 	m2.dictation.phase = dictRecording
@@ -163,12 +154,10 @@ func TestDictationStreamingPartialReplacesRegion(t *testing.T) {
 	if m.composer.text != "note: the quick" {
 		t.Fatalf("after first partial: %q", m.composer.text)
 	}
-	// A longer cumulative partial replaces the previous region wholesale.
 	m = m.handleDictationPartial(sttPartialMsg{text: "the quick brown fox"})
 	if m.composer.text != "note: the quick brown fox" {
 		t.Fatalf("after second partial: %q", m.composer.text)
 	}
-	// Cancel discards the streamed region.
 	m2 := m.discardDictationRegion()
 	if m2.composer.text != "note:" {
 		t.Errorf("discard should restore original text, got %q", m2.composer.text)
@@ -176,15 +165,6 @@ func TestDictationStreamingPartialReplacesRegion(t *testing.T) {
 }
 
 func TestDictationCanceledStreamRaceDoesNotAutoSubmit(t *testing.T) {
-	// Esc can race an already-buffered realtime event: cancelDictation discards
-	// the live region and resets state synchronously, but the streaming
-	// goroutine's dictationTranscribedMsg (a nonempty compose() alongside
-	// context.Canceled) can still arrive afterward. With stt.autoSubmit on,
-	// that must never fall through to msg.submit and fire the composer's
-	// restored pre-existing text.
-	// Matching sessionID is required so this hits the context.Canceled branch
-	// rather than only the stale-session gate (session 0 after cancel would be
-	// dropped before that branch runs).
 	m := model{}
 	m.dictation.sessionID = 1
 	m.setComposerState(composerState{text: "existing prompt", cursor: len("existing prompt")})
@@ -201,7 +181,6 @@ func TestDictationCanceledStreamRaceDoesNotAutoSubmit(t *testing.T) {
 		t.Fatalf("cancel should restore the pre-existing composer text, got %q", m.composer.text)
 	}
 
-	// The already-buffered event's message arrives after the cancel above.
 	next, cmd := m.handleDictationTranscribed(dictationTranscribedMsg{
 		sessionID: m.dictation.sessionID,
 		text:      "half-formed transcript",
@@ -218,10 +197,6 @@ func TestDictationCanceledStreamRaceDoesNotAutoSubmit(t *testing.T) {
 	}
 }
 
-// TestStaleDictationPartialIgnoredWhileLive pins the session-ID gate on
-// handleDictationPartial while a new session is still recording. Cancel-then-
-// stale cases are already covered by the phase guard; this case needs a live
-// phase so only the session check drops the ghost partial.
 func TestStaleDictationPartialIgnoredWhileLive(t *testing.T) {
 	m := model{}
 	m.dictation.sessionID = 2
@@ -285,7 +260,6 @@ func TestDictationBatchCtxNonNil(t *testing.T) {
 	}
 }
 
-// transcribeBatchCtx mirrors the nil-guard in transcribeBatchCmd for testing.
 func transcribeBatchCtx(ctx context.Context) context.Context {
 	if ctx == nil {
 		return context.Background()
@@ -303,7 +277,6 @@ func transcriptHasText(m model, substr string) bool {
 }
 
 func TestWaveformRendersLevels(t *testing.T) {
-	// Higher levels render taller bars; the ring scrolls left as levels arrive.
 	var d dictationController
 	d.pushLevel(levelHeight(1.0)) // loud → tall
 	d.pushLevel(levelHeight(0.0)) // silent → short
@@ -311,7 +284,6 @@ func TestWaveformRendersLevels(t *testing.T) {
 	if len([]rune(bars)) != waveBarCount {
 		t.Errorf("waveform width = %d, want %d", len([]rune(bars)), waveBarCount)
 	}
-	// The newest (rightmost) bar reflects the last pushed level (silent → space/low).
 	runes := []rune(bars)
 	if runes[waveBarCount-1] != waveRunes[0] {
 		t.Errorf("last bar should be the silent level, got %q", string(runes[waveBarCount-1]))
@@ -345,23 +317,19 @@ func TestHandleRecTickOnlyAnimatesWhileRecording(t *testing.T) {
 }
 
 func TestCurrentModelLabel(t *testing.T) {
-	// Cloud provider + model.
 	d := dictationController{cfg: config.STTConfig{Provider: config.STTProviderGroq, Model: "whisper-large-v3-turbo"}}
 	if got := d.currentModelLabel(); got != "Groq whisper-large-v3-turbo" {
 		t.Errorf("groq label = %q", got)
 	}
-	// Cloud provider with default model.
 	d = dictationController{cfg: config.STTConfig{Provider: config.STTProviderOpenAI}}
 	if got := d.currentModelLabel(); got != "OpenAI whisper-1" {
 		t.Errorf("openai default label = %q", got)
 	}
-	// Local with a downloaded curated variant → "Local · <friendly name>".
 	kroko := dictation.ModelVariants()[0] // Kroko streaming
 	d = dictationController{cfg: config.STTConfig{Provider: config.STTProviderLocal, LocalModelPath: "/home/x/.config/qg/stt/" + kroko.DirName + "/sherpa-onnx-...-kroko"}}
 	if got := d.currentModelLabel(); got != "Local · "+kroko.Label {
 		t.Errorf("local kroko label = %q, want %q", got, "Local · "+kroko.Label)
 	}
-	// Local with no model.
 	d = dictationController{cfg: config.STTConfig{Provider: config.STTProviderLocal}}
 	if got := d.currentModelLabel(); got != "Local (sem modelo)" {
 		t.Errorf("no-model label = %q", got)
@@ -380,7 +348,6 @@ func TestStaleDictationCompletionIgnoredAfterCancel(t *testing.T) {
 		t.Fatalf("composer text = %q, want 'original composer text'", m.composer.text)
 	}
 
-	// Stale partial message from session 1 must be ignored
 	stalePartial := sttPartialMsg{
 		sessionID: 1,
 		text:      "stale partial that should be ignored",
@@ -415,12 +382,10 @@ func TestStaleDictationSessionZeroIgnoredAfterCancel(t *testing.T) {
 
 	m, _ = m.cancelDictation()
 
-	// Session 0 was reset to session 1
 	if m.dictation.sessionID != 1 {
 		t.Fatalf("dictation.sessionID = %d after cancel, want 1", m.dictation.sessionID)
 	}
 
-	// Stale partial from session 0 must be ignored
 	stalePartial := sttPartialMsg{
 		sessionID: 0,
 		text:      "stale partial from session 0",
@@ -430,7 +395,6 @@ func TestStaleDictationSessionZeroIgnoredAfterCancel(t *testing.T) {
 		t.Fatalf("composer text changed to %q after stale session 0 partial", mPartial.composer.text)
 	}
 
-	// Stale completion from session 0 must be ignored
 	staleMsg := dictationTranscribedMsg{
 		sessionID: 0,
 		text:      "stale completion from session 0",

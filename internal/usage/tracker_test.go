@@ -49,8 +49,6 @@ func TestTrackerRejectsInvalidUsageAndUnknownModels(t *testing.T) {
 }
 
 func TestTrackerRecordsUnknownModelWithUnknownCost(t *testing.T) {
-	// A model served by the gateway but missing from the curated catalog must
-	// not break usage reporting: tokens are counted, cost stays unknown (zero).
 	tracker := NewTracker(TrackerOptions{Now: fixedUsageClock("2026-06-04T13:00:00Z")})
 	record, err := tracker.Record(RecordInput{
 		ModelID: "future-model-9",

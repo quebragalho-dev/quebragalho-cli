@@ -16,9 +16,6 @@ import (
 
 const hookCaptureEnv = "HOOKCAPTURE_DIR"
 
-// TestHookCaptureMain is not a real test: when hookCaptureEnv is set the test
-// binary doubles as a hook command and stores its stdin payload in that
-// directory, so the tests below assert on exactly what a hook process receives.
 func TestHookCaptureMain(t *testing.T) {
 	dir := os.Getenv(hookCaptureEnv)
 	if dir == "" {
@@ -37,8 +34,6 @@ func TestHookCaptureMain(t *testing.T) {
 	os.Exit(0)
 }
 
-// capturingHooks wires a dispatcher that runs the capture helper for the given
-// events and returns the payloads received so far.
 func capturingHooks(t *testing.T, events ...hooks.Event) (*hooks.Dispatcher, func() []map[string]any) {
 	t.Helper()
 	exe, err := os.Executable()
@@ -226,7 +221,6 @@ func TestRunAskUserHookSuppressedInPlanModeAndWithoutHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Headless: no handler, so nobody waits and the hook must stay silent.
 	provider = providerCallingAskUserThenAnswer(`{"questions":[{"question":"Which?"}]}`, "ok")
 	if _, err := Run(context.Background(), "headless", provider, Options{Registry: registryWithAskUser(), Hooks: dispatcher}); err != nil {
 		t.Fatal(err)

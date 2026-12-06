@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// Converte URIs file:// da área de transferência (wl-paste/xclip text/uri-list)
-// em caminhos locais, decodificando %XX. Sem isso, um arquivo copiado no
-// gerenciador de arquivos chega como "file:///home/u/foto%20nova.png" e nunca
-// resolve para um anexo.
 func TestClipboardFileURLToPath(t *testing.T) {
 	type urlCase struct {
 		name   string
@@ -24,8 +20,6 @@ func TestClipboardFileURLToPath(t *testing.T) {
 		{name: "vazio", uri: ""},
 	}
 	if runtime.GOOS == "windows" {
-		// URIs de unidade: file:///C:/... decodifica com barra inicial sem
-		// volume, que o conversor tira antes da letra de unidade.
 		cases = append(cases,
 			urlCase{name: "unidade simples", uri: "file:///C:/Users/u/foto.png", want: "C:/Users/u/foto.png", wantOK: true},
 			urlCase{name: "espaco escapado", uri: "file:///C:/Users/u/foto%20nova.png", want: "C:/Users/u/foto nova.png", wantOK: true},
@@ -49,8 +43,6 @@ func TestClipboardFileURLToPath(t *testing.T) {
 	}
 }
 
-// O temporário do clipboard vive em pasta privada do qg (0700), não no /tmp
-// compartilhado: são bytes do usuário (prints podem conter dados sensíveis).
 func TestWriteClipboardTempPrivateDir(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -69,9 +61,6 @@ func TestWriteClipboardTempPrivateDir(t *testing.T) {
 		t.Fatalf("temporário fora da pasta privada do qg: %q", got)
 	}
 	if runtime.GOOS != "windows" {
-		// Bits de modo Unix não existem no Windows (ACLs não aparecem no
-		// FileMode): lá valem a pasta privada e o conteúdo íntegro, já
-		// conferidos neste teste.
 		if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o077 != 0 {
 			t.Fatalf("temporário com permissão aberta: %v (err=%v)", info, err)
 		}

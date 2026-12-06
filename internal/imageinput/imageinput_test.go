@@ -9,7 +9,6 @@ import (
 
 func TestLoadFileReadsAndNormalizes(t *testing.T) {
 	root := t.TempDir()
-	// 1x1 PNG (real PNG signature so http.DetectContentType returns image/png).
 	png := []byte{
 		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
 		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -25,7 +24,6 @@ func TestLoadFileReadsAndNormalizes(t *testing.T) {
 		t.Fatalf("write png: %v", err)
 	}
 
-	// Relative path resolves against workspaceRoot.
 	block, err := LoadFile("pic.png", root)
 	if err != nil {
 		t.Fatalf("LoadFile relative: %v", err)
@@ -37,7 +35,6 @@ func TestLoadFileReadsAndNormalizes(t *testing.T) {
 		t.Fatalf("Data length = %d, want %d", len(block.Data), len(png))
 	}
 
-	// Absolute path is used as-is.
 	if _, err := LoadFile(filepath.Join(root, "pic.png"), root); err != nil {
 		t.Fatalf("LoadFile absolute: %v", err)
 	}
@@ -73,8 +70,6 @@ func TestLoadFileRejectsNonRegular(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "adir"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	// A directory is non-regular like a FIFO/device; the guard must reject it
-	// before os.Open (a writerless FIFO would otherwise block the read forever).
 	_, err := LoadFile("adir", root)
 	if err == nil {
 		t.Fatal("expected error for a non-regular file")
@@ -87,7 +82,6 @@ func TestLoadFileRejectsNonRegular(t *testing.T) {
 func TestLoadFileOversizeRejected(t *testing.T) {
 	root := t.TempDir()
 	big := make([]byte, (10<<20)+1)
-	// Make it sniff as a GIF so size is the only failing condition.
 	copy(big, []byte("GIF89a"))
 	if err := os.WriteFile(filepath.Join(root, "big.gif"), big, 0o644); err != nil {
 		t.Fatalf("write big: %v", err)

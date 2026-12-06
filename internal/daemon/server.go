@@ -12,32 +12,18 @@ import (
 	"time"
 )
 
-// Server is the daemon control plane. Mirrors reference-daemon-code-agent-js/
-// supervisor.js (single-instance lock, status file, lifecycle) + the accept loop
-// that routes framed control requests to the SessionManager/Pool. It listens on
-// an owner-only local Unix socket and NEVER binds a TCP port.
 type Server struct {
 	opts      ServerOptions
 	startedAt time.Time
 
-	mu       sync.Mutex // guards listener + conns
-	listener net.Listener
-	conns    map[net.Conn]struct{} // open connections, closed on Shutdown so blocked reads return
-	lock     *fileLock
-	// runtimeRoot is retained for the full default-daemon lifecycle. Every file
-	// child is addressed relative to this capability; runtimeDir is used only to
-	// verify the unavoidable AF_UNIX pathname bind still names the same object.
-	runtimeRoot *os.Root
-	runtimeDir  string
-	// socketRoot captures the directory that actually received the pathname
-	// bind. It can differ from runtimeRoot only when the configured directory is
-	// exchanged in the final pre-bind window; retaining it makes rollback target
-	// the socket that was really created rather than re-resolving the pathname.
-	socketRoot *os.Root
-	socketName string
-	// statusRoot binds status publication and shutdown cleanup to the same
-	// directory object. statusCommitted is set only after this server publishes
-	// its document, so a failed startup never removes a previous daemon's status.
+	mu              sync.Mutex
+	listener        net.Listener
+	conns           map[net.Conn]struct{}
+	lock            *fileLock
+	runtimeRoot     *os.Root
+	runtimeDir      string
+	socketRoot      *os.Root
+	socketName      string
 	statusRoot      *os.Root
 	statusName      string
 	statusCommitted bool
@@ -50,26 +36,22 @@ type Server struct {
 	done         chan struct{}
 }
 
-// ServerOptions configures a Server.
 type ServerOptions struct {
-	Paths   Paths
-	Manager *SessionManager
-	Pool    *Pool
-	Version int
-	Now     func() time.Time
-	Log     func(string)
-	isAlive func(int) bool // test hook for the single-instance lock
-	// beforeStatusReplace, replaceStatusFile, and syncStatusParent are test hooks
-	// for the status-file commit boundary. nil selects production behavior.
+	Paths                Paths
+	Manager              *SessionManager
+	Pool                 *Pool
+	Version              int
+	Now                  func() time.Time
+	Log                  func(string)
+	isAlive              func(int) bool
 	beforeStatusReplace  func()
 	replaceStatusFile    func(root *os.Root, src, dst string) error
 	syncStatusParent     func(root *os.Root) error
-	afterRuntimeRootOpen func() // test hook at the default-root trust boundary
-	beforeSocketBind     func() // test hook before the final root verification
-	afterSocketPreflight func() // test hook in the unavoidable pathname-bind window
+	afterRuntimeRootOpen func()
+	beforeSocketBind     func()
+	afterSocketPreflight func()
 }
 
-// NewServer validates options and builds a Server.
 func NewServer(opts ServerOptions) (*Server, error) {
 	if opts.Manager == nil || opts.Pool == nil {
 		return nil, errors.New("daemon: server requires a Pool and SessionManager")
@@ -99,9 +81,6 @@ func (s *Server) logf(format string, args ...any) {
 	}
 }
 
-// Serve acquires the single-instance lock, binds the owner-only control socket,
-// writes the status file, and serves connections until Shutdown. It blocks. On
-// return it has released the lock and removed the socket/status files.
 func (s *Server) Serve() error {
 	if err := checkSocketPathLength(s.opts.Paths.Socket); err != nil {
 		return err
@@ -146,8 +125,6 @@ func (s *Server) Serve() error {
 	s.lock = lock
 	defer s.cleanup()
 
-	// A leftover socket file from an unclean exit would make Listen fail with
-	// "address already in use"; we hold the lock, so any socket here is stale.
 	if s.runtimeRoot != nil {
 		if err := s.runtimeRoot.Remove(filepath.Base(s.opts.Paths.Socket)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("daemon: remove stale control socket: %w", err)
@@ -188,9 +165,6 @@ func (s *Server) Serve() error {
 			return fmt.Errorf("daemon: bound control socket is outside the secured runtime directory")
 		}
 	}
-	// If Shutdown already fired during the bind window, close now and bail so a
-	// shutdown requested at startup is never lost (the accept loop would otherwise
-	// block forever waiting for a connection that never comes) (D4).
 	select {
 	case <-s.done:
 		_ = listener.Close()
@@ -213,9 +187,8 @@ func (s *Server) Serve() error {
 			select {
 			case <-s.done:
 				s.wg.Wait()
-				return nil // clean shutdown
+				return nil
 			default:
-				// Transient accept error during normal operation.
 				s.logf("accept error: %v", err)
 				return fmt.Errorf("daemon: accept: %w", err)
 			}
@@ -230,9 +203,6 @@ func (s *Server) Serve() error {
 	}
 }
 
-// trackConn registers an accepted connection so Shutdown can close it. If a
-// shutdown is already in progress it closes the connection immediately rather
-// than serving it.
 func (s *Server) trackConn(c net.Conn) {
 	s.mu.Lock()
 	select {
@@ -252,19 +222,14 @@ func (s *Server) untrackConn(c net.Conn) {
 	s.mu.Unlock()
 }
 
-// Shutdown stops accepting connections, cancels in-flight runs, drains the pool,
-// and removes the socket/lock/status files. Safe to call multiple times.
 func (s *Server) Shutdown() {
 	s.shutdownOnce.Do(func() {
 		close(s.done)
-		s.cancel() // stop in-flight pool runs
+		s.cancel()
 		s.mu.Lock()
 		if s.listener != nil {
 			_ = s.listener.Close()
 		}
-		// Close every open connection so a handler blocked on an idle/hostile
-		// client's read returns at once and wg.Wait() can finish — otherwise a single
-		// stalled connection wedges shutdown (and SIGTERM cleanup) forever (D3).
 		for c := range s.conns {
 			_ = c.Close()
 		}
@@ -369,29 +334,15 @@ func (s *Server) writeStatusFile() error {
 	return nil
 }
 
-// ServeConn runs the control protocol (handshake + one command) on an
-// already-established connection, reusing the exact local dispatch path. The
-// remote bridge calls it AFTER authenticating a TLS connection, so a remote
-// session is handled identically to a local one (same SessionManager/Pool, same
-// sandbox/risk model) — remote never bypasses the local controls. It closes conn.
 func (s *Server) ServeConn(conn net.Conn) {
-	// Track the conn so Shutdown can close it: the remote bridge enters here (not via
-	// the local accept loop), so without this a remote connection stalled in the
-	// pre-stream handshake read would survive Shutdown's conns-close sweep. (AUDIT-M8)
 	s.trackConn(conn)
 	defer s.untrackConn(conn)
 	s.handleConn(conn)
 }
 
-// handleConn performs the handshake then dispatches a single control command.
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 
-	// Bound the handshake (hello + first command). The remote bridge clears the conn
-	// deadline before handing off and the local socket sets none, so an idle/hostile
-	// peer that connects but never completes the exchange would otherwise pin a
-	// handler goroutine (and, on the bridge, a connection slot) forever. Cleared once
-	// the command is read, before the (long-lived) streaming phase. (AUDIT-M7, AUDIT-I1)
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 
 	hello, err := ReadControl(conn)
@@ -415,8 +366,6 @@ func (s *Server) handleConn(conn net.Conn) {
 	if err != nil {
 		return
 	}
-	// Handshake complete — the dispatched command may stream indefinitely, so drop
-	// the deadline before handing off.
 	_ = conn.SetDeadline(time.Time{})
 	switch cmd.Type {
 	case CtrlRun:
@@ -469,13 +418,8 @@ func (s *Server) handleAttach(conn net.Conn, cmd Ctrl) {
 	s.streamToClient(conn, sess, buffered, live)
 }
 
-// streamToClient writes the buffered history then live lines as CtrlData frames,
-// finishing with CtrlEnd (or CtrlError if the session failed). A write error
-// (client disconnected) ends the stream without affecting the session.
 func (s *Server) streamToClient(conn net.Conn, sess *Session, buffered []string, live <-chan string) {
 	for _, line := range buffered {
-		// Honor shutdown during history replay too: a large buffer would otherwise
-		// keep writing after Shutdown, delaying drain (D5).
 		select {
 		case <-s.done:
 			_ = WriteControl(conn, Ctrl{Type: CtrlEnd, Message: "daemon shutting down"})

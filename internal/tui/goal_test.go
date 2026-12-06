@@ -205,8 +205,6 @@ func TestAgentCanCompleteGoalWithoutAnotherContinuation(t *testing.T) {
 	if settled.pending {
 		t.Fatal("completed goal started another continuation")
 	}
-	// Background title/recap/sweep commands may still be returned; none should
-	// have changed the settled goal back to active.
 	_ = nextCmd
 }
 
@@ -453,8 +451,6 @@ func TestGoalBudgetCountsManualCompactionSummaryTokens(t *testing.T) {
 		t.Fatalf("goal status after /compact reached budget = %q, want %q", got, sessions.GoalStatusBudgetLimited)
 	}
 
-	// Also verify when the goal was paused before /compact: summary tokens count
-	// and /goal resume refuses once the budget is exhausted.
 	pausedStore := testSessionStore(t)
 	paused := newModel(context.Background(), Options{
 		ModelName:    "muse-spark-1.3-contributor",

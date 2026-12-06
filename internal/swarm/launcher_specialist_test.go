@@ -9,12 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/streamjson"
 )
 
-// TestSpecialistLauncherRunsUnregisteredSwarmAgent guards the fix for the swarm
-// catch-22: swarm_spawn only accepts agent types "subagent"/"teammate", but the
-// launcher previously looked those up as specialist NAMES (registry has only
-// worker/explorer/code-review), so every member failed with "specialist ... not
-// found". The launcher now runs the member from an inline manifest built from its
-// swarm definition, so an unregistered agent type executes end-to-end.
 func TestSpecialistLauncherRunsUnregisteredSwarmAgent(t *testing.T) {
 	qg := 0
 	var ran bool
@@ -22,7 +16,6 @@ func TestSpecialistLauncherRunsUnregisteredSwarmAgent(t *testing.T) {
 	executor := specialist.Executor{
 		BinaryPath:   "/usr/local/bin/qg",
 		NewSessionID: func() (string, error) { return "member_task", nil },
-		// No "subagent" specialist is registered — the old name-lookup path failed.
 		Load: func(specialist.LoadOptions) (specialist.LoadResult, error) {
 			return specialist.LoadResult{}, nil
 		},
@@ -61,17 +54,11 @@ func TestSpecialistLauncherRunsUnregisteredSwarmAgent(t *testing.T) {
 	if res.SessionID != "member_task" {
 		t.Fatalf("session id = %q", res.SessionID)
 	}
-	// The unregistered swarm agent type titled the child session (the inline
-	// manifest, not a registry lookup, drove the run).
 	if !strings.Contains(strings.Join(gotArgs, " "), "subagent") {
 		t.Fatalf("member args missing agent type: %#v", gotArgs)
 	}
 }
 
-// A member whose child exits non-zero (e.g. exit 4 / max-turns) must be reported as
-// a FAILURE — otherwise the swarm marks it [done] and the orchestrator trusts
-// incomplete work. The failed member keeps its session id (drill-in) and the child
-// report rides along as the failure message.
 func TestSpecialistLauncherMarksNonZeroExitAsFailed(t *testing.T) {
 	four := 4
 	executor := specialist.Executor{

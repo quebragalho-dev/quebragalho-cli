@@ -8,88 +8,63 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// tuiTheme is the resolved terminal palette QG renders with. The default system
-// theme keeps the terminal's foreground and background intact; named palettes only
-// style local UI surfaces. The active theme lives in qgTheme and changes only
-// after an explicit /theme selection. Every renderer consumes these named styles —
-// no hex literal may appear outside theme_palettes.go (the palette tables + theme
-// registry).
 type tuiTheme struct {
-	// codeTheme supplies lexical colors for code views and diff bodies. It is nil
-	// when the active palette has no matching code palette, in which case the
-	// renderer uses the existing semantic token colors below.
 	codeTheme *codeSyntaxTheme
 
-	// Base tokens.
-	ink        lipgloss.Style // primary text
-	muted      lipgloss.Style // secondary text, assistant interim prose
-	faint      lipgloss.Style // hints, metadata
-	faintest   lipgloss.Style // line numbers, separators, tool args
-	accent     lipgloss.Style // brand accent: prompts, spinner, focus
-	green      lipgloss.Style // success, diff add sign, ✓
-	red        lipgloss.Style // errors, diff del sign, ✗, deny
-	amber      lipgloss.Style // permission surfaces, warnings, auto badge
-	blue       lipgloss.Style // grep file locations, local-model dot
-	gitAdd     lipgloss.Style // PR/local diff additions
-	gitDel     lipgloss.Style // PR/local diff deletions
-	line       lipgloss.Style // default borders, rules, status separators
-	lineStrong lipgloss.Style // emphasized borders
-	selection  lipgloss.Style // transcript selection highlight
-	hover      lipgloss.Style // hovered clickable row (specialist card, toggle, sidebar/plan row)
+	ink        lipgloss.Style
+	muted      lipgloss.Style
+	faint      lipgloss.Style
+	faintest   lipgloss.Style
+	accent     lipgloss.Style
+	green      lipgloss.Style
+	red        lipgloss.Style
+	amber      lipgloss.Style
+	blue       lipgloss.Style
+	gitAdd     lipgloss.Style
+	gitDel     lipgloss.Style
+	line       lipgloss.Style
+	lineStrong lipgloss.Style
+	selection  lipgloss.Style
+	hover      lipgloss.Style
 
-	// Title bar.
-	badge lipgloss.Style // ` 0 ` brand chip: onAccent on accent, bold
+	badge lipgloss.Style
 
-	// Stream roles.
-	userPrompt lipgloss.Style // ❯ user gutter, accent bold
-	sayText    lipgloss.Style // assistant interim prose, muted
+	userPrompt lipgloss.Style
+	sayText    lipgloss.Style
 
-	// Tool cards.
-	toolName   lipgloss.Style // head-row tool name, ink bold
-	toolTarget lipgloss.Style // head-row target path, ink
-	toolArg    lipgloss.Style // one-line arg hint, faintest
-	cardRun    lipgloss.Style // card border while the call runs (accent-mixed)
-	cardErr    lipgloss.Style // card border after an error (red-mixed)
-	bashPrompt lipgloss.Style // ❯ command gutter inside bash cards, accent bold
-	grepLoc    lipgloss.Style // file:line locations in grep bodies, blue
+	toolName   lipgloss.Style
+	toolTarget lipgloss.Style
+	toolArg    lipgloss.Style
+	cardRun    lipgloss.Style
+	cardErr    lipgloss.Style
+	bashPrompt lipgloss.Style
+	grepLoc    lipgloss.Style
 
-	// Diff bodies. The sign/count styles are bare foregrounds; the line styles
-	// carry the tinted backgrounds standing in for the prototype's 9% overlays.
-	// Gutter and sign columns get their own bg-carrying styles because lipgloss
-	// resets the background between adjacent Render calls — every segment of a
-	// tinted row must carry the tint itself.
-	diffAdd     lipgloss.Style // + sign in counts
-	diffDel     lipgloss.Style // − sign in counts
-	diffMeta    lipgloss.Style // @@ hunks, +++/--- headers
-	addLine     lipgloss.Style // added-line text: addInk on addBg
-	delLine     lipgloss.Style // deleted-line text: delInk on delBg
-	addLineWord lipgloss.Style // the changed span within an added line: addInk on the brighter addBgWord
-	delLineWord lipgloss.Style // the changed span within a deleted line: delInk on the brighter delBgWord
-	addLineNum  lipgloss.Style // gutter number on addBg
-	delLineNum  lipgloss.Style // gutter number on delBg
-	addSign     lipgloss.Style // + column on addBg
-	delSign     lipgloss.Style // − column on delBg
-	delText     lipgloss.Style // delInk as bare foreground (stderr-ish output)
+	diffAdd     lipgloss.Style
+	diffDel     lipgloss.Style
+	diffMeta    lipgloss.Style
+	addLine     lipgloss.Style
+	delLine     lipgloss.Style
+	addLineWord lipgloss.Style
+	delLineWord lipgloss.Style
+	addLineNum  lipgloss.Style
+	delLineNum  lipgloss.Style
+	addSign     lipgloss.Style
+	delSign     lipgloss.Style
+	delText     lipgloss.Style
 
-	// Permission surfaces.
-	permBadge  lipgloss.Style // PERMISSION chip: onAccent on amber, bold
-	permBg     lipgloss.Style // permission card body tint
-	permBorder lipgloss.Style // permission card border (amber-mixed line)
+	permBadge  lipgloss.Style
+	permBg     lipgloss.Style
+	permBorder lipgloss.Style
 
-	// Surfaces.
-	panel           lipgloss.Style // bare panel background (card padding, body fill)
-	userPromptPanel lipgloss.Style // submitted user prompt background
+	panel           lipgloss.Style
+	userPromptPanel lipgloss.Style
 
-	// Permission modes.
 	modeAuto   lipgloss.Style
 	modeAsk    lipgloss.Style
 	modeUnsafe lipgloss.Style
 	modePlan   lipgloss.Style
 
-	// Raw colors a few renderers paint/interpolate with directly (the streaming
-	// fade interpolates accent→ink; panel-backed prompts paint on bgPanel), kept
-	// on the theme so a theme switch reaches them too. The bg* colors back the
-	// on* surface helpers below.
 	accentColor color.Color
 	inkColor    color.Color
 	bgPanel     color.Color
@@ -98,44 +73,36 @@ type tuiTheme struct {
 	bgPerm      color.Color
 }
 
-// palette is the raw color-token table for one theme. buildTheme turns it into a
-// resolved tuiTheme. The palette literals and the ordered theme registry live in
-// theme_palettes.go (the only place hex literals live). Dark palettes keep tints
-// darker than ink so every pairing survives 256-color downsampling; light palettes
-// are dark-on-light with the same intent inverted.
 type palette struct {
-	panel     string // card backgrounds (the terminal canvas itself is never painted full-bleed)
-	promptBg  string // submitted user prompt background
-	line      string // default borders, rules
-	line2     string // emphasized borders
-	ink       string // primary text
-	muted     string // secondary text
-	faint     string // hints, metadata
-	faintest  string // line numbers, separators, tool args
-	accent    string // brand accent
-	green     string // success, diff add
-	red       string // errors, diff del
-	amber     string // permission, warnings
-	blue      string // grep locations, local-model dot
-	gitAdd    string // footer PR diff additions
-	gitDel    string // footer PR diff deletions
-	addBg     string // diff added-line bg
-	delBg     string // diff deleted-line bg
-	addBgWord string // diff added-line changed-span bg (brighter than addBg)
-	delBgWord string // diff deleted-line changed-span bg (brighter than delBg)
-	permBg    string // permission card bg
-	selBg     string // selected row bg
-	addInk    string // added-line text
-	delInk    string // deleted-line text
-	onAccent  string // text on accent or amber fills
-	cardRun   string // running card border (accent mixed into line)
-	cardErr   string // errored card border (red mixed into line)
-	cardPerm  string // permission card border (amber mixed into line)
+	panel     string
+	promptBg  string
+	line      string
+	line2     string
+	ink       string
+	muted     string
+	faint     string
+	faintest  string
+	accent    string
+	green     string
+	red       string
+	amber     string
+	blue      string
+	gitAdd    string
+	gitDel    string
+	addBg     string
+	delBg     string
+	addBgWord string
+	delBgWord string
+	permBg    string
+	selBg     string
+	addInk    string
+	delInk    string
+	onAccent  string
+	cardRun   string
+	cardErr   string
+	cardPerm  string
 }
 
-// buildTheme resolves a named palette into the styles every renderer uses. Palette
-// backgrounds are intentionally limited to local cards and diff rows; View never
-// paints the full terminal canvas.
 func buildTheme(p palette) tuiTheme {
 	col := func(s string) color.Color { return lipgloss.Color(s) }
 	fg := func(s string) lipgloss.Style { return lipgloss.NewStyle().Foreground(col(s)) }
@@ -154,13 +121,7 @@ func buildTheme(p palette) tuiTheme {
 		line:       fg(p.line),
 		lineStrong: fg(p.line2),
 		selection:  lipgloss.NewStyle().Background(col(p.accent)).Foreground(col(p.onAccent)),
-		// A full block (like selection) would be too heavy for something that
-		// repaints on every mouse movement; a soft foreground reads as
-		// "interactive" at a glance without competing with real content colors
-		// (e.g. a specialist card's red/green status glyph). Amber (not the brand
-		// lime accent) — lime read as too glaring for something that repaints
-		// continuously as the cursor moves.
-		hover: fg(p.amber),
+		hover:      fg(p.amber),
 
 		badge: lipgloss.NewStyle().Background(col(p.accent)).Foreground(col(p.onAccent)).Bold(true),
 
@@ -194,10 +155,7 @@ func buildTheme(p palette) tuiTheme {
 		panel:           lipgloss.NewStyle().Background(col(p.panel)),
 		userPromptPanel: lipgloss.NewStyle().Background(col(p.promptBg)),
 
-		modeAuto: fg(p.green).Bold(true),
-		// The steady "ask" footer label is calm (un-bolded) so it doesn't compete
-		// with the transient bold-amber permission badge (permBadge) shown when a
-		// tool is actually asking right now — a glance separates state from event.
+		modeAuto:   fg(p.green).Bold(true),
 		modeAsk:    fg(p.amber),
 		modeUnsafe: fg(p.red).Bold(true),
 		modePlan:   fg(p.blue).Bold(true),
@@ -211,11 +169,6 @@ func buildTheme(p palette) tuiTheme {
 	}
 }
 
-// paletteForTerminal keeps a palette readable without changing the terminal's
-// canvas. A light palette on a dark terminal (or the reverse) mirrors its colors,
-// preserving the palette's relationships while switching it to the terminal's
-// contrast direction. This lets every listed theme remain usable with transparent
-// terminals and wallpapers.
 func paletteForTerminal(p palette, paletteDark, terminalDark bool) palette {
 	if paletteDark == terminalDark {
 		return p
@@ -345,10 +298,6 @@ func colorChannel(value float64) int {
 	return int(value*255 + 0.5)
 }
 
-// buildSystemThemeForTerminal preserves the terminal canvas and its foreground
-// color. It uses ANSI role colors for semantic cues and confines fixed local
-// surfaces to selected and diff rows, so those states remain visible even in
-// terminals where reverse-video is disabled or visually indistinguishable.
 func buildSystemThemeForTerminal(terminalDark bool) tuiTheme {
 	base := lipgloss.NewStyle()
 	accentColor := lipgloss.Color(darkPalette.accent)
@@ -359,9 +308,6 @@ func buildSystemThemeForTerminal(terminalDark bool) tuiTheme {
 	redColor := lipgloss.Color("1")
 	amberColor := lipgloss.Color("3")
 	blueColor := lipgloss.Color("4")
-	// Local surfaces use quiet truecolor tints. They do not alter the terminal
-	// canvas, but remain legible beside syntax colors on terminals that support
-	// them. The dark diff values are intentionally close to the canvas.
 	surfaces := darkSystemSurfaces
 	if !terminalDark {
 		surfaces = lightSystemSurfaces
@@ -440,21 +386,12 @@ func buildSystemThemeForTerminal(terminalDark bool) tuiTheme {
 	}
 }
 
-// qgTheme is the active palette every renderer reads. Run applies the terminal-
-// native system default before it creates the interactive program; the dark palette
-// here keeps package-level render helpers deterministic before a model has started
-// (including in unit tests that construct more than one model).
 var qgTheme = buildTheme(darkPalette)
 
-// onPanel returns a copy of style that paints on the panel surface. lipgloss
-// resets the background between adjacent Render calls, so every segment of a
-// panel row (including padding) must carry the background itself — renderers wrap
-// their foreground styles through this instead of referencing hex.
 func (t tuiTheme) onPanel(style lipgloss.Style) lipgloss.Style {
 	return style.Background(t.bgPanel)
 }
 
-// onSel paints on the selected-row tint.
 func (t tuiTheme) onSel(style lipgloss.Style) lipgloss.Style {
 	return style.Background(t.bgSel)
 }

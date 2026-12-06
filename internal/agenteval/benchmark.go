@@ -13,9 +13,7 @@ type BenchmarkInput struct {
 	WorkRoot       string
 	Models         []string
 	KeepWorkspaces bool
-	// Timeout bounds each task's materialization, agent run, and scoring. A
-	// non-positive value leaves the task unbounded.
-	Timeout time.Duration
+	Timeout        time.Duration
 }
 
 type BenchmarkReport struct {

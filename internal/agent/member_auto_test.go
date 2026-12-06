@@ -22,9 +22,6 @@ func (t safetyTool) Run(context.Context, map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK}
 }
 
-// member-auto advertises the in-workspace mutators a headless member needs to
-// build (write/edit + shell) that plain Auto hides, but NOT network or denied
-// tools — the sandbox still gates the advertised ones at call time.
 func TestToolAdvertisedMemberAuto(t *testing.T) {
 	write := safetyTool{name: "write_file", safety: tools.Safety{SideEffect: tools.SideEffectWrite, Permission: tools.PermissionPrompt}}
 	shell := safetyTool{name: "bash", safety: tools.Safety{SideEffect: tools.SideEffectShell, Permission: tools.PermissionPrompt}}
@@ -32,7 +29,6 @@ func TestToolAdvertisedMemberAuto(t *testing.T) {
 	network := safetyTool{name: "net_tool", safety: tools.Safety{SideEffect: tools.SideEffectNetwork, Permission: tools.PermissionPrompt}}
 	denied := safetyTool{name: "blocked", safety: tools.Safety{SideEffect: tools.SideEffectRead, Permission: tools.PermissionDeny}}
 
-	// Plain Auto hides prompt-requiring mutators (the read-only member problem).
 	if ToolAdvertised(write, PermissionModeAuto) || ToolAdvertised(shell, PermissionModeAuto) {
 		t.Fatal("Auto must NOT advertise write/shell prompt tools")
 	}

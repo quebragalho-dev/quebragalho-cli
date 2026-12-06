@@ -13,14 +13,10 @@ func planUpdateTurn(status string) qgruntime.CollectedStream {
 	}}
 }
 
-// Turn-based staleness: a plan that goes many turns without an update — while
-// items are still pending — draws the stale reminder even though few tool calls
-// have run (the tool-call streak alone would not have tripped).
 func TestPlanReminderFiresOnTurnStaleness(t *testing.T) {
 	state := newGuardState()
 	state.observeTurn(planUpdateTurn("in_progress"))
 
-	// Text-only turns advance the turn counter without adding tool calls.
 	for range stalePlanTurnThreshold {
 		state.observeTurn(qgruntime.CollectedStream{Text: "still working…"})
 	}
@@ -33,8 +29,6 @@ func TestPlanReminderFiresOnTurnStaleness(t *testing.T) {
 	}
 }
 
-// A fully-completed plan is NOT stale: no pending items means the turn-based
-// trigger stays quiet even after many turns, so a finished plan isn't nagged.
 func TestPlanReminderSkipsTurnStalenessWhenComplete(t *testing.T) {
 	state := newGuardState()
 	state.observeTurn(planUpdateTurn("completed"))
@@ -48,15 +42,12 @@ func TestPlanReminderSkipsTurnStalenessWhenComplete(t *testing.T) {
 	}
 }
 
-// A plan update resets the turn counter, so the stale reminder does not fire
-// right after a fresh update.
 func TestPlanUpdateResetsTurnStaleness(t *testing.T) {
 	state := newGuardState()
 	state.observeTurn(planUpdateTurn("in_progress"))
 	for range stalePlanTurnThreshold - 1 {
 		state.observeTurn(qgruntime.CollectedStream{Text: "working…"})
 	}
-	// Refresh the plan — resets the turn streak.
 	state.observeTurn(planUpdateTurn("in_progress"))
 	if got := state.planReminder(stalePlanTurnThreshold + 1); got != "" {
 		t.Fatalf("a just-refreshed plan must not be stale, got %q", got)

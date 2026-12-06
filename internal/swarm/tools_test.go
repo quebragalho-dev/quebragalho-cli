@@ -14,7 +14,7 @@ import (
 
 func TestSpawnAndHandoffAgentTypeEnumReflectsRoster(t *testing.T) {
 	sw := newSwarmFor(t, newLauncher(okFor))
-	want := sw.Registry().AgentTypes() // sorted built-ins: subagent, teammate
+	want := sw.Registry().AgentTypes()
 
 	spawnEnum := (&spawnTool{sw: sw}).Parameters().Properties["agent_type"].Enum
 	if !slices.Equal(spawnEnum, want) {
@@ -28,7 +28,6 @@ func TestSpawnAndHandoffAgentTypeEnumReflectsRoster(t *testing.T) {
 		t.Fatalf("handoff to_agent_type enum = %v, want roster %v", handoffEnum, want)
 	}
 
-	// A user-registered custom type must extend the enum (not a hardcoded list).
 	if err := sw.Registry().Register(Definition{AgentType: "researcher"}); err != nil {
 		t.Fatalf("register custom agent: %v", err)
 	}
@@ -53,12 +52,11 @@ func TestAgentTypePropertyFallsBackWithoutRoster(t *testing.T) {
 }
 
 func TestCollapseRuneSafeTruncation(t *testing.T) {
-	// 300 multi-byte runes: truncation must not split a rune (no invalid UTF-8).
 	got := collapse(strings.Repeat("🚀", 300))
 	if !utf8.ValidString(got) {
 		t.Fatalf("collapse produced invalid UTF-8: %q", got)
 	}
-	if n := utf8.RuneCountInString(got); n != 201 { // 200 runes + ellipsis
+	if n := utf8.RuneCountInString(got); n != 201 {
 		t.Fatalf("collapse rune count = %d, want 201", n)
 	}
 }
@@ -107,7 +105,6 @@ func TestSpawnToolThroughRegistry(t *testing.T) {
 
 func TestSpawnToolRequiresPermission(t *testing.T) {
 	reg, _ := newToolSwarm(t, newLauncher(okFor))
-	// swarm_spawn is a prompt tool: without a grant the registry refuses it.
 	res := reg.RunWithOptions(context.Background(), SpawnToolName, map[string]any{
 		"agent_type": "teammate", "task": "x",
 	}, tools.RunOptions{})
@@ -181,8 +178,6 @@ func TestStatusAndCollectTools(t *testing.T) {
 }
 
 func TestCollectWaitTimeoutClampsAndOverflows(t *testing.T) {
-	// A huge timeout_seconds must clamp to the cap, not overflow the int64-ns
-	// Duration into a negative value (which would make collect return at once).
 	if got := collectWaitTimeout(map[string]any{"timeout_seconds": 1e20}); got != maxCollectWaitTimeout {
 		t.Fatalf("huge timeout = %v, want cap %v", got, maxCollectWaitTimeout)
 	}
@@ -194,20 +189,16 @@ func TestCollectWaitTimeoutClampsAndOverflows(t *testing.T) {
 	}
 }
 
-// swarm_collect must BLOCK until the team's members finish, then return their
-// results in one call — this is what frees the orchestrator from polling.
 func TestCollectBlocksUntilMembersFinish(t *testing.T) {
 	gate := make(chan struct{})
 	gateClosed := false
-	// Release the gated member even if an assertion fails before the explicit
-	// close below, so a failing run can't leak the blocked member's goroutine.
 	defer func() {
 		if !gateClosed {
 			close(gate)
 		}
 	}()
 	l := newLauncher(okFor)
-	l.gate = gate // members block until the gate is closed
+	l.gate = gate
 	reg, sw := newToolSwarm(t, l)
 
 	spawn := reg.RunWithOptions(context.Background(), SpawnToolName, map[string]any{
@@ -224,14 +215,13 @@ func TestCollectBlocksUntilMembersFinish(t *testing.T) {
 		done <- reg.RunWithOptions(context.Background(), CollectToolName, map[string]any{"team": "alpha"}, tools.RunOptions{})
 	}()
 
-	// collect must not return while the member is still running.
 	select {
 	case res := <-done:
 		t.Fatalf("collect returned before the member finished: %q", res.Output)
 	case <-time.After(60 * time.Millisecond):
 	}
 
-	close(gate) // let the member finish
+	close(gate)
 	gateClosed = true
 	select {
 	case res := <-done:
@@ -246,11 +236,9 @@ func TestCollectBlocksUntilMembersFinish(t *testing.T) {
 	}
 }
 
-// A stuck member must not hang collect forever: with a small timeout it returns
-// the latest partial state (the still-running task) instead of blocking.
 func TestCollectReturnsPartialOnTimeout(t *testing.T) {
 	gate := make(chan struct{})
-	defer close(gate) // release the member at cleanup so the swarm closes cleanly
+	defer close(gate)
 	l := newLauncher(okFor)
 	l.gate = gate
 	reg, sw := newToolSwarm(t, l)
@@ -275,8 +263,6 @@ func TestCollectReturnsPartialOnTimeout(t *testing.T) {
 	}
 }
 
-// swarm_collect surfaces each completed member's durable session id in Meta so
-// the TUI can drill into the member's conversation.
 func TestCollectMetaCarriesMemberSessionIDs(t *testing.T) {
 	reg, _ := newToolSwarm(t, newLauncher(okFor))
 	spawn := reg.RunWithOptions(context.Background(), SpawnToolName, map[string]any{
@@ -284,7 +270,6 @@ func TestCollectMetaCarriesMemberSessionIDs(t *testing.T) {
 	}, tools.RunOptions{PermissionGranted: true, Model: "m"})
 	id := spawn.Meta["task_id"]
 
-	// collect blocks until the member finishes, so its session id is recorded.
 	collect := reg.RunWithOptions(context.Background(), CollectToolName, map[string]any{"team": "alpha"}, tools.RunOptions{})
 	if collect.Meta == nil || collect.Meta[id] == "" {
 		t.Fatalf("collect Meta should carry the member session id for %s, got %#v", id, collect.Meta)
@@ -327,7 +312,6 @@ func TestNewWithUserDefinitions(t *testing.T) {
 	}
 	testutil.WaitFor(t, "researcher used", func() bool { return used })
 
-	// A bad definition makes New fail closed.
 	if _, err := New(Options{BaseDir: t.TempDir(), Launcher: newLauncher(okFor), Definitions: []Definition{{AgentType: "  "}}}); err == nil {
 		t.Fatal("New with a blank-agentType definition must error")
 	}

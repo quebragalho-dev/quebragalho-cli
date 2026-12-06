@@ -8,13 +8,10 @@ import (
 )
 
 func TestVisionDropWarning(t *testing.T) {
-	// No staged images: never warns, regardless of model.
 	if got := (model{}).visionDropWarning(); got != "" {
 		t.Fatalf("no images should give no warning, got %q", got)
 	}
 
-	// Staged images + a model with no vision support (empty model name qualifies):
-	// warn immediately, naming the count.
 	withImg := model{pendingImages: make([]qgruntime.ImageBlock, 2)}
 	warn := withImg.visionDropWarning()
 	if !strings.Contains(warn, "descartadas") || !strings.Contains(warn, "2 imagem(ns)") {

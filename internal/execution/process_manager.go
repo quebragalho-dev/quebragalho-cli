@@ -33,8 +33,6 @@ type ProcessManagerOptions struct {
 	MaxProcesses       int
 }
 
-// ProcessManager owns retained interactive-process identity, transport,
-// bounded output, continuation, cancellation, completion, and cleanup.
 type ProcessManager struct {
 	mu                 sync.Mutex
 	nextID             int
@@ -51,8 +49,7 @@ type ProcessStart struct {
 	RelativeCwd string
 	TTY         bool
 	Metadata    map[string]string
-	// AfterWait may append adapter diagnostics collected by a platform monitor.
-	AfterWait func() []byte
+	AfterWait   func() []byte
 }
 
 type ProcessContinue struct {
@@ -226,10 +223,6 @@ func (manager *ProcessManager) Continue(ctx context.Context, input ProcessContin
 	return result, nil
 }
 
-// WriteInput writes bytes to a retained interactive process's stdin without
-// collecting output. Unlike Continue it never drains the pending output
-// buffer, so a concurrent write_stdin poll still sees everything the process
-// emitted; callers that only need the rolling tail use Snapshot instead.
 func (manager *ProcessManager) WriteInput(id int, data []byte) error {
 	process, ok := manager.get(id)
 	if !ok {
@@ -248,9 +241,6 @@ func (manager *ProcessManager) WriteInput(id int, data []byte) error {
 	return nil
 }
 
-// ResizeInput updates the PTY window size of a retained interactive process
-// so an attached terminal can fill its viewport. Non-positive dimensions are
-// a no-op; platforms without PTY support report the transport's error.
 func (manager *ProcessManager) ResizeInput(id int, cols, rows int) error {
 	if cols <= 0 || rows <= 0 {
 		return nil
@@ -280,10 +270,6 @@ func clampContinuationWait(wait time.Duration, emptyPoll bool) time.Duration {
 	return min(wait, maxInteractiveYield)
 }
 
-// activeProcessesLocked returns the processes that have not reached procDone
-// (!doneClosed). It is the single source of truth for List, Len, and StopAll so
-// active count and listing never diverge when completed processes remain
-// retained in manager.processes. Caller must hold manager.mu.
 func (manager *ProcessManager) activeProcessesLocked() []*managedProcess {
 	processes := make([]*managedProcess, 0, len(manager.processes))
 	for _, process := range manager.processes {
@@ -468,10 +454,6 @@ func (process *managedProcess) collect(ctx context.Context, wait time.Duration) 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// A send-now Request from the TUI wakes a backgroundable wait at once:
-	// the tool returns the normal still-running partial result and the
-	// process keeps running as a background session. Nil-safe: without a
-	// Signal the wake channel never fires and the wait runs out as before.
 	wake, release := yieldnow.FromContext(ctx).Park()
 	defer release()
 	deadline := time.Now().Add(wait)
@@ -487,9 +469,6 @@ func (process *managedProcess) collect(ctx context.Context, wait time.Duration) 
 			output, chunkTruncated = appendBoundedProcessOutput(output, chunk)
 			truncated = truncated || chunkTruncated
 			truncated = truncated || process.output.consumeTruncated()
-			// A send-now or cancellation landing mid-burst must not wait for
-			// the drain to empty: check before looping, so a sustained flood
-			// can never delay the wake past one drain iteration.
 			select {
 			case <-wake:
 				return finish()

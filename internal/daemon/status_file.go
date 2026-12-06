@@ -29,9 +29,6 @@ func openStatusRoot(path string) (*os.Root, error) {
 	return root, nil
 }
 
-// writeStatusFileAtomicallyRoot publishes through a caller-owned, already
-// bound directory root. The returned boolean crosses the commit boundary: once
-// true, err is a durability/cleanup warning and the complete document is live.
 func writeStatusFileAtomicallyRoot(
 	root *os.Root,
 	statusName string,
@@ -87,11 +84,6 @@ func writeStatusFileAtomicallyRoot(
 	if replace != nil {
 		rename = func(src, dst string) error { return replace(root, src, dst) }
 	}
-	// On Windows an existing reader that omitted FILE_SHARE_DELETE can block
-	// this replacement even though an in-place write would succeed. Keep the
-	// atomic publication boundary: RenameWithRetry bounds transient sharing
-	// failures to ten short attempts, and a persistent failure leaves the old
-	// status document intact instead of exposing a partially written one.
 	var committedWarning error
 	if err := fsutil.RenameWithRetry(tempName, statusName, rename); err != nil {
 		var committedReplacement *fsutil.CommittedReplacementCleanupError
@@ -149,9 +141,6 @@ func createStatusTemp(root *os.Root, perm os.FileMode) (*os.File, string, error)
 	return nil, "", fmt.Errorf("create temporary status file: exhausted unique names")
 }
 
-// syncStatusRoot makes the replacement directory entry durable through the
-// same bound root used for creation and replacement. Windows directory sync is
-// best-effort because Go cannot fsync a directory there.
 func syncStatusRoot(root *os.Root) error {
 	if runtime.GOOS == "windows" {
 		return nil

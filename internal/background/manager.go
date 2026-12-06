@@ -26,29 +26,8 @@ const (
 	StatusKilled    Status = "killed"
 )
 
-// String renders the task status with its stable wire name.
 func (s Status) String() string { return string(s) }
 
-// Background task lifecycle as an explicit state machine.
-//
-//	[*] --> running: Register
-//	running --> completed: UpdateStatus / MarkExited
-//	running --> error: UpdateStatus / MarkExited / reload (normalizeLoadedTask)
-//	running --> killing: Kill (in-memory claim; Status stays running until settled)
-//	killing --> killed: Kill succeeded (single terminal write)
-//	killing --> running: Kill failed and child has not exited
-//	killing --> completed|error: Kill failed after child already exited naturally
-//	completed|error|killed --> same: idempotent no-op (UpdateStatus) / ignore (MarkExited)
-//	completed|error|killed --> other: refused with error (truly terminal, no exit)
-//	running --> running: SetPID (pid change only)
-//
-// Each task enters at most ONE terminal state (completed, error, or killed) and
-// never leaves it. CompletedAt/ExitCode/PID are written only inside
-// transitionLocked, which fixes the twins together: running/killing always have
-// zero CompletedAt and exit 0; killed always carries exit -1; completed/error
-// always stamp CompletedAt.
-// Load-time repair (normalizeLoadedTask) is construction, not a runtime
-// transition: it already keeps the twins coherent (error, pid 0, exit -1).
 type taskPhase int
 
 const (
@@ -102,7 +81,6 @@ const (
 	taskEventSetPID
 )
 
-// String renders the task event for tables and errors.
 func (e taskEvent) String() string {
 	switch e {
 	case taskEventUpdate:
@@ -122,9 +100,6 @@ func (e taskEvent) String() string {
 	}
 }
 
-// legalTaskTransition is the single table of legal (phase x event x target status)
-// transitions. Every runtime state change goes through transitionLocked, which
-// consults this table; terminal phases have no outgoing edges to any other state.
 func legalTaskTransition(from taskPhase, event taskEvent, to Status) bool {
 	switch from {
 	case phaseRunning:
@@ -345,10 +320,6 @@ func (manager *Manager) SetPID(taskID string, pid int) error {
 		return fmt.Errorf("background task not found: %s", taskID)
 	}
 	if manager.phaseLocked(task) != phaseRunning {
-		// Launch/result parity: an already-terminal (or currently stopping)
-		// task keeps its record untouched and reports no error, so an
-		// instant-exit child launch still succeeds without storing a
-		// possibly-recycled pid on a non-running task.
 		return nil
 	}
 	_, err := manager.transitionLocked(taskID, taskEventSetPID, StatusRunning, 0, pid)
@@ -373,12 +344,6 @@ func (manager *Manager) phaseLocked(task Task) taskPhase {
 	}
 }
 
-// transitionLocked is the single point that writes the task state fields
-// (Status, PID, CompletedAt, ExitCode) and the in-flight kill claim. Callers
-// hold manager.mu. It returns applied=true when the task or claim was mutated;
-// applied=false with a nil error is a legal no-op (idempotent same-terminal
-// update or ignored MarkExited on a terminal task). Illegal transitions return
-// an error and leave the task — including its persisted JSON — untouched.
 func (manager *Manager) transitionLocked(taskID string, event taskEvent, to Status, exitCode int, pid int) (bool, error) {
 	task, ok := manager.tasks[taskID]
 	if !ok {
@@ -528,8 +493,6 @@ func (manager *Manager) Kill(taskID string) error {
 	return err
 }
 
-// WaitKill blocks until any in-flight Kill on taskID has committed its final
-// state. It returns immediately when taskID has no Kill in progress.
 func (manager *Manager) WaitKill(taskID string) {
 	taskID = strings.TrimSpace(taskID)
 	manager.mu.Lock()
@@ -553,10 +516,6 @@ func (manager *Manager) KillRunning() error {
 	return errors.Join(errs...)
 }
 
-// beginKill atomically validates that taskID is running with a valid PID and
-// claims it for termination without publishing a premature terminal status. If
-// another caller is already terminating taskID, it waits for that attempt to
-// settle before re-evaluating so the same PID is never signaled twice.
 func (manager *Manager) beginKill(taskID string) (int, error) {
 	for {
 		manager.mu.Lock()
@@ -720,8 +679,6 @@ func (manager *Manager) persistTaskLocked(task Task) error {
 		return fmt.Errorf("encode background task metadata: %w", err)
 	}
 	path := manager.metadataFile(task.ID)
-	// Durable publish: fsync before the atomic rename (with retry on transient
-	// Windows sharing violations) so a power loss cannot leave an empty file.
 	if err := fsutil.WriteFileAtomically(path, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("replace background task metadata: %w", err)
 	}
@@ -791,10 +748,6 @@ func (manager *Manager) outputFile(taskID string, requested string) (string, err
 	return path, nil
 }
 
-// migrateLegacyOutputFile recovers task metadata written under a previous home
-// or XDG data root. It accepts only the canonical per-task output
-// name in the historic qg/background layout, and only when the corresponding
-// regular file already exists inside the active manager root.
 func (manager *Manager) migrateLegacyOutputFile(taskID string, requested string) (string, bool) {
 	requested = strings.TrimSpace(requested)
 	if !filepath.IsAbs(requested) {

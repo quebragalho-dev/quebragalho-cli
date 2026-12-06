@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeTurnSession wraps an inner provider for streaming while counting the
-// session lifecycle, so tests can observe exactly how the loop drives it.
 type fakeTurnSession struct {
 	inner    Provider
 	prewarms int
@@ -33,7 +31,6 @@ func (s *fakeTurnSession) Compact(context.Context, qgruntime.CompletionRequest) 
 
 func (s *fakeTurnSession) Close() error { s.closes++; return s.closeErr }
 
-// fakeTurnSessionProvider opens a scripted session (or fails to).
 type fakeTurnSessionProvider struct {
 	session *fakeTurnSession
 	openErr error
@@ -59,8 +56,6 @@ func singleAnswerTurns(answer string) [][]qgruntime.StreamEvent {
 	}}
 }
 
-// TestRunOpenTurnSessionFailureSurfaces verifies a failed session open is a
-// clean run-start error: no panic, no stream ever issued, nothing to close.
 func TestRunOpenTurnSessionFailureSurfaces(t *testing.T) {
 	positional := &mockProvider{turns: singleAnswerTurns("never reached")}
 	tsp := &fakeTurnSessionProvider{openErr: errors.New("handshake refused")}
@@ -83,8 +78,6 @@ func TestRunOpenTurnSessionFailureSurfaces(t *testing.T) {
 	}
 }
 
-// TestRunCloseFailureIsSafe verifies a Close error at teardown is swallowed:
-// the run still returns its normal result.
 func TestRunCloseFailureIsSafe(t *testing.T) {
 	inner := &mockProvider{turns: singleAnswerTurns("done")}
 	session := &fakeTurnSession{inner: inner, closeErr: errors.New("close blew up")}
@@ -105,16 +98,11 @@ func TestRunCloseFailureIsSafe(t *testing.T) {
 	}
 }
 
-// TestRunStreamsThroughTurnSession verifies that when a TurnSessionProvider is
-// wired, every model request of the run flows through the session (and the
-// session is prewarmed once and closed once).
 func TestRunStreamsThroughTurnSession(t *testing.T) {
 	inner := &mockProvider{turns: singleAnswerTurns("via session")}
 	session := &fakeTurnSession{inner: inner}
 	tsp := &fakeTurnSessionProvider{session: session}
 
-	// The positional provider is a DIFFERENT mock: it must stay untouched,
-	// proving the session (not the positional provider) carried the run.
 	positional := &mockProvider{turns: singleAnswerTurns("wrong path")}
 
 	result, err := Run(context.Background(), "go", positional, Options{
@@ -141,9 +129,6 @@ func TestRunStreamsThroughTurnSession(t *testing.T) {
 	}
 }
 
-// TestRunDefaultTurnSessionMatchesRawProvider verifies the default (nil
-// TurnSessionProvider) path is behavior-identical to passing an explicit
-// default adapter over the same provider: same result, same request count.
 func TestRunDefaultTurnSessionMatchesRawProvider(t *testing.T) {
 	run := func(explicit bool) (Result, *mockProvider) {
 		provider := &mockProvider{turns: escalateThenAnswerTurns("identical")}
@@ -174,9 +159,6 @@ func TestRunDefaultTurnSessionMatchesRawProvider(t *testing.T) {
 	}
 }
 
-// TestRunModelSwitchClosesSessionAndContinues verifies a mid-run model switch
-// closes the active session exactly once and streams the rest of the run on
-// the new provider.
 func TestRunModelSwitchClosesSessionAndContinues(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -202,8 +184,6 @@ func TestRunModelSwitchClosesSessionAndContinues(t *testing.T) {
 	if result.FinalAnswer != "answered after switch" {
 		t.Fatalf("expected the post-switch answer, got %q", result.FinalAnswer)
 	}
-	// The original session handled exactly the escalation turn, then was closed
-	// once by the swap (the teardown defer closes the NEW session, not this one).
 	if firstSession.streams != 1 {
 		t.Fatalf("expected the original session to stream exactly the escalation turn, got %d", firstSession.streams)
 	}
@@ -215,10 +195,6 @@ func TestRunModelSwitchClosesSessionAndContinues(t *testing.T) {
 	}
 }
 
-// TestRunModelSessionSwitcherCarriesOptimizedSession verifies the target-aware
-// switcher: the switched-to TurnSessionProvider's DISTINCT session receives the
-// post-switch streams, is prewarmed exactly once, and is closed exactly once at
-// teardown — and the legacy ModelSwitcher is never consulted when both are set.
 func TestRunModelSessionSwitcherCarriesOptimizedSession(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -262,9 +238,6 @@ func TestRunModelSessionSwitcherCarriesOptimizedSession(t *testing.T) {
 	if switched.opens != 1 {
 		t.Fatalf("expected exactly one open of the switched provider, got %d", switched.opens)
 	}
-	// The switched session carries the rest of the run: it streams the answer
-	// turn, is prewarmed exactly once at the swap, and is closed exactly once by
-	// the teardown defer.
 	if switchedSession.streams != 1 || len(switchedInner.requests) != 1 {
 		t.Fatalf("expected the switched session to stream the post-switch turn, streams=%d inner=%d", switchedSession.streams, len(switchedInner.requests))
 	}
@@ -274,16 +247,11 @@ func TestRunModelSessionSwitcherCarriesOptimizedSession(t *testing.T) {
 	if switchedSession.closes != 1 {
 		t.Fatalf("expected the switched session to be closed exactly once at teardown, got %d", switchedSession.closes)
 	}
-	// The original session ends with the swap: one stream, one close.
 	if firstSession.streams != 1 || firstSession.closes != 1 {
 		t.Fatalf("expected the original session to end at the swap (streams=%d closes=%d)", firstSession.streams, firstSession.closes)
 	}
 }
 
-// TestRunModelSessionSwitcherOpenFailureIsNonFatal verifies the swap-time open
-// failure: the switcher returns a TurnSessionProvider whose OpenTurnSession
-// fails. The run stays non-fatal on the ORIGINAL session (closed only at
-// teardown), and the switch-failure note reaches the next request.
 func TestRunModelSessionSwitcherOpenFailureIsNonFatal(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -310,8 +278,6 @@ func TestRunModelSessionSwitcherOpenFailureIsNonFatal(t *testing.T) {
 	if failingOpen.opens != 1 {
 		t.Fatalf("expected exactly one open attempt on the switched provider, got %d", failingOpen.opens)
 	}
-	// The original session serves both turns and is closed only at teardown —
-	// never by the failed swap.
 	if session.streams != 2 || session.closes != 1 {
 		t.Fatalf("expected the original session to serve both turns and close once (streams=%d closes=%d)", session.streams, session.closes)
 	}
@@ -326,9 +292,6 @@ func TestRunModelSessionSwitcherOpenFailureIsNonFatal(t *testing.T) {
 	}
 }
 
-// TestRunModelSessionSwitcherErrorIsNonFatal verifies a ModelSessionSwitcher
-// error keeps the run on the current session with a transcript note — the same
-// non-fatal contract as ModelSwitcher.
 func TestRunModelSessionSwitcherErrorIsNonFatal(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(escalatingTool{target: "claude-opus-4.1"})
@@ -351,7 +314,6 @@ func TestRunModelSessionSwitcherErrorIsNonFatal(t *testing.T) {
 	if result.FinalAnswer != "recovered on original session" {
 		t.Fatalf("expected the run to recover on the original session, got %q", result.FinalAnswer)
 	}
-	// Both turns stream through the original session; it closes once at teardown.
 	if session.streams != 2 || session.closes != 1 {
 		t.Fatalf("expected the original session to serve both turns and close once (streams=%d closes=%d)", session.streams, session.closes)
 	}

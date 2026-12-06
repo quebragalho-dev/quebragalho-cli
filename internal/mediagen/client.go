@@ -17,44 +17,23 @@ import (
 )
 
 const (
-	// DefaultResolution is the image size used when the caller does not pick
-	// one. It matches the 1K tier every catalog image model publishes.
-	DefaultResolution = "1K"
-	// defaultCount fixes n=1: Etapa 1 generates a single image per call.
-	defaultCount = 1
-	// maxDownloadBytes caps the generated file at 50 MB.
-	maxDownloadBytes = 50 << 20
-	// gatewayTimeout bounds the whole generations round-trip; image models
-	// can take a minute or more, so this is far above the metadata timeout.
-	gatewayTimeout = 5 * time.Minute
-	// downloadTimeout bounds the file fetch: 50 MB needs headroom on slow
-	// links.
-	downloadTimeout = 5 * time.Minute
-	// errorBodyLimit keeps gateway error payloads small and bounded.
-	errorBodyLimit = 64 << 10
-	// maxSuccessBodyBytes fits the largest acceptable generation: 50 MB of
-	// image bytes as base64 plus the JSON wrapper, with slack to detect
-	// overflow instead of silently truncating.
+	DefaultResolution   = "1K"
+	defaultCount        = 1
+	maxDownloadBytes    = 50 << 20
+	gatewayTimeout      = 5 * time.Minute
+	downloadTimeout     = 5 * time.Minute
+	errorBodyLimit      = 64 << 10
 	maxSuccessBodyBytes = maxDownloadBytes*4/3 + 1<<20
 )
 
-// Client generates images through the QG gateway. It reuses the account
-// client's endpoint and key (Authorization: Bearer plus x-api-key) for the
-// gateway calls and a separate headerless client for the pre-signed download,
-// so the gateway key never travels to object storage.
 type Client struct {
 	account  *qgaccount.Client
 	gateway  *http.Client
 	download *http.Client
 }
 
-// errUnsafeRedirect stops the gateway client on any redirect: a
-// credential-bearing generation POST must never replay its headers and body
-// to an unvalidated origin. Same policy as qgaccount's metadata client.
 var errUnsafeRedirect = errors.New("mediagen: redirecionamento do gateway recusado")
 
-// NewClient builds a media client over an account client. The account stays
-// referenced, so tests pointing it at httptest keep working after this call.
 func NewClient(account *qgaccount.Client) *Client {
 	gateway := &http.Client{Timeout: gatewayTimeout}
 	gateway.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -67,12 +46,8 @@ func NewClient(account *qgaccount.Client) *Client {
 	}
 }
 
-// downloadRetryPause is the short pause between pre-signed download attempts.
 const downloadRetryPause = 500 * time.Millisecond
 
-// downloadError is a pre-signed download failure. Retryable marks network
-// failures and HTTP 5xx: the signed URL stays valid for 24h, so trying again
-// can succeed. 4xx and invalid content never repeat.
 type downloadError struct {
 	reason    string
 	retryable bool
@@ -80,17 +55,11 @@ type downloadError struct {
 
 func (e *downloadError) Error() string { return e.reason }
 
-// ImageFile is a downloaded generation: raw bytes plus the extension derived
-// from the response Content-Type. It is not written to disk here; PR E saves
-// it inside the workspace through the PR B pathjail.
 type ImageFile struct {
 	Data      []byte
 	Extension string
 }
 
-// GenerateImage creates one image (n=1) and downloads it. Resolution "" means
-// DefaultResolution. Pricing and balance are checked by EstimateGenerate in
-// PR E before this ever runs; this call spends real saldo.
 func (c *Client) GenerateImage(ctx context.Context, model, prompt, resolution string) (ImageFile, error) {
 	if c.account == nil {
 		return ImageFile{}, fmt.Errorf("geração de imagem indisponível: sem conta do QG")
@@ -122,7 +91,6 @@ func (c *Client) GenerateImage(ctx context.Context, model, prompt, resolution st
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+c.account.APIKey)
-	// The gateway accepts either header; send both like qgaccount does.
 	request.Header.Set("x-api-key", c.account.APIKey)
 	response, err := c.gateway.Do(request)
 	if err != nil {
@@ -159,8 +127,6 @@ func (c *Client) GenerateImage(ctx context.Context, model, prompt, resolution st
 		}
 		return file, nil
 	}
-	// Some models ignore response_format and answer inline: accept the bytes
-	// with the same 50 MB cap and image-type filter as the download.
 	if strings.TrimSpace(first.B64JSON) != "" {
 		file, err := decodeInlineImage(strings.TrimSpace(first.B64JSON))
 		if err != nil {
@@ -171,25 +137,18 @@ func (c *Client) GenerateImage(ctx context.Context, model, prompt, resolution st
 	return ImageFile{}, chargedError(fmt.Errorf("o gateway não devolveu a imagem"))
 }
 
-// mediaNouns renders the shared gateway messages for one media kind.
 type mediaNouns struct {
-	singular string // "imagem", "vídeo"
-	plural   string // "imagens", "vídeos"
-	generate string // "gerar a imagem", "gerar o vídeo"
+	singular string
+	plural   string
+	generate string
 }
 
-// imageNouns keeps the generations mapping byte-identical.
 var imageNouns = mediaNouns{singular: "imagem", plural: "imagens", generate: "gerar a imagem"}
 
-// gatewayError maps a non-2xx generations answer to Portuguese with the next
-// action. The body may echo the prompt, so it is parsed for the error code
-// and never pasted raw beyond a short cap.
 func (c *Client) gatewayError(response *http.Response) error {
 	return gatewayMediaError(response, imageNouns)
 }
 
-// gatewayMediaError maps a non-2xx media answer to Portuguese, reusing one
-// mapping for image and video nouns.
 func gatewayMediaError(response *http.Response, nouns mediaNouns) error {
 	payload, err := io.ReadAll(io.LimitReader(response.Body, errorBodyLimit))
 	if err != nil {
@@ -221,8 +180,6 @@ func gatewayMediaError(response *http.Response, nouns mediaNouns) error {
 	}
 }
 
-// gatewayErrorCode extracts the machine code and human message from the error
-// shapes the gateway emits: {"error":{"message","code"}} or {"error":"code"}.
 func gatewayErrorCode(payload []byte) (code, message string) {
 	var envelope struct {
 		Error json.RawMessage `json:"error"`
@@ -244,8 +201,6 @@ func gatewayErrorCode(payload []byte) (code, message string) {
 	return "", strings.TrimSpace(string(envelope.Error))
 }
 
-// unwrapURLError drops the *url.Error operation+URL wrapper: the URL carries
-// the storage signature, so only the underlying cause is kept.
 func unwrapURLError(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) && urlErr.Err != nil {
@@ -254,10 +209,6 @@ func unwrapURLError(err error) error {
 	return err
 }
 
-// downloadWithRetry fetches the pre-signed file up to three times on network
-// failures and HTTP 5xx. The generation is already charged at this point, so a
-// persistent failure says so in Portuguese instead of vanishing. 4xx and
-// invalid content fail at once.
 func (c *Client) downloadWithRetry(ctx context.Context, rawURL string) (ImageFile, error) {
 	const attempts = 3
 	var err error
@@ -280,9 +231,6 @@ func (c *Client) downloadWithRetry(ctx context.Context, rawURL string) (ImageFil
 	return ImageFile{}, err
 }
 
-// chargedError wraps any post-200 failure — download or inline bytes — in a
-// single sentence: the generation was already charged when the gateway
-// answered 200. The motive is already redacted, with no signed URL.
 func chargedError(err error) error {
 	return fmt.Errorf("a imagem foi gerada e cobrada, mas não chegou: %s", err)
 }
@@ -298,10 +246,6 @@ func sleepContext(ctx context.Context, pause time.Duration) error {
 	}
 }
 
-// downloadImage fetches the pre-signed file with a headerless client: no
-// Authorization, no x-api-key. The query string carries the storage signature,
-// so every error redacts it. The Content-Type header never refuses: object
-// storage often answers binary/octet-stream, so only the sniffed bytes decide.
 func (c *Client) downloadImage(ctx context.Context, rawURL string) (ImageFile, error) {
 	fail := func(reason string, retryable bool) (ImageFile, error) {
 		return ImageFile{}, &downloadError{reason: fmt.Sprintf("download da imagem %s: %s", redactURL(rawURL), reason), retryable: retryable}
@@ -313,7 +257,6 @@ func (c *Client) downloadImage(ctx context.Context, rawURL string) (ImageFile, e
 	request.Header.Set("Accept", "image/*")
 	response, err := c.download.Do(request)
 	if err != nil {
-		// *url.Error.Error() replays the whole signed URL: keep only the cause.
 		return fail(fmt.Sprintf("sem resposta (%v)", unwrapURLError(err)), true)
 	}
 	defer func() { _ = response.Body.Close() }()
@@ -331,8 +274,6 @@ func (c *Client) downloadImage(ctx context.Context, rawURL string) (ImageFile, e
 	return ImageFile{Data: data, Extension: extension}, nil
 }
 
-// decodeInlineImage decodes an inline base64 generation with the same cap
-// and type filter as the pre-signed download.
 func decodeInlineImage(encoded string) (ImageFile, error) {
 	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 	if err != nil {
@@ -345,10 +286,6 @@ func decodeInlineImage(encoded string) (ImageFile, error) {
 	return ImageFile{Data: data, Extension: extension}, nil
 }
 
-// checkImageBytes enforces the shared shape of a generated image: non-empty,
-// within 50 MB, and a displayable image type sniffed from the bytes. It
-// returns the extension and, on failure, the reason without any prefix so
-// each caller (inline or download) words its own error.
 func checkImageBytes(data []byte) (extension, reason string) {
 	if len(data) == 0 {
 		return "", "a imagem veio vazia"
@@ -377,9 +314,6 @@ func sniffImageType(data []byte) string {
 	return "application/octet-stream"
 }
 
-// imageExtension maps the gateway image types to file extensions. Anything
-// outside image/* — or an image subtype the CLI cannot show or save — is
-// refused instead of guessed.
 func imageExtension(mediaType string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(mediaType)) {
 	case "image/png":
@@ -395,8 +329,6 @@ func imageExtension(mediaType string) (string, bool) {
 	}
 }
 
-// redactURL strips the query string, fragment anduserinfo from a pre-signed
-// URL: the signature must never reach an error or a log.
 func redactURL(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -408,8 +340,6 @@ func redactURL(rawURL string) string {
 	return parsed.String()
 }
 
-// redactTransportError keeps transport failures short; request URLs never flow
-// through here because callers redact before formatting.
 func redactTransportError(err error) error {
 	return fmt.Errorf("%s", truncateInline(err.Error(), 200))
 }

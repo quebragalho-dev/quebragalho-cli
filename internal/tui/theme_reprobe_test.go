@@ -9,9 +9,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// System no longer guesses a light or dark canvas from the terminal. The legacy
-// auto argument is accepted for old configs and scripts, but resolves to the
-// terminal-native system preference without issuing a background-color query.
 func TestThemeAutoAliasUsesSystemWithoutBackgroundProbe(t *testing.T) {
 	defer applyTheme(themeDark, true)
 	m := newModel(context.Background(), Options{ModelName: "gpt-4"})

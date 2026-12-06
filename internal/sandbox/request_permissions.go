@@ -107,9 +107,6 @@ func NormalizeRequestPermissionProfile(profile RequestPermissionProfile, basePat
 	return normalized, nil
 }
 
-// RequestPermissionGrantProfile returns the effective grant profile the engine
-// can enforce. File-like read/write requests become their normalized parent
-// directory roots, matching GrantRequestPermissions and native sandbox profiles.
 func RequestPermissionGrantProfile(profile RequestPermissionProfile) (RequestPermissionProfile, error) {
 	var grant RequestPermissionProfile
 	if profile.Network != nil && profile.Network.Enabled != nil && *profile.Network.Enabled {
@@ -313,10 +310,6 @@ func (engine *Engine) GrantRequestPermissions(profile RequestPermissionProfile, 
 	}
 }
 
-// CoversRequestPermissions reports whether the engine's current effective
-// policy already includes every capability in profile. Callers use this before
-// prompting for an explicit per-command permission request: asking for a
-// capability that was granted for the session is not a new elevation.
 func (engine *Engine) CoversRequestPermissions(profile RequestPermissionProfile) bool {
 	if engine == nil {
 		return false

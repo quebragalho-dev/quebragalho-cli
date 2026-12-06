@@ -15,10 +15,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
-// tinyPNG is a 1x1 transparent PNG: the smallest body the gateway downloader
-// accepts as image/png.
-// bigPNG returns n bytes starting with a valid PNG header: enough for every
-// sniffer to call it image/png, large enough to exceed the model-visible cap.
 func bigPNG(t *testing.T, n int) []byte {
 	t.Helper()
 	out := make([]byte, 0, n)
@@ -34,16 +30,11 @@ var tinyPNG = []byte{
 	0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 }
 
-// fakeMediaGateway serves the QG endpoints the tool reads — catalog, balance,
-// generations plus the pre-signed download — and counts generation calls so
-// tests prove nothing spent.
 type fakeMediaGateway struct {
-	catalog string
-	balance string
-	calls   *int32
-	image   []byte
-	// failGenerations, when non-zero, makes /images/generations answer with
-	// that HTTP status and an upstream-style error body instead of a URL.
+	catalog         string
+	balance         string
+	calls           *int32
+	image           []byte
 	failGenerations int
 }
 
@@ -151,8 +142,6 @@ func TestGenerateImageApprovalRejectsShortBalance(t *testing.T) {
 
 func TestGenerateImageRunTooLargeForModelStaysSaved(t *testing.T) {
 	root := t.TempDir()
-	// 11 MiB com assinatura PNG: passa no download (teto de 50 MB) mas não
-	// no LoadFile (teto de 10 MB, o mesmo dos anexos).
 	tool, calls := newFakeMediaToolWithImage(t, fakeMediaCatalog, fakeMediaBalance, root, bigPNG(t, 11<<20))
 	if _, err := tool.SpendingApprovalReason(context.Background(), map[string]any{
 		"model": "gpt-image-2.6", "prompt": "um cavalo enorme",
@@ -180,8 +169,6 @@ func TestGenerateImageRunTooLargeForModelStaysSaved(t *testing.T) {
 }
 
 func TestGenerateImageRunSaveFailureReportsCharged(t *testing.T) {
-	// workspaceRoot é um arquivo, não um diretório: a geração acontece e
-	// cobra, mas o salvamento falha.
 	file, err := os.CreateTemp(t.TempDir(), "not-a-dir")
 	if err != nil {
 		t.Fatal(err)
@@ -208,8 +195,6 @@ func TestGenerateImageRunSaveFailureReportsCharged(t *testing.T) {
 }
 
 func TestMediaFileSlugKeepsRuneBoundary(t *testing.T) {
-	// é cai exatamente na fronteira do corte: fatiar por bytes o partiria
-	// no meio e geraria um nome UTF-8 inválido.
 	prompt := strings.Repeat("a", 48) + " é resto"
 	got := MediaFileSlug(prompt)
 	if !utf8.ValidString(got) {
@@ -220,10 +205,6 @@ func TestMediaFileSlugKeepsRuneBoundary(t *testing.T) {
 	}
 }
 
-// TestGenerateImageGatewayErrorTellsModelNotToRetry: depois de um erro do
-// gateway (ex.: 503 com outcome incerto), a saída diz ao modelo, em inglês,
-// para não repetir sem perguntar ao usuário — a aprovação continua
-// obrigatória, mas o modelo não deve tentar de novo sozinho.
 func TestGenerateImageGatewayErrorTellsModelNotToRetry(t *testing.T) {
 	root := t.TempDir()
 	var calls int32
@@ -293,7 +274,6 @@ func TestGenerateImageRunSavesInsideWorkspace(t *testing.T) {
 	if len(result.ChangedFiles) != 1 || !filepath.IsAbs(result.ChangedFiles[0]) {
 		t.Fatalf("ChangedFiles = %q, want o caminho absoluto", result.ChangedFiles)
 	}
-	// Nome ocupado ganha sufixo, nunca sobrescreve.
 	if _, err := tool.SpendingApprovalReason(context.Background(), map[string]any{
 		"model": "gpt-image-2.6", "prompt": "Um cavalo branco!",
 	}); err != nil {
@@ -313,10 +293,6 @@ func TestGenerateImageRunSavesInsideWorkspace(t *testing.T) {
 	}
 }
 
-// TestGenerateImageRefusesWhenPriceRisesAfterApproval pins the same
-// approved==executed rule for images: the catalog raises the 1K price
-// between SpendingApprovalReason and Run, so the run refuses before
-// GenerateImage — zero generations, asking for a fresh approval.
 func TestGenerateImageRefusesWhenPriceRisesAfterApproval(t *testing.T) {
 	catalogLow := strings.Replace(fakeMediaCatalog, `"price": "0.42"`, `"price": "0.10"`, 1)
 	var calls int32

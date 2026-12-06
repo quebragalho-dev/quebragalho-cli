@@ -10,11 +10,9 @@ import (
 )
 
 func TestAppendHookFeedbackFormatsOutput(t *testing.T) {
-	// Blank feedback leaves the original output untouched and reports no redaction.
 	if got, redacted := appendHookFeedback("tool output", "   "); got != "tool output" || redacted {
 		t.Fatalf("blank feedback should not change output or redact, got %q redacted=%v", got, redacted)
 	}
-	// Feedback is appended under a header alongside the existing output.
 	got, redacted := appendHookFeedback("tool output", "gofmt reformatted main.go")
 	if !strings.Contains(got, "tool output") || !strings.Contains(got, "Hook output:") || !strings.Contains(got, "gofmt reformatted main.go") {
 		t.Fatalf("expected combined tool + hook output, got %q", got)
@@ -22,15 +20,12 @@ func TestAppendHookFeedbackFormatsOutput(t *testing.T) {
 	if redacted {
 		t.Fatal("clean feedback should not be reported as redacted")
 	}
-	// With no original output the hook feedback stands alone under the header.
 	if got, _ := appendHookFeedback("", "validation ran"); !strings.HasPrefix(got, "Hook output:") || !strings.Contains(got, "validation ran") {
 		t.Fatalf("expected standalone hook output, got %q", got)
 	}
 }
 
 func TestAppendHookFeedbackScrubsSecretsAndFlagsRedaction(t *testing.T) {
-	// A hook that echoes a secret must be scrubbed before it reaches the model,
-	// and the redaction must be reported so the caller can flag ToolResult.Redacted.
 	got, redacted := appendHookFeedback("tool output", "leaked token ghp_abcdefghijklmnopqrstuvwxyz0123456789")
 	if !redacted {
 		t.Fatal("expected redaction to be reported for secret-bearing feedback")

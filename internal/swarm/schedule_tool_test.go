@@ -14,7 +14,6 @@ func TestScheduleToolAddListCancel(t *testing.T) {
 	ctx := context.Background()
 	grant := tools.RunOptions{PermissionGranted: true, Model: "m1", Cwd: "/work"}
 
-	// add (24h interval so the real timer never fires during the test)
 	res := reg.RunWithOptions(ctx, ScheduleToolName, map[string]any{
 		"agent_type": "teammate",
 		"task":       "nightly sweep",
@@ -30,13 +29,11 @@ func TestScheduleToolAddListCancel(t *testing.T) {
 		t.Fatal("add must return a job_id in Meta")
 	}
 
-	// list shows it
 	res = reg.RunWithOptions(ctx, ScheduleToolName, map[string]any{"action": "list"}, grant)
 	if res.Status != tools.StatusOK || !strings.Contains(res.Output, jobID) {
 		t.Fatalf("list missing job %q: status=%v output=%q", jobID, res.Status, res.Output)
 	}
 
-	// cancel removes it
 	res = reg.RunWithOptions(ctx, ScheduleToolName, map[string]any{"action": "cancel", "job_id": jobID}, grant)
 	if res.Status != tools.StatusOK {
 		t.Fatalf("cancel status = %v, output=%q", res.Status, res.Output)
@@ -45,7 +42,6 @@ func TestScheduleToolAddListCancel(t *testing.T) {
 		t.Fatalf("after cancel, %d jobs remain, want 0", got)
 	}
 
-	// cancel again is an error
 	res = reg.RunWithOptions(ctx, ScheduleToolName, map[string]any{"action": "cancel", "job_id": jobID}, grant)
 	if res.Status != tools.StatusError {
 		t.Fatalf("cancel of gone job should error, got %v", res.Status)
@@ -54,9 +50,6 @@ func TestScheduleToolAddListCancel(t *testing.T) {
 
 func TestScheduleToolDailyAt(t *testing.T) {
 	reg, sw := newToolSwarm(t, newLauncher(okFor))
-	// Make the daily-time math deterministic by injecting a fixed clock into the
-	// tool. The registry already holds a scheduleTool; replace it with one whose
-	// clock is fixed so first_delay is computed against a known "now".
 	st := &scheduleTool{sw: sw, now: func() time.Time { return time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC) }}
 	reg.Register(st)
 
@@ -109,7 +102,6 @@ func TestScheduleToolValidation(t *testing.T) {
 
 func TestScheduleToolRequiresPermission(t *testing.T) {
 	reg, _ := newToolSwarm(t, newLauncher(okFor))
-	// swarm_schedule is a prompt tool: without a grant the registry refuses it.
 	res := reg.RunWithOptions(context.Background(), ScheduleToolName, map[string]any{
 		"agent_type": "teammate", "task": "t", "every": "1h",
 	}, tools.RunOptions{})

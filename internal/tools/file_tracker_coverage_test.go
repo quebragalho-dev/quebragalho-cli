@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// SeenWhole used to be a flag set only by a SINGLE read that covered the file,
-// while SeenRange judged coverage from the accumulated ranges. The two then
-// disagreed about the same reads, and write_file — which gates on SeenWhole —
-// refused overwrites it should have allowed.
 func TestSeenWholeIsDerivedFromAccumulatedRanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.go")
 
@@ -61,7 +57,6 @@ func TestSeenWholeIsDerivedFromAccumulatedRanges(t *testing.T) {
 	}
 }
 
-// SeenWhole and SeenRange must not disagree about the same reads.
 func TestSeenWholeAgreesWithSeenRange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.go")
 	tracker := NewFileTracker()
@@ -76,8 +71,6 @@ func TestSeenWholeAgreesWithSeenRange(t *testing.T) {
 	}
 }
 
-// A file that changed length since the recorded reads must not stay "seen":
-// the old ranges describe a shape the file no longer has.
 func TestSeenWholeResetsWhenTheFileChangesLength(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "f.go")
 	tracker := NewFileTracker()
@@ -85,7 +78,6 @@ func TestSeenWholeResetsWhenTheFileChangesLength(t *testing.T) {
 	if !tracker.SeenWhole(path) {
 		t.Fatal("precondition: the whole file was read")
 	}
-	// The file grew; only the first 100 lines of 200 have been seen.
 	tracker.RecordSeenRange(path, 1, 100, 200)
 	if tracker.SeenWhole(path) {
 		t.Error("file grew to 200 lines but is still reported as seen whole")

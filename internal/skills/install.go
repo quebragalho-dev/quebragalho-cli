@@ -1,10 +1,5 @@
 package skills
 
-// Distribution: install a skill from a git URL or a local path into the skills
-// directory, with a content hash recorded in a lockfile (skills.lock) so every
-// install/update is verifiable. Skills are markdown, so install NEVER executes
-// fetched content — it copies and validates the SKILL.md and nothing else.
-
 import (
 	"context"
 	"crypto/sha256"
@@ -21,60 +16,33 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/installtxn"
 )
 
-// LockFileName is the name of the per-directory lockfile that maps an installed
-// skill name to the source it was installed from and the content hash recorded
-// at install time.
 const LockFileName = "skills.lock"
 
-// ErrNameClash is returned when an install would overwrite a skill that was
-// installed from a DIFFERENT source, unless InstallOptions.Force is set. It is a
-// safety guard so a remote source can never silently shadow a skill the user
-// already trusts.
 var ErrNameClash = errors.New("a different skill with that name is already installed")
 
-// GitRunner fetches the skill at source into destination. The default runner
-// shallow-clones with the system git, which inherits the process environment
-// (and therefore any proxy/egress settings). It is injectable so tests never hit
-// the network. A runner must only fetch — it must never execute fetched content.
 type GitRunner func(ctx context.Context, destination string, source string) error
 
-// InstallOptions configures a single skill install.
 type InstallOptions struct {
-	// Source is a git URL or a local filesystem path to a skill directory (one
-	// that contains a SKILL.md, or whose tree contains exactly one).
-	Source string
-	// Dir is the skills directory to install into (typically DefaultDir(env)).
-	Dir string
-	// Force allows overwriting a skill that was installed from a different source.
-	Force bool
-	// GitRunner overrides the fetch implementation (tests/proxy control). When
-	// nil, a git source is shallow-cloned with the system git.
+	Source    string
+	Dir       string
+	Force     bool
 	GitRunner GitRunner
 }
 
-// InstallResult reports what an install did.
 type InstallResult struct {
-	Name string `json:"name"`
-	// Path is the absolute path to the installed SKILL.md.
-	Path string `json:"path"`
-	// Hash is the content hash recorded for the installed skill.
-	Hash string `json:"hash"`
-	// Source echoes the source the skill was installed from.
-	Source string `json:"source"`
-	// Updated is true when an existing install was replaced; PreviousHash then
-	// carries the prior recorded hash so a caller can show the change.
+	Name         string `json:"name"`
+	Path         string `json:"path"`
+	Hash         string `json:"hash"`
+	Source       string `json:"source"`
 	Updated      bool   `json:"updated"`
 	PreviousHash string `json:"previousHash,omitempty"`
 }
 
-// LockEntry records the source and content hash for one installed skill.
 type LockEntry struct {
 	Source string `json:"source"`
 	Hash   string `json:"hash"`
 }
 
-// SkillInfo bundles a discovered skill with its recorded source and hash, for
-// `skill info`.
 type SkillInfo struct {
 	Skill     Skill  `json:"skill"`
 	Source    string `json:"source,omitempty"`
@@ -82,10 +50,6 @@ type SkillInfo struct {
 	HashDrift bool   `json:"hashDrift"`
 }
 
-// Install fetches the skill at options.Source and copies its SKILL.md into
-// options.Dir/<name>/, validating the frontmatter and recording a content hash
-// in the lockfile. A git URL is fetched via the (injectable) GitRunner into a
-// temp dir; a local path is read in place. Fetched content is never executed.
 func Install(ctx context.Context, options InstallOptions) (InstallResult, error) {
 	source := strings.TrimSpace(options.Source)
 	if source == "" {
@@ -95,8 +59,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 	if dir == "" {
 		return InstallResult{}, errors.New("a skills directory is required")
 	}
-	// Canonicalize a local source so clash detection keys off the resolved path,
-	// not the spelling the user typed (relative vs absolute, symlinked vs not).
 	source = canonicalSource(source)
 
 	fetchDir, cleanup, err := fetchSource(ctx, source, options.GitRunner)
@@ -110,8 +72,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 		return InstallResult{}, err
 	}
 
-	// Validate by parsing the SKILL.md through the same loader the runtime uses;
-	// reject anything without a usable frontmatter/dir name.
 	manifestPath := filepath.Join(skillDir, skillFileName)
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
@@ -150,21 +110,15 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 		return InstallResult{}, err
 	}
 	defer unlock()
-	// Put back anything an earlier run was killed mid-commit; see installtxn.Recover.
-	// Abort on a transaction it could not resolve: installing over a target that is
-	// still owed a restore destroys the only copy of the tree it is owed.
 	if err := installtxn.Recover(dir, lockReconciler(dir)); err != nil {
 		return InstallResult{}, err
 	}
 
-	// Re-read under the cross-process lock. Another install may have updated the
-	// lockfile while this skill was fetched and staged.
 	lock, err := ReadLock(dir)
 	if err != nil {
 		return InstallResult{}, err
 	}
 	previous, existed := lock[name]
-	// A different source under the same name is a clash unless Force is set.
 	if existed && previous.Source != source && !options.Force {
 		return InstallResult{}, fmt.Errorf("%w: %q is installed from %s (use --force to overwrite)", ErrNameClash, name, previous.Source)
 	}
@@ -190,11 +144,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 	return result, nil
 }
 
-// lockReconciler answers, for one interrupted workspace, which of the two trees
-// beside each other the lockfile records. A kill between the tree swap and the
-// lockfile publish leaves exactly what a kill after both leaves, so filesystem
-// shape cannot tell them apart and only the recorded hash can: the tree it
-// describes is the one the user was told they had.
 func lockReconciler(dir string) installtxn.Reconciler {
 	return func(name string, target string, backup string) (installtxn.Phase, error) {
 		lock, err := ReadLock(dir)
@@ -203,16 +152,9 @@ func lockReconciler(dir string) installtxn.Reconciler {
 		}
 		entry, locked := lock[name]
 		if !locked {
-			// A missing entry is not proof that the publish never ran. The entry can
-			// also be lost after a publish that did run: a truncated or deleted
-			// lockfile reads as an empty one. A hand-written skill the lockfile never
-			// named is an ordinary thing to find here too, and replacing it with the
-			// retained backup would delete the user's own work.
 			return installtxn.PhaseUnknown, nil
 		}
 		if entry.Hash == "" {
-			// Nothing to compare against, so neither tree can be shown to be the
-			// recorded one and recovery must not pick between them.
 			return installtxn.PhaseUnknown, nil
 		}
 		targetHash, err := manifestHash(target)
@@ -233,11 +175,6 @@ func lockReconciler(dir string) installtxn.Reconciler {
 	}
 }
 
-// manifestHash hashes the SKILL.md under path the same way an install records
-// it. A tree with no SKILL.md is a non-match rather than a failure: an install
-// killed mid-copy can leave one, and it simply is not the tree the lockfile
-// describes. Any other read error means the comparison could not be made at all,
-// which is not the same answer and is reported.
 func manifestHash(path string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(path, skillFileName))
 	if err != nil {
@@ -249,8 +186,6 @@ func manifestHash(path string) (string, error) {
 	return hashContent(data), nil
 }
 
-// Remove deletes an installed skill directory and its lockfile entry. It errors
-// if the named skill is not present in either the dir or the lockfile.
 func Remove(dir string, name string) error {
 	dir = strings.TrimSpace(dir)
 	name = strings.TrimSpace(name)
@@ -266,10 +201,6 @@ func Remove(dir string, name string) error {
 		return err
 	}
 	defer unlock()
-	// Put back anything an earlier run was killed mid-commit; see installtxn.Recover.
-	// Abort on a transaction it could not resolve: reporting a successful removal
-	// leaves a backup nothing else reads, and the next install's recovery would
-	// publish it again and reinstate what the user deleted.
 	if err := installtxn.Recover(dir, lockReconciler(dir)); err != nil {
 		return err
 	}
@@ -305,11 +236,6 @@ func Remove(dir string, name string) error {
 	return nil
 }
 
-// InfoFromRoots resolves the named skill across discovery roots (earlier roots
-// win). Lock source/hash are attached only when the winning skill lives under
-// primaryDir and that dir's lockfile has an entry — agents-only skills return
-// frontmatter + path with empty Source/Hash. primaryDir is typically the QG
-// write root (DefaultDir / skillsDir).
 func InfoFromRoots(primaryDir string, roots []string, name string) (SkillInfo, bool) {
 	loaded, _, err := LoadFromRoots(roots)
 	if err != nil {
@@ -333,9 +259,6 @@ func InfoFromRoots(primaryDir string, roots []string, name string) (SkillInfo, b
 	if primaryDir == "" {
 		return info, true
 	}
-	// Only attach lock metadata when the winner is from the primary write root.
-	// Compare path prefixes after cleaning so agents-only skills never pick up a
-	// QG lock entry by name coincidence.
 	skillPath := filepath.Clean(skill.Path)
 	primaryRoot := filepath.Clean(primaryDir)
 	rel, err := filepath.Rel(primaryRoot, skillPath)
@@ -352,8 +275,6 @@ func InfoFromRoots(primaryDir string, roots []string, name string) (SkillInfo, b
 	return info, true
 }
 
-// ReadLock loads the lockfile from dir. A missing lockfile yields an empty map
-// with no error so callers can treat "no lockfile" as "nothing installed".
 func ReadLock(dir string) (map[string]LockEntry, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -376,8 +297,6 @@ func ReadLock(dir string) (map[string]LockEntry, error) {
 	return entries, nil
 }
 
-// writeLock persists the lockfile deterministically (json.Marshal sorts map keys),
-// creating the skills dir if necessary.
 func writeLock(dir string, entries map[string]LockEntry) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create skills dir: %w", err)
@@ -392,9 +311,6 @@ func writeLock(dir string, entries map[string]LockEntry) error {
 	return nil
 }
 
-// fetchSource resolves a source into a local directory to read from. A local
-// path is used in place (no copy, no cleanup); a git URL is shallow-cloned into a
-// temp dir via the runner. The returned cleanup is always safe to call.
 func fetchSource(ctx context.Context, source string, runner GitRunner) (string, func(), error) {
 	if isLocalPath(source) {
 		info, err := os.Stat(source)
@@ -426,10 +342,6 @@ func fetchSource(ctx context.Context, source string, runner GitRunner) (string, 
 	return temp, cleanup, nil
 }
 
-// defaultGitRunner shallow-clones source into destination. exec.CommandContext
-// inherits the process environment, so proxy/egress settings are honored, and
-// GIT_TERMINAL_PROMPT=0 keeps a missing-credential clone from blocking on a
-// terminal prompt. Cloning only fetches; it never executes repository content.
 func defaultGitRunner(ctx context.Context, destination string, source string) error {
 	command := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "--", source, destination)
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
@@ -439,10 +351,6 @@ func defaultGitRunner(ctx context.Context, destination string, source string) er
 	return nil
 }
 
-// locateSkillDir finds the directory holding the SKILL.md within root. The common
-// case is a SKILL.md at the root; otherwise it searches one level deeper (a repo
-// whose skill lives in a subdirectory) and requires exactly one match so the
-// install target is unambiguous.
 func locateSkillDir(root string) (string, error) {
 	if fileExists(filepath.Join(root, skillFileName)) {
 		return root, nil
@@ -477,11 +385,6 @@ func fileExists(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// canonicalSource normalizes a local filesystem source to an absolute,
-// symlink-evaluated path so a re-install via a different spelling of the same
-// directory is recognized as the same source. Remote sources (git URLs) are
-// returned unchanged. On any resolution error the input is returned as-is so a
-// non-existent local path still surfaces its real error later in fetchSource.
 func canonicalSource(source string) string {
 	if !isLocalPath(source) {
 		return source
@@ -496,9 +399,6 @@ func canonicalSource(source string) string {
 	return abs
 }
 
-// isLocalPath reports whether source should be treated as a local filesystem
-// path rather than a remote URL. URLs (scheme://… or scp-style host:path) and
-// the common git shorthand are treated as remote.
 func isLocalPath(source string) bool {
 	if source == "" {
 		return false
@@ -512,19 +412,16 @@ func isLocalPath(source string) bool {
 	if hasURLScheme(source) {
 		return false
 	}
-	// scp-style git remote: user@host:path or host:path (no scheme). A Windows
-	// drive path (C:\…) is local, so only treat host:path as remote when the
-	// segment before ':' is not a single drive letter.
 	if idx := strings.Index(source, ":"); idx > 0 {
 		host := source[:idx]
 		if strings.Contains(host, "@") {
 			return false
 		}
 		if len(host) == 1 {
-			return true // drive letter
+			return true
 		}
 		if strings.Contains(host, ".") {
-			return false // looks like a hostname
+			return false
 		}
 	}
 	return true
@@ -539,8 +436,6 @@ func hasURLScheme(source string) bool {
 	return false
 }
 
-// validSkillName mirrors the install target safety rule: a skill name becomes a
-// single directory component, so it must not contain path separators or traversal.
 func validSkillName(name string) bool {
 	if name == "" || name == "." || name == ".." {
 		return false
@@ -556,10 +451,6 @@ func hashContent(data []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// skillHashDrift reports whether the on-disk SKILL.md no longer matches the
-// lockfile hash recorded at install time. Missing lock hashes never count as
-// drift (agents-only / unlocked skills). A locked skill whose SKILL.md cannot
-// be read is treated as drifted — not as a clean match.
 func skillHashDrift(skill Skill, lockHash string) bool {
 	lockHash = strings.TrimSpace(lockHash)
 	if lockHash == "" {

@@ -10,7 +10,6 @@ import (
 	"testing"
 )
 
-// envFunc builds a deterministic env resolver from a map for the wiring tests.
 func envFunc(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }
@@ -49,9 +48,7 @@ func TestMaybeAddWebhookSinkAttachesAndDelivers(t *testing.T) {
 func TestMaybeAddWebhookSinkNoopWhenURLBlank(t *testing.T) {
 	n := New(&bytes.Buffer{}, Config{Mode: ModeBell, FocusMode: FocusAlways})
 
-	// Unset.
 	MaybeAddWebhookSink(n, envFunc(nil), nil)
-	// Set but blank / whitespace only.
 	MaybeAddWebhookSink(n, envFunc(map[string]string{EnvWebhookURL: "   "}), nil)
 
 	if got := len(n.sinks); got != 0 {
@@ -60,7 +57,6 @@ func TestMaybeAddWebhookSinkNoopWhenURLBlank(t *testing.T) {
 }
 
 func TestMaybeAddWebhookSinkNilGuards(t *testing.T) {
-	// Must not panic on a nil notifier or nil env resolver.
 	MaybeAddWebhookSink(nil, envFunc(map[string]string{EnvWebhookURL: "https://example.test"}), nil)
 
 	n := New(&bytes.Buffer{}, Config{Mode: ModeBell, FocusMode: FocusAlways})

@@ -9,7 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// newVisionBTWTestModel is newBTWTestModel on a model that accepts images.
 func newVisionBTWTestModel(t *testing.T) model {
 	t.Helper()
 	m := newBTWTestModel(t)
@@ -17,9 +16,6 @@ func newVisionBTWTestModel(t *testing.T) model {
 	return m
 }
 
-// A preview decoded before /btw opened belongs to the parent, which keeps the
-// staged image. Its result arrives on the side surface and must still settle the
-// parent's marker, or the image would wait for a preview that never comes.
 func TestBTWParentPreviewSettlesWhenResultArrivesInSide(t *testing.T) {
 	parent := newVisionBTWTestModel(t)
 	parent, pending := parent.attachClipboardImage(previewImageBlock(t).Data, "image/png")
@@ -38,8 +34,6 @@ func TestBTWParentPreviewSettlesWhenResultArrivesInSide(t *testing.T) {
 	}
 }
 
-// A frame decode for a video extracted by the parent is started by the parent's
-// completion. The command must reach the program, or the frame stays in flight.
 func TestBTWVideoFramesDecodeThumbnailsForParent(t *testing.T) {
 	parent := newVisionBTWTestModel(t)
 	parent.pendingVideoExtractions = map[uint64]pendingVideoExtraction{
@@ -67,8 +61,6 @@ func TestBTWVideoFramesDecodeThumbnailsForParent(t *testing.T) {
 	}
 }
 
-// The side conversation starts with the parent's preview map. Storing a result in
-// the side copies the map, so the parent keeps its own entries.
 func TestBTWSideStoreLeavesParentPreviewMapAlone(t *testing.T) {
 	parent := newVisionBTWTestModel(t)
 	parent, pending := parent.attachClipboardImage(previewImageBlock(t).Data, "image/png")
@@ -82,7 +74,6 @@ func TestBTWSideStoreLeavesParentPreviewMapAlone(t *testing.T) {
 			decoded = typed
 		}
 	}
-	// A side conversation with a question keeps the staged image and shares the map.
 	snapshot := parent
 	side := parent
 	side.btw = btwState{active: true, parent: &snapshot}
@@ -95,9 +86,6 @@ func TestBTWSideStoreLeavesParentPreviewMapAlone(t *testing.T) {
 	}
 }
 
-// pumpBTWCmd runs a command and feeds every message it produces to m, the way
-// the program would, until the hidden parent's turn has settled. Messages go
-// through the side model, so routing to the parent is what is under test.
 func pumpBTWCmd(t *testing.T, m model, cmd tea.Cmd) model {
 	t.Helper()
 	for step := 0; cmd != nil; step++ {
@@ -118,9 +106,6 @@ func pumpBTWCmd(t *testing.T, m model, cmd tea.Cmd) model {
 	return m
 }
 
-// A queued message waits for a video's frames. When the frames arrive during
-// /btw, the queued turn must start on the parent and run to completion there:
-// its command has to be returned, or the parent stays pending forever.
 func TestBTWVideoFramesStartQueuedTurnOnParent(t *testing.T) {
 	parent := newVisionBTWTestModel(t)
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{

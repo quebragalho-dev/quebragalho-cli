@@ -13,9 +13,8 @@ import (
 	"time"
 )
 
-const tokenResponseLimit = 1 << 20 // 1 MiB cap on token-endpoint bodies
+const tokenResponseLimit = 1 << 20
 
-// tokenResponse is the JSON returned by a token endpoint.
 type tokenResponse struct {
 	AccessToken      string `json:"access_token"`
 	RefreshToken     string `json:"refresh_token"`
@@ -27,10 +26,6 @@ type tokenResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
-// BuildAuthorizationURL constructs the authorization request URL for an
-// authorization-code + PKCE flow. PKCE S256 is always included; a non-S256
-// method is refused (ErrPKCEDowngrade). extraParams (and cfg.ExtraAuthParams)
-// are appended last.
 func BuildAuthorizationURL(cfg Config, pkce PKCE, state, redirectURI string, extraParams map[string]string) (string, error) {
 	if pkce.Method != MethodS256 {
 		return "", ErrPKCEDowngrade
@@ -39,10 +34,6 @@ func BuildAuthorizationURL(cfg Config, pkce PKCE, state, redirectURI string, ext
 	if endpoint == "" {
 		return "", errors.New("oauth: no authorization endpoint configured")
 	}
-	// Backstop: validate the authorization endpoint at the shared choke point
-	// both the provider and MCP flows build their browser URL through, so a
-	// discovery-downgraded endpoint can never open in the browser even if a
-	// merge site missed it.
 	if err := ValidateEndpointURL(endpoint); err != nil {
 		return "", err
 	}
@@ -60,9 +51,6 @@ func BuildAuthorizationURL(cfg Config, pkce PKCE, state, redirectURI string, ext
 	if len(cfg.Scopes) > 0 {
 		query.Set("scope", strings.Join(cfg.Scopes, " "))
 	}
-	// Extra params must never override the reserved OAuth/PKCE fields above
-	// (e.g. forcing code_challenge_method=plain or rewriting state/redirect_uri),
-	// which would break the flow's security guarantees.
 	for k, v := range cfg.ExtraAuthParams {
 		if isReservedAuthParam(k) {
 			continue
@@ -79,8 +67,6 @@ func BuildAuthorizationURL(cfg Config, pkce PKCE, state, redirectURI string, ext
 	return parsed.String(), nil
 }
 
-// isReservedAuthParam reports whether a query key is one the engine controls and
-// must not be overridable by caller-supplied extra params.
 func isReservedAuthParam(key string) bool {
 	switch key {
 	case "response_type", "client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method":
@@ -90,11 +76,6 @@ func isReservedAuthParam(key string) bool {
 	}
 }
 
-// ValidateEndpointURL refuses an OAuth endpoint that is not https, unless it is
-// a loopback host (mirrors oauth2-client.js validateTokenEndpointURL). Every
-// credential-bearing endpoint — configured OR learned from discovery — must
-// pass this single rule, so discovery metadata can never downgrade a login to
-// cleartext or redirect it to an attacker-controlled http origin.
 func ValidateEndpointURL(endpoint string) error {
 	parsed, err := url.Parse(trimmed(endpoint))
 	if err != nil || parsed.Host == "" {
@@ -109,19 +90,10 @@ func ValidateEndpointURL(endpoint string) error {
 	return fmt.Errorf("%w: %s", ErrInsecureTokenEndpoint, parsed.Scheme+"://"+parsed.Host)
 }
 
-// validateTokenEndpoint checks a token endpoint against the shared endpoint rule
-// (kept as a named helper for the token-exchange and device call sites). This
-// prevents leaking codes/tokens over cleartext.
 func validateTokenEndpoint(endpoint string) error {
 	return ValidateEndpointURL(endpoint)
 }
 
-// withoutRedirects returns a shallow copy of client whose redirect policy
-// refuses to follow ANY redirect. A credential-bearing OAuth POST (token
-// exchange/refresh, device authorization, device-token poll) must never let a
-// 307/308 replay its form body — codes, PKCE verifiers, refresh tokens, client
-// secrets — to a target that was never endpoint-validated. The caller's client
-// is left unmodified.
 func withoutRedirects(client *http.Client) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
@@ -143,7 +115,6 @@ func isLoopbackHost(host string) bool {
 	return false
 }
 
-// ExchangeCode swaps an authorization code + PKCE verifier for tokens.
 func ExchangeCode(ctx context.Context, client *http.Client, cfg Config, code, verifier, redirectURI string, now func() time.Time) (Token, error) {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
@@ -157,8 +128,6 @@ func ExchangeCode(ctx context.Context, client *http.Client, cfg Config, code, ve
 	return PostToken(ctx, client, cfg.TokenEndpoint, form, Token{Scopes: cfg.Scopes}, now)
 }
 
-// Refresh exchanges a refresh token for a fresh access token. A response that
-// omits a new refresh token preserves the current one.
 func Refresh(ctx context.Context, client *http.Client, cfg Config, current Token, now func() time.Time) (Token, error) {
 	refresh := trimmed(current.RefreshToken)
 	if refresh == "" {
@@ -177,24 +146,14 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, current Token
 	if len(cfg.Scopes) > 0 {
 		form.Set("scope", strings.Join(cfg.Scopes, " "))
 	}
-	// Carry the existing token_type forward: a refresh response commonly omits it,
-	// and PostToken only overwrites TokenType when the response supplies one, so
-	// without seeding it here the type would be silently lost across refreshes (L15).
 	base := Token{Scopes: current.Scopes, RefreshToken: refresh, Account: current.Account, IDToken: current.IDToken, TokenType: current.TokenType}
 	return PostToken(ctx, client, cfg.TokenEndpoint, form, base, now)
 }
 
-// PostToken performs a token-endpoint POST and maps the response onto a Token.
-// The https guard is applied first. The base token supplies values to preserve
-// (e.g. an existing refresh token or scopes) when the response omits them.
-// Error messages carry only the server's error/error_description — never the raw
-// body — so token material in an unexpected payload is not leaked.
 func PostToken(ctx context.Context, client *http.Client, tokenEndpoint string, form url.Values, base Token, now func() time.Time) (Token, error) {
 	if err := validateTokenEndpoint(tokenEndpoint); err != nil {
 		return Token{}, err
 	}
-	// Refuse redirects so a 307/308 from the token endpoint can't replay this
-	// credential-bearing POST body to another (unvalidated) origin.
 	client = withoutRedirects(client)
 	if now == nil {
 		now = time.Now
@@ -245,10 +204,6 @@ func PostToken(ctx context.Context, client *http.Client, tokenEndpoint string, f
 	if scope := trimmed(parsed.Scope); scope != "" {
 		token.Scopes = strings.Fields(scope)
 	}
-	// A new ID token is honored on every exchange (login and refresh) — both
-	// can rotate it. The previous ID token is preserved when the response omits
-	// one, so a refresh that returns a new access token without a new id_token
-	// (the common case) doesn't drop the chatgpt_account_id claim.
 	if trimmed(parsed.IDToken) != "" {
 		token.IDToken = parsed.IDToken
 	}

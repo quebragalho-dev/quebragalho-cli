@@ -62,10 +62,7 @@ func NewScopedBashTool(workspaceRoot string, scope PathScope) Tool {
 				Required:             []string{"command"},
 				AdditionalProperties: false,
 			},
-			safety: promptSafety(SideEffectShell, "Shell commands can read, write, or execute programs."),
-			// One-shot shell can rewrite the workspace (and more). Serialized
-			// as WorkspaceWrite so external-mutator audits include bash; not
-			// session-bound Interactive (that is reserved for PTY/terminal tools).
+			safety:       promptSafety(SideEffectShell, "Shell commands can read, write, or execute programs."),
 			capabilities: ToolCapabilities{Effect: EffectWorkspaceWrite, ThreadSafe: false, ResourceKeys: directoryResourceKeys},
 		},
 		workspaceRoot: normalizeWorkspaceRoot(workspaceRoot),
@@ -102,18 +99,11 @@ func (tool bashTool) run(ctx context.Context, args map[string]any, engine *qgSan
 	if err != nil {
 		return errorResult("Error: Invalid arguments for bash: " + err.Error())
 	}
-	// Resolve the command engine before the MSYS preflight check so an
-	// approved require_escalated call (commandEngine == nil, truly
-	// unsandboxed) can actually bypass the MSYS guard instead of being
-	// hard-blocked by the same check it was meant to escalate past.
 	commandEngine := commandEngineForSandboxPermissions(engine, sandboxPermissions)
 	if issue := detectShellCommandIssueForRuntime(commandText, detectShellRuntime(runtime.GOOS)); issue != nil && !msysGuardBypassed(issue, commandEngine) {
 		return shellIssueBlockResult(*issue)
 	}
 
-	// Pre-execution safety: refuse interactive commands (editors, pagers, REPLs,
-	// remote shells, etc.) that would hang the non-interactive agent until the
-	// timeout fires. This runs before the command is built or launched.
 	if interactive := qgSandbox.DetectInteractiveCommand(commandText, runtime.GOOS); interactive.Interactive {
 		return interactiveBlockResult(interactive)
 	}
@@ -147,56 +137,34 @@ func (tool bashTool) run(ctx context.Context, args map[string]any, engine *qgSan
 	executionRequest := execExecutionRequest(command, plan, absoluteCwd, false)
 	changeObserver := execution.NewChangeObserver(plan.WorkspaceRoot)
 
-	// Bound the capture so a command with runaway output (`cat huge.log`, `yes`)
-	// can't grow QG's memory before truncation: only the head+tail each stream
-	// will ever surface to the model are retained, the middle is discarded as it
-	// streams, and the true size is counted for the truncation marker.
 	stdout := newBoundedBuffer(bashCaptureBudgetBytes, bashCaptureBudgetBytes)
 	stderr := newBoundedBuffer(bashCaptureBudgetBytes, bashCaptureBudgetBytes)
 	command.Stdout = stdout
 	command.Stderr = stderr
 
-	// Kill the shell as a process group on timeout and bound the post-kill I/O
-	// wait, so a backgrounded child cannot outlive the command or hang Run().
 	hardenProcessLifetime(command)
 
-	// Capture sandbox denials with the monitor matching the plan (tag-only
-	// network feed for auto-monitored deny-network runs, broad feed for the
-	// explicit opt-in). A no-op when MonitorTag is empty, so the default
-	// path is unchanged.
 	monitor := plan.StartMonitor(context.Background())
 	err = command.Run()
 	exitCode := commandExitCode(err)
 	tagSeen := false
 	if err != nil {
-		// A denial can land just after the command exits; wait for the tag
-		// (bounded), never for output. Successful commands skip the wait.
 		tagSeen = monitor.AwaitTag()
 	}
 	blocks := monitor.Stop()
 	adapterReport, reportErr := plan.ExecutionReport()
 	if adapterReport.Denial == nil {
-		// A network denial the sandbox enforced becomes the structured denial
-		// the agent loop turns into a permission retry. Attribution comes
-		// from the monitor tag.
 		adapterReport.Denial = qgSandbox.NetworkDenialFromBlocks(blocks)
 	}
 	meta["exit_code"] = strconv.Itoa(exitCode)
 	stdoutText := stdout.retained()
 	stderrRetained := stderr.retained()
 	if adapterReport.Denial == nil && err != nil && exitCode >= 0 {
-		// After minutes without system violations the tag for the DNS denial
-		// is never emitted, so no wait brings it back. When the tagged feed
-		// missed, a synchronous output signature offers the same prompt.
-		// Never in unsafe (allow plan), never off macOS, never loosens the
-		// profile; the decision stays with the user.
 		if fallback := qgSandbox.NetworkOutputFallbackDenial(exitCode, tagSeen, plan.Wrapped, plan.TargetBackend, plan.PermissionProfile.Network.Mode, plan.MonitorTag, runtime.GOOS, stdoutText+"\n"+stderrRetained); fallback != nil {
 			adapterReport.Denial = fallback
 		}
 	}
 	stderrText := appendSandboxBlocks(stderrRetained, blocks)
-	// Sandbox blocks are extra model-visible stderr bytes appended after capture;
-	// count them toward the true total so the budget/marker stay accurate.
 	stderrTotal := stderr.total + (len(stderrText) - len(stderrRetained))
 
 	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
@@ -271,21 +239,10 @@ func commandEngineForSandboxPermissions(engine *qgSandbox.Engine, sandboxPermiss
 	return engine
 }
 
-// msysGuardBypassed reports whether a windows_msys_sandbox preflight issue no
-// longer applies because sandbox_permissions: require_escalated actually
-// resolved to unsandboxed, host-level execution (commandEngine is nil only
-// then, per commandEngineForSandboxPermissions). MSYS coreutils fail because
-// of the sandbox's restricted token/handles, so running outside it removes
-// the failure mode this guard exists for. Any other issue kind (e.g. a real
-// cmd.exe syntax problem) still blocks regardless of escalation, since
-// running outside the sandbox does not fix a syntax error.
 func msysGuardBypassed(issue *shellIssue, commandEngine *qgSandbox.Engine) bool {
 	return issue.Kind == windowsMsysSandboxKind && commandEngine == nil
 }
 
-// appendSandboxBlocks appends a <sandbox_blocks> block listing the denials
-// the sandbox log monitor captured, so the model can see what was blocked. With no
-// blocks the stderr is returned unchanged.
 func appendSandboxBlocks(stderr string, blocks []string) string {
 	if len(blocks) == 0 {
 		return stderr
@@ -318,9 +275,6 @@ func shellIssueBlockResult(issue shellIssue) Result {
 	}
 }
 
-// buildBashCommand returns the exec.Cmd and the sandbox plan for running
-// commandText. PowerShell is preferred on Windows, with cmd.exe retained as
-// the fallback. Only cmd.exe needs the raw command-line override.
 func buildBashCommand(ctx context.Context, commandText string, absoluteCwd string, engine *qgSandbox.Engine) (*exec.Cmd, qgSandbox.CommandPlan, error) {
 	hostShell := detectShellRuntime(runtime.GOOS)
 	spec := qgSandbox.CommandSpec{
@@ -383,10 +337,6 @@ func addSandboxMeta(meta map[string]string, plan qgSandbox.CommandPlan) {
 	}
 }
 
-// interactiveBlockResult builds the structured tool Result returned when a
-// command is refused before execution because it would hang the agent. The
-// block is surfaced both in Output (clearly delimited) and in Meta/Display
-// so downstream consumers and the TUI can render it consistently.
 func interactiveBlockResult(detection qgSandbox.InteractiveCommandResult) Result {
 	message := fmt.Sprintf(
 		"Error: Blocked interactive command %q before execution: %s. This would hang the non-interactive agent.\nSuggestion: %s",
@@ -422,18 +372,12 @@ func formatBashOutput(stdout string, stderr string, exitCode int) string {
 	return formatBashOutputForGOOS(stdout, stderr, exitCode, runtime.GOOS)
 }
 
-// formatBashOutputForGOOS is formatBashOutput with an explicit GOOS for the
-// Windows UTF-16LE normalization. Production passes runtime.GOOS; tests pass
-// "windows" to simulate the sandbox pipe and "linux"/"darwin" for identity.
 func formatBashOutputForGOOS(stdout string, stderr string, exitCode int, goos string) string {
 	stdout = normalizeWindowsProcessOutputForGOOS(stdout, goos)
 	stderr = normalizeWindowsProcessOutputForGOOS(stderr, goos)
 	parts := []string{}
 	stdout = strings.TrimRight(stdout, "\r\n")
 	stderr = strings.TrimRight(stderr, "\r\n")
-	// Redact high-confidence secrets a command may have printed, so they are not
-	// echoed back into the model context (additive to the configured-key scrub
-	// done at the registry boundary).
 	stdout, outFindings := secrets.Redact(stdout)
 	stderr, errFindings := secrets.Redact(stderr)
 	if stdout != "" {
@@ -454,32 +398,14 @@ func formatBashOutputForGOOS(stdout string, stderr string, exitCode int, goos st
 	return strings.Join(parts, "\n")
 }
 
-// bashOutputBudgetBytes caps each of stdout/stderr shown to the model (32 KiB
-// ≈ 8k tokens per stream). bash is the one tool that can emit unbounded output
-// (`cat large.log`, `find /`, verbose test runs); a chatty build log at the old
-// 96 KiB budget injected ~24k tokens per call and was then re-billed on every
-// following turn. Head+tail truncation keeps both the start and the end of an
-// oversized stream, since build/test failures usually surface at the tail, and
-// the full captured text is spilled to disk so nothing is lost — the model
-// greps/reads the spill instead of re-running the command.
 const bashOutputBudgetBytes = 32 * 1024
 
-// bashCaptureBudgetBytes bounds the head and tail retained IN MEMORY per
-// stream during capture. Deliberately larger than the emit budget: the extra
-// retained bytes never reach the transcript, but they make the spill file —
-// the model's recovery path — cover 6× more of the output.
 const bashCaptureBudgetBytes = 96 * 1024
 
-// prepareBashOutput keeps direct callers on the established positional budget.
-// Registry calls retain the existing bounded capture but leave final semantic
-// reduction and spill creation to the post-redaction registry boundary.
 func prepareBashOutput(out string, outTotal int, errStr string, errTotal int, meta map[string]string, directBudget bool) (string, string, bool) {
 	return prepareBashOutputForGOOS(out, outTotal, errStr, errTotal, meta, directBudget, runtime.GOOS)
 }
 
-// prepareBashOutputForGOOS is prepareBashOutput with an explicit GOOS for the
-// Windows UTF-16LE normalization, applied before budgeting so the budget
-// counts the model-visible UTF-8 bytes.
 func prepareBashOutputForGOOS(out string, outTotal int, errStr string, errTotal int, meta map[string]string, directBudget bool, goos string) (string, string, bool) {
 	out, outTotal = normalizeBashStreamForGOOS(out, outTotal, goos)
 	errStr, errTotal = normalizeBashStreamForGOOS(errStr, errTotal, goos)
@@ -501,11 +427,6 @@ func prepareBashOutputForGOOS(out string, outTotal int, errStr string, errTotal 
 	return outText, errText, truncated
 }
 
-// budgetBashCapture is budgetBashOutput for the streaming-capture path: outTotal
-// and errTotal are the true byte counts (from boundedBuffer.total), which may
-// exceed the retained strings when the middle was dropped during capture. Meta's
-// raw_bytes therefore reflects everything the command produced, not just what was
-// kept in memory.
 func budgetBashCapture(out string, outTotal int, errStr string, errTotal int, meta map[string]string) (string, string, bool) {
 	outText, outRaw, outTrunc := truncateHeadTailWithTotal(out, outTotal, bashOutputBudgetBytes)
 	errText, errRaw, errTrunc := truncateHeadTailWithTotal(errStr, errTotal, bashOutputBudgetBytes)
@@ -535,14 +456,6 @@ func budgetBashCapture(out string, outTotal int, errStr string, errTotal int, me
 	return outText, errText, truncated
 }
 
-// spillBashStreams writes the retained (capture-bounded) stdout and stderr to
-// the spill directory as one sectioned file and returns its path, or "" when
-// spilling fails. The spill holds up to bashCaptureBudgetBytes of head and
-// tail per stream — everything qg kept in memory, which is more than the
-// emit budget shows the model but not necessarily the whole output. When the
-// capture itself dropped the middle of a stream (total exceeds the retained
-// bytes), a gap marker is inserted at the head/tail junction so the spilled
-// log never reads as contiguous when it is not.
 func spillBashStreams(stdout string, stdoutTotal int, stderr string, stderrTotal int) string {
 	stdout = sectionWithCaptureGap(stdout, stdoutTotal)
 	stderr = sectionWithCaptureGap(stderr, stderrTotal)
@@ -558,11 +471,6 @@ func spillBashStreams(stdout string, stdoutTotal int, stderr string, stderrTotal
 	return spillTruncatedOutput("bash", combined.String())
 }
 
-// sectionWithCaptureGap marks the point where boundedBuffer dropped the middle
-// of a stream. When total exceeds the retained bytes, the retained text is the
-// frozen head (bashCaptureBudgetBytes, always full once overflow happened)
-// followed immediately by the rolling tail — the junction sits at the head cap,
-// snapped back to a rune boundary.
 func sectionWithCaptureGap(text string, total int) string {
 	if total <= len(text) || len(text) <= bashCaptureBudgetBytes {
 		return text
@@ -572,13 +480,6 @@ func sectionWithCaptureGap(text string, total int) string {
 	return head + marker + text[len(head):]
 }
 
-// boundedBuffer is an io.Writer that retains at most headCap bytes from the start
-// and tailCap bytes from the end of a stream while counting the total written, so
-// a command emitting unbounded output (`cat huge.log`, `yes`) cannot grow QG's
-// memory: the middle is discarded as it arrives instead of buffered whole and then
-// truncated. total records the full size for the truncation marker even though the
-// middle is never held. Not safe for concurrent writes; exec drives Stdout and
-// Stderr from separate goroutines, so each stream gets its own buffer.
 type boundedBuffer struct {
 	head    []byte
 	headCap int
@@ -594,7 +495,6 @@ func newBoundedBuffer(headCap, tailCap int) *boundedBuffer {
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
 	b.total += n
-	// Fill the head until it reaches headCap; the head is written once and frozen.
 	if len(b.head) < b.headCap {
 		take := b.headCap - len(b.head)
 		if take > len(p) {
@@ -603,9 +503,6 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		b.head = append(b.head, p[:take]...)
 		p = p[take:]
 	}
-	// Anything past the head feeds a rolling tail that keeps only the last tailCap
-	// bytes. Compact once it grows past 2×tailCap so the append stays amortized O(1)
-	// while memory never exceeds ~2×tailCap.
 	if len(p) > 0 && b.tailCap > 0 {
 		b.tail = append(b.tail, p...)
 		if len(b.tail) > 2*b.tailCap {
@@ -615,22 +512,13 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// retained returns the kept head+tail bytes (marker-less) as a string. The junction
-// between head and tail lands in the middle, which the display budget trims away;
-// callers that need the true size read total separately.
 func (b *boundedBuffer) retained() string {
 	if len(b.tail) > b.tailCap {
-		// Not yet compacted since the last overflow; expose only the last tailCap.
 		return string(b.head) + string(b.tail[len(b.tail)-b.tailCap:])
 	}
 	return string(b.head) + string(b.tail)
 }
 
-// truncateHeadTailWithTotal head+tail-truncates value to maxBytes, using total —
-// the full original byte count — for the "N bytes omitted" marker and the raw
-// count. total may exceed len(value) when the middle was already discarded during
-// bounded capture (boundedBuffer): value then holds only the retained head+tail,
-// and this trims it to the display budget while still reporting the true total.
 func truncateHeadTailWithTotal(value string, total, maxBytes int) (string, int, bool) {
 	if maxBytes <= 0 || total <= maxBytes {
 		return value, total, false

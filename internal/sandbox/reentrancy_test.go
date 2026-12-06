@@ -6,20 +6,16 @@ import (
 )
 
 func TestIsAlreadySandboxed(t *testing.T) {
-	// A lone QG_SANDBOXED=1 (no corroborating backend marker) must NOT count as
-	// sandboxed — stronger provenance than a single ambient flag.
 	t.Setenv(EnvSandboxBackend, "")
 	t.Setenv(EnvSandboxed, "1")
 	if IsAlreadySandboxed() {
 		t.Fatalf("IsAlreadySandboxed must be false when only %s=1 is set without %s", EnvSandboxed, EnvSandboxBackend)
 	}
-	// The backend marker alone (no QG_SANDBOXED=1) must not count either.
 	t.Setenv(EnvSandboxBackend, string(BackendLinuxBwrap))
 	t.Setenv(EnvSandboxed, "")
 	if IsAlreadySandboxed() {
 		t.Fatalf("IsAlreadySandboxed must be false when only %s is set", EnvSandboxBackend)
 	}
-	// Both correlated markers present (as sandboxEnvironment sets them) → sandboxed.
 	t.Setenv(EnvSandboxed, "1")
 	if !IsAlreadySandboxed() {
 		t.Fatalf("IsAlreadySandboxed must be true when both %s=1 and %s are set", EnvSandboxed, EnvSandboxBackend)
@@ -32,8 +28,6 @@ func TestIsAlreadySandboxed(t *testing.T) {
 
 func TestSandboxEnvironmentMarksSandboxed(t *testing.T) {
 	env := sandboxEnvironment(DefaultPolicy(), BackendLinuxBwrap, "/home/agent")
-	// Both correlated markers must be set: IsAlreadySandboxed requires BOTH, so a
-	// regression that drops either one would silently break re-entrancy detection.
 	wantSandboxed := EnvSandboxed + "=1"
 	wantBackend := EnvSandboxBackend + "=" + string(BackendLinuxBwrap)
 	var gotSandboxed, gotBackend bool
@@ -51,7 +45,7 @@ func TestSandboxEnvironmentMarksSandboxed(t *testing.T) {
 }
 
 func TestSandboxEnvironmentPreservesCallerEnv(t *testing.T) {
-	env := sandboxEnvironmentForCommandWithSensitiveEnv(
+	env := sandboxEnvironmentForCommandWithScrubMode(
 		[]string{
 			"PATH=/custom/bin",
 			"TERM=xterm-256color",
@@ -62,6 +56,7 @@ func TestSandboxEnvironmentPreservesCallerEnv(t *testing.T) {
 		DefaultPolicy(),
 		BackendMacOSSeatbelt,
 		"",
+		true,
 		nil,
 	)
 
@@ -95,7 +90,6 @@ func pathListContains(path string, want string) bool {
 }
 
 func TestBuildCommandPlanWrapsWhenNotAlreadySandboxed(t *testing.T) {
-	// Ensure neither re-entrancy marker is set so we are NOT seen as sandboxed.
 	t.Setenv(EnvSandboxed, "")
 	t.Setenv(EnvSandboxBackend, "")
 	root := t.TempDir()
@@ -114,8 +108,6 @@ func TestBuildCommandPlanWrapsWhenNotAlreadySandboxed(t *testing.T) {
 }
 
 func TestBuildCommandPlanReEntrancyGuardReturnsPassThrough(t *testing.T) {
-	// Simulate running inside an already-wrapped process: BOTH correlated markers
-	// that sandboxEnvironment sets together must be present for the guard to fire.
 	t.Setenv(EnvSandboxed, "1")
 	t.Setenv(EnvSandboxBackend, string(BackendLinuxBwrap))
 	root := t.TempDir()

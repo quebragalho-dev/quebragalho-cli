@@ -9,7 +9,6 @@ import (
 	"testing"
 )
 
-// Scripts citam o fluxo Sigstore e recusam pacote com assinatura inválida.
 func TestUnixInstallerScriptMentionsSigstoreVerification(t *testing.T) {
 	script := readRepoText(t, "scripts/install.sh")
 	containsAll(t, script, []string{
@@ -57,8 +56,6 @@ func writeFakeCosign(t *testing.T, mockBin string, logPath string, exitCode int)
 	writeFile(t, filepath.Join(mockBin, "cosign"), []byte(script), 0o755)
 }
 
-// Com cosign no PATH, o instalador baixa o bundle e só instala se o
-// cosign confirmar a assinatura com a identidade do workflow da release.
 func TestUnixInstallerVerifiesSigstoreBundleWhenCosignPresent(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	logPath := filepath.Join(t.TempDir(), "cosign-args")
@@ -84,7 +81,6 @@ func TestUnixInstallerVerifiesSigstoreBundleWhenCosignPresent(t *testing.T) {
 	})
 }
 
-// Assinatura recusada pelo cosign recusa a instalação, em português.
 func TestUnixInstallerRefusesInvalidSigstoreSignature(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	writeFakeCosign(t, fixture.mockBin, filepath.Join(t.TempDir(), "cosign-args"), 1)
@@ -98,7 +94,6 @@ func TestUnixInstallerRefusesInvalidSigstoreSignature(t *testing.T) {
 	}
 }
 
-// O comando manual impresso tem os argumentos na ordem certa: copiável.
 func TestUnixInstallerManualVerifyCommandIsCopyPasteable(t *testing.T) {
 	if _, err := exec.LookPath("cosign"); err == nil {
 		t.Skip("cosign is on PATH, cannot test the fallback hint")
@@ -125,8 +120,6 @@ func removeFixtureBundle(t *testing.T, fixture unixInstallFixture) {
 	}
 }
 
-// Release antiga (anterior a 0.0.22) sem bundle: com cosign no PATH, avisa
-// numa linha e segue só com o SHA-256, sem chamar o cosign.
 func TestUnixInstallerWarnsAndContinuesForUnsignedOldRelease(t *testing.T) {
 	fixture := newUnixInstallFixtureVersion(t, "0.0.21")
 	removeFixtureBundle(t, fixture)
@@ -145,7 +138,6 @@ func TestUnixInstallerWarnsAndContinuesForUnsignedOldRelease(t *testing.T) {
 	}
 }
 
-// Release nova sem bundle: com cosign no PATH, recusa em vez de instalar.
 func TestUnixInstallerRefusesNewReleaseWithoutBundle(t *testing.T) {
 	fixture := newUnixInstallFixture(t)
 	removeFixtureBundle(t, fixture)
@@ -164,7 +156,6 @@ func TestUnixInstallerRefusesNewReleaseWithoutBundle(t *testing.T) {
 	}
 }
 
-// Sem cosign no PATH, segue com SHA-256 e diz como verificar manualmente.
 func TestUnixInstallerPrintsManualVerifyWithoutCosign(t *testing.T) {
 	if _, err := exec.LookPath("cosign"); err == nil {
 		t.Skip("cosign is on PATH, cannot test the fallback hint")

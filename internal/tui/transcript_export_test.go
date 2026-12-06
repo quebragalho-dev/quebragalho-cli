@@ -20,7 +20,6 @@ func TestLastAssistantAnswerPrefersFinal(t *testing.T) {
 		t.Fatalf("lastAssistantAnswer = %q, want the final answer", got)
 	}
 
-	// With no final row, falls back to the most recent assistant row.
 	m2 := model{transcript: []transcriptRow{
 		{kind: rowAssistant, text: "first"},
 		{kind: rowAssistant, text: "second"},
@@ -29,7 +28,6 @@ func TestLastAssistantAnswerPrefersFinal(t *testing.T) {
 		t.Fatalf("fallback lastAssistantAnswer = %q, want second", got)
 	}
 
-	// Empty when there's no assistant text.
 	if got := (model{transcript: []transcriptRow{{kind: rowUser, text: "hi"}}}).lastAssistantAnswer(); got != "" {
 		t.Fatalf("expected empty answer, got %q", got)
 	}
@@ -66,7 +64,6 @@ func TestHandleExportCommandWritesFile(t *testing.T) {
 		},
 	}
 
-	// Explicit relative path resolves against cwd.
 	msg := m.handleExportCommand("out.txt")
 	if !strings.Contains(msg, "wrote transcript to") {
 		t.Fatalf("export status = %q", msg)
@@ -79,9 +76,6 @@ func TestHandleExportCommandWritesFile(t *testing.T) {
 	if !strings.Contains(string(data), "you: hello") || !strings.Contains(string(data), "qg: hi there") {
 		t.Fatalf("exported content = %q", string(data))
 	}
-	// The transcript may contain secrets echoed in tool output; it must not be
-	// world/group-readable. Unix perm bits are meaningless on Windows (os.WriteFile
-	// ignores them and Stat reports 0666), so only assert the mode where it applies.
 	if runtime.GOOS != "windows" {
 		if info, err := os.Stat(outPath); err != nil {
 			t.Fatalf("stat exported file: %v", err)
@@ -90,12 +84,10 @@ func TestHandleExportCommandWritesFile(t *testing.T) {
 		}
 	}
 
-	// No-arg export derives a timestamped filename in cwd.
 	if msg := m.handleExportCommand(""); !strings.Contains(msg, "qg-transcript-20260704-093000.txt") {
 		t.Fatalf("default export status = %q", msg)
 	}
 
-	// Nothing to export on an empty conversation.
 	empty := model{cwd: dir, now: m.now}
 	if msg := empty.handleExportCommand(""); !strings.Contains(msg, "nothing to export") {
 		t.Fatalf("empty export status = %q", msg)

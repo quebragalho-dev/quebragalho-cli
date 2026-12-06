@@ -1,16 +1,5 @@
 package execution
 
-// procState is the explicit lifecycle of an interactive process.
-//
-// Text diagram:
-//
-//	running --Wait returned--> reaped --markDone--> done
-//	removed = leaving the map (no state; List and Len both report !done)
-//
-// running: Wait has not returned yet (reaped open, done open, exitCode nil).
-// reaped:  Wait returned (reaped closed, done open, exitCode still nil).
-// done:    result published (reaped closed, done closed, exitCode set).
-// "removed" is not a state: it is a map delete (Remove/expiry).
 type procState int
 
 const (
@@ -32,13 +21,10 @@ func (s procState) String() string {
 	}
 }
 
-// procEvent are the only events that move the machine.
 type procEvent int
 
 const (
-	// procEvWaitReturned: exec Wait() returned (Start goroutine, after the old close).
 	procEvWaitReturned procEvent = iota
-	// procEvPublished: result ready to publish (markDone).
 	procEvPublished
 )
 
@@ -53,7 +39,6 @@ func (e procEvent) String() string {
 	}
 }
 
-// procNext is the SINGLE table of legal transitions (state x event).
 func procNext(cur procState, ev procEvent) (procState, bool) {
 	switch cur {
 	case procRunning:
@@ -65,12 +50,10 @@ func procNext(cur procState, ev procEvent) (procState, bool) {
 			return procDone, true
 		}
 	case procDone:
-		// Terminal: nenhuma saida.
 	}
 	return cur, false
 }
 
-// procDonePayload carries the twins published together on reaped->done.
 type procDonePayload struct {
 	waitErr   error
 	exitCode  int
@@ -79,9 +62,6 @@ type procDonePayload struct {
 	changes   []Change
 }
 
-// transition is the SINGLE place that writes state (state + twins) and the only
-// one that closes reaped/done. It never panics: an illegal transition or a nil
-// payload is refused without writing anything and returns false.
 func (process *managedProcess) transition(ev procEvent, payload *procDonePayload) bool {
 	process.mu.Lock()
 	defer process.mu.Unlock()
@@ -95,7 +75,6 @@ func (process *managedProcess) transition(ev procEvent, payload *procDonePayload
 		if process.reaped != nil {
 			select {
 			case <-process.reaped:
-				// Already closed (legacy manual literal); do not close again.
 			default:
 				close(process.reaped)
 			}

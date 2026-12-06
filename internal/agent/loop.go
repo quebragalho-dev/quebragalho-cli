@@ -26,13 +26,6 @@ import (
 const maxTurnsAnswer = "Agent reached maximum number of turns without a final answer."
 const maxTurnsFinalAnswerPrompt = "You have reached the tool-turn limit. Do not call tools. Give a concise final answer now: summarize what you completed, what you found, and any remaining blockers."
 
-// FallbackMaxTurns is the loop's last-resort tool-turn budget, used only when
-// the caller leaves Options.MaxTurns unset (<= 0) — direct agent.Run users
-// without a resolved config. Resolved CLI/TUI runs always carry an explicit
-// budget (interactive default 400, headless default 500, see config), so this
-// never overrides them; it only keeps bare programmatic runs finite. Pinned
-// budgets (explicit --max-turns, mode presets, QG_MAX_TURNS, config files,
-// exec profiles) always win over this fallback.
 const FallbackMaxTurns = 12
 
 const (
@@ -40,21 +33,8 @@ const (
 	toolResultControlSpecReview = "spec_review_required"
 )
 
-// ErrPermissionApprovalCanceled ends a run because the caller cancelled a
-// permission prompt, rather than because anything failed.
-//
-// EXPORTED FOR THE SURFACES. A cancel is a normal ending and each surface says
-// so its own way — the TUI unwinds, and ACP has a "cancelled" stop reason for
-// exactly this. While it was unexported ACP could not distinguish it from a
-// fault and reported it as an internal error, so declining a tool looked like
-// the agent crashing.
 var ErrPermissionApprovalCanceled = errors.New("permission approval cancelled")
 
-// isImageRejectionError reports whether err is a provider 400 that rejects
-// image/multimodal content. This is checked BEFORE the compaction-retry path
-// so an image-rejection 400 doesn't loop endlessly (the user hit this with
-// minimax-m3: text-only model, image attached, 400 loop until the process
-// was killed).
 func isImageRejectionError(err error) bool {
 	if err == nil {
 		return false
@@ -98,39 +78,18 @@ func (state *permissionRunState) cleanup() {
 	}
 }
 
-// abortedToolResultNotice is the placeholder tool result recorded for a tool
-// call that was advertised by the assistant turn but never executed because the
-// repeated-failure guard halted the run first. It keeps every tool_use paired
-// with a tool_result so the transcript stays valid for a strict provider replay.
 const abortedToolResultNotice = "aborted: run halted by the repeated-failure guard"
 
-// droppedToolCallNotice tells the model a tool call it attempted was malformed
-// (missing a tool name) and dropped before execution, so it re-issues a valid
-// call instead of assuming the call ran. It is surfaced both when a turn yields
-// ONLY a dropped call and when a turn mixes valid calls with a dropped one.
 const droppedToolCallNotice = "Your previous tool call was malformed (it was missing a tool name) and was not executed. " +
 	"Re-issue the tool call with a valid tool name and JSON arguments, or reply with your final answer."
 
-// escalationFailedNoticePrefix introduces the brief, user-role note recorded
-// when a requested mid-run model switch could not be performed (the
-// ModelSwitcher returned an error). The run continues on the current model;
-// escalation is best-effort, never fatal.
 const escalationFailedNoticePrefix = "Note: could not switch to the requested model"
-
-// The system prompt (core coding-craft instructions + workspace context + safety
-// confirmation policy) is assembled in system_prompt.go via buildSystemPrompt.
 
 func Run(ctx context.Context, prompt string, provider Provider, options Options) (result Result, err error) {
 	if provider == nil {
 		return Result{}, errors.New("agent provider is required")
 	}
 
-	// Tracing is opt-in. When a recorder is wired, thread it into ctx so the
-	// providerio seam can reach it via trace.FromContext,
-	// mark the run's start, and wrap OnUsage so token counters accumulate for
-	// free alongside the existing per-request plumbing. nil recorder leaves the
-	// loop byte-identical: FromContext returns nil, the no-op stamps cost
-	// nothing, and the OnUsage wrapper is not installed.
 	if options.Trace != nil {
 		ctx = trace.WithContext(ctx, options.Trace)
 		options.Trace.Start()
@@ -146,12 +105,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		}
 	}
 
-	// Establish the run's turn session — the seam an optimized provider session
-	// (connection reuse, prewarm, native compaction) plugs into without touching
-	// this loop. Default: wrap the passed provider so the session's Stream IS
-	// provider.StreamCompletion, byte-identical to calling it directly. Opened
-	// before dispatchSessionStart so a failed open is a clean run-start error
-	// with no session hooks fired and nothing to unwind.
 	turnSessions := options.TurnSessionProvider
 	if turnSessions == nil {
 		turnSessions = qgruntime.NewProviderTurnSessionProvider(provider, qgruntime.ProviderCapabilities{})
@@ -160,17 +113,8 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 	if sessionErr != nil {
 		return Result{}, fmt.Errorf("agent: open turn session: %w", sessionErr)
 	}
-	// Closed via closure (not `defer session.Close()`) so after a mid-run model
-	// swap the CURRENT session is the one closed at teardown — the swap closes
-	// the old one inline. Close errors are advisory and never fail the run.
 	defer func() { _ = session.Close() }()
-	// Best-effort prewarm: the default adapter no-ops; a real session may prime
-	// a connection. Failure is ignored by contract (never fatal).
 	_ = session.Prewarm(ctx)
-	// Route ALL provider I/O — per-turn streams, mid-stream retries, the
-	// compaction summarizer, and the final-answer request — through the session
-	// by reassigning the loop's provider local. Every existing call site reads
-	// this local, so no signatures change anywhere downstream.
 	provider = sessionProvider{session: session}
 
 	maxTurns := options.MaxTurns
@@ -209,13 +153,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		}
 	}
 	compactor := newCompactionState(options, task)
-	// suffixFused tracks whether the trailing message is a fused loop-generated
-	// note that may absorb the next one. Loop notes from the same turn (a
-	// diagnostic drain plus a dropped-call notice, say) ride as ONE suffix user
-	// message so the cached prefix holds longer. Only loop notes merge:
-	// assistant turns, tool results, images, operator interleaves, and any
-	// compaction rewrite reset it, so user content and replay-critical
-	// adjacency are never folded into a note.
 	suffixFused := false
 	appendSuffixNote := func(content string) {
 		if strings.TrimSpace(content) == "" {
@@ -232,22 +169,11 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		suffixFused = true
 	}
 	defer func() {
-		// A final transcript comparison is observational. It records drift but
-		// never rewrites the result or changes execution after the fact.
 		task.observePlanParity(result.Messages)
-		// Tool-result observations are intentionally coalesced; this final event
-		// guarantees their aggregate counts are present even on an early return.
 		task.emit()
 	}()
-	// Background post-edit diagnostics: files changed by mutating tools are
-	// checked off the tool-call critical path and any errors are appended as a
-	// nudge before the NEXT request (see async_diagnostics.go). nil when no
-	// FileDiagnostics callback is wired; every method no-ops on nil.
 	postEditDiagnostics := newAsyncDiagnostics(options.FileDiagnostics, options.Cwd)
 
-	// loaded tracks deferred-eligible tools the model has pulled via tool_search
-	// during THIS run. It is consulted by partitionTools each turn to expose a
-	// loaded tool's full schema; it lives only for the run (v1 within-run scope).
 	loaded := map[string]bool{}
 	if len(options.Continuation) > 0 {
 		for _, name := range options.LoadedDeferredTools {
@@ -256,9 +182,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 	}
-	// Report the deferred tools loaded by the end of the run, sorted, so the
-	// next turn can re-expose the same schemas. Deferred to cover every exit;
-	// named returns make the assignment visible to the caller.
 	defer func() {
 		if len(loaded) == 0 {
 			return
@@ -270,9 +193,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		sort.Strings(names)
 		result.LoadedDeferredTools = names
 	}()
-	// emitStep hands the current wire to OnStepMessages for exact-resume
-	// snapshots. Runs on the agent goroutine, never the UI goroutine; nil
-	// disables it with no behavior change.
 	emitStep := func() {
 		if options.OnStepMessages == nil {
 			return
@@ -285,59 +205,31 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		options.OnStepMessages(copyMessages(messages), names)
 	}
 
-	// The feature-gated completion policy keeps local completion decisions and its
-	// bounded follow-up state out of the central loop. Self-correcting profiles
-	// opt into the one permitted task-grounded semantic check.
 	completionPolicy := newCompletionPolicy(options.SelfCorrect != nil)
 
-	// toolDefCache memoizes each tool's rendered JSON-schema definition across
-	// turns (a tool's advertised schema is stable for the run), so partitionTools
-	// doesn't re-run the recursive schema→map conversion for every tool every turn.
-	toolDefCache := map[string]qgruntime.ToolDefinition{}
+	toolDefCache := schemaRenderMemo{}
 
 	result = Result{Messages: copyMessages(messages)}
-	// Persist the turn's opening wire (history + user message) before the
-	// first provider call: a kill before any step still resumes exact, with
-	// the user's message already in the snapshot.
 	emitStep()
 	dispatchSessionStart(ctx, options, prompt)
 	defer func() {
-		// Use a context detached from ctx's cancellation: on Esc/Ctrl+C the run
-		// context is already canceled by the time this defer runs, and a canceled
-		// parent would make Hooks.Dispatch's context.WithTimeout derive an
-		// already-expired context, so the sessionEnd hook would never actually run.
 		dispatchSessionEnd(context.WithoutCancel(ctx), options, result, err)
 	}()
 	for turn := 0; turn < maxTurns; turn++ {
 		result.Turns = turn + 1
 
-		// Turn-boundary maintenance (MCP catalog refreshes and the like) runs
-		// here: the previous turn's tool results are fully recorded and the
-		// next turn's tool partition is not computed yet, so catalog changes
-		// land between turns, never mid-request.
 		if options.BetweenTurns != nil {
 			options.BetweenTurns(ctx)
 		}
 
-		// Deliver background post-edit diagnostics from the previous turn's edits
-		// BEFORE compaction so the nudge is part of the request being budgeted.
-		// A brief wait at most (asyncDiagnosticsDrainTimeout); an unfinished check
-		// simply delivers on a later turn.
 		if nudge := postEditDiagnostics.drain(ctx); nudge != "" {
 			appendSuffixNote(nudge)
 		}
 
-		// Build the per-turn tool list first so proactive compaction can include
-		// the tool-definition tokens (they ride on every request) in its estimate.
-		// partitionTools depends only on registry/permissions/options/loaded, not on
-		// the messages, so computing it before compaction is safe.
 		toolPartitionSpan := options.Trace.Span(trace.SpanToolPartition)
 		exposed, _ := partitionToolsCached(registry, permissionMode, options, loaded, toolDefCache)
 		toolPartitionSpan.End()
 
-		// PROACTIVE compaction: if the history is approaching the model's
-		// context window, summarize the oldest middle before building the
-		// request. A no-op when ContextWindow == 0 (compaction disabled).
 		compactionSpan := options.Trace.Span(trace.SpanCompaction)
 		messages = compactor.maybeCompact(ctx, provider, messages, exposed)
 		suffixFused = false
@@ -346,23 +238,13 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		request := plan.Request
 		recordContextPlan(options, plan)
 
-		// One retry budget per model call: every StreamCompletion in this turn —
-		// the initial connect, a post-compaction reissue, a stall recovery —
-		// draws from the same attempts, so layers never multiply. The budget
-		// resets on the next turn: a call that succeeds spends nothing of the
-		// next call's attempts.
 		callRetry := newModelCallRetrier(options)
-		// A failed model call is retried with backoff; a context-limit /
-		// image-rejection / cancellation is NOT retried here — those fall
-		// through to their own handlers below.
 		stream, err := callRetry.openStream(ctx, provider, request)
 		if err != nil {
 			if isImageRejectionError(err) {
 				result.Messages = copyMessages(messages)
 				return result, fmt.Errorf("model %s rejected the image: %s. The model may not support image input — try switching to a vision-capable model (claude, gpt-4o, gemini)", options.Model, err.Error())
 			}
-			// REACTIVE compaction: a context-limit failure on the call itself
-			// can be recovered by compacting once and retrying the same turn.
 			if compacted, retried, retryErr := compactor.recover(ctx, provider, messages, request.Tools, err.Error()); retried {
 				messages = compacted
 				suffixFused = false
@@ -370,17 +252,9 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 					result.Messages = copyMessages(messages)
 					return result, retryErr
 				}
-				// Rebuild from the compacted messages but reuse the SAME active-mode
-				// partition computed for this turn: it depends
-				// on registry+loaded, not on the messages, so they stay valid after
-				// compaction. Using the bare toolDefinitions here would route through an
-				// empty-loaded partition, re-hiding every already-loaded deferred tool.
 				retryPlan := planner.Plan(messages, exposed, options.ReasoningEffort)
 				request = retryPlan.Request
 				recordContextPlan(options, retryPlan)
-				// Pre-content connect after a context-limit compaction: draw from the
-				// same turn budget so a transient upstream hiccup here doesn't fail
-				// the whole run and re-burn every token (AUDIT-L1).
 				stream, err = callRetry.openStream(ctx, provider, request)
 			}
 			if err != nil {
@@ -389,19 +263,7 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 
-		// Text/reasoning/tool-call previews stream live while the retry policy
-		// decides from the collected error alone: a failed attempt never reaches
-		// the history append or tool dispatch below, so re-issuing re-sends
-		// clean context. The retry notice marks any already-streamed prose as
-		// discarded, so the screen never shows it twice unmarked.
 		forwardingOpts := qgruntime.CollectOptions{OnUsage: options.OnUsage, OnUsageProgress: options.OnUsageProgress}
-		// Install text/reasoning forwarding handlers whenever EITHER a user
-		// callback OR a trace recorder is set. A headless traced run (e.g. `qg
-		// exec --trace`) sets Trace but no OnText/OnReasoning; without these
-		// handlers the stream is still collected, but FirstTokenAt would never
-		// stamp and the trace would lose its TTFT signal. The trace recorder's
-		// stamp methods are nil-safe, but we guard on `trace != nil` so a run with
-		// a user callback but no recorder still works.
 		rec := options.Trace
 		onText := options.OnText
 		if onText != nil || rec != nil {
@@ -432,27 +294,16 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		if options.OnToolCallDelta != nil {
 			forwardingOpts.OnToolCallDelta = func(id, fragment string) { options.OnToolCallDelta(id, fragment) }
 		}
-		// recoverStreamError applies the same non-stall recovery the initial stream
-		// gets to ANY collected error — including one from a reissued (stall-retry)
-		// stream: an image rejection gets the friendly wrapping, and a context limit
-		// gets one compaction + reactive reissue (omitting visible callbacks, since
-		// any pre-error output was already forwarded). It returns the possibly-updated
-		// collected and a non-nil stop error when the run must end now.
 		recoverStreamError := func(collected qgruntime.CollectedStream) (qgruntime.CollectedStream, error) {
 			if isImageRejectionError(errors.New(collected.Error)) {
 				return collected, fmt.Errorf("model %s rejected the image: %s. The model may not support image input — try switching to a vision-capable model (claude, gpt-4o, gemini)", options.Model, collected.Error)
 			}
-			// REACTIVE compaction: the streamed error may also be a context limit
-			// (some providers surface it mid-stream). Compact and retry once.
 			if compacted, retried, retryErr := compactor.recover(ctx, provider, messages, request.Tools, collected.Error); retried {
 				messages = compacted
 				suffixFused = false
 				if retryErr != nil {
 					return collected, retryErr
 				}
-				// Reuse the SAME active-mode partition (exposed) from this turn rather
-				// than the bare toolDefinitions: exposed depends on registry+loaded (not
-				// the messages), so it stays valid after compaction.
 				retryPlan := planner.Plan(messages, exposed, options.ReasoningEffort)
 				retryRequest := retryPlan.Request
 				recordContextPlan(options, retryPlan)
@@ -481,22 +332,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 				return result, stop
 			}
 		}
-		// Check ctx first: on cancellation helpers.go sets collected.Error to
-		// ctx.Err().Error(), so returning errors.New(collected.Error) would lose
-		// the wrapped sentinel and break errors.Is(err, context.Canceled).
 		if ctx.Err() != nil {
 			result.Messages = copyMessages(messages)
 			return result, ctx.Err()
 		}
-		// Unified per-call retry for a failed stream: a retryable error (a
-		// stalled/idle connection, an upstream 5xx, a rate limit, a transport
-		// failure) re-issues the same turn on a fresh stream inside the call's
-		// budget. The failed attempt's partial output is never appended to
-		// `messages` (it returns on the error before the append), so the retry
-		// re-sends clean context, and its tool calls — always incomplete, since
-		// a failed turn returns before dispatch below — never execute. The
-		// already-streamed text stays on screen, marked discarded by the retry
-		// notice, so it is never silently duplicated.
 		for collected.Error != "" {
 			discarded := strings.TrimSpace(collected.Text) != ""
 			collectedErr := collected.Err
@@ -536,9 +375,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 		if collected.Error != "" {
-			// Route a reissued stream's non-stall error through the SAME recovery as
-			// the initial stream (image-rejection wrapping / context-limit compaction)
-			// rather than returning it raw.
 			updated, stop := recoverStreamError(collected)
 			collected = updated
 			if stop != nil {
@@ -551,47 +387,24 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 
-		// Calibrate the compaction token estimator against the provider's real
-		// prompt-token count for the request we just sent, so later turns trigger
-		// compaction near true capacity instead of ~15% early on code-heavy history.
-		// Recompute the estimate HERE (not at request-build time): a reactive
-		// compaction may have replaced `messages` with a smaller set and re-sent, so
-		// this reflects the request that actually produced collected.Usage. The
-		// assistant reply is appended below, after this, so `messages` is still the
-		// sent request.
 		compactor.calibrate(estimateTokens(messages)+estimateToolDefTokens(exposed), collected.Usage.InputTokens)
 
-		// Carry the turn's terminal stop reason so a final answer cut off at the
-		// output token cap (or by a content filter) is reported as truncated. A
-		// tool-call turn normalizes to "" and clears any prior reason.
 		result.FinishReason = collected.FinishReason
 
 		messages = append(messages, qgruntime.Message{
 			Role:      qgruntime.MessageRoleAssistant,
 			Content:   collected.Text,
 			ToolCalls: historySafeToolCalls(collected.ToolCalls),
-			// Preserve thinking blocks so the next turn can replay them; providers
-			// that use extended thinking reject tool conversations that drop them.
 			Reasoning: collected.ReasoningBlocks,
 		})
 		suffixFused = false
-		// Persist right after the assistant message lands, before tools run: a
-		// kill mid-execution leaves the advertised call on disk, and the resume
-		// repair closes it with an "interrupted" result.
 		emitStep()
 
 		if len(collected.ToolCalls) == 0 {
-			// The model intended a tool call but it was malformed and dropped.
-			// Tell it to retry rather than silently treating text as the answer.
-			// This path is handled before the no-output guard so a dropped-call
-			// turn is never counted as a runaway empty turn.
 			if collected.DroppedToolCalls > 0 {
 				appendSuffixNote(droppedToolCallNotice)
 				continue
 			}
-			// No-output guard: a turn with visible text is a real final answer.
-			// A truly-empty turn (no text, no tool calls, no dropped calls) is
-			// counted toward the runaway cap so we stop before burning maxTurns.
 			if guards.observeTurn(collected) {
 				result.FinalAnswer = noOutputStopAnswer(result.Turns)
 				result.Messages = copyMessages(messages)
@@ -599,15 +412,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 				return result, nil
 			}
 			if strings.TrimSpace(collected.Text) == "" {
-				// Empty-but-under-cap turn: nudge the model to make progress
-				// rather than treating the empty response as a final answer.
 				appendSuffixNote("Your previous response had no visible output and no tool calls. " +
 					"Continue the task by using a tool or reply with your final answer.")
 				continue
 			}
-			// Completion gate (headless): a turn with text but no tool call is the
-			// model's final answer ONLY when the work is actually done. Default off
-			// (RequireCompletionSignal), so interactive runs stay byte-identical.
 			if options.RequireCompletionSignal {
 				completionContext := task.completionContext(messages, guards.pendingPlanItems())
 				evaluation := completionPolicy.evaluate(collected.Text, completionContext)
@@ -631,17 +439,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 					}
 					continue
 				case CompletionComplete:
-					// Local evidence is sufficient; proceed to final diagnostics.
 				}
 			} else {
 				task.observe(taskStateEvent{kind: taskStateEventCompletion, completion: completionEvaluation{Decision: CompletionComplete}})
 			}
-			// Finalization diagnostics gate: edits from this run may still have
-			// checks in flight — the per-turn drain waits only briefly and defers
-			// to "a later turn", but a final answer means there is no later turn.
-			// Wait out the full inline-era budget once; an introduced error gives
-			// the model one more turn to see (and fix) it instead of being lost.
-			// Free for runs that never edited: an idle collector returns "".
 			if nudge := postEditDiagnostics.drainFinal(ctx); nudge != "" {
 				appendSuffixNote(nudge)
 				continue
@@ -652,9 +453,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			return result, nil
 		}
 
-		// A turn with tool calls is progress: update guard counters before
-		// executing so the empty-turn counter resets and plan-tracking signals
-		// stay current.
 		guards.observeTurn(collected)
 		for _, call := range collected.ToolCalls {
 			if call.Name == planToolName {
@@ -663,45 +461,19 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		}
 
 		failureHint := ""
-		// turnRequestedModel records the FIRST mid-run escalation target requested
-		// during this turn's tool batch. The actual provider switch happens once,
-		// after the batch, so every tool_result is recorded first and at most one
-		// switch occurs per turn.
 		turnRequestedModel := ""
-		// changedFilesThisBatch aggregates every file the turn's mutating tools
-		// touched, so post-edit self-correction runs ONCE over the union after the
-		// batch — one AfterEdit call keeps the per-run attempt budget accurate and
-		// avoids verifying an intermediate edit a later call in the same turn already
-		// superseded. Its feedback is appended after the loop so every advertised
-		// tool call keeps its tool_result contiguous (a user message interleaved
-		// between tool_results breaks strict provider replay) — same after-batch
-		// rationale as turnRequestedModel above.
 		var changedFilesThisBatch []string
-		// Images produced by tools this turn, held until every tool_result is
-		// recorded. They travel as user messages, and a user message between two
-		// tool_results breaks strict provider replay — Anthropic coalesces them
-		// into one user block list and requires the tool_result blocks first, so
-		// interleaving yields [tool_result, text, image, tool_result] and a 400.
-		// Same reason the self-correction feedback below is deferred.
 		var toolImageMessages []qgruntime.Message
-		// Parallel read-ahead state: results for calls[precomputedStart:precomputedEnd]
-		// executed concurrently, consumed strictly in order below.
 		var precomputed []precomputedToolResult
 		precomputedStart, precomputedEnd := 0, 0
 		for index, call := range collected.ToolCalls {
-			// When this call starts a consecutive run of >= 2 auto-allowed read-only
-			// calls, execute the whole run concurrently now (see parallel_tools.go).
-			// The scan happens lazily at the run's first index — never ahead of a
-			// pending mutating call — so read-after-write ordering is preserved.
 			if index >= precomputedEnd {
-				// Capability-safe consecutive run (ReadOnly+ThreadSafe, no
-				// resource-key conflicts). See extendParallelRun.
-				runEnd := extendParallelRun(registry, collected.ToolCalls, index, options)
-				if runEnd-index >= 2 {
+				runEndExclusive := scanParallelReadEndExclusive(registry, collected.ToolCalls, index, options)
+				if runEndExclusive-index >= 2 {
 					batchSpan := options.Trace.Span(trace.SpanToolExecution)
-					precomputed = executeParallelReadBatch(ctx, registry, collected.ToolCalls, index, runEnd, permissionMode, options)
+					precomputed = executeParallelReadBatch(ctx, registry, collected.ToolCalls, index, runEndExclusive, permissionMode, options)
 					batchSpan.End()
-					precomputedStart, precomputedEnd = index, runEnd
+					precomputedStart, precomputedEnd = index, runEndExclusive
 				}
 			}
 			if options.OnToolCall != nil {
@@ -723,17 +495,9 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			if options.OnToolResult != nil {
 				options.OnToolResult(toolResult)
 			}
-			// Text a person typed or picked for ask_user counts as human
-			// text of this turn: fold it into the explicit-model gate
-			// input so a model the user named unlocks generation. Only
-			// attested-human answers arrive here (ToolResult.HumanAnswer);
-			// the agent-written question text never does.
 			if strings.TrimSpace(toolResult.HumanAnswer) != "" {
 				options.HumanPrompt = appendHumanPrompt(options.HumanPrompt, toolResult.HumanAnswer)
 			}
-			// Union the deferred tools this result asked to load into the per-run
-			// set BEFORE any abort/stop/guard branch, so a load that coincides with
-			// a turn-ending result is still recorded for the next turn's partition.
 			for _, name := range toolResult.LoadedTools {
 				loaded[name] = true
 			}
@@ -749,21 +513,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 				ChangedFiles:       append([]string(nil), toolResult.ChangedFiles...),
 			})
 			suffixFused = false
-			// Images ride a following USER message rather than the tool result
-			// above. Every provider drops images on a tool-role message —
-			// Anthropic's tool_result content is a string, Gemini's is a
-			// functionResponse, and OpenAI guards its image parts to the user role
-			// — so attaching them there would silently deliver nothing. A separate
-			// message also keeps the one-tool-result-per-tool-call pairing intact,
-			// which the providers validate.
 			if imageMessage, ok := toolResultImageMessage(toolResult); ok {
 				toolImageMessages = append(toolImageMessages, imageMessage)
 			}
 
-			// A tool may demand the run ABORT — a canceled/timed-out ask_user prompt
-			// returns context.Canceled rather than fabricating a headless answer. Stop
-			// promptly with that error (or run-context cancellation), keeping messages
-			// valid by closing out the still-advertised calls first.
 			if abortErr == nil && ctx.Err() != nil {
 				abortErr = ctx.Err()
 			}
@@ -784,21 +537,9 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 				return result, nil
 			}
 
-			// Repeated-failure guard: if a tool keeps failing the same way, hint
-			// once (with its schema) then halt — so no model loops on a bad call.
-			// Only RETRIABLE failures (bad arguments / execution errors) drive it:
-			// policy refusals (disabled tool, permission denial, sandbox block)
-			// aren't fixed by reformatting the call, so a "match this schema" hint
-			// would misdirect the model toward JSON shape or blocked behavior.
 			retriableFailure := isRetriableToolError(toolResult)
 			outcome := guards.observeToolResult(call.Name, retriableFailure, toolResult.ModelOutput())
 			if outcome.Stop {
-				// The assistant message advertised EVERY collected tool call, but
-				// the guard halts mid-turn so the calls after this one never run.
-				// Append an aborted placeholder result for each remaining call so
-				// every tool_use has a matching tool_result and the recorded
-				// messages stay valid for a strict provider replay (Anthropic
-				// rejects a tool_use with no answering tool_result).
 				messages = appendAbortedToolResults(messages, collected.ToolCalls[index+1:])
 				messages = append(messages, toolImageMessages...)
 				result.FinalAnswer = toolFailureStopAnswer(call.Name, outcome.Count)
@@ -810,25 +551,14 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 				failureHint = toolFailureHint(call.Name, toolSchemaJSON(registry, call.Name), toolResult.ModelOutput())
 			}
 
-			// Collect the files this successful mutating tool changed. Self-correct
-			// verification runs once over the union after the batch; background
-			// diagnostics start NOW so the language server analyzes while the rest
-			// of the batch executes. A read-only tool (no ChangedFiles) never
-			// contributes.
 			if toolResult.Status == tools.StatusOK && len(toolResult.ChangedFiles) > 0 {
 				changedFilesThisBatch = append(changedFilesThisBatch, toolResult.ChangedFiles...)
 				postEditDiagnostics.enqueue(ctx, toolResult.ChangedFiles)
 			}
 		}
-		// Every tool_result for this turn is now recorded, including aborted
-		// placeholders, so the images can follow without splitting them.
 		messages = append(messages, toolImageMessages...)
 		toolImageMessages = nil
 		suffixFused = false
-		// Cmd+Enter / Ctrl+Enter interleave: inject operator messages the UI
-		// took mid-turn as user messages — the model sees them on the very
-		// next request, right after this step's tool results, without the
-		// turn being interrupted.
 		if options.InterleaveMessages != nil {
 			for _, message := range options.InterleaveMessages() {
 				if message.Role != qgruntime.MessageRoleUser {
@@ -838,17 +568,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 					continue
 				}
 				messages = append(messages, message)
-				// Interleaves do operador são texto humano deste turno: entram
-				// na trava de pedido explícito junto com o prompt do Run.
 				options.HumanPrompt = appendHumanPrompt(options.HumanPrompt, message.Content)
 			}
 			suffixFused = false
 		}
-		// System interleave: tracker completions and other non-operator
-		// notes ride the same wire slot as interleaves, but NEVER enter
-		// HumanPrompt — their text (e.g. a saved-file slug derived from the
-		// user's prompt) may contain a model name and must not unlock the
-		// explicit-model gate by construction.
 		if options.SystemInterleave != nil {
 			for _, message := range options.SystemInterleave() {
 				if message.Role != qgruntime.MessageRoleUser {
@@ -862,10 +585,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			suffixFused = false
 		}
 
-		// Run post-edit self-correction once over the union of files this turn
-		// changed, then append any feedback after every tool_result is recorded so
-		// the assistant's tool_results stay contiguous (a user message between
-		// tool_results breaks strict provider replay). nil SelfCorrect is a no-op.
 		if options.SelfCorrect != nil && len(changedFilesThisBatch) > 0 {
 			feedback, selfCorrectOutcome := options.SelfCorrect.AfterEdit(ctx, dedupeStrings(changedFilesThisBatch))
 			task.observe(taskStateEvent{kind: taskStateEventVerification, verification: selfCorrectOutcome})
@@ -874,17 +593,7 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 
-		// Mid-run model escalation: if a tool asked to switch models this turn and
-		// a switcher is wired, rebuild the provider on the new model for the rest
-		// of the run. At most one switch per turn (first request wins). A switcher
-		// error is NON-FATAL — record a brief note and continue on the current
-		// model. nil switcher ⇒ requests are ignored entirely (escalation off).
 		if turnRequestedModel != "" && (options.ModelSessionSwitcher != nil || options.ModelSwitcher != nil) {
-			// Resolve the escalated model's session source. The target-aware
-			// ModelSessionSwitcher is preferred: its TurnSessionProvider carries an
-			// optimized session (and capabilities) across the swap. The legacy
-			// ModelSwitcher fallback returns a bare Provider, wrapped in the
-			// default no-op session — identical to pre-seam behavior.
 			var newSessions qgruntime.TurnSessionProvider
 			var switchErr error
 			if options.ModelSessionSwitcher != nil {
@@ -899,11 +608,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			if switchErr != nil {
 				appendSuffixNote(escalationFailedNoticePrefix + " (" + turnRequestedModel + "): " + switchErr.Error() + ". Continuing on " + options.Model + ".")
 			} else if newSessions != nil {
-				// Open the new session and close the old one, so the next turn's
-				// streams and compaction use the new model. For the default adapter
-				// the open never errors and Close is a no-op, so this stays
-				// byte-identical to a direct provider reassignment; the guarded open
-				// and prewarm matter once a session holds real state.
 				newSession, openErr := newSessions.OpenTurnSession(ctx)
 				if openErr != nil {
 					appendSuffixNote(escalationFailedNoticePrefix + " (" + turnRequestedModel + "): " + openErr.Error() + ". Continuing on " + options.Model + ".")
@@ -914,12 +618,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 					provider = sessionProvider{session: session}
 					options.Model = turnRequestedModel
 					options.Trace.Counter(trace.CounterModelSwitches, 1)
-					// Re-derive the context window for the new model so compaction and
-					// the OnContext budget report track the model actually in force —
-					// without this a switch to a smaller-window model can overflow the
-					// target, and a switch to a larger one over-compacts. An unknown
-					// model (<= 0) keeps the original window. The compactor also
-					// re-resolves its dedicated summarizer against the new model.
 					window := 0
 					if options.ContextWindowFor != nil {
 						window = options.ContextWindowFor(turnRequestedModel)
@@ -933,17 +631,10 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 			}
 		}
 
-		// A turn can mix valid tool calls with a dropped (nameless) one. The valid
-		// calls executed above; surface the dropped call too so it is never
-		// silently ignored just because the turn also did real work. This is
-		// independent of (and additive to) the failure-hint / plan-reminder nudges.
 		if collected.DroppedToolCalls > 0 {
 			appendSuffixNote(droppedToolCallNotice)
 		}
 
-		// A repeated-failure hint (schema + exact error) takes priority over the
-		// planning reminders — fixing the failing call matters more than plan
-		// hygiene. Both are light, one-shot, user-role nudges.
 		if failureHint != "" {
 			appendSuffixNote(failureHint)
 		} else if reminder := guards.progressReminder(); reminder != "" {
@@ -959,15 +650,6 @@ func Run(ctx context.Context, prompt string, provider Provider, options Options)
 		result.Messages = copyMessages(messages)
 		return result, ctx.Err()
 	}
-	// Reaching here means the loop hit the maxTurns ceiling — the agent was cut off
-	// mid-run, not a natural completion (a finished run returns via the no-tool-call
-	// success path before this). Under the headless completion gate that is INCOMPLETE,
-	// not success, so a run that loops to the turn limit isn't reported as done.
-	//
-	// The final-answer call is one more model request, so diagnostics from the
-	// LAST turn's edits get a drain too — with the finalization budget, since
-	// there is no later turn to defer to — otherwise an error introduced by
-	// the final edit would go unreported in the summary.
 	if nudge := postEditDiagnostics.drainFinal(ctx); nudge != "" {
 		appendSuffixNote(nudge)
 	}
@@ -1063,9 +745,6 @@ func finalAnswerAfterMaxTurns(ctx context.Context, provider Provider, planner *c
 		Role:    qgruntime.MessageRoleUser,
 		Content: maxTurnsFinalAnswerPrompt,
 	})
-	// The max-turns final-answer call is a pre-content connect, often after a long
-	// autonomous/cron run — it gets its own retry budget so a single transient
-	// hiccup doesn't drop the final summary (AUDIT-L1).
 	plan := planner.Plan(finalMessages, toolDefs, options.ReasoningEffort)
 	recordContextPlan(options, plan)
 	stream, err := newModelCallRetrier(options).openStream(ctx, provider, plan.Request)
@@ -1107,11 +786,7 @@ func historySafeToolCalls(calls []ToolCall) []ToolCall {
 		case args == "":
 			safe[i].Arguments = "{}"
 		case json.Valid([]byte(args)):
-			// already a single valid JSON value — keep as-is
 		default:
-			// Recover the first object for the concatenated case so the replayed
-			// transcript matches what executeToolCall actually ran; otherwise (real
-			// corruption) fall back to an empty object.
 			if first, ok := recoverableToolArguments(args); ok {
 				safe[i].Arguments = first
 			} else {
@@ -1122,9 +797,6 @@ func historySafeToolCalls(calls []ToolCall) []ToolCall {
 	return safe
 }
 
-// toolSchemaJSON renders a tool's parameter schema as readable JSON for the
-// repeated-failure corrective hint, so the model can see exactly what arguments
-// the tool expects. Returns "{}" if the tool or schema is unavailable.
 func toolSchemaJSON(registry *tools.Registry, name string) string {
 	tool, ok := registry.Get(name)
 	if !ok {
@@ -1137,26 +809,12 @@ func toolSchemaJSON(registry *tools.Registry, name string) string {
 	return string(data)
 }
 
-// executeToolCall runs one tool call and returns its result. The second return
-// is a non-nil ABORT error only when the call demands the whole run stop (a
-// canceled/timed-out ask_user prompt) rather than continuing — every ordinary
-// success or tool error returns a nil abort error.
-// recoverableToolArguments inspects a tool call's raw JSON arguments. It returns
-// the raw text of the FIRST JSON value when the payload is one value optionally
-// followed by additional WHOLE JSON values (the weak-model concatenated case, e.g.
-// `{A}{B}`). ok is false when the payload is genuinely malformed: a bad/truncated
-// first value, OR trailing NON-JSON garbage after a valid first value (e.g.
-// `{"x":1}xyz`) — that case must still error, not be silently accepted. Sharing
-// this between dispatch and replay-history keeps them consistent: only a cleanly
-// recoverable first object is ever used.
 func recoverableToolArguments(arguments string) (first string, ok bool) {
 	dec := json.NewDecoder(strings.NewReader(arguments))
 	var head json.RawMessage
 	if err := dec.Decode(&head); err != nil {
 		return "", false
 	}
-	// The remainder must be only whole JSON values (or nothing); any decode error
-	// other than EOF means trailing garbage — reject so corruption still surfaces.
 	for {
 		var rest json.RawMessage
 		if err := dec.Decode(&rest); err != nil {
@@ -1168,37 +826,15 @@ func recoverableToolArguments(arguments string) (first string, ok bool) {
 	}
 }
 
-// decodeToolArguments decodes a tool call's JSON arguments into v. It tolerates a
-// weaker model that packs MULTIPLE concatenated top-level JSON objects into one
-// arguments string (`{A}{B}`) — the cause of "invalid character '{' after top-level
-// value" failures with small models like minimax-m3 — by decoding the FIRST object
-// and ignoring the trailing WHOLE JSON values, so the primary intended call runs.
-// A genuinely malformed payload (bad/truncated first object, or non-JSON trailing
-// garbage) still returns the real parse error; a standard single-object payload
-// decodes exactly as before.
 func decodeToolArguments(arguments string, v any) error {
 	if first, ok := recoverableToolArguments(arguments); ok {
 		return json.Unmarshal([]byte(first), v)
 	}
-	// Not cleanly recoverable — surface the genuine parse error.
 	return json.Unmarshal([]byte(arguments), v)
 }
 
-// toolArgumentsEchoLimit caps how much of an unparseable arguments payload is
-// echoed back to the model.
 const toolArgumentsEchoLimit = 600
 
-// argumentParseFailure is the tool result for arguments that are not valid
-// JSON. The replayed call is sanitized to "{}" (historySafeToolCalls), so
-// without the echo the model sees a syntax error and none of what it sent. The
-// label before the payload is fixed text and longer than what errorSignature
-// compares past the shortest parse error, so two different payloads that fail
-// the same way still count as the same failure for the repeated-failure guard.
-//
-// The payload is scrubbed like every other string that crosses into the
-// transcript, and before it is clipped: a cut through the middle of a secret
-// would leave a prefix no pattern matches. The bool reports whether scrubbing
-// changed it, for ToolResult.Redacted.
 func argumentParseFailure(name string, err error, arguments string) (string, bool) {
 	scrubbed, redacted := scrubInterceptedOutput(arguments)
 	return "Error: Failed to parse arguments for " + name + ": " + err.Error() +
@@ -1207,10 +843,6 @@ func argumentParseFailure(name string, err error, arguments string) (string, boo
 }
 
 func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCall, permissionMode PermissionMode, options Options) (ToolResult, error) {
-	// The run's send-now Signal travels with the tool context so
-	// backgroundable waits (exec_command's yield, write_stdin polling) wake
-	// at once when the TUI requests it. Nil-safe: without a Signal the
-	// tools wait exactly as before.
 	ctx = yieldnow.WithSignal(ctx, options.YieldNow)
 	tool, toolFound := registry.Get(call.Name)
 	args := map[string]any{}
@@ -1248,11 +880,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 	if isShellCommandTool(call.Name) {
 		normalizeNoopAdditionalPermissions(args, options.Cwd, options.Sandbox)
 	}
-	// tool_search is the gateway to the allowlisted deferred tools, so a non-empty
-	// EnabledTools allowlist that omits it must NOT reject the call — otherwise the
-	// discovery tool exposed to the model rejects at dispatch time (an inescapable
-	// dead-end). The allowlist is exempted; an explicit DisabledTools entry for
-	// tool_search is still honored (only the allowlist is exempted, not the denylist).
 	toolSearchAllowed := call.Name == tools.ToolSearchToolName && !containsToolName(options.DisabledTools, tools.ToolSearchToolName)
 	if !toolSearchAllowed && !ToolAllowedByFilters(call.Name, options.EnabledTools, options.DisabledTools) {
 		return ToolResult{
@@ -1279,10 +906,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 				return toolResultFromPrePermissionReject(call, result), nil
 			}
 		}
-		// Um spender pela metade (precifica gasto mas não declara o argumento
-		// de modelo) nunca roda: sem arg não há trava possível. O embedding
-		// na interface já barra em tempo de compilação o uso direto; este
-		// ramo fecha o caminho via Registry, que só enxerga tools.Tool.
 		if _, ok := tool.(tools.BalanceSpendingTool); !ok {
 			if _, partial := tool.(spendingReasoner); partial {
 				return ToolResult{
@@ -1293,11 +916,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 				}, nil
 			}
 		}
-		// Trava de pedido explícito (mídia): antes de qualquer custo e antes
-		// da permissão. O argumento model precisa casar, por token, com o id
-		// ou o nome de exibição de um modelo do catálogo citado no texto
-		// digitado pelo humano neste turno (Options.HumanPrompt). Puramente
-		// local: nenhuma chamada de rede acontece aqui, passe ou falhe.
 		if modelArg := mediaModelArgOf(tool); modelArg != "" {
 			kind := mediaModelKindOf(tool)
 			modelID, ok := checkExplicitModelGate(args, modelArg, kind, options.MediaModels, options.HumanPrompt)
@@ -1309,22 +927,10 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 					Output:     "Error: " + explicitModelRefusal(call.Name, kind, options.MediaModels),
 				}, nil
 			}
-			// Canonicalize to the matched catalog id before anything else
-			// sees the argument: the validated, priced/approved (Reason),
-			// and executed model are one value, and the tool never
-			// resolves a display name on its own.
 			args[modelArg] = modelID
 		}
 	}
 
-	// A shell command that sets sandbox_permissions: with_additional_permissions
-	// must carry a valid additional_permissions payload; inlineAdditionalPermissionsProfile
-	// is the single source of truth for that shape, and buildPermissionEvent (below)
-	// calls it again to render the prompt's scope text. Check it here, before any
-	// permission prompt is shown: a malformed payload can never be satisfied no
-	// matter what the user decides, so surfacing it as a plain tool error (which the
-	// model can see and retry) is both clearer and avoids presenting a normal-looking
-	// prompt whose "allow" path is guaranteed to fail with a confusing denial.
 	if toolFound && isShellCommandTool(call.Name) {
 		if _, _, err := inlineAdditionalPermissionsProfile(args, options.Cwd); err != nil {
 			return ToolResult{
@@ -1336,9 +942,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		}
 	}
 
-	// ask_user is intercepted in the loop (like permissions) so the question can
-	// be routed to an interactive front-end instead of blocking inside the tool.
-	// When no front-end is wired up it degrades to the tool's own graceful Run().
 	if call.Name == "ask_user" {
 		return executeAskUser(ctx, registry, call, args, permissionMode, options)
 	}
@@ -1350,10 +953,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 	if toolFound && effectivePermission(tool, args) == tools.PermissionAllow {
 		permissionGranted = true
 	}
-	// Gasto de saldo nunca herda aprovação: nem o modo unsafe (--auto high)
-	// nem PermissionAllow dispensam o pedido humano. Prefix grants de comando
-	// e grants de sandbox não alcançam aqui: matchCommandPrefix e o bloco
-	// CoversRequestPermissions abaixo só se aplicam a shell tools.
 	if toolFound && tools.IsBalanceSpendingTool(tool) {
 		permissionGranted = false
 	}
@@ -1382,10 +981,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 			decisionCommandPrefix = grant.Prefix
 		}
 	}
-	// An explicit additional-permissions request is an elevation only when it
-	// expands the current effective policy. If the same capability was already
-	// approved for this session, reuse that grant across equivalent commands
-	// instead of prompting again merely because their command prefixes differ.
 	if toolFound && !permissionGranted && isShellCommandTool(call.Name) && options.Sandbox != nil {
 		if profile, requested, profileErr := inlineAdditionalPermissionsProfile(args, options.Cwd); profileErr == nil && requested && options.Sandbox.CoversRequestPermissions(profile) {
 			permissionGranted = true
@@ -1400,9 +995,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		preflightDecision = &decision
 	}
 
-	// Gasto de saldo sem quem aprove (qg exec, modos sem TUI): recusa em
-	// português, específica, sem cair na negação genérica — e sem chamada de
-	// rede (nem o preço/saldo é lido, já que ninguém poderia consentir).
 	if toolFound && tools.IsBalanceSpendingTool(tool) && !permissionGranted && options.OnPermissionRequest == nil &&
 		shouldRequestPermission(tool, args, permissionGranted, preflightDecision) {
 		model, _ := args[mediaModelArgOf(tool)].(string)
@@ -1418,10 +1010,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		if !ok {
 			requestEvent = fallbackPermissionEvent(call, tool, args, permissionMode, options)
 		}
-		// Gasto de saldo: modelo, preço e saldo vão formatados no Reason do
-		// pedido (sem estender o contrato). Só roda depois que a trava de
-		// pedido explícito passou; se o preço não puder ser mostrado, a
-		// chamada é recusada em vez de pedir aprovação no escuro.
 		if spender, ok := tool.(tools.BalanceSpendingTool); ok {
 			reason, err := spender.SpendingApprovalReason(ctx, args)
 			if err != nil || strings.TrimSpace(reason) == "" {
@@ -1436,11 +1024,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 				}, nil
 			}
 			requestEvent.Reason = reason
-			// A Safety Allow alcança este ponto com Action Allow (ou vazia
-			// via fallback), e a TUI nega sozinha tudo que não seja
-			// Prompt (autoResolvedPermissionDecision). O pedido do
-			// spender sai sempre como Prompt: é ele que o usuário vê e
-			// decide, nunca um auto-deny silencioso.
 			requestEvent.Action = PermissionActionPrompt
 		}
 		request := permissionRequestFromEvent(requestEvent, args, options)
@@ -1449,10 +1032,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 			decision = PermissionDecision{Action: PermissionDecisionDeny, Reason: err.Error()}
 		}
 		decision.Action = normalizePermissionDecisionAction(decision.Action)
-		// Gasto de saldo só aceita a decisão do turno: permitir, permitir
-		// estrito, negar ou cancelar. Qualquer outra (sessão, prefixo,
-		// always allow), vinda de um handler fora do contrato, vira negação
-		// aqui — antes de qualquer grant ser gravado.
 		if toolFound && tools.IsBalanceSpendingTool(tool) {
 			switch decision.Action {
 			case PermissionDecisionAllow, PermissionDecisionAllowStrict, PermissionDecisionDeny, PermissionDecisionCancel:
@@ -1517,8 +1096,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 				}
 				permissionCleanups = append(permissionCleanups, cleanup)
 			} else if options.Sandbox != nil {
-				// The current call stays allowed if recording the session grant
-				// fails; the user is simply prompted again for a later match.
 				if grant, err := persistSessionPermissionGrant(call.Name, args, decisionReason, options); err == nil {
 					requestEvent.GrantMatched = true
 					requestEvent.Grant = &grant
@@ -1565,14 +1142,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		case PermissionDecisionAlwaysAllow:
 			permissionGranted = true
 			requestEvent.DecisionAction = decision.Action
-			// "Always allow" also persists a grant so FUTURE calls skip the prompt.
-			// With no sandbox engine there is nowhere to persist it, and persistence
-			// can also fail — neither must deny what the user explicitly allowed, so
-			// honor the allow for THIS call regardless and just skip remembering the
-			// grant (the user is re-prompted next time rather than denied now). This
-			// call's permission event is built from the sandbox decision below
-			// (buildPermissionEvent reads decision.GrantMatched/Grant), so the
-			// persisted grant does not need to be recorded on requestEvent here.
 			if options.Sandbox != nil {
 				if grant, err := persistPermissionGrant(call.Name, args, decisionReason, options); err == nil {
 					requestEvent.GrantMatched = true
@@ -1588,7 +1157,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		}
 	}
 
-	// beforeTool hooks may veto the call before it runs (a non-zero exit blocks).
 	if toolFound {
 		if outcome, blocked := dispatchBeforeTool(ctx, options, call, args); blocked {
 			return blockedByHookResult(call, outcome), nil
@@ -1596,8 +1164,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 	}
 	args = shellExecutionArgsForApproval(call.Name, args, decisionAction, options)
 
-	// Task tool: wire progress callback so the TUI sees live tool-call events
-	// from the specialist child process.
 	var progressCallback func(streamjson.Event)
 	if call.Name == "Task" && options.OnToolProgress != nil {
 		toolCallID := call.ID
@@ -1607,9 +1173,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		}
 	}
 
-	// Unsafe accepts unconfined execution, so a sandboxed shell runs with turn
-	// network egress instead of failing shut after an auto-allow. Turn scope
-	// matches the normal allow path, without any dialog.
 	if permissionMode == PermissionModeUnsafe && toolFound && isShellCommandTool(call.Name) && options.Sandbox != nil {
 		enabled := true
 		if cleanup, err := options.Sandbox.GrantRequestPermissions(sandbox.RequestPermissionProfile{
@@ -1620,33 +1183,21 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 	}
 
 	result := registry.RunWithOptions(ctx, call.Name, args, tools.RunOptions{
-		PermissionGranted: permissionGranted,
-		PermissionMode:    string(permissionMode),
-		Autonomy:          options.Autonomy,
-		Sandbox:           options.Sandbox,
-		ToolCallID:        call.ID,
-		SessionID:         options.SessionID,
-		Model:             options.Model,
-		ReasoningEffort:   options.ReasoningEffort,
-		Depth:             options.Depth,
-		Cwd:               options.Cwd,
-		// Per-session file version tracker so write_file/edit_file refuse to clobber
-		// a file that changed on disk outside QG since it was last read.
+		PermissionGranted:          permissionGranted,
+		PermissionMode:             string(permissionMode),
+		Autonomy:                   options.Autonomy,
+		Sandbox:                    options.Sandbox,
+		ToolCallID:                 call.ID,
+		SessionID:                  options.SessionID,
+		Model:                      options.Model,
+		ReasoningEffort:            options.ReasoningEffort,
+		Depth:                      options.Depth,
+		Cwd:                        options.Cwd,
 		FileTracker:                options.FileTracker,
 		DeferFileObservationCommit: true,
-		// Post-edit diagnostics are NOT forwarded to the tools: they used to run
-		// synchronously inside edit_file/write_file and block every mutating tool
-		// call on the language server (≥300ms debounce floor, 10s cap). The loop
-		// now checks changed files in the background and nudges the model before
-		// its next request instead (see async_diagnostics.go). The tools' inline
-		// mechanism (tools.RunOptions.Diagnostics) stays for direct API callers.
-		// Forward the run's operator tool filters so a filter-aware tool
-		// (tool_search) never discloses or loads an operator-hidden deferred tool.
-		EnabledTools:  options.EnabledTools,
-		DisabledTools: options.DisabledTools,
-		Progress:      progressCallback,
-		// The sandbox decision (if any) is returned synchronously on the Result and
-		// used here for permission event building.
+		EnabledTools:               options.EnabledTools,
+		DisabledTools:              options.DisabledTools,
+		Progress:                   progressCallback,
 	})
 	if retryResult, directResult, retried, action, reason, prefix, abortErr := maybeRetryUnsandboxedAfterSandboxRestriction(ctx, registry, call, tool, args, result, permissionMode, options, progressCallback); retried || directResult != nil || abortErr != nil {
 		if directResult != nil {
@@ -1673,8 +1224,6 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 			options.OnPermission(event)
 		}
 	}
-	// afterTool hooks run once the tool has executed; their output (e.g. a
-	// formatter or vet result) is surfaced back to the model on the result.
 	if toolFound {
 		if feedback := dispatchAfterTool(ctx, options, call, args, result); feedback != "" {
 			var didRedact bool
@@ -1686,26 +1235,13 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		}
 	}
 	result = registry.CommitFileObservation(result, options.FileTracker)
-	// Stamp the sandbox risk classification for this EXECUTED call so run-policy
-	// observers can see the risk of an allowed mutation. Prefer the preflight
-	// decision's classification when the sandbox evaluated the call; otherwise
-	// run the same pure classifier the permission path uses. Denied/canceled
-	// results returned earlier keep the zero value.
 	executedRisk := sandbox.Risk{}
 	if preflightDecision != nil {
 		executedRisk = preflightDecision.Risk
 	} else if toolFound {
-		// Unknown-tool results fall through here with a nil tool; they carry a
-		// denial and keep the qg risk value.
 		executedRisk = sandbox.Classify(sandboxRequest(call.Name, tool, args, permissionGranted, permissionMode, options))
 	}
 
-	// Secret scrubbing happens at the registry boundary (the single point both
-	// the agent loop and the MCP server pass through), so result.Output is
-	// already redacted here and result.Redacted reflects whether it changed.
-	// A shell command that may have changed the PR/MR graph stamps the loop
-	// result Meta the TUI reads: denied results returned earlier never reach
-	// here, so the flag only marks commands that actually ran.
 	resultMeta := result.Meta
 	if prMutatingShellCommand(call.Name, args) {
 		stamped := make(map[string]string, len(resultMeta)+1)
@@ -1731,11 +1267,7 @@ func executeToolCall(ctx context.Context, registry *tools.Registry, call ToolCal
 		Display:         result.HumanDisplay(),
 		Outcome:         result.Outcome,
 		LoadedTools:     loadedToolsFromResult(result.Meta),
-		// A tool may signal a mid-run model escalation by carrying the target id
-		// in Meta["escalate_to_model"]. Lift it into the typed loop-level field;
-		// the Run turn loop performs the actual provider switch. Empty for every
-		// ordinary tool result.
-		RequestedModel: result.Meta["escalate_to_model"],
+		RequestedModel:  result.Meta["escalate_to_model"],
 	}, nil
 }
 
@@ -1922,9 +1454,6 @@ func sandboxRestrictedShellRetryCandidate(call ToolCall, args map[string]any, re
 
 func sandboxDeniedShellResult(result tools.Result) bool {
 	if result.ExecutionOutcome != nil {
-		// Only a typed platform denial that explicitly requests unrestricted
-		// recovery may enter the legacy retry path. Narrow capability denials
-		// remain on their exact capability path.
 		denial := result.ExecutionOutcome.Denial
 		return denial != nil &&
 			denial.Source == execution.DenialSourcePlatformSandbox &&
@@ -2043,9 +1572,6 @@ func runToolForUnsandboxedRetry(ctx context.Context, registry *tools.Registry, n
 }
 
 func toolResultFromPrePermissionReject(call ToolCall, result tools.Result) ToolResult {
-	// PrePermissionRejecter runs before Registry.RunWithOptions, so it must
-	// explicitly cross the same transcript/redaction boundary before its result
-	// can be forwarded through ACP.
 	result = tools.ScrubResultSecrets(result)
 	output, outputRedacted := scrubInterceptedOutput(result.Output)
 	display := result.Display
@@ -2082,31 +1608,10 @@ func toolResultFromPrePermissionReject(call ToolCall, result tools.Result) ToolR
 	}
 }
 
-// hooksSuppressed reports whether advisory (non-veto) hooks must not run for
-// this run's permission mode. Plan mode promises a read-only turn, but
-// sessionStart/sessionEnd/afterTool hooks execute configured host commands
-// outside the advertised-tool and sandbox gates, so dispatching them would let
-// merely starting a plan session or finishing a read mutate the workspace.
-//
-// beforeTool is intentionally NOT suppressed: a non-zero exit is a deny gate,
-// and skipping it fails open (operators who block secret-file reads via
-// beforeTool would lose that protection under /plan on). See dispatchBeforeTool.
-//
-// Spec-draft keeps the existing trust-gated hook model: project hooks still
-// fire when the workspace (or its worktree trust root) is trusted. That is
-// intentional; trust inheritance for --use-spec --worktree is covered by
-// TestExecSpecWorktreeInheritsTrustEndToEnd.
 func hooksSuppressed(options Options) bool {
 	return options.PermissionMode == PermissionModePlan
 }
 
-// dispatchBeforeTool runs configured beforeTool hooks for a tool call. A hook
-// that exits non-zero vetoes the call: the returned bool is true and the tool
-// must not run. A nil dispatcher (no hooks wired) is a no-op.
-//
-// Unlike advisory hooks, beforeTool still runs under plan mode. Suppressing it
-// would fail open: a project policy that blocks reads of secrets via
-// beforeTool would silently stop applying the moment permission mode is plan.
 func dispatchBeforeTool(ctx context.Context, options Options, call ToolCall, args map[string]any) (hooks.DispatchOutcome, bool) {
 	if options.Hooks == nil {
 		return hooks.DispatchOutcome{}, false
@@ -2127,9 +1632,6 @@ func dispatchBeforeTool(ctx context.Context, options Options, call ToolCall, arg
 	return outcome, outcome.Blocked
 }
 
-// dispatchAfterTool runs configured afterTool hooks once a tool has executed and
-// returns any advisory output (e.g. a formatter or vet result) to surface back
-// to the model. afterTool hooks never block. A nil dispatcher is a no-op.
 func dispatchAfterTool(ctx context.Context, options Options, call ToolCall, args map[string]any, result tools.Result) string {
 	if options.Hooks == nil || hooksSuppressed(options) {
 		return ""
@@ -2151,9 +1653,6 @@ func dispatchAfterTool(ctx context.Context, options Options, call ToolCall, args
 	return strings.TrimSpace(strings.Join(outcome.Messages, "\n"))
 }
 
-// dispatchSessionStart runs configured sessionStart hooks once before the first
-// model turn. Lifecycle hooks are advisory: dispatcher failures are audited but
-// never block the run.
 func dispatchSessionStart(ctx context.Context, options Options, prompt string) {
 	if options.Hooks == nil || hooksSuppressed(options) {
 		return
@@ -2174,10 +1673,6 @@ func dispatchSessionStart(ctx context.Context, options Options, prompt string) {
 	})
 }
 
-// dispatchPermissionRequest runs configured permissionRequest hooks just before
-// the loop blocks on the user's approval. Like the lifecycle hooks it is
-// advisory: it never blocks or alters the prompt, and the payload carries the
-// request's classification but not its args, which beforeTool already sees.
 func dispatchPermissionRequest(ctx context.Context, options Options, request PermissionRequest) {
 	if options.Hooks == nil || hooksSuppressed(options) {
 		return
@@ -2201,9 +1696,6 @@ func dispatchPermissionRequest(ctx context.Context, options Options, request Per
 	})
 }
 
-// dispatchAskUser runs configured askUser hooks just before the loop blocks on
-// the user's answers to an ask_user call. Advisory like dispatchPermissionRequest;
-// only the question text is sent, never the option lists or recommendations.
 func dispatchAskUser(ctx context.Context, options Options, request AskUserRequest) {
 	if options.Hooks == nil || hooksSuppressed(options) {
 		return
@@ -2226,8 +1718,6 @@ func dispatchAskUser(ctx context.Context, options Options, request AskUserReques
 	})
 }
 
-// dispatchSessionEnd runs configured sessionEnd hooks once when the agent run
-// exits, including early error returns. Lifecycle hooks are advisory.
 func dispatchSessionEnd(ctx context.Context, options Options, result Result, runErr error) {
 	if options.Hooks == nil || hooksSuppressed(options) {
 		return
@@ -2252,12 +1742,7 @@ func dispatchSessionEnd(ctx context.Context, options Options, result Result, run
 	})
 }
 
-// blockedByHookResult is the tool result for a call vetoed by a beforeTool hook.
 func blockedByHookResult(call ToolCall, outcome hooks.DispatchOutcome) ToolResult {
-	// The hook reason (its stdout/stderr) is model-visible here, an intercepted
-	// path that bypasses the registry's output redaction boundary — so scrub it
-	// like every other string that crosses into the transcript, and flag Redacted
-	// when scrubbing changed it (matching the registry's contract).
 	scrubbed := redaction.RedactString(outcome.Reason, redaction.Options{})
 	redacted := scrubbed != outcome.Reason
 	reason := strings.TrimSpace(scrubbed)
@@ -2275,10 +1760,6 @@ func blockedByHookResult(call ToolCall, outcome hooks.DispatchOutcome) ToolResul
 	}
 }
 
-// appendHookFeedback appends afterTool hook output to a tool result's output,
-// scrubbed for secrets like every other string crossing the tool boundary. The
-// returned bool reports whether scrubbing changed the feedback, so the caller can
-// set ToolResult.Redacted to match the registry's redaction contract.
 func appendHookFeedback(output string, feedback string) (string, bool) {
 	scrubbed := redaction.RedactString(feedback, redaction.Options{})
 	redacted := scrubbed != feedback
@@ -2291,18 +1772,10 @@ func appendHookFeedback(output string, feedback string) (string, bool) {
 	return output + "\n\nHook output:\n" + scrubbed, redacted
 }
 
-// isRetriableToolError reports whether a failed tool result is one the model can
-// plausibly fix by changing its next call (argument or execution failure), as
-// opposed to a policy refusal (disabled tool, permission denial, sandbox
-// block) that no reformatting will satisfy. Only retriable failures should
-// drive the repeated-failure schema hint / stop.
 func isRetriableToolError(result ToolResult) bool {
 	if result.Status != tools.StatusError {
 		return false
 	}
-	// A categorized denial (filtered / permission / sandbox) is a policy decision,
-	// not a transient failure — never retry it. This is robust to message wording
-	// (the text checks below remain as a fallback for results lacking the field).
 	if result.DenialReason != DenialNone {
 		return false
 	}
@@ -2320,25 +1793,11 @@ func isRetriableToolError(result ToolResult) bool {
 	return true
 }
 
-// scrubInterceptedOutput mirrors the registry's scrubResultSecrets boundary for
-// the loop-intercepted paths (ask_user answers, task child final answers) that
-// build a ToolResult.Output directly instead of going through
-// registry.RunWithOptions. RedactString substitutes "[REDACTED]" inline; the
-// returned bool reports whether anything was scrubbed so the caller can set
-// ToolResult.Redacted, keeping these paths consistent with every other tool
-// result the model and transcript see.
 func scrubInterceptedOutput(output string) (string, bool) {
 	scrubbed := redaction.RedactString(output, redaction.Options{})
 	return scrubbed, scrubbed != output
 }
 
-// executeAskUser routes an ask_user call to the interactive front-end via
-// options.OnAskUser, mirroring the async permission flow. If no handler is set,
-// or the handler errors, it falls back to the tool's own graceful result so the
-// loop never blocks forever waiting on a user who isn't there.
-// executeAskUser returns (result, abortErr). abortErr is non-nil ONLY when the
-// prompt was canceled/timed out and the run must stop with that error; every
-// other path (success, bad args, headless degradation) returns a nil abortErr.
 func executeAskUser(ctx context.Context, registry *tools.Registry, call ToolCall, args map[string]any, permissionMode PermissionMode, options Options) (ToolResult, error) {
 	questions, err := tools.ParseAskUserQuestions(args)
 	if err != nil {
@@ -2363,10 +1822,6 @@ func executeAskUser(ctx context.Context, registry *tools.Registry, call ToolCall
 	dispatchAskUser(ctx, options, request)
 	response, err := options.OnAskUser(ctx, request)
 	if err != nil {
-		// A canceled / timed-out prompt must ABORT the run (return the error), not
-		// fabricate a headless answer that keeps mutating the transcript after the UI
-		// asked to stop. The error result carries the reason; the abort error stops
-		// the loop even when the run context itself was not canceled.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ToolResult{
 				ToolCallID: call.ID,
@@ -2375,20 +1830,10 @@ func executeAskUser(ctx context.Context, registry *tools.Registry, call ToolCall
 				Output:     "Error: ask_user canceled: " + err.Error(),
 			}, err
 		}
-		// Genuine handler unavailability (no interactive surface / non-cancel error):
-		// degrade to the same headless path as a missing handler.
 		return askUserFallbackResult(ctx, registry, call, args, permissionMode, options), nil
 	}
 
-	// Scrub the formatted answers through the same redaction boundary the
-	// registry applies to tool output, so a secret in a user's answer never lands
-	// in the transcript unredacted.
 	output, redacted := scrubInterceptedOutput(tools.FormatAskUserAnswers(questions, response.Answers))
-	// Human answers also feed the turn's gate input: a model the user typed
-	// or picked unlocks the explicit-model gate for later calls this turn.
-	// Only responses the front-end attests as human (AskUserResponse.Human)
-	// count — automatic, dismissed, or fallback answers never do, and the
-	// question text (written by the agent) is never folded, only answers.
 	humanAnswer := ""
 	if response.Human {
 		humanAnswer = scrubHumanAnswer(response.Answers)
@@ -2403,10 +1848,6 @@ func executeAskUser(ctx context.Context, registry *tools.Registry, call ToolCall
 	}, nil
 }
 
-// scrubHumanAnswer joins the non-empty answers into gate input, scrubbed
-// through the same redaction boundary as tool output. Blanks and
-// dismissals contribute nothing; redacted text fails the gate closed
-// (a "[REDACTED]" token never matches a model name) instead of leaking.
 func scrubHumanAnswer(answers []string) string {
 	kept := make([]string, 0, len(answers))
 	for _, answer := range answers {
@@ -2422,15 +1863,9 @@ func scrubHumanAnswer(answers []string) string {
 	return scrubbed
 }
 
-// askUserFallbackResult runs the registered ask_user tool (or returns the shared
-// graceful message) so the no-interactive-user path matches every OTHER tool: it
-// goes through registry.RunWithOptions with the same run context (ToolCallID,
-// session/model/depth/cwd, sandbox/permission) and copies the full result fields
-// (Meta/ChangedFiles/Display), instead of the bare registry.Run that dropped them.
 func askUserFallbackResult(ctx context.Context, registry *tools.Registry, call ToolCall, args map[string]any, permissionMode PermissionMode, options Options) ToolResult {
 	if _, ok := registry.Get(call.Name); ok {
 		result := registry.RunWithOptions(ctx, call.Name, args, tools.RunOptions{
-			// ask_user is read-only (PermissionAllow); no prompt/grant is required.
 			PermissionGranted: true,
 			PermissionMode:    string(permissionMode),
 			Autonomy:          options.Autonomy,
@@ -2494,10 +1929,6 @@ func sandboxRequest(toolName string, tool tools.Tool, args map[string]any, permi
 	}
 }
 
-// effectivePermission returns the permission for THIS specific call. A tool that
-// implements tools.ArgsPermissioner may relax its static permission for arguments
-// it can prove are safe (the Task tool auto-allows a read-only sub-agent); every
-// other tool falls back to its static Safety().Permission unchanged.
 func effectivePermission(tool tools.Tool, args map[string]any) tools.Permission {
 	if p, ok := tool.(tools.ArgsPermissioner); ok {
 		return p.PermissionForArgs(args)
@@ -2506,9 +1937,6 @@ func effectivePermission(tool tools.Tool, args map[string]any) tools.Permission 
 }
 
 func shouldRequestPermission(tool tools.Tool, args map[string]any, permissionGranted bool, decision *sandbox.Decision) bool {
-	// Gasto de saldo sempre pede aprovação humana, qualquer que seja o
-	// Safety().Permission estático da ferramenta: o executeToolCall já zerou
-	// permissionGranted para spenders, então isto devolve sempre true para eles.
 	if tools.IsBalanceSpendingTool(tool) {
 		return !permissionGranted
 	}
@@ -2567,11 +1995,6 @@ type requestPermissionsArgs struct {
 }
 
 func executeRequestPermissions(ctx context.Context, call ToolCall, args map[string]any, permissionMode PermissionMode, options Options) (ToolResult, error) {
-	// request_permissions is dispatched by name above, before the registry-based
-	// ToolAdvertised gate runs, so a read-only mode's registry omitting this tool
-	// (rather than registering it as denied) must not fall through to a real
-	// grant. Deny it here unconditionally for spec-draft/plan, independent of
-	// whether the caller's registry happens to contain the tool.
 	if permissionMode == PermissionModeSpecDraft || permissionMode == PermissionModePlan {
 		return ToolResult{
 			ToolCallID:   call.ID,
@@ -2617,11 +2040,6 @@ func executeRequestPermissions(ctx context.Context, call ToolCall, args map[stri
 		}, nil
 	}
 	if permissionMode == PermissionModeUnsafe {
-		// Unsafe runs never prompt: the operator accepted unconfined
-		// execution with the mode, so a requested scope is granted for the
-		// session instead of opening a dialog (TUI) or failing closed
-		// (headless). plan/spec-draft already returned above and keep
-		// denying.
 		response := sandbox.RequestPermissionsResponse{
 			Permissions: grantProfile,
 			Scope:       sandbox.PermissionGrantScopeSession,
@@ -2833,9 +2251,6 @@ func persistPermissionGrant(toolName string, args map[string]any, reason string,
 	if options.Sandbox == nil {
 		return sandbox.Grant{}, errors.New("sandbox engine is not configured")
 	}
-	// Scope the grant to exactly what the permission card showed (the file or
-	// directory the call touches); engine.Grant anchors it to the workspace. A
-	// call with no path-like argument yields an empty scope — a tool-wide grant.
 	scope, kind := sandbox.DeriveScope(toolName, args)
 	return options.Sandbox.Grant(sandbox.GrantInput{
 		ToolName:  toolName,
@@ -2927,8 +2342,6 @@ func deniedPermissionResult(call ToolCall, reason string, requestEvent Permissio
 	if requestEvent.ToolName == "" {
 		event.ToolName = call.Name
 	}
-	// A denial driven by a sandbox block is categorized distinctly from a
-	// plain approval-declined so a surface can tell policy from user choice.
 	denial := DenialPermissionDenied
 	if requestEvent.Block != nil {
 		denial = DenialSandboxBlock
@@ -2971,16 +2384,7 @@ func canceledPermissionResult(call ToolCall, reason string, requestEvent Permiss
 	}
 }
 
-// permissionScope returns a concise, human-readable description of what a tool
-// call will actually touch -- a file path, directory, working dir, or network
-// host lifted from its arguments -- so the permission card and persisted
-// decision can show the user exactly what "allow" covers. It is empty when the
-// tool exposes no scoped argument (the grant is then plainly tool-wide). The
-// first matching key wins, ordered most-specific (a concrete file) first.
 func permissionScope(toolName string, args map[string]any) string {
-	// sandbox.DeriveScope is the single source of truth for which arguments carry
-	// a scope, shared with grant persistence and matching so the card display can
-	// never diverge from what an "always allow" actually covers.
 	raw, _ := sandbox.DeriveScope(toolName, args)
 	if raw == "" {
 		return ""
@@ -3039,14 +2443,6 @@ func buildPermissionEvent(call ToolCall, tool tools.Tool, args map[string]any, p
 		}
 	}
 
-	// A command that explicitly requests additional sandbox permissions
-	// (sandbox_permissions: with_additional_permissions) is an ELEVATION the user
-	// must consent to, even when the base command's sandbox decision was Allow.
-	// shouldRequestPermission blocks on OnPermissionRequest for exactly this case,
-	// so the event MUST be a prompt — otherwise it carried Action=allow while the
-	// loop waited on a decision, and a UI that renders only prompts (the TUI)
-	// dropped it, deadlocking the run. Keep this consistent with
-	// shouldRequestPermission's own condition.
 	if action == PermissionActionAllow && !permissionGranted && shellCommandAdditionalPermissionsRequested(args) {
 		action = PermissionActionPrompt
 	}
@@ -3089,10 +2485,6 @@ func userFacingPermissionReason(toolName string, args map[string]any, reason str
 		return reason
 	}
 
-	// Policy and sandbox explanations are authoritative. The tool's static
-	// safety copy is only an internal fallback; presenting it as the reason for
-	// every ordinary shell approval makes prompts generic and obscures the cases
-	// where policy has an actionable explanation.
 	fallback = strings.TrimSpace(fallback)
 	if reason != "" && reason != fallback && reason != "tool requires approval before execution" && reason != sandbox.ReasonEscalatedSandboxRequired {
 		return reason
@@ -3105,8 +2497,6 @@ func userFacingPermissionReason(toolName string, args map[string]any, reason str
 		return ReasonShellNeedsUnsandboxed
 	}
 
-	// Ordinary shell approvals need no invented explanation. The raw fallback is
-	// retained separately as DecisionReason for traces and policy auditing.
 	return ""
 }
 
@@ -3130,39 +2520,26 @@ func fallbackPermissionEvent(call ToolCall, tool tools.Tool, args map[string]any
 
 func permissionRequestFromEvent(event PermissionEvent, args map[string]any, options Options) PermissionRequest {
 	return PermissionRequest{
-		ToolCallID:         event.ToolCallID,
-		ToolName:           event.ToolName,
-		Action:             event.Action,
-		Permission:         event.Permission,
-		PermissionMode:     event.PermissionMode,
-		Autonomy:           event.Autonomy,
-		SideEffect:         event.SideEffect,
-		Reason:             event.Reason,
-		Scope:              event.Scope,
-		Risk:               event.Risk,
-		Args:               cloneArgs(args),
-		Block:              event.Block,
-		GrantMatched:       event.GrantMatched,
-		Grant:              event.Grant,
-		CommandPrefix:      append([]string(nil), event.CommandPrefix...),
-		AvailableDecisions: availablePermissionDecisions(event, args, options),
-		// Computed from the SAME conditions shellExecutionArgsForApproval uses,
-		// so the prompt cannot claim an escalation that will not happen or stay
-		// silent about one that will. Keeping the two in step matters more than
-		// the wording: a label that overstates gets ignored, and one that
-		// understates is the bug being fixed.
+		ToolCallID:              event.ToolCallID,
+		ToolName:                event.ToolName,
+		Action:                  event.Action,
+		Permission:              event.Permission,
+		PermissionMode:          event.PermissionMode,
+		Autonomy:                event.Autonomy,
+		SideEffect:              event.SideEffect,
+		Reason:                  event.Reason,
+		Scope:                   event.Scope,
+		Risk:                    event.Risk,
+		Args:                    cloneArgs(args),
+		Block:                   event.Block,
+		GrantMatched:            event.GrantMatched,
+		Grant:                   event.Grant,
+		CommandPrefix:           append([]string(nil), event.CommandPrefix...),
+		AvailableDecisions:      availablePermissionDecisions(event, args, options),
 		PrefixApprovalEscalates: shellPrefixApprovalEscalates(event.ToolName, args, options),
 	}
 }
 
-// shellPrefixApprovalEscalates reports whether approving a command prefix would
-// also take this command out of the sandbox.
-//
-// Deliberately mirrors shellExecutionArgsForApproval's guards rather than
-// re-deriving them: same tool test, same sandbox availability test, and the same
-// two opt-outs for a call that already asked for additional permissions or
-// escalation. Those already carry their own disclosure, so labelling them again
-// would be noise.
 func shellPrefixApprovalEscalates(toolName string, args map[string]any, options Options) bool {
 	if !isShellCommandTool(toolName) {
 		return false
@@ -3180,9 +2557,6 @@ func availablePermissionDecisions(event PermissionEvent, args map[string]any, op
 	if event.Action != PermissionActionPrompt {
 		return nil
 	}
-	// Balance spending always re-asks: offering session/prefix/always options
-	// would promise what the loop will not honor, so the card shows only
-	// allow and deny.
 	if isBalanceSpendingDecisionTarget(options, event.ToolName) {
 		return []PermissionDecisionAction{PermissionDecisionAllow, PermissionDecisionDeny}
 	}
@@ -3241,22 +2615,11 @@ func shellCommandAdditionalPermissionsRequested(args map[string]any) bool {
 	return strings.TrimSpace(value) == string(tools.SandboxPermissionsWithAdditionalPermissions)
 }
 
-// normalizeNoopAdditionalPermissions treats a provider-expanded empty or
-// already-covered additional_permissions object as if it had been omitted.
-// Some strict-schema providers materialize every optional property and may add
-// a workspace read that the default sandbox already grants; rejecting either
-// no-op makes the model retry an otherwise valid command. Requests that broaden
-// access and malformed payloads are left untouched so validation stays closed.
 func normalizeNoopAdditionalPermissions(args map[string]any, basePath string, engine *sandbox.Engine) {
 	raw, exists := args["additional_permissions"]
 	if !exists {
 		return
 	}
-	// An explicit null is the field omitted, not a request: drop the key so the
-	// rest of the pipeline sees the same args a model that omitted it would send.
-	// sandbox_permissions is deliberately left alone — a flagged null must reach
-	// the same "no additional_permissions object was provided" error as a flagged
-	// absent field rather than being silently downgraded to a different outcome.
 	if raw == nil {
 		delete(args, "additional_permissions")
 		return
@@ -3301,10 +2664,6 @@ const omitAdditionalPermissionsHint = "If this command does not need extra sandb
 
 func inlineAdditionalPermissionsProfile(args map[string]any, basePath string) (sandbox.RequestPermissionProfile, bool, error) {
 	if !shellCommandAdditionalPermissionsRequested(args) {
-		// An explicit null grants nothing and carries no flag, so it is
-		// indistinguishable from an omitted field; rejecting it would be a pure
-		// false positive against providers that materialize every optional
-		// property.
 		if raw, exists := args["additional_permissions"]; exists && raw != nil {
 			return sandbox.RequestPermissionProfile{}, false, fmt.Errorf(
 				"additional_permissions was provided without sandbox_permissions set to %q, so it cannot be applied. %s "+
@@ -3431,14 +2790,9 @@ func permissionActionFromSandbox(action sandbox.Action) PermissionAction {
 	}
 }
 
-// partitionToolsCached is partitionTools with an optional per-tool definition
-// cache. The partitioning itself (visibility, deferral, ordering) is recomputed
-// every call — it must be, because a tool's deferred state can flip mid-run (e.g.
-// swarm tools un-defer once a swarm is active). Only the expensive part —
-// rendering each tool's JSON-schema parameters — is memoized by tool name, since a
-// tool's advertised name/description/schema is stable for the run. defCache nil
-// disables caching (used by tests and the plain partitionTools entrypoint).
-func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMode, options Options, loaded map[string]bool, defCache map[string]qgruntime.ToolDefinition) ([]qgruntime.ToolDefinition, string) {
+type schemaRenderMemo = map[string]qgruntime.ToolDefinition
+
+func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMode, options Options, loaded map[string]bool, defCache schemaRenderMemo) ([]qgruntime.ToolDefinition, string) {
 	registeredTools := registry.All()
 
 	visible := make([]tools.Tool, 0, len(registeredTools))
@@ -3448,25 +2802,11 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 			continue
 		}
 		visible = append(visible, tool)
-		// Count by deferral-ELIGIBILITY, not current deferred state: a tool that
-		// un-defers at runtime (e.g. swarm coordination tools once a swarm is
-		// active) still counts, so it can't drop `eligible` below the threshold
-		// and force-expose every other deferred tool. Whether a tool is actually
-		// hidden is decided by IsDeferred in the exposure loop below.
 		if tools.IsDeferralEligible(tool) {
 			eligible++
 		}
 	}
 
-	// Deferral may activate only when tool_search is actually runnable; otherwise
-	// the loop would hide deferred tools behind a loader the dispatch gate rejects
-	// — an inescapable dead-end. "Runnable" mirrors executeToolCall's gate:
-	// registered, model-visible, not in DisabledTools, and advertised in the
-	// current permission mode (e.g. not spec-draft, where tool_search is not
-	// advertised). The
-	// EnabledTools allowlist is intentionally NOT checked here — tool_search is
-	// exempt from the allowlist at dispatch, so an allowlist that omits it must
-	// not disable deferral.
 	loader, loaderFound := registry.Get(tools.ToolSearchToolName)
 	loaderUsable := loaderFound &&
 		tools.ModelVisible(loader) &&
@@ -3475,16 +2815,13 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 
 	active := options.DeferThreshold > 0 && eligible >= options.DeferThreshold && loaderUsable
 
-	// INACTIVE: every visible tool eager (except tool_search), alpha-sorted. With no
-	// deferral there is no mid-session loading, so this is byte-stable across turns
-	// and byte-identical to the pre-deferral output.
 	if !active {
 		definitions := make([]qgruntime.ToolDefinition, 0, len(visible))
 		for _, tool := range visible {
 			if tool.Name() == tools.ToolSearchToolName {
 				continue
 			}
-			definitions = append(definitions, cachedRuntimeToolDefinition(defCache, tool))
+			definitions = append(definitions, memoizedSchemaRenderByName(defCache, tool))
 		}
 		sort.Slice(definitions, func(left int, right int) bool {
 			return definitions[left].Name < definitions[right].Name
@@ -3492,19 +2829,6 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 		return definitions, ""
 	}
 
-	// ACTIVE: lay the tools array out so its cacheable prefix does NOT shift when a
-	// deferred tool loads mid-session. The tools block is part of the provider's
-	// cached prefix; if a load reorders it, the cache invalidates from that point
-	// through the system prompt and messages — on EVERY load. Previously the whole
-	// array was alpha-sorted each turn, so a newly loaded tool was INSERTED into the
-	// middle and shifted every later definition. Instead we build three append-only
-	// regions:
-	//   1. non-deferred tools, alpha-sorted — always present, identical every turn;
-	//   2. tool_search — always present, right after the stable block;
-	//   3. loaded deferred tools, alpha-sorted — APPENDED, so an unloaded->loaded
-	//      transition grows the tail instead of inserting into the eager block.
-	// tool_search's compact catalog also stays byte-stable as tools load, so only
-	// the appended full-schema tail changes.
 	eager := make([]qgruntime.ToolDefinition, 0, len(visible))
 	loadedTail := make([]qgruntime.ToolDefinition, 0)
 	var deferredCatalog []tools.Tool
@@ -3516,11 +2840,11 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 		if tools.IsDeferred(tool) {
 			deferredCatalog = append(deferredCatalog, tool)
 			if loaded[name] {
-				loadedTail = append(loadedTail, cachedRuntimeToolDefinition(defCache, tool))
+				loadedTail = append(loadedTail, memoizedSchemaRenderByName(defCache, tool))
 			}
 			continue
 		}
-		eager = append(eager, cachedRuntimeToolDefinition(defCache, tool))
+		eager = append(eager, memoizedSchemaRenderByName(defCache, tool))
 	}
 	sort.Slice(eager, func(left int, right int) bool {
 		return eager[left].Name < eager[right].Name
@@ -3529,16 +2853,8 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 		return loadedTail[left].Name < loadedTail[right].Name
 	})
 
-	// Keep the catalog byte-stable as tools load. tool_search already redirects
-	// requests for an exposed tool back to the current tool list, so retaining
-	// loaded names costs only compact catalog lines and avoids invalidating the
-	// provider cache at the loader definition on every load.
 	discovery := tools.BuildToolSearchDescription(deferredCatalog)
 
-	// tool_search is guaranteed runnable on the active path, so it is ALWAYS exposed
-	// — even when a non-empty EnabledTools allowlist omits it (the operator
-	// allowlisted the deferred tools, not the loader). It sits right after the stable
-	// eager block and carries the stable deferred-tool catalog.
 	description := loader.Description()
 	if discovery != "" {
 		description = discovery
@@ -3555,13 +2871,7 @@ func partitionToolsCached(registry *tools.Registry, permissionMode PermissionMod
 	return definitions, discovery
 }
 
-// cachedRuntimeToolDefinition returns the tool's rendered definition, reusing a
-// cached render when defCache holds one for this tool name. A tool's advertised
-// definition is stable across a run, so caching skips the recursive schema→map
-// conversion (schemaToRuntimeMap) that would otherwise run for every tool on every
-// turn. tool_search is excluded by its callers (its description is dynamic), so it
-// never poisons the cache. A nil cache computes fresh.
-func cachedRuntimeToolDefinition(defCache map[string]qgruntime.ToolDefinition, tool tools.Tool) qgruntime.ToolDefinition {
+func memoizedSchemaRenderByName(defCache schemaRenderMemo, tool tools.Tool) qgruntime.ToolDefinition {
 	if defCache == nil {
 		return runtimeToolDefinition(tool)
 	}
@@ -3573,8 +2883,6 @@ func cachedRuntimeToolDefinition(defCache map[string]qgruntime.ToolDefinition, t
 	return def
 }
 
-// runtimeToolDefinition renders a tool's advertised definition (name, description,
-// JSON-schema parameters) as sent to the provider.
 func runtimeToolDefinition(tool tools.Tool) qgruntime.ToolDefinition {
 	definition := qgruntime.ToolDefinition{
 		Name:        tool.Name(),
@@ -3671,15 +2979,9 @@ func propertyToRuntimeMap(property tools.PropertySchema) map[string]any {
 }
 
 func ToolAdvertised(tool tools.Tool, permissionMode PermissionMode) bool {
-	// Denied tools are never advertised in any mode. Keep this short-circuit
-	// here so auto/member-auto/ask/unsafe all honor it before mode branches;
-	// tools.ToolAdvertisedForPermissionMode repeats it for the tool_search path
-	// which never enters this function.
 	if tool.Safety().Permission == tools.PermissionDeny {
 		return false
 	}
-	// plan/spec-draft policy lives in tools so tool_search and the dispatch
-	// gate cannot drift. PermissionDeny was already checked above.
 	if permissionMode == PermissionModeSpecDraft || permissionMode == PermissionModePlan {
 		return tools.ToolAdvertisedForPermissionMode(tool, string(permissionMode))
 	}
@@ -3687,11 +2989,6 @@ func ToolAdvertised(tool tools.Tool, permissionMode PermissionMode) bool {
 		return tool.Safety().Permission == tools.PermissionAllow || tool.Safety().AdvertiseInAuto
 	}
 	if permissionMode == PermissionModeMemberAuto {
-		// Like Auto, plus the in-workspace mutators a headless member needs to
-		// build. The sandbox engine still decides at call time: in-workspace writes
-		// and sandbox-backed shell auto-allow, while out-of-workspace writes,
-		// network, and destructive commands prompt → denied headless. So this
-		// advertises capability without widening sandbox authority.
 		if tool.Safety().Permission == tools.PermissionAllow || tool.Safety().AdvertiseInAuto {
 			return true
 		}
@@ -3714,11 +3011,6 @@ func stopReasonFromToolResult(result ToolResult) StopReason {
 	return ""
 }
 
-// loadedToolsFromResult extracts the deferred-tool names a tool (tool_search)
-// asked the loop to expose next turn from Meta["load_tools"] (comma-separated).
-// It trims each name and drops empties; returns nil when the key is absent or
-// yields no names, so an ordinary result keeps a nil LoadedTools. Mirrors the
-// Meta-driven control signal read by stopReasonFromToolResult.
 func loadedToolsFromResult(meta map[string]string) []string {
 	raw := meta["load_tools"]
 	if strings.TrimSpace(raw) == "" {
@@ -3733,9 +3025,6 @@ func loadedToolsFromResult(meta map[string]string) []string {
 	return names
 }
 
-// appendAbortedToolResults adds a placeholder tool-result message for each of
-// the given (unexecuted) tool calls, so every advertised tool_use keeps a
-// matching tool_result when the loop halts a turn before all calls have run.
 func appendAbortedToolResults(messages []Message, remaining []ToolCall) []Message {
 	for _, call := range remaining {
 		messages = append(messages, qgruntime.Message{
@@ -3749,8 +3038,6 @@ func appendAbortedToolResults(messages []Message, remaining []ToolCall) []Messag
 	return messages
 }
 
-// dedupeStrings returns values with duplicates removed, preserving first-seen
-// order so the deduped list (e.g. a turn's changed files) stays deterministic.
 func dedupeStrings(values []string) []string {
 	seen := make(map[string]bool, len(values))
 	out := make([]string, 0, len(values))
@@ -3777,19 +3064,11 @@ func copyMessages(messages []Message) []Message {
 		if message.ChangedFiles != nil {
 			copied[index].ChangedFiles = append([]string(nil), message.ChangedFiles...)
 		}
-		// Deep-copy image attachments (slice AND each Data byte slice) so the
-		// raw image bytes are never aliased across history/request/result copies.
 		copied[index].Images = qgruntime.CloneImageBlocks(message.Images)
 	}
 	return copied
 }
 
-// toolResultImageMessage builds the user message that carries a tool's images
-// to the model, or reports false when the tool produced none.
-//
-// The text names the tool so the model can tell which call an image came from
-// when several ran in one turn — the images arrive detached from their tool
-// result, so nothing else associates them.
 func toolResultImageMessage(result ToolResult) (qgruntime.Message, bool) {
 	images := make([]qgruntime.ImageBlock, 0, len(result.Images))
 	for _, image := range result.Images {
@@ -3798,8 +3077,6 @@ func toolResultImageMessage(result ToolResult) (qgruntime.Message, bool) {
 		}
 		mediaType := qgruntime.NormalizeImageMediaType(image.MediaType)
 		if mediaType == "" {
-			// Outside the provider allow-list. Dropping it beats sending bytes a
-			// provider will reject and failing the whole turn.
 			continue
 		}
 		images = append(images, qgruntime.ImageBlock{MediaType: mediaType, Data: image.Data})
@@ -3822,24 +3099,12 @@ func seedRunMessages(promptParts systemPromptParts, prompt string, options Optio
 	messages := qgruntime.SeedMessagesWithImages(promptParts.prompt, prompt, options.Images)
 	if len(options.Continuation) > 0 {
 		if options.Continuation[0].Role == qgruntime.MessageRoleSystem {
-			// A prior turn's messages (frozen system at [0]) replace the fresh
-			// seed; system-prompt drift is announced on the user turn, never in
-			// the cached prefix.
 			messages = append(copyMessages(options.Continuation), continuationUserMessage(promptParts, options, prompt))
 		} else {
-			// Reconstructed history (exact resume of a session saved without
-			// a snapshot) carries no frozen system: seed a fresh one so the
-			// model keeps its instructions, then replay the history verbatim
-			// and append the bare prompt (nothing is stale against a fresh
-			// system, so no drift note).
 			messages = append([]qgruntime.Message{{Role: qgruntime.MessageRoleSystem, Content: promptParts.prompt}}, copyMessages(options.Continuation)...)
 			messages = append(messages, qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: prompt, Images: qgruntime.CloneImageBlocks(options.Images)})
 		}
 	}
-	// Leftover queue messages ride the wire as separate consecutive user
-	// messages after the seeded prompt, in order — the same shape an
-	// interleave produces mid-turn, so the model sees exactly what the user
-	// queued. OpenAI-compatible providers accept consecutive user messages.
 	for _, message := range options.ExtraUserMessages {
 		if message.Role != qgruntime.MessageRoleUser {
 			continue

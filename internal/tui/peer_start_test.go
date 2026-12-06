@@ -9,17 +9,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 )
 
-// TestStartPeerServiceReturnsWithBlockingForward pins the startup contract:
-// a failed peer start must not hang the goroutine about to call program.Run,
-// even when forward blocks the way program.Send does before the event loop
-// starts reading. Without the `go` on the error send this test deadlocks
-// until the timeout fires.
 func TestStartPeerServiceReturnsWithBlockingForward(t *testing.T) {
 	service, err := peermsg.New(peermsg.Options{RootDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A closed service fails Start immediately without touching the network.
 	if err := service.Close(); err != nil {
 		t.Fatal(err)
 	}

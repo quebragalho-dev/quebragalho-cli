@@ -94,57 +94,17 @@ func createWindowsRestrictedTokenFromBase(base windows.Token, capabilitySIDs []w
 	}
 	entries = append(entries, windows.SIDAndAttributes{Sid: sidFromBytes(logonSID)})
 
-	// The World SID (S-1-1-0, Everyone) is present in BOTH token modes. Real
-	// programs need it: managed PowerShell/.NET fail to initialize without it
-	// (CLR and crypto-provider startup perform writes that stock DACLs grant to
-	// Everyone). It is necessary but NOT sufficient for the fully restricted
-	// token: ordinary system binaries grant BUILTIN\Users rather than anything
-	// in this list, so a DenyRead-profile launch still dies at start (verified
-	// on real Windows: cmd.exe never runs) — which is why DenyRead stays
-	// rejected outright (PR #640) instead of shipping a mode that runs nothing.
-	//
-	// This is a deliberate tradeoff, not an oversight. A restricted SID is a key
-	// to every object whose DACL names it, so on an Everyone-writable path the
-	// restricted-SID check passes for free and confinement falls back to the
-	// ordinary user's own permissions (PR #865 removed the SID for exactly this
-	// reason). The compensation is DACL-side and sandbox-scoped: the ACL plan
-	// stamps capability-SID deny ACEs on every sensitive path it manages
-	// (workspace .qg/.agents, .git hooks/config, operator DenyWrite/DenyRead,
-	// credential stores), and a restricted-SID deny fails the write check in
-	// both modes, with Everyone present or not. What stays open is writes to
-	// arbitrary Everyone-writable paths outside plan coverage — share roots
-	// opened with Everyone:F and loose installer ACLs. That residual is
-	// reported plainly rather than claimed away.
-	//
-	// The logon SID above stays in both modes: it is this token's own rather than
-	// a broad group, and broadenWindowsRestrictedTokenDefaultDacl depends on it so
-	// the process can use pipes and events it creates for itself.
-	//
-	// Anything added here needs the same scrutiny — Authenticated Users, Users,
-	// INTERACTIVE and BATCH would each produce this bypass on a DACL naming them.
-	// Unconditional: see the tradeoff note above. Both modes need Everyone for
-	// program compatibility, and both modes keep their sensitive-path denies via
-	// capability-SID ACEs regardless of it.
+	// See PR #640. Everyone is required: managed PowerShell/.NET fail to
+	// initialize without the World SID, and DenyRead stays rejected outright
+	// because system DACLs grant BUILTIN\Users, not this list. Residual: writes
+	// to arbitrary Everyone-writable paths outside plan coverage stay open (PR #865).
 	worldSID, err := windows.CreateWellKnownSid(windows.WinWorldSid)
 	if err != nil {
 		return 0, fmt.Errorf("create world SID: %w", err)
 	}
 	entries = append(entries, windows.SIDAndAttributes{Sid: worldSID})
 
-	// WRITE_RESTRICTED scopes the restricted-SID check to write-type accesses:
-	// reads use only the normal token identity, so the sandboxed process can
-	// open executables, DLLs, and per-user config the user can read, while
-	// writes still require a restricted-SID match (the workspace write-jail).
-	// Without it the restricted-SID check applies to READS too, and because
-	// default Windows DACLs grant BUILTIN\Users rather than any SID in the
-	// restricted list, the token cannot open ANY executable outside the
-	// ACL-granted write roots — every spawned command dies silently.
-	//
-	// The flag also makes the kernel skip restricted-SID deny ACEs for reads,
-	// which is the DenyRead bypass fixed in #612 — so it is only safe when the
-	// profile has no DenyRead paths. The caller passes writeRestricted=false
-	// whenever DenyRead is configured, keeping #612's enforcement for exactly
-	// the profiles that need it.
+	// See #612.
 	flags := uint32(windowsDisableMaxPrivilege | windowsLUAToken)
 	if writeRestricted {
 		flags |= windowsWriteRestricted
@@ -182,45 +142,15 @@ func createWindowsRestrictedTokenFromBase(base windows.Token, capabilitySIDs []w
 	return restricted, nil
 }
 
-// broadenWindowsRestrictedTokenDefaultDacl adds the token's own logon SID to
-// its default DACL (the DACL applied to any kernel object the token's process
-// creates WITHOUT an explicit security descriptor, e.g. anonymous pipes,
-// events, mutexes).
-//
-// A WRITE_RESTRICTED token requires a WRITE-type access check to match BOTH
-// the normal enabled-SID grant AND a SEPARATE grant to one of the token's
-// restricted SIDs. CreateRestrictedToken does not touch the default DACL it
-// inherits from the base token, so newly created objects only carry ACEs for
-// the base token's normal identity (owner, SYSTEM, Administrators) — none of
-// which are in the restricted-SID list — so the second check fails. This
-// breaks anything that creates a pipe/handle for itself with default
-// security, which is exactly what any tool using a language runtime's
-// "spawn a subprocess and capture its output" primitive does (Go's os/exec,
-// and by extension `gh`, and many other CLI tools that shell out
-// internally): CreatePipe() succeeds, but the creating process's own token
-// then fails to actually read/write the handle it just made.
-//
-// The logon SID is already unconditionally present in this token's
-// restricted-SID list (see createWindowsRestrictedTokenFromBase), so adding
-// it here — and ONLY it — to the default DACL is the minimal change that
-// satisfies the WRITE_RESTRICTED extra check for self-created objects. It
-// does not touch file-system access: NTFS write-jailing is enforced by the
-// explicit ACL grants applied to workspace paths (windows_acl.go), which are
-// created WITH an explicit security descriptor and never consult the token's
-// default DACL. The exposure is bounded to the same logon session (other
-// processes running as the same signed-in user could, in principle, open a
-// NAMED kernel object the sandboxed process creates with default security;
-// anonymous pipes — the actual object type this fixes — have no name and are
-// only reachable via an inherited handle, so this is a no-op for them).
 func broadenWindowsRestrictedTokenDefaultDacl(token windows.Token, logonSID *windows.SID) error {
+	// CreateRestrictedToken leaves the inherited default DACL untouched, so under
+	// WRITE_RESTRICTED the token cannot open self-created pipes/handles; the logon
+	// SID (already in the restricted list) is the minimal grant that fixes that
+	// without touching file-system access (see windows_acl.go).
 	oldDacl, oldDaclBuf, err := windowsTokenDefaultDacl(token)
 	if err != nil {
 		return fmt.Errorf("read token default DACL: %w", err)
 	}
-	// The second (WRITE-type) access check only needs a read/write match; a
-	// full GENERIC_ALL grant (which also implies DELETE, WRITE_DAC, and
-	// WRITE_OWNER) is broader than the pipe/event/mutex use case this exists
-	// for actually requires.
 	access := []windows.EXPLICIT_ACCESS{{
 		AccessPermissions: windows.GENERIC_READ | windows.GENERIC_WRITE,
 		AccessMode:        windows.GRANT_ACCESS,
@@ -233,13 +163,8 @@ func broadenWindowsRestrictedTokenDefaultDacl(token windows.Token, logonSID *win
 		},
 	}}
 	newDacl, err := setEntriesInACL(access, oldDacl)
-	// oldDacl points INTO oldDaclBuf (see windowsTokenDefaultDacl) and is
-	// dereferenced by native code inside setEntriesInACL, above. Nothing in Go
-	// references oldDaclBuf once windowsTokenDefaultDacl returned, so without
-	// this KeepAlive it is eligible for GC the moment an allocation in this
-	// function (the EXPLICIT_ACCESS literal, TrusteeValueFromSID) hits a
-	// safepoint, before the native call ever reads it - a real, if narrow,
-	// use-after-free window in security-boundary code.
+	// oldDacl points INTO oldDaclBuf and is dereferenced by native code above;
+	// without this KeepAlive it is GC-eligible before the call reads it.
 	runtime.KeepAlive(oldDaclBuf)
 	if err != nil {
 		return fmt.Errorf("merge token default DACL: %w", err)
@@ -255,13 +180,9 @@ type windowsTokenDefaultDaclInfo struct {
 	DefaultDacl *windows.ACL
 }
 
-// windowsTokenDefaultDacl returns the token's current default DACL along with
-// the buffer backing it. TOKEN_DEFAULT_DACL embeds the ACL data inside the
-// same allocation GetTokenInformation fills, so the returned *windows.ACL is
-// only valid for as long as the returned buffer stays reachable: the caller
-// must runtime.KeepAlive(buf) until every native call that dereferences the
-// ACL has completed. A KeepAlive inside this function, ending at its own
-// return, would not protect any use by the caller after that.
+// windowsTokenDefaultDacl returns the token's default DACL with its backing
+// buffer: the *windows.ACL stays valid only while buf stays reachable, so the
+// caller must runtime.KeepAlive(buf) until every dereferencing native call completes.
 func windowsTokenDefaultDacl(token windows.Token) (*windows.ACL, []byte, error) {
 	var size uint32
 	err := windows.GetTokenInformation(token, windows.TokenDefaultDacl, nil, 0, &size)
@@ -290,10 +211,8 @@ func setEntriesInACL(entries []windows.EXPLICIT_ACCESS, oldACL *windows.ACL) (*w
 		return nil, errors.New("setEntriesInACL requires at least one entry")
 	}
 	var newACL *windows.ACL
-	// SetEntriesInAclW reports failure directly in its return value (ERROR_SUCCESS
-	// on success, a Win32 error code otherwise); unlike many Win32 APIs it does not
-	// set the thread's last-error, so the syscall trio's second/third return
-	// values (which surface GetLastError) are not meaningful here.
+	// SetEntriesInAclW reports failure in its return value and never sets the
+	// thread's last-error, so the trio's second/third returns are meaningless here.
 	ret, _, _ := procSetEntriesInAclW.Call(
 		uintptr(len(entries)),
 		uintptr(unsafe.Pointer(&entries[0])),

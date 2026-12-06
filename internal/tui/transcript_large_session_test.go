@@ -12,11 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// largeSessionEvents builds a deterministic session shaped like a long real
-// coding session: every turn has a user prompt, four tool calls (a command, a
-// file read, a grep and an edit with a diff), the per-call usage receipt and a
-// markdown answer. The tool output is what makes rows expensive to render
-// (syntax-highlighted code, diff hunks), so it is sized like real output.
 func largeSessionEvents(turns int) []sessions.Event {
 	events := make([]sessions.Event, 0, turns*14)
 	add := func(eventType sessions.EventType, payload map[string]any) {
@@ -141,8 +136,6 @@ func largeSessionAnswer(turn int) string {
 	return fmt.Sprintf("## Handler %d\n\nAjustei a validação antes de gravar:\n\n- `validate(r)` roda antes do `store.Save`;\n- o erro volta com o contexto do handler;\n- os testes do pacote passam.\n\n```go\nif err := validate(r); err != nil {\n\treturn fmt.Errorf(\"handler %d: %%w\", err)\n}\n```\n", turn, turn)
 }
 
-// largeSessionModel resumes the synthetic session into an alt-screen model at
-// a typical terminal size, the same way /resume rebuilds the transcript.
 func largeSessionModel(tb testing.TB, turns int) model {
 	tb.Helper()
 	m := newModel(context.Background(), Options{Cwd: "/work/qg"})
@@ -171,8 +164,6 @@ func updateLargeSessionModel(tb testing.TB, m model, msg tea.Msg) model {
 	return updated
 }
 
-// useFreshRenderCache installs an empty row render cache with the production
-// limits for the duration of the test, so its counters measure only the test.
 func useFreshRenderCache(tb testing.TB) *staticRenderCache {
 	tb.Helper()
 	cache := newStaticRenderCache(defaultRenderCacheMaxEntries, defaultRenderCacheMaxCharacters)
@@ -182,10 +173,6 @@ func useFreshRenderCache(tb testing.TB) *staticRenderCache {
 	return cache
 }
 
-// largeSessionEventCosts replays the events a user produces while reading a
-// resumed session — redraw, hover, wheel scroll, typing while scrolled up —
-// and reports how many cached row renders each one needed after the first
-// frame was drawn.
 func largeSessionEventCosts(t *testing.T, turns int, prepare func(model) model) map[string]renderCacheStats {
 	t.Helper()
 	cache := useFreshRenderCache(t)
@@ -219,21 +206,10 @@ func largeSessionEventCosts(t *testing.T, turns int, prepare func(model) model) 
 	return costs
 }
 
-// TestLargeSessionEventsCostOnlyTheViewport pins the per-event cost of the
-// alt-screen transcript to what is on screen. Redrawing, hovering, scrolling
-// and typing must not re-render rows that are off screen, so the work per event
-// must not grow with the session: before the settled layout was memoized, the
-// height and render caches (bounded LRUs walked in transcript order) evicted
-// every row before reusing it, and each of these events re-rendered the whole
-// history — about 100ms per event on a 300-tool-call session, which turned
-// mouse movement into a minutes-long input backlog.
 func TestLargeSessionEventsCostOnlyTheViewport(t *testing.T) {
 	assertLargeSessionEventCostsFlat(t, nil)
 }
 
-// TestLargeSessionDetailedViewEventsCostOnlyTheViewport is the same contract for
-// the detailed view (Ctrl+O), which used to rebuild and re-measure every row
-// of the transcript on each frame.
 func TestLargeSessionDetailedViewEventsCostOnlyTheViewport(t *testing.T) {
 	assertLargeSessionEventCostsFlat(t, func(m model) model {
 		m.transcriptDetailed = true
@@ -254,8 +230,6 @@ func assertLargeSessionEventCostsFlat(t *testing.T, prepare func(model) model) {
 				name, largeRenders, largeCost.Hits, largeCost.Misses, smallRenders)
 		}
 	}
-	// Nothing new enters the viewport on a plain redraw or a hover, so every row
-	// they draw must come from the cache.
 	for _, name := range []string{"redraw", "hover", "redraw-scrolled", "hover-scrolled", "key-scrolled"} {
 		if misses := large[name].Misses; misses != 0 {
 			t.Errorf("%s: %d render cache misses on a steady frame, want 0", name, misses)
@@ -263,8 +237,6 @@ func assertLargeSessionEventCostsFlat(t *testing.T, prepare func(model) model) {
 	}
 }
 
-// TestLargeSubchatFramesCostOnlyTheViewport covers the subagent drill-in, whose
-// rows were never cached: every frame re-rendered the whole child session.
 func TestLargeSubchatFramesCostOnlyTheViewport(t *testing.T) {
 	costs := func(turns int) map[string]renderCacheStats {
 		cache := useFreshRenderCache(t)
@@ -298,10 +270,6 @@ func TestLargeSubchatFramesCostOnlyTheViewport(t *testing.T) {
 	}
 }
 
-// TestLargeSessionViewMatchesFullLayout is the differential check for the
-// memoized layout: at every scroll position the frame must be byte-identical to
-// one drawn from freshly built items laid out in full, the path that measures
-// nothing and renders everything.
 func TestLargeSessionViewMatchesFullLayout(t *testing.T) {
 	for _, detailed := range []bool{false, true} {
 		m := largeSessionModel(t, 60)
@@ -313,14 +281,13 @@ func TestLargeSessionViewMatchesFullLayout(t *testing.T) {
 		}
 		for _, offset := range []int{0, 1, 7, 40, maxOffset / 3, maxOffset / 2, maxOffset - 1, maxOffset} {
 			m.chatScrollOffset = offset
-			// The footer carries the "↓ N more" cue, so it is rebuilt per offset.
 			header, footer := m.pinnedTitleBar(width), m.footerView(width)
 			if detailed {
 				header = detailedTranscriptHeader(width) + "\n" + qgTheme.line.Render(strings.Repeat("-", width))
 				footer = m.detailedTranscriptFooter(width)
 			}
 			fresh := m
-			fresh.altScreenSettledWidth = 0 // bypass the snapshot: build every item from scratch
+			fresh.altScreenSettledWidth = 0
 			freshItems := fresh.transcriptBodyItems(width, "", detailed)
 			want := fresh.scrollableTranscriptLayoutView(header, layoutTranscriptBodyItems(freshItems), footer, width, "")
 			got := m.transcriptView()
@@ -334,10 +301,6 @@ func TestLargeSessionViewMatchesFullLayout(t *testing.T) {
 	}
 }
 
-// BenchmarkLargeSessionLiveTurn reports the two costs a long session pays while
-// a turn runs: a streaming frame (the settled history plus the live tail) and a
-// row settling, which rebuilds the snapshot and measures it again. Rows that did
-// not change are served by the height cache, so a settle renders only new rows.
 func BenchmarkLargeSessionLiveTurn(b *testing.B) {
 	for _, turns := range []int{50, 200, 800} {
 		base := largeSessionModel(b, turns)
@@ -365,9 +328,6 @@ func BenchmarkLargeSessionLiveTurn(b *testing.B) {
 	}
 }
 
-// BenchmarkLargeSessionEvents reports the cost of one user event on a resumed
-// session of growing size. Each op is one Update plus the View Bubble Tea draws
-// after it. The cost must stay flat as the session grows.
 func BenchmarkLargeSessionEvents(b *testing.B) {
 	for _, turns := range []int{50, 200, 800} {
 		base := largeSessionModel(b, turns)

@@ -7,9 +7,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// bigToolResult builds a tool-result message with approximately tokens worth of
-// body, paired to a tool call id. ApproxTextTokens counts non-space chars / 4,
-// so 4*tokens non-space chars yields ~tokens.
 func bigToolResult(id string, tokens int) qgruntime.Message {
 	return qgruntime.Message{
 		Role:       qgruntime.MessageRoleTool,
@@ -33,7 +30,6 @@ func toolCallWithArgs(id, name, args string) qgruntime.Message {
 }
 
 func TestPruneSkipsSmallSessions(t *testing.T) {
-	// Total reclaimable is under the gate → no pruning.
 	msgs := []qgruntime.Message{
 		toolCallMsg("c1", "read_file"),
 		bigToolResult("c1", 5000),
@@ -48,11 +44,9 @@ func TestPruneSkipsSmallSessions(t *testing.T) {
 }
 
 func TestPrunePreservesRecentAndPrunesOld(t *testing.T) {
-	// One huge OLD result (beyond the protect window) + recent small ones.
 	msgs := []qgruntime.Message{
 		toolCallMsg("old", "grep"),
 		bigToolResult("old", 60000), // old, big → prunable
-		// Filler to push "old" past the recent-protection window:
 		toolCallMsg("mid", "read_file"),
 		bigToolResult("mid", 45000), // protected by the 40k recent window
 		qgruntime.Message{Role: qgruntime.MessageRoleAssistant, Content: "thinking"},
@@ -65,14 +59,12 @@ func TestPrunePreservesRecentAndPrunesOld(t *testing.T) {
 	if !isPrunedPlaceholder(out[1].Content) {
 		t.Fatalf("old result should be replaced with a placeholder, got %q", out[1].Content[:40])
 	}
-	// The placeholder names the tool, and the message + id survive (provider replay).
 	if !strings.Contains(out[1].Content, "grep") {
 		t.Fatalf("placeholder should name the tool, got %q", out[1].Content)
 	}
 	if out[1].ToolCallID != "old" || out[1].Role != qgruntime.MessageRoleTool {
 		t.Fatal("pruned message must keep its role and ToolCallID for replay")
 	}
-	// The recent big result stays verbatim.
 	if isPrunedPlaceholder(out[3].Content) {
 		t.Fatal("a result inside the recent-protection window must not be pruned")
 	}

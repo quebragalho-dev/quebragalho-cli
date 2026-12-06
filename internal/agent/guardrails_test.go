@@ -9,12 +9,10 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// emptyTurn is a stream that produces no visible text and no tool calls.
 func emptyTurn() []qgruntime.StreamEvent {
 	return []qgruntime.StreamEvent{{Type: qgruntime.StreamEventDone}}
 }
 
-// textTurn produces a turn with visible assistant text.
 func textTurn(content string) []qgruntime.StreamEvent {
 	return []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: content},
@@ -22,7 +20,6 @@ func textTurn(content string) []qgruntime.StreamEvent {
 	}
 }
 
-// reasoningTurn produces live reasoning without visible assistant text.
 func reasoningTurn(content string) []qgruntime.StreamEvent {
 	return []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventReasoning, Content: content},
@@ -30,7 +27,6 @@ func reasoningTurn(content string) []qgruntime.StreamEvent {
 	}
 }
 
-// toolTurn produces a turn that calls a named tool with the given args JSON.
 func toolTurn(callID string, toolName string, args string) []qgruntime.StreamEvent {
 	return []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventToolCallStart, ToolCallID: callID, ToolName: toolName},
@@ -56,7 +52,6 @@ func TestRunStopsAfterConsecutiveEmptyTurns(t *testing.T) {
 			emptyTurn(),
 			emptyTurn(),
 			emptyTurn(),
-			// A 4th turn exists but must never be requested.
 			textTurn("should never reach here"),
 		},
 	}
@@ -99,8 +94,6 @@ func TestRunResetsEmptyTurnCounterOnVisibleOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The text turn ends the run as the final answer (no tool calls), so we
-	// stop at turn 3 — the empty counter was reset and never reached the cap.
 	if len(provider.requests) != 3 {
 		t.Fatalf("expected the run to end on the text turn (3 requests), got %d", len(provider.requests))
 	}
@@ -158,9 +151,6 @@ func TestRunResetsEmptyTurnCounterOnToolCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Without a reset, three empty turns would stop the run at turn 3. Because
-	// the tool call at turn 3 resets the counter, the run survives the later
-	// empty turns and ends with the text answer at turn 6.
 	if result.FinalAnswer != "done" {
 		t.Fatalf("expected the counter to reset on a tool call and the run to finish, got %q", result.FinalAnswer)
 	}
@@ -182,9 +172,6 @@ func TestUnknownExecSessionErrorSignatureIsIDInvariant(t *testing.T) {
 	}
 }
 
-// End to end: with an id-invariant signature, probing a different unknown id
-// each turn now trips the repeated-failure halt at toolFailureStopAt, where
-// before the fix it never would.
 func TestUnknownExecSessionProbingTripsFailureHalt(t *testing.T) {
 	var state guardState
 	var stoppedAt int
@@ -246,8 +233,6 @@ func TestRunDoesNotCountDroppedToolCallTurnsAsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Dropped-call turns take the retry path and must NOT be counted by the
-	// no-output guard; the run continues to the text turn.
 	if result.FinalAnswer != "recovered" {
 		t.Fatalf("expected dropped-call turns to be handled by the retry path, got %q", result.FinalAnswer)
 	}
@@ -387,8 +372,6 @@ func TestRunInjectsStalePlanReminderAfterManyToolCalls(t *testing.T) {
 	registry.Register(tools.NewScopedReadFileTool(root, nil))
 	registry.Register(tools.NewUpdatePlanTool())
 
-	// Turn 1 calls update_plan (so the not-called reminder never triggers), then
-	// many read_file turns accumulate without another plan update.
 	turns := [][]qgruntime.StreamEvent{
 		toolTurn("plan-1", "update_plan", `{"plan":[{"content":"step one"}]}`),
 	}
@@ -424,8 +407,6 @@ func TestRunStalePlanReminderIsOneShotPerInterval(t *testing.T) {
 	turns := [][]qgruntime.StreamEvent{
 		toolTurn("plan-1", "update_plan", `{"plan":[{"content":"step one"}]}`),
 	}
-	// Enough tool calls to exceed the threshold by a wide margin; the reminder
-	// must fire once for the interval, not on every subsequent turn.
 	for i := 0; i < staleToolCallThreshold*2; i++ {
 		turns = append(turns, toolTurn("call", "read_file", `{"path":"notes.txt"}`))
 	}
@@ -525,7 +506,6 @@ func TestRunStopsAfterRepeatedToolFailures(t *testing.T) {
 	if !strings.Contains(result.FinalAnswer, "flaky") || !strings.Contains(result.FinalAnswer, "failed") {
 		t.Fatalf("expected repeated-failure stop answer, got %q", result.FinalAnswer)
 	}
-	// Must halt at the failure cap, NOT loop to maxTurns.
 	if len(provider.requests) != toolFailureStopAt {
 		t.Fatalf("expected stop at %d failures, made %d requests", toolFailureStopAt, len(provider.requests))
 	}
@@ -539,8 +519,6 @@ func TestRunInjectsToolFailureHintWithSchema(t *testing.T) {
 	if _, err := Run(context.Background(), "go", provider, Options{Registry: registry, MaxTurns: 12}); err != nil {
 		t.Fatal(err)
 	}
-	// After the 2nd failure a one-shot hint is injected, so the 3rd turn's request
-	// carries it (with the tool schema).
 	found := false
 	for _, m := range provider.requests[2].Messages {
 		if m.Role == qgruntime.MessageRoleUser && strings.Contains(m.Content, toolFailureHintMarker) {

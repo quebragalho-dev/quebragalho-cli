@@ -9,10 +9,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/privatedir"
 )
 
-// maxUnixSocketPath bounds the socket path to the smallest platform sun_path
-// limit so we surface a clear error instead of a cryptic bind failure. macOS
-// allows 104 bytes incl. the NUL (so 103 chars); Linux allows 108. 103 is the
-// safe cross-platform ceiling.
+// sun_path ceiling: macOS allows 104 bytes incl. NUL (103 chars); Linux allows 108.
 const maxUnixSocketPath = 103
 
 func secureCustomRuntimeParents(paths Paths) error {
@@ -53,9 +50,6 @@ func secureCustomRuntimeParents(paths Paths) error {
 	return nil
 }
 
-// OpenRuntimeLog secures the default runtime root before acquiring the
-// detached daemon's log descriptor. Custom endpoint layouts remain supported,
-// but their existing parent permissions are caller-owned and left untouched.
 func OpenRuntimeLog(paths Paths) (*os.File, string, error) {
 	logPath := filepath.Join(filepath.Dir(paths.Socket), "daemon.log")
 	root, isDefault, err := openDefaultRuntimeRoot(paths)
@@ -92,9 +86,6 @@ func OpenRuntimeLog(paths Paths) (*os.File, string, error) {
 func openDefaultRuntimeRoot(paths Paths) (*os.Root, bool, error) {
 	defaults, err := DefaultPaths()
 	if err != nil {
-		// A caller-supplied layout remains usable even when the process has no
-		// resolvable home directory. Production default paths can only reach this
-		// helper after DefaultPaths has already succeeded.
 		return nil, false, nil
 	}
 	matches, err := samePaths(paths, defaults)
@@ -193,7 +184,6 @@ func openRootAppendRegular(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-// checkSocketPathLength rejects an over-long unix socket path before bind.
 func checkSocketPathLength(socketPath string) error {
 	if len(socketPath) > maxUnixSocketPath {
 		return fmt.Errorf("daemon: socket path too long (%d > %d): %s", len(socketPath), maxUnixSocketPath, socketPath)

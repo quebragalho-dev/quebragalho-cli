@@ -58,8 +58,6 @@ func TestStopToolIsAdvertisedInAutoMode(t *testing.T) {
 	}
 }
 
-// KillTask exposes the same manager kill the TaskStop tool uses, so the TUI
-// can stop a background task from the panel without round-tripping a tool.
 func TestStopToolKillTaskKillsBackgroundTask(t *testing.T) {
 	killed := []int{}
 	manager, err := background.NewManagerWithOptions(background.ManagerOptions{

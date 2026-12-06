@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// safetyRegistry wires the read/write tools the conflict-detection feature spans,
-// so tests exercise the real RunWithOptions dispatch (including optionsAwareTool
-// routing) rather than calling tool methods directly.
 func safetyRegistry(t *testing.T, dir string) *Registry {
 	t.Helper()
 	registry := NewRegistry()
@@ -34,15 +31,12 @@ func TestEditFileRefusesAfterFileChangedOnDisk(t *testing.T) {
 	registry := safetyRegistry(t, dir)
 	tracker := NewFileTracker()
 
-	// Model reads the file → baseline recorded.
 	if res := registry.RunWithOptions(context.Background(), "read_file", map[string]any{"path": "f.txt"}, grantedOpts(tracker)); res.Status != StatusOK {
 		t.Fatalf("read_file failed: %s", res.Output)
 	}
-	// Something outside QG rewrites the file.
 	if err := os.WriteFile(path, []byte("alpha changed externally\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The edit (anchored on the stale view) must be refused, not applied.
 	res := registry.RunWithOptions(context.Background(), "edit_file", map[string]any{
 		"path": "f.txt", "old_string": "alpha", "new_string": "beta",
 	}, grantedOpts(tracker))
@@ -69,7 +63,6 @@ func TestEditFileSucceedsWhenUnchangedAndRebaselines(t *testing.T) {
 	}, grantedOpts(tracker)); res.Status != StatusOK {
 		t.Fatalf("edit on unchanged file should succeed, got %q", res.Output)
 	}
-	// A second edit must not false-conflict: the write re-baselined the tracker.
 	if res := registry.RunWithOptions(context.Background(), "edit_file", map[string]any{
 		"path": "f.txt", "old_string": "beta", "new_string": "gamma",
 	}, grantedOpts(tracker)); res.Status != StatusOK {
@@ -360,7 +353,6 @@ func TestWriteFileOverwriteRequiresExactRead(t *testing.T) {
 	registry := safetyRegistry(t, dir)
 	tracker := NewFileTracker()
 
-	// Never read through a tool: an overwrite would discard unseen content.
 	res := registry.RunWithOptions(context.Background(), "write_file", map[string]any{
 		"path": "f.txt", "content": "v3\n", "overwrite": true,
 	}, grantedOpts(tracker))
@@ -459,8 +451,6 @@ func TestEditFileReplaceAllRecordsEveryShiftedReplacementSpan(t *testing.T) {
 	}, opts); res.Status != StatusOK {
 		t.Fatalf("replace_all failed: %q", res.Output)
 	}
-	// This follow-up targets both generated "right" lines. It succeeds only if
-	// replace_all recorded the shifted second replacement as seen.
 	if res := registry.RunWithOptions(context.Background(), "edit_file", map[string]any{
 		"path":        "f.txt",
 		"old_string":  "right",
@@ -526,8 +516,6 @@ func TestWriteAndEditUnaffectedWithoutTracker(t *testing.T) {
 	}
 	registry := safetyRegistry(t, dir)
 
-	// nil tracker (RunOptions without FileTracker) preserves the old behavior:
-	// read, external change, then edit all proceed with no conflict gate.
 	opts := RunOptions{PermissionGranted: true}
 	registry.RunWithOptions(context.Background(), "read_file", map[string]any{"path": "f.txt"}, opts)
 	if err := os.WriteFile(path, []byte("alpha changed\n"), 0o644); err != nil {

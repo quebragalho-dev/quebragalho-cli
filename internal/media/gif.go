@@ -14,12 +14,8 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// maxGIFBytes limita o GIF lido de uma vez para contar quadros (64 MiB;
-// GIF animado costuma ser pequeno, e acima disso o ffmpeg cobre via vídeo).
 const maxGIFBytes = 64 << 20
 
-// IsAnimatedGIF diz se os bytes são um GIF com mais de um quadro. GIF de um
-// quadro só segue o caminho normal de imagem.
 func IsAnimatedGIF(data io.Reader) (bool, error) {
 	limited := io.LimitReader(data, maxGIFBytes+1)
 	decoded, err := gif.DecodeAll(limited)
@@ -29,9 +25,6 @@ func IsAnimatedGIF(data io.Reader) (bool, error) {
 	return len(decoded.Image) > 1, nil
 }
 
-// IsAnimatedGIFFile diz se o arquivo é um GIF com mais de um quadro.
-// Erro de leitura ou formato devolve false: quem chama cai no caminho de
-// imagem normal, que já reporta o problema direito.
 func IsAnimatedGIFFile(path, workspaceRoot string) bool {
 	resolved := strings.TrimSpace(path)
 	if !filepath.IsAbs(resolved) {
@@ -46,9 +39,6 @@ func IsAnimatedGIFFile(path, workspaceRoot string) bool {
 	return err == nil && animated
 }
 
-// ExtractGIFFrames decodifica até maxFrames quadros espaçados do GIF animado
-// (bytes já lidos), escalados para caber em maxSide no lado maior e
-// codificados em JPEG. Devolve os quadros e a duração total em segundos.
 func ExtractGIFFrames(data []byte, maxFrames, maxSide int) ([]Frame, float64, error) {
 	if len(data) > maxGIFBytes {
 		return nil, 0, fmt.Errorf("GIF grande demais (%s, limite %s) para extrair quadros", formatBytes(int64(len(data))), formatBytes(maxGIFBytes))
@@ -93,8 +83,6 @@ func gifDurationSec(decoded *gif.GIF) float64 {
 	return total
 }
 
-// spacedIndexes escolhe até max quadros espaçados de total, sempre incluindo
-// o primeiro e, quando há mais de um, o último.
 func spacedIndexes(total, max int) []int {
 	if total <= 0 || max <= 0 {
 		return nil
@@ -113,8 +101,6 @@ func spacedIndexes(total, max int) []int {
 	return indexes
 }
 
-// scaleImageToSide reduz a imagem para caber em maxSide no lado maior,
-// mantendo a proporção. Não amplia imagens menores.
 func scaleImageToSide(src image.Image, maxSide int) image.Image {
 	bounds := src.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()

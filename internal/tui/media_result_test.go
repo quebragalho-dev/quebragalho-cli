@@ -12,12 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// media_result_test.go cobre a parte de TUI do PR E (geração de imagem): a
-// legenda em português derivada do contrato de Meta e o cartão de aprovação
-// do gasto. Os testes usam resultados e pedidos falsos porque a ferramenta
-// generate_image ainda não existe (outro PR a cria); o contrato mínimo vive
-// em tools.MediaPathMetaKey e irmãos.
-
 func TestMediaCaptionFromMeta(t *testing.T) {
 	full := map[string]string{
 		tools.MediaPathMetaKey:    "qg-media/20261204-120000-gpt-image.png",
@@ -97,12 +91,10 @@ func TestWithMediaCaption(t *testing.T) {
 		t.Fatalf("detail = %q, want original tool output preserved after the caption", detail)
 	}
 
-	// Reaplicar (caminho do resume sobre uma linha já legendada) não duplica.
 	if again := withMediaCaption(tools.GenerateImageToolName, detail, meta); again != detail {
 		t.Fatalf("withMediaCaption is not idempotent:\nfirst:  %q\nsecond: %q", detail, again)
 	}
 
-	// Outra ferramenta com media_path no Meta fica sem legenda.
 	for _, other := range []string{"view_image", "bash", "read_file", ""} {
 		if got := withMediaCaption(other, "Viewing qg-media/a.png.", map[string]string{tools.MediaPathMetaKey: "qg-media/a.png"}); got != "Viewing qg-media/a.png." {
 			t.Fatalf("tool %q: detail changed to %q, want untouched", other, got)
@@ -118,10 +110,6 @@ func TestWithMediaCaption(t *testing.T) {
 	}
 }
 
-// TestGenerateImageResultRowShowsMediaCaption usa um resultado falso da
-// futura generate_image (Output em inglês para o modelo, Meta no contrato) e
-// prova que a composição usada no OnToolResult põe a legenda em português na
-// frente do cartão.
 func TestGenerateImageResultRowShowsMediaCaption(t *testing.T) {
 	result := agent.ToolResult{
 		ToolCallID: "call_media",
@@ -141,8 +129,6 @@ func TestGenerateImageResultRowShowsMediaCaption(t *testing.T) {
 	}
 }
 
-// TestGenerateImageResumeShowsMediaCaption prova que o /resume reconstrói a
-// legenda a partir do Meta persistido no payload do evento.
 func TestGenerateImageResumeShowsMediaCaption(t *testing.T) {
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{Title: "Resume media", Cwd: "repo", ModelID: "gpt-4.1", Provider: "openai"})
@@ -181,10 +167,6 @@ func TestGenerateImageResumeShowsMediaCaption(t *testing.T) {
 	}
 }
 
-// TestMediaPermissionCardShowsFullReasonAndAllowDenyOnly fixa o contrato visual
-// do pedido de aprovação do gasto (PR C põe modelo, preço e saldo no Reason,
-// em várias linhas, em português, com AvailableDecisions só Permitir/Negar):
-// o modal mostra o Reason inteiro e legível, sem inventar outras opções.
 func TestMediaPermissionCardShowsFullReasonAndAllowDenyOnly(t *testing.T) {
 	request := agent.PermissionRequest{
 		ToolCallID: "call_media",
@@ -220,11 +202,6 @@ func TestMediaPermissionCardShowsFullReasonAndAllowDenyOnly(t *testing.T) {
 	}
 }
 
-// TestMediaPermissionPendingRowKeepsReasonInModal documenta a divisão de
-// responsabilidade do model.go (~3105): enquanto o pedido está pendente, a
-// linha do transcript zera o detail (sem Block) para não duplicar a
-// explicação acima do cartão; o modal continua dono do Reason e o mostra por
-// inteiro.
 func TestMediaPermissionPendingRowKeepsReasonInModal(t *testing.T) {
 	m := pendingPermissionModel(t, func(agent.PermissionDecision) {})
 	updated, _ := m.Update(permissionRequestMsg{

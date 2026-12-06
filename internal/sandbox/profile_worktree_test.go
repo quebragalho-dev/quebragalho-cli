@@ -19,8 +19,6 @@ func mustEqualCarveouts(t *testing.T, got, want []string) {
 	}
 }
 
-// Worktree/submodule checkouts store .git as a pointer file. Protect the file
-// itself and never create a bwrap mount target beneath it.
 func TestGitMetadataWriteCarveoutsProtectsWorktreePointer(t *testing.T) {
 	root := t.TempDir()
 	gitPath := filepath.Join(root, ".git")

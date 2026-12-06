@@ -42,11 +42,6 @@ type Options struct {
 	UserAgent  string
 }
 
-// DiscoverCatalog returns the models available for the single QG provider: the
-// live list from GET /v1/models when the profile can probe it with a
-// credential, else the fixed offline catalog. Known non-coding live ids are
-// dropped, and a live response that yields nothing usable falls back to the
-// fixed catalog so the picker never collapses to an empty list (M11).
 func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, profile config.ProviderProfile, options Options) ([]Model, error) {
 	var liveErr error
 	if modelDiscoveryAllowed(profile) && (!provider.RequiresAuth ||
@@ -59,10 +54,6 @@ func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, p
 				if model.ID == "" || providermodelcatalog.IsKnownNonCodingModelID(model.ID) {
 					continue
 				}
-				// The gateway type is the primary signal: typed image, video
-				// and decision models never hold a conversation, so they
-				// stay out of the conversation picker. The name heuristic
-				// above remains as fallback for entries without metadata.
 				if model.APIModel != nil && !model.APIModel.ConversationUsable() {
 					continue
 				}
@@ -71,9 +62,6 @@ func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, p
 			if len(usable) > 0 {
 				return usable, nil
 			}
-			// Live probe returned 200 but no usable model ids: fall through to
-			// the fixed catalog instead of returning an empty list that collapses
-			// the picker (M11).
 		}
 	}
 	if curated := modelsFromCatalog(providermodelcatalog.Models(provider)); len(curated) > 0 {
@@ -85,10 +73,6 @@ func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, p
 	return nil, fmt.Errorf("no provider models discovered")
 }
 
-// discoveryHasCredential reports whether the profile carries a usable credential
-// for an authenticated /models probe. A profile may authenticate via a raw
-// auth-header value instead of APIKey, so treat either as present — consistent
-// with config credential checks and qgcommands ProviderSnapshot.APIKeySet.
 func discoveryHasCredential(profile config.ProviderProfile) bool {
 	return strings.TrimSpace(profile.APIKey) != "" || strings.TrimSpace(profile.AuthHeaderValue) != ""
 }
@@ -135,7 +119,6 @@ func fetchProviderModels(ctx context.Context, endpoint string, profile config.Pr
 	}
 	defer response.Body.Close()
 
-	// Full provider catalogs run ~0.5MB and grow; keep headroom for growth.
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
 		return nil, redactDiscoveryError(err, profile)
@@ -240,10 +223,6 @@ func parseModelsResponse(body []byte) ([]Model, error) {
 		if id == "" || seen[id] {
 			continue
 		}
-		// Some catalogs include hidden/internal entries alongside picker models
-		// (visibility set to anything other than "list"). Generic
-		// OpenAI-compatible responses omit visibility entirely, so the filter
-		// only applies when the field is present.
 		if visibility := strings.ToLower(strings.TrimSpace(item.Visibility)); visibility != "" && visibility != "list" {
 			continue
 		}

@@ -88,7 +88,6 @@ func TestModelPickerShowsLoadingUntilDiscoveryCompletes(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected opening the model picker to start background discovery")
 	}
-	// The list shows immediately (no blocking overlay) before discovery returns.
 	immediate := plainRender(t, m.pickerOverlay(100))
 	assertNotContains(t, immediate, "Checking available models...")
 	assertNotContains(t, immediate, "Live Cloud A")
@@ -96,7 +95,6 @@ func TestModelPickerShowsLoadingUntilDiscoveryCompletes(t *testing.T) {
 		t.Fatal("picker should be open immediately")
 	}
 
-	// When the provider's discovery returns, its section shows the live models.
 	updated, _ = m.Update(modelPickerModelsDiscoveredMsg{
 		providerID: "qg",
 		models:     []providermodeldiscovery.Model{{ID: "live-cloud-a", Description: "Live Cloud A"}},
@@ -169,7 +167,6 @@ func TestModelPickerKeepsUnknownWhenDiscoveryFails(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected opening the model picker to start discovery")
 	}
-	// A failed QG discovery cannot supply an API-backed catalog.
 	updated, _ = m.Update(modelPickerModelsDiscoveredMsg{providerID: "qg", models: nil, err: errors.New("offline")})
 	m = updated.(model)
 	view := plainRender(t, m.pickerOverlay(100))
@@ -180,8 +177,6 @@ func TestModelPickerKeepsUnknownWhenDiscoveryFails(t *testing.T) {
 }
 
 func TestModelPickerAppliesLiveDiscoveredModelID(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	var captured config.ProviderProfile
 	m := newModel(context.Background(), Options{
@@ -370,8 +365,6 @@ func TestModelPickerShowsRecentThenActiveProviderCatalog(t *testing.T) {
 }
 
 func TestModelPickerAppliesActiveProviderCatalogModelID(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	var captured config.ProviderProfile
 	m := newModel(context.Background(), Options{
@@ -408,21 +401,17 @@ func TestModelPickerAppliesActiveProviderCatalogModelID(t *testing.T) {
 	}
 }
 
-// recentModelPairsForPicker pins the active provider+model first (even before
-// it is recorded to history), then follows persisted history in order,
-// de-duplicating by provider+model pair and capping to config.MaxRecentModels
-// (issue: /model picker's "Recentes" section only ever showed the active model).
 func TestRecentModelPairsForPickerPinsActiveDedupesAndCaps(t *testing.T) {
 	m := model{
 		providerName: "openrouter",
 		modelName:    "google/gemini-2.5-pro",
 		recentModels: []config.RecentModelEntry{
-			{Provider: "openrouter", Model: "google/gemini-2.5-pro"}, // dup of active: collapses
+			{Provider: "openrouter", Model: "google/gemini-2.5-pro"},
 			{Provider: "openrouter", Model: "a"},
 			{Provider: "openrouter", Model: "b"},
 			{Provider: "openrouter", Model: "c"},
 			{Provider: "openrouter", Model: "d"},
-			{Provider: "openrouter", Model: "e"}, // beyond the cap: dropped
+			{Provider: "openrouter", Model: "e"},
 		},
 	}
 	got := m.recentModelPairsForPicker()
@@ -465,10 +454,6 @@ func TestRecentModelPairsForPickerCanonicalizesChatGPTOpenAIModelAliases(t *test
 	}
 }
 
-// The picker's cross-group de-dup must key on provider+model, not model id
-// alone: the same model id can be offered by two different providers, and
-// those are distinct, independently selectable rows (issue: recents should
-// "de-duplicate by provider+model pair, not model name alone").
 func TestAssembleModelPickerItemsDedupesByProviderAndModelPairNotModelIDAlone(t *testing.T) {
 	m := model{}
 	recent := []pickerItem{
@@ -488,12 +473,6 @@ func TestAssembleModelPickerItemsDedupesByProviderAndModelPairNotModelIDAlone(t 
 	}
 }
 
-// Favorites keep the pre-provider-aware semantics: one row per favorited
-// model ID, even when that model ID is offered by multiple providers. Recent
-// and Catalog must also skip any model ID already surfaced under Favorites,
-// so a favorited model doesn't reappear in a second group. Recent/Catalog
-// still de-dup among themselves by provider+model so cross-provider rows stay
-// distinct.
 func TestAssembleModelPickerItemsFavoritesDedupByModelIDAndHideFromOtherGroups(t *testing.T) {
 	m := model{favoriteModels: map[string]bool{"shared-model": true}}
 	recent := []pickerItem{
@@ -516,9 +495,6 @@ func TestAssembleModelPickerItemsFavoritesDedupByModelIDAndHideFromOtherGroups(t
 	if len(favorites) != 1 {
 		t.Fatalf("expected exactly one Favorites row for shared-model, got %#v", favorites)
 	}
-	// The deduped Favorites row keeps whichever occurrence comes first in
-	// recent+catalog order — here provider-a from recent[0]. Pin that down
-	// explicitly rather than leaving it implicit.
 	if favorites[0].OwnerProvider != "provider-a" {
 		t.Fatalf("expected surviving favorite to keep first-seen provider %q, got %#v", "provider-a", favorites[0])
 	}
@@ -538,13 +514,6 @@ func TestAssembleModelPickerItemsFavoritesDedupByModelIDAndHideFromOtherGroups(t
 	}
 }
 
-// registryModelPickerItem must tag rows with OwnerProvider so
-// pickerItemDedupKey keys them by provider+model instead of falling back to
-// Value alone. This matters most for the plain-registry fallback path (no
-// saved providers resolved any models — newModelPicker lists the full
-// registry directly via registryModelPickerItem), where two registry entries
-// sharing a model id but offered by different providers would otherwise
-// collide and silently drop one row.
 func TestRegistryModelPickerItemSetsOwnerProvider(t *testing.T) {
 	entry := testModelEntry("shared-model", 128000, nil)
 	entry.Provider = modelregistry.ProviderAnthropic
@@ -553,8 +522,6 @@ func TestRegistryModelPickerItemSetsOwnerProvider(t *testing.T) {
 		t.Fatalf("expected OwnerProvider %q, got %q", modelregistry.ProviderAnthropic, item.OwnerProvider)
 	}
 
-	// Two catalog rows for the same model id from different providers must
-	// survive assembleModelPickerItems as distinct rows, not collide on Value.
 	entryA := testModelEntry("shared-model", 128000, nil)
 	entryA.Provider = modelregistry.ProviderAnthropic
 	entryB := testModelEntry("shared-model", 128000, nil)
@@ -570,9 +537,6 @@ func TestRegistryModelPickerItemSetsOwnerProvider(t *testing.T) {
 	}
 }
 
-// The plain-registry fallback of newModelPicker (no saved providers resolved
-// any models, no live discovery) lists the registry directly: decision models
-// stay out while chat models remain, mirroring modelListText.
 func TestNewModelPickerFallbackSkipsDecisionModels(t *testing.T) {
 	picker := model{}.newModelPicker()
 	if picker == nil {
@@ -595,8 +559,6 @@ func TestNewModelPickerFallbackSkipsDecisionModels(t *testing.T) {
 	}
 }
 
-// /model must refuse decision models with a pt-BR reason instead of switching:
-// jev resolves in the registry (cost, history) but never holds a conversation.
 func TestModelCommandRefusesDecisionModel(t *testing.T) {
 	m := model{modelName: "muse-spark-1.3-contributor"}
 	next, text, err := m.handleModelCommand("jev-1.14")
@@ -612,8 +574,6 @@ func TestModelCommandRefusesDecisionModel(t *testing.T) {
 	}
 }
 
-// Restoring a snapshot recorded under a decision model keeps the current chat
-// model with a warning: resume states the outcome instead of hanging.
 func TestRestoreSnapshotModelRefusesDecisionModel(t *testing.T) {
 	m := model{modelName: "muse-spark-1.3-contributor"}
 	restored, warn, ok := m.restoreSnapshotModel("jev-1.14")
@@ -629,9 +589,6 @@ func TestRestoreSnapshotModelRefusesDecisionModel(t *testing.T) {
 	}
 }
 
-// End-to-end: the picker's "Recentes" section shows the active model plus prior
-// history, newest first, with the active entry deduped against a stale copy
-// already present in history.
 func TestModelPickerRecentSectionShowsHistoryPastTheActiveModel(t *testing.T) {
 	m := newModel(context.Background(), Options{
 		ProviderName: "openrouter",
@@ -668,11 +625,7 @@ func TestModelPickerRecentSectionShowsHistoryPastTheActiveModel(t *testing.T) {
 	}
 }
 
-// Typed /model switches must record + persist recent history, moving a
-// re-selected pair back to the front rather than leaving a stale duplicate.
 func TestModelCommandRecordsAndPersistsRecentHistory(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	configPath := filepath.Join(t.TempDir(), "qg", "config.json")
 	m := newModel(context.Background(), Options{
@@ -716,8 +669,6 @@ func TestModelCommandRecordsAndPersistsRecentHistory(t *testing.T) {
 		t.Fatalf("persisted RecentModels = %#v, want %#v", persisted.Preferences.RecentModels, want)
 	}
 
-	// Re-selecting the oldest pair moves it to the front instead of leaving a
-	// stale duplicate further down the list.
 	m.input.SetValue("/model muse-spark-1.3-contributor")
 	updated, _ = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -729,43 +680,13 @@ func TestModelCommandRecordsAndPersistsRecentHistory(t *testing.T) {
 	if !reflect.DeepEqual(m.recentModels, want) {
 		t.Fatalf("recentModels after re-selecting = %#v, want %#v", m.recentModels, want)
 	}
-	// Also check the persisted copy for this reorder/dedupe case (the trickiest
-	// path): if recordRecentModel(s)'s in-memory reordering ever diverges from
-	// SetRecentModels/NormalizeRecentModels' disk-write semantics, this is the
-	// case most likely to expose it.
 	persisted = readTUIConfigFixture(t, configPath)
 	if !reflect.DeepEqual(persisted.Preferences.RecentModels, want) {
 		t.Fatalf("persisted RecentModels after re-selecting = %#v, want %#v", persisted.Preferences.RecentModels, want)
 	}
 }
 
-// TestActiveProviderPickerShowsPersistenceFailure is the same-provider half of
-// TestCrossProviderPickerShowsPersistenceFailure. A picker row owned by the
-// ACTIVE provider goes through handleModelCommand, which reports a failed
-// persistence attempt inside its status text — and choosePicker discards that
-// text in favour of its own applied-notice. Without the outcome plumbed through
-// as a value, the user saw an unqualified success for a selection the config
-// never received, and only found out when the old model came back on restart.
-//
-// The elapsed-time bound is the second assertion, not decoration: the recent
-// model history is written under the same lock, so a version that still tried
-// to persist it after the selection write failed would pay TWO full lock
-// timeouts for one keystroke.
-// TestActiveProviderPickerShowsPersistenceFailure is the same-provider half of
-// TestCrossProviderPickerShowsPersistenceFailure. A picker row owned by the
-// ACTIVE provider goes through handleModelCommand, which reports a failed
-// persistence attempt inside its status text — and choosePicker discards that
-// text in favour of its own applied-notice. Without the outcome plumbed through
-// as a value, the user saw an unqualified success for a selection the config
-// never received, and only found out when the old model came back on restart.
-//
-// The elapsed-time bound is the second assertion, not decoration: the recent
-// model history is written under the same lock, so a version that still tried
-// to persist it after the selection write failed would pay TWO full lock
-// timeouts for one keystroke.
 func TestActiveProviderPickerShowsPersistenceFailure(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	configPath := filepath.Join(t.TempDir(), "qg", "config.json")
 	if _, err := config.UpsertProvider(configPath, config.ProviderProfile{
@@ -803,8 +724,6 @@ func TestActiveProviderPickerShowsPersistenceFailure(t *testing.T) {
 			return &fakeProvider{}, nil
 		},
 	})
-	// OwnerProvider left blank: the row resolves against the active provider,
-	// which is the branch that reaches handleModelCommand.
 	m.picker = &commandPicker{
 		kind:  pickerModel,
 		items: []pickerItem{{Value: "glm-5.3"}},
@@ -837,14 +756,7 @@ func TestActiveProviderPickerShowsPersistenceFailure(t *testing.T) {
 	}
 }
 
-// TestTypedModelCommandShowsPersistenceFailure is the typed half of the same
-// gap: on a committed switch, dispatchCommand also replaces handleModelCommand's
-// status text with the applied-notice, so "· not saved (…)" was dropped there
-// too. An unwritable config path fails the persistence attempt immediately,
-// which keeps this case off the ten-second lock timeout the picker test needs.
 func TestTypedModelCommandShowsPersistenceFailure(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	root := t.TempDir()
 	blockedParent := filepath.Join(root, "not-a-directory")
@@ -896,7 +808,6 @@ func TestModelPickerOpensAndCancels(t *testing.T) {
 		t.Fatalf("expected an open model picker, got %#v", m.picker)
 	}
 
-	// Esc cancels the picker without touching the run or transcript.
 	updated, _ = m.Update(testKey(tea.KeyEsc))
 	m = updated.(model)
 	if m.picker != nil {
@@ -905,8 +816,6 @@ func TestModelPickerOpensAndCancels(t *testing.T) {
 }
 
 func TestModelPickerNavigatesAndChoosesAppliesHandler(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	next := &fakeProvider{}
 	m := newModel(context.Background(), Options{
@@ -941,8 +850,6 @@ func TestModelPickerNavigatesAndChoosesAppliesHandler(t *testing.T) {
 	updated, _ = m.Update(cmd())
 	m = updated.(model)
 
-	// Point the picker at a concrete, different model of the active provider
-	// and choose it.
 	target := -1
 	for i, item := range m.picker.items {
 		if item.Value == "deepseek-v4-pro" {
@@ -977,12 +884,10 @@ func TestEffortPickerOpensForSupportedModel(t *testing.T) {
 	if m.picker == nil || m.picker.kind != pickerEffort {
 		t.Fatalf("expected an open effort picker, got %#v", m.picker)
 	}
-	// "auto" is always offered as the first option.
 	if len(m.picker.items) == 0 || m.picker.items[0].Value != "auto" {
 		t.Fatalf("expected auto as the first effort option, got %#v", m.picker.items)
 	}
 
-	// Choose the highlighted effort; the handler stores the preference.
 	for i, item := range m.picker.items {
 		if item.Value == "high" {
 			m.picker.selected = i
@@ -996,9 +901,6 @@ func TestEffortPickerOpensForSupportedModel(t *testing.T) {
 }
 
 func TestThemeCommandOpensPicker(t *testing.T) {
-	// Bare /theme opens the theme popup (contained preview on move, apply on Enter),
-	// like /model and /effort. Full preview/commit/cancel behavior is covered in
-	// theme_picker_test.go; here we just pin that the no-arg command opens it.
 	defer applyTheme(themeDark, true)
 	m := newModel(context.Background(), Options{})
 	m.input.SetValue("/theme")
@@ -1010,9 +912,6 @@ func TestThemeCommandOpensPicker(t *testing.T) {
 }
 
 func TestPickersRefuseToOpenWhileRunPending(t *testing.T) {
-	// A picker opened while a run is in flight would have its selection refused
-	// after the run, so opening it at all is misleading. Each no-arg picker command
-	// must no-op into a brief "while a run is in progress" message instead.
 	cases := []struct {
 		name    string
 		command string
@@ -1112,9 +1011,6 @@ func readTUIConfigFixture(t *testing.T, path string) config.FileConfig {
 }
 
 func TestEffortPickerOpensForModelWithoutEffortControls(t *testing.T) {
-	// glm-5.1 is not in the hard-coded registry, so availableReasoningEfforts is
-	// empty. /effort should still open a picker (offering auto only) instead of
-	// rendering a static "Effort / available: none for active model" status card.
 	m := newModel(context.Background(), Options{ModelName: "glm-5.1"})
 	m.input.SetValue("/effort")
 
@@ -1168,8 +1064,6 @@ func TestEffortPickerDoesNotFallbackWhenLiveModelAdvertisesNoSelectableEfforts(t
 }
 
 func TestEffortPickerAutoSelectionKeepsEffortUnset(t *testing.T) {
-	// Picking "auto" on a model without effort controls clears any stale
-	// preference and emits the success status text (handleEffortCommand("auto")).
 	m := newModel(context.Background(), Options{ModelName: "glm-5.1"})
 	m.reasoningEffort = modelregistry.ReasoningEffortHigh
 	m.input.SetValue("/effort")
@@ -1191,8 +1085,6 @@ func TestEffortPickerAutoSelectionKeepsEffortUnset(t *testing.T) {
 }
 
 func TestModelContextWindowResolution(t *testing.T) {
-	// Registered model → the exact registry window (compare to the registry value so
-	// this doesn't break on a benign catalog update).
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
 		t.Fatalf("load default registry: %v", err)
@@ -1205,22 +1097,18 @@ func TestModelContextWindowResolution(t *testing.T) {
 	if got := m.modelContextWindow("muse-spark-1.3-contributor"); got != entry.ContextLimits.ContextWindow {
 		t.Fatalf("registered model window = %d, want %d", got, entry.ContextLimits.ContextWindow)
 	}
-	// Unknown model → 0 (display shows no denominator); compaction applies its own
-	// fallback via AgentContextWindow.
 	if got := m.modelContextWindow("totally-unknown-proxy-model"); got != 0 {
 		t.Fatalf("unknown model should resolve 0 for display, got %d", got)
 	}
 	if got := modelregistry.AgentContextWindow(m.modelContextWindow("totally-unknown-proxy-model")); got != modelregistry.FallbackContextWindow {
 		t.Fatalf("compaction window for unknown model should be %d, got %d", modelregistry.FallbackContextWindow, got)
 	}
-	// Live-discovered window wins for an unregistered model.
 	m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{
 		"xai": {{ID: "grok-4", ContextWindow: 256000}},
 	}
 	if got := m.modelContextWindow("grok-4"); got != 256000 {
 		t.Fatalf("discovered window should win for unregistered model, got %d", got)
 	}
-	// Empty name → 0 (no window).
 	if got := m.modelContextWindow(""); got != 0 {
 		t.Fatalf("empty model name should yield 0, got %d", got)
 	}
@@ -1232,10 +1120,6 @@ func TestNormalizeProfileForProviderPreservesCustomName(t *testing.T) {
 		t.Fatal("qg descriptor missing from catalog")
 	}
 
-	// A profile set up with a custom profile name and the baseURL at the
-	// catalog default. normalizeIdentity is true here (baseURL matches), but
-	// the real name must survive: it is the credential-store key, so clobbering
-	// it dropped the saved key and 401'd every /model switch (issue #440).
 	m := model{providerProfile: config.ProviderProfile{
 		Name:         "my-qg",
 		CatalogID:    "qg",
@@ -1257,8 +1141,6 @@ func TestNormalizeProfileForProviderCanonicalizesPlaceholderName(t *testing.T) {
 		t.Fatal("qg descriptor missing from catalog")
 	}
 
-	// Empty and generic placeholder names still get canonicalized to the catalog
-	// id — those carry no meaningful credential-store key to preserve.
 	for _, name := range []string{"", "custom-openai-compatible"} {
 		m := model{providerProfile: config.ProviderProfile{
 			Name:      name,

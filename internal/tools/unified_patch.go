@@ -5,23 +5,9 @@ import (
 	"strings"
 )
 
-// parseUnifiedPatch converts a unified diff into the same operations a
-// structured patch produces, so both formats are applied by QG itself
-// through an opened workspace root (descriptor-relative, no-follow writes)
-// instead of handing pathnames to git apply after validation.
-//
-// Supported: file modifications, creations (--- /dev/null) and deletions
-// (+++ /dev/null, verified against the content the hunks expect to remove),
-// multiple hunks per file, "\ No newline at end of file"
-// markers, a/ and b/ prefixes, git C-quoted paths, CRLF patches, and git's
-// "rename from/to" and "copy from/to" headers (with or without hunks). Headers
-// git emits around a hunk (diff --git, index, mode lines) are skipped; binary
-// patches are rejected.
 func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 	normalized := strings.TrimPrefix(strings.ReplaceAll(patch, "\r\n", "\n"), "\ufeff")
 	lines := strings.Split(normalized, "\n")
-	// The element after a final "\n" is the line terminator, not an empty
-	// context line; counting it would let a truncated hunk look complete.
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
@@ -32,8 +18,6 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 	var added []string // collected "+" lines for a file creation
 	oldPath, newPath := "", ""
 	pendingFrom, pendingKind := "", structuredPatchUpdate
-	// git's header-only forms: "deleted file mode" / "new file mode" after a
-	// "diff --git" line with no ---/+++ pair describe an empty file.
 	diffPath, headerOnly := "", byte(0) // headerOnly is 'd' (deleted) or 'n' (new)
 	oldRemaining, newRemaining := 0, 0
 	inHunk := false
@@ -87,13 +71,10 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 		return nil
 	}
 	startFile := func(line int) error {
-		// A ---/+++ pair means the file has hunks; it is not header-only.
 		headerOnly, diffPath = 0, ""
 		if oldPath == "" || newPath == "" {
 			return fmt.Errorf("invalid unified diff at line %d: hunk before a ---/+++ header pair", line)
 		}
-		// A ---/+++ pair after a rename/copy header names the same files; keep
-		// accumulating that operation's hunks instead of starting a new one.
 		if current != nil && current.movePath != "" && current.path == oldPath && (current.movePath == newPath || oldPath == newPath) {
 			return nil
 		}
@@ -107,8 +88,6 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 		case oldPath == "/dev/null":
 			op.kind, op.path = structuredPatchAdd, newPath
 		case newPath == "/dev/null":
-			// A unified deletion states the content it expects to remove; keep
-			// its hunks so the planner verifies them before deleting.
 			op.kind, op.path, op.verifyDelete = structuredPatchDelete, oldPath, true
 		default:
 			op.kind, op.path = structuredPatchUpdate, oldPath
@@ -123,17 +102,11 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 	for index, raw := range lines {
 		lineNumber := index + 1
 		if inHunk && (oldRemaining > 0 || newRemaining > 0) {
-			// A "--- " line followed by "+++ " and then a "@@" hunk header is
-			// the next file's header pair, not a removed "-- x" line followed by
-			// an added "++ y" line: an over-declared count would otherwise
-			// swallow both and the hunk would later fail against the wrong
-			// file. The "@@" requirement keeps a genuine adjacent pair intact.
 			if strings.HasPrefix(raw, "--- ") && index+2 < len(lines) && strings.HasPrefix(lines[index+1], "+++ ") && strings.HasPrefix(lines[index+2], "@@") {
 				return nil, fmt.Errorf("invalid unified diff at line %d: hunk ended before its declared line counts", lineNumber)
 			}
 			switch {
 			case strings.HasPrefix(raw, "\\"):
-				// "\ No newline at end of file" qualifies the previous line's side.
 				if current != nil && lastSide == '+' {
 					current.eofNewline = eofNewlineAbsent
 				} else if current != nil && lastSide == '-' {
@@ -180,16 +153,12 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 		inHunk = false
 		trimmed := strings.TrimSpace(raw)
 		if oldRemaining > 0 || newRemaining > 0 {
-			// The hunk ended before its declared counts were consumed. Report
-			// it here rather than absorbing the next file's ---/+++ headers as
-			// "-"/"+" content and failing later against the wrong file.
 			return nil, fmt.Errorf("invalid unified diff at line %d: hunk ended before its declared line counts", lineNumber)
 		}
 		switch {
 		case trimmed == "":
 			continue
 		case strings.HasPrefix(raw, "\\"):
-			// "\ No newline at end of file" directly after a hunk's last line.
 			if current != nil && lastSide == '+' {
 				current.eofNewline = eofNewlineAbsent
 			} else if current != nil && lastSide == '-' {
@@ -258,9 +227,6 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 			if !ok {
 				return nil, fmt.Errorf("invalid unified diff at line %d: malformed hunk header", lineNumber)
 			}
-			// "\ No newline at end of file" describes the end of the file, so it
-			// may only follow a file's final hunk; a marker before another hunk
-			// would otherwise leak into that later hunk's result.
 			if current.eofNewline != eofNewlineKeep {
 				return nil, fmt.Errorf("invalid unified diff at line %d: \"\\ No newline at end of file\" must follow the last hunk of a file", lineNumber)
 			}
@@ -284,11 +250,6 @@ func parseUnifiedPatch(patch string) ([]structuredPatchOperation, error) {
 			return nil, fmt.Errorf("invalid unified diff at line %d: unexpected %q", lineNumber, trimmed)
 		}
 	}
-	// Strict at end of input on purpose: a hunk cut short (typically a model
-	// response that stopped mid-patch) would otherwise apply as a partial
-	// change — removals without their replacements — which is worse than a
-	// clear error and a retry. Miscounted ranges with complete content are
-	// still tolerated at every other boundary.
 	if inHunk && (oldRemaining > 0 || newRemaining > 0) {
 		return nil, fmt.Errorf("invalid unified diff at line %d: hunk ended before its declared line counts", len(lines))
 	}

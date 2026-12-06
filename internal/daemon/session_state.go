@@ -1,23 +1,5 @@
 package daemon
 
-// Session lifecycle as an explicit state machine.
-//
-//	stateDiagram-v2
-//	[*] --> queued: newSession
-//	queued --> running: Started (lease acquired)
-//	queued --> done: finish(nil) (failure before the lease)
-//	queued --> failed: finish(err) (failure before the lease)
-//	running --> done: finish(nil)
-//	running --> failed: finish(err)
-//	running --> running: Started (idempotent, still running)
-//	done --> done: finish (idempotent, never re-closes)
-//	failed --> failed: finish (idempotent, never re-closes)
-//	done --> running: refused
-//	failed --> running: refused
-//
-//	transition is the single writer of state, finished, exitCode, err and the
-//	done close: the twins are fixed together and the channels close at most
-//	once, so timeouts, Drain-kill and retries can race the normal path.
 type sessEvent int
 
 const (
@@ -26,7 +8,6 @@ const (
 	sessEventFinishFailed
 )
 
-// String renders the session event for tables and errors.
 func (e sessEvent) String() string {
 	switch e {
 	case sessEventStart:
@@ -40,13 +21,10 @@ func (e sessEvent) String() string {
 	}
 }
 
-// String renders the session state with its stable daemon name.
 func (s SessionState) String() string {
 	return string(s)
 }
 
-// legalSessTransition is the single table of legal session transitions.
-// It returns the projected state; ok=false refuses without mutating.
 func legalSessTransition(from SessionState, event sessEvent) (to SessionState, ok bool) {
 	switch from {
 	case SessionQueued:

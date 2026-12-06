@@ -18,8 +18,6 @@ import (
 	"testing"
 )
 
-// fakeFFmpegTUI responde probe (show_entries) e cria os quadros pedidos,
-// como um ffmpeg real faria — sem rede, sem binário de verdade.
 const fakeFFmpegTUI = `#!/bin/sh
 printf '%s\n' "$@" >> "$FAKE_FFMPEG_LOG"
 for a in "$@"; do
@@ -87,8 +85,6 @@ func videoAttachModel(t *testing.T, root string) model {
 	return newModel(context.Background(), Options{Cwd: root, ModelName: "muse-spark-1.3-contributor"})
 }
 
-// attachVideoAndFinish roda /image num vídeo e espera a extração assíncrona
-// terminar, como o Update faria com o tea.Cmd devolvido.
 func attachVideoAndFinish(t *testing.T, m model, path string) model {
 	t.Helper()
 	next, cmd := m.handleImageCommand(path)
@@ -103,7 +99,6 @@ func attachVideoAndFinish(t *testing.T, m model, path string) model {
 	return settleThumbnails(t, updated.(model), thumbCmd)
 }
 
-// Anexar vídeo com ffmpeg disponível vira quadros + linha de contexto.
 func TestVideoAttachStagesFramesWithContextLine(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -130,15 +125,12 @@ func TestVideoAttachStagesFramesWithContextLine(t *testing.T) {
 			t.Fatalf("linha de contexto sem %q: %q", want, text)
 		}
 	}
-	// The fake ffmpeg writes frames that are not images, so there is no preview to
-	// show; the first frame must still have been decoded (a settled cache entry).
 	key, _ := attachmentKeyOf(next.pendingImages[0])
 	if entry, ok := next.attachmentThumbs[key]; !ok || !entry.ready {
 		t.Fatal("prévia do primeiro quadro deveria ter sido decodificada")
 	}
 }
 
-// Sem visão, anexar vídeo recusa em português.
 func TestVideoAttachRefusesWithoutVision(t *testing.T) {
 	root := t.TempDir()
 	m := newModel(context.Background(), Options{Cwd: root, ModelName: "totally-unknown-custom"})
@@ -155,7 +147,6 @@ func TestVideoAttachRefusesWithoutVision(t *testing.T) {
 	}
 }
 
-// Sem ffmpeg (nem no PATH nem gerenciado), o aviso explica como instalar.
 func TestVideoAttachWithoutFFmpegExplainsInstall(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
@@ -174,7 +165,6 @@ func TestVideoAttachWithoutFFmpegExplainsInstall(t *testing.T) {
 		t.Fatal("sem ffmpeg, nada deveria anexar")
 	}
 	notice := lastTranscriptText(next)
-	// A orientação é só a do sistema atual (a do host), não a lista dos três.
 	for _, want := range []string{"ffmpeg não encontrado", media.FFmpegMissingHint(runtime.GOOS, runtime.GOARCH)} {
 		if !strings.Contains(notice, want) {
 			t.Fatalf("aviso deveria conter %q, foi: %q", want, notice)
@@ -182,7 +172,6 @@ func TestVideoAttachWithoutFFmpegExplainsInstall(t *testing.T) {
 	}
 }
 
-// GIF animado não precisa de ffmpeg: vira quadros direto.
 func TestAnimatedGIFAttachesFramesWithoutFFmpeg(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
@@ -191,7 +180,6 @@ func TestAnimatedGIFAttachesFramesWithoutFFmpeg(t *testing.T) {
 
 	m := videoAttachModel(t, root)
 	next, cmd := m.handleImageCommand(gifPath)
-	// The chip is staged synchronously; cmd can only carry the preview decode.
 	_ = cmd
 	if len(next.pendingImages) == 0 {
 		t.Fatalf("GIF animado deveria anexar quadros, aviso: %q", lastTranscriptText(next))
@@ -201,14 +189,12 @@ func TestAnimatedGIFAttachesFramesWithoutFFmpeg(t *testing.T) {
 	}
 }
 
-// GIF de 1 quadro segue o caminho normal de imagem.
 func TestSingleFrameGIFStaysImage(t *testing.T) {
 	root := t.TempDir()
 	gifPath := writeTinyGIF(t, root, "estatico.gif", 1)
 
 	m := videoAttachModel(t, root)
 	next, cmd := m.handleImageCommand(gifPath)
-	// The chip is staged synchronously; cmd can only carry the preview decode.
 	_ = cmd
 	if len(next.pendingImages) != 1 {
 		t.Fatalf("GIF de 1 quadro deveria anexar 1 imagem, foi %d (%q)", len(next.pendingImages), lastTranscriptText(next))
@@ -218,7 +204,6 @@ func TestSingleFrameGIFStaysImage(t *testing.T) {
 	}
 }
 
-// Arrastar/soltar reconhece contêineres de vídeo.
 func TestDroppedVideoPathRecognized(t *testing.T) {
 	root := t.TempDir()
 	video := filepath.Join(root, "aula.MP4")
@@ -230,7 +215,6 @@ func TestDroppedVideoPathRecognized(t *testing.T) {
 	}
 }
 
-// A linha de contexto entra no prompt no envio e limpa o pendente.
 func TestConsumePendingVideosPreamble(t *testing.T) {
 	m := videoAttachModel(t, t.TempDir())
 	m.pendingVideoInfos = []pendingVideoInfo{{label: "a.mov", text: "Attached video: a.mov", frames: 2}}
@@ -246,8 +230,6 @@ func TestConsumePendingVideosPreamble(t *testing.T) {
 	}
 }
 
-// Quadros de vídeo entram pelo mesmo caminho das imagens: temps em lockstep
-// ("" porque o quadro vem de arquivo real, não de temporário).
 func TestVideoAttachKeepsTempsInLockstep(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -273,9 +255,6 @@ func TestVideoAttachKeepsTempsInLockstep(t *testing.T) {
 	}
 }
 
-// Remover anexo tira o vídeo inteiro (todos os quadros) de uma vez.
-// Sem visão no envio, a linha de contexto não vai sozinha: o drop dos
-// quadros leva a infos junto.
 func TestVideoPreambleDroppedWithoutVision(t *testing.T) {
 	m := newModel(context.Background(), Options{Cwd: t.TempDir(), ModelName: "totally-unknown-custom"})
 	m.pendingVideoInfos = []pendingVideoInfo{{label: "a.mov", text: "Attached video: a.mov", frames: 2}}
@@ -324,7 +303,6 @@ func TestRemoveLastAttachmentDropsWholeVideo(t *testing.T) {
 	}
 }
 
-// /image clear durante a extração descarta os quadros tardios.
 func TestClearDuringExtractionDropsLateFrames(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -351,7 +329,6 @@ func TestClearDuringExtractionDropsLateFrames(t *testing.T) {
 	}
 }
 
-// Backspace durante a extração cancela o envio e descarta os quadros tardios.
 func TestBackspaceDuringExtractionCancelsIt(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -380,7 +357,6 @@ func TestBackspaceDuringExtractionCancelsIt(t *testing.T) {
 	}
 }
 
-// Com extração em andamento, Enter não envia: mantém o rascunho e avisa.
 func TestSubmitWaitsForInFlightVideoExtraction(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -411,7 +387,6 @@ func TestSubmitWaitsForInFlightVideoExtraction(t *testing.T) {
 	}
 }
 
-// Ctrl+Enter (sendNow) com extração em andamento não despacha.
 func TestSendNowWaitsForInFlightVideoExtraction(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -434,7 +409,6 @@ func TestSendNowWaitsForInFlightVideoExtraction(t *testing.T) {
 	}
 }
 
-// Fila automática não drena enquanto extrai: a mensagem espera pelos quadros.
 func TestQueuedDrainWaitsForInFlightVideoExtraction(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -458,8 +432,6 @@ func TestQueuedDrainWaitsForInFlightVideoExtraction(t *testing.T) {
 	}
 }
 
-// videoBTWModel monta um modelo com sessão ativa (para /btw funcionar) e
-// visão (para anexar vídeo), com o cwd no diretório do teste.
 func videoBTWModel(t *testing.T, root string) model {
 	t.Helper()
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
@@ -488,8 +460,6 @@ func videoBTWModel(t *testing.T, root string) model {
 	return m
 }
 
-// /btw durante a extração do pai não cancela: os quadros chegam e entram
-// na fila do pai.
 func TestBTWDoesNotCancelParentVideoExtraction(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -532,7 +502,6 @@ func TestBTWDoesNotCancelParentVideoExtraction(t *testing.T) {
 	}
 }
 
-// Fila parada na extração anda sozinha quando os quadros chegam.
 func TestQueuedDrainRunsAfterVideoFramesArrive(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -564,8 +533,6 @@ func TestQueuedDrainRunsAfterVideoFramesArrive(t *testing.T) {
 	}
 }
 
-// Um vídeo anexado aparece no composer como um só chip com o número de
-// quadros, em vez de um chip [Image #N] por quadro.
 func TestComposerCollapsesVideoFramesIntoSingleChip(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -584,7 +551,6 @@ func TestComposerCollapsesVideoFramesIntoSingleChip(t *testing.T) {
 	}
 }
 
-// GIF animado aparece como um só chip [GIF #N · K quadros].
 func TestComposerLabelsAnimatedGIFChip(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
@@ -593,14 +559,12 @@ func TestComposerLabelsAnimatedGIFChip(t *testing.T) {
 
 	m := videoAttachModel(t, root)
 	next, cmd := m.handleImageCommand(gifPath)
-	// The chip is staged synchronously; cmd can only carry the preview decode.
 	_ = cmd
 	if got := next.attachmentThumbnailSupplementalChips(); got != "[GIF #1 · 5 quadros]" {
 		t.Fatalf("composer deveria mostrar um só chip de GIF, foi %q", got)
 	}
 }
 
-// Imagem + vídeo + imagem: as avulsas numeram sem contar os quadros.
 func TestComposerNumbersLooseImagesAroundVideo(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -624,7 +588,6 @@ func TestComposerNumbersLooseImagesAroundVideo(t *testing.T) {
 	}
 }
 
-// Backspace tira o vídeo inteiro de uma vez, mantendo as imagens avulsas.
 func TestBackspaceRemovesWholeVideoFromMixedAttachments(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -660,7 +623,6 @@ func TestBackspaceRemovesWholeVideoFromMixedAttachments(t *testing.T) {
 	}
 }
 
-// No envio, a linha do transcript mostra um só chip por vídeo.
 func TestTranscriptShowsSingleVideoChipAfterSubmit(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
@@ -706,7 +668,6 @@ func TestTranscriptShowsSingleVideoChipAfterSubmit(t *testing.T) {
 	if got := renderUserAttachmentSummary(found); got != "[Vídeo #1 · 8 quadros]" {
 		t.Fatalf("transcript deveria mostrar um só chip de vídeo, foi %q", got)
 	}
-	// O que vai ao modelo não muda: os 8 quadros seguem como imagens.
 	if len(provider.requests) != 1 {
 		t.Fatalf("esperava um request, foram %d", len(provider.requests))
 	}
@@ -719,8 +680,6 @@ func TestTranscriptShowsSingleVideoChipAfterSubmit(t *testing.T) {
 	}
 }
 
-// A passada do composer agrupa os quadros contíguos de cada vídeo num só
-// chip; entradas fora do padrão continuam como imagens avulsas.
 func TestRenderAttachmentChipsVideoRuns(t *testing.T) {
 	labels := []string{"antes.png", "clip.mp4", "clip.mp4", "clip.mp4", "depois.png"}
 	videos := []pendingVideoInfo{{label: "clip.mp4", text: "Attached video: clip.mp4", frames: 3}}
@@ -733,7 +692,6 @@ func TestRenderAttachmentChipsVideoRuns(t *testing.T) {
 		t.Fatalf("singular = %q", got)
 	}
 
-	// Vídeo e GIF numeram separado, na ordem de anexo.
 	mixed := []string{"clip.mp4", "clip.mp4", "anim.gif", "anim.gif", "anim.gif"}
 	mixedVideos := []pendingVideoInfo{
 		{label: "clip.mp4", frames: 2},
@@ -743,14 +701,11 @@ func TestRenderAttachmentChipsVideoRuns(t *testing.T) {
 		t.Fatalf("mistura vídeo+GIF = %q", got)
 	}
 
-	// Info sem quadros (extração vazia) não rende chip.
 	if got := renderAttachmentChips(nil, nil, []pendingVideoInfo{{label: "vazio.mp4", frames: 0}}); got != "" {
 		t.Fatalf("info vazia deveria sumir, foi %q", got)
 	}
 }
 
-// O resumo do transcript agrupa imagens, vídeos e documentos com o mesmo
-// teto de visibilidade de antes.
 func TestRenderUserAttachmentSummaryWithVideos(t *testing.T) {
 	summary := transcriptAttachmentSummary{
 		images:    2,
@@ -777,8 +732,6 @@ func TestRenderUserAttachmentSummaryWithVideos(t *testing.T) {
 	}
 }
 
-// O relato da sessão leva os vídeos (quadros + GIF) e volta igual; relatos
-// antigos sem a chave e entradas malformadas não quebram a leitura.
 func TestAttachmentSummaryPayloadRoundTripsVideos(t *testing.T) {
 	in := transcriptAttachmentSummary{
 		images:    1,

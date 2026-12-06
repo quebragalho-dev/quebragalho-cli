@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// titleProvider is a fakeProvider that streams a single line of text as the
-// model's title response.
 func titleProvider(title string) *fakeProvider {
 	return &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: title},
@@ -29,8 +27,6 @@ func appendSessionMessage(t *testing.T, store *sessions.Store, id, role, content
 	}
 }
 
-// createAutoTitledSession creates a real, resumable session whose Title is the
-// default first-message title (so it is an auto-title candidate).
 func createAutoTitledSession(t *testing.T, store *sessions.Store, prompt, answer string) sessions.Metadata {
 	t.Helper()
 	session, err := store.Create(sessions.CreateInput{Title: tuiSessionTitle(prompt)})
@@ -80,7 +76,6 @@ func TestSessionTitleDigestSummarizesAndSkipsNoOutputStop(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append tool: %v", err)
 	}
-	// The no-output guardrail stop must never become the digest's topic.
 	appendSessionMessage(t, store, session.SessionID, "assistant",
 		"Agent stopped after 3 turns with no output (no visible text and no tool calls) to avoid consuming tokens without making progress.")
 
@@ -104,7 +99,7 @@ func TestSessionTitleDigestSummarizesAndSkipsNoOutputStop(t *testing.T) {
 }
 
 func TestSessionTitleDigestRespectsCharBudget(t *testing.T) {
-	long := strings.Repeat("alpha ", 2000) // ~12000 chars, far over the digest cap
+	long := strings.Repeat("alpha ", 2000)
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{Title: "x"})
 	if err != nil {
@@ -116,8 +111,6 @@ func TestSessionTitleDigestRespectsCharBudget(t *testing.T) {
 		t.Fatalf("read events: %v", err)
 	}
 	digest := sessionTitleDigest(events)
-	// A single over-long message is per-message capped, so the whole digest stays
-	// well under the total budget rather than echoing the entire turn.
 	if len([]rune(digest)) > sessionTitleMaxMessageChars+len("User: ")+8 {
 		t.Fatalf("digest not capped: %d runes", len([]rune(digest)))
 	}
@@ -200,7 +193,6 @@ func TestAutoTitleGeneratesTitleForActiveSession(t *testing.T) {
 	if applied.activeSession.Title != "Add Fetch Call To Client" {
 		t.Fatalf("active session title = %q, want generated title", applied.activeSession.Title)
 	}
-	// One-shot: a second pass must not re-fire now that it's been attempted.
 	if _, cmd2 := applied.maybeAutoTitleActiveSession(); cmd2 != nil {
 		t.Fatal("auto-title must fire at most once per session")
 	}
@@ -235,8 +227,6 @@ func TestMaybeAutoTitleSkipsWhenStoreNil(t *testing.T) {
 		t.Fatalf("read events: %v", err)
 	}
 
-	// A session that WOULD be auto-titled, but the store is gone. Without the
-	// nil-store guard the returned cmd would nil-deref in store.UpdateTitle.
 	m := newModel(context.Background(), Options{Provider: titleProvider("Add Fetch Call")})
 	m.activeSession = session
 	m.sessionEvents = events
@@ -250,7 +240,6 @@ func TestMaybeAutoTitleSkipsWhenStoreNil(t *testing.T) {
 func TestAutoTitleFailureReleasesRetryGate(t *testing.T) {
 	const id = "sess-retry"
 
-	// A failed generation must clear the optimistic gate so a later turn can retry.
 	failed := newModel(context.Background(), Options{})
 	failed.titledSessions = map[string]bool{id: true}
 	failed, _ = failed.handleSessionTitleGenerated(sessionTitleGeneratedMsg{sessionID: id, err: errors.New("provider down")})
@@ -258,7 +247,6 @@ func TestAutoTitleFailureReleasesRetryGate(t *testing.T) {
 		t.Fatal("a failed title generation must release the retry gate")
 	}
 
-	// An empty title (model returned nothing usable) counts as failure too.
 	empty := newModel(context.Background(), Options{})
 	empty.titledSessions = map[string]bool{id: true}
 	empty, _ = empty.handleSessionTitleGenerated(sessionTitleGeneratedMsg{sessionID: id, title: ""})
@@ -266,7 +254,6 @@ func TestAutoTitleFailureReleasesRetryGate(t *testing.T) {
 		t.Fatal("an empty generated title must release the retry gate")
 	}
 
-	// A successful generation keeps the session gated (one-shot, no re-fire).
 	ok := newModel(context.Background(), Options{})
 	ok.titledSessions = map[string]bool{id: true}
 	ok, _ = ok.handleSessionTitleGenerated(sessionTitleGeneratedMsg{sessionID: id, title: "Real Title", applied: true})

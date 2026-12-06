@@ -1,40 +1,3 @@
-// Acceptance tests for the subagents panel, "Subagentes visíveis, discretos"
-// (spec approved 2026-11-11; exact strings from the Discreto, Ampliado and
-// ChatSub frames). Decisions on top of the spec:
-//   - Ctrl+G expands/collapses (Ctrl+T stays on cycleReasoning), so the hints
-//     read "clique, ↓ ou Ctrl+G para ampliar" and "… · Ctrl+G recolhe";
-//   - the subagent conversation follows the child live while it runs;
-//   - the ? help fits a 40-row terminal with "? ou Esc fechar" always visible
-//     (compact, or scrolling with the hint pinned).
-//
-// Run: go test ./internal/tui/ -run 'TestAcceptSubagents' -race -v
-//
-// Every input reaches the model the way a live run delivers it:
-//   - specialistStartMsg keyed by the Task tool-call id, because the child
-//     session does not exist yet when the tool call starts;
-//   - then the parent-log specialist start event the executor writes (source,
-//     childSessionId, toolCallId, startedAt) and, before the Task result, the
-//     child's usage rollup;
-//   - specialistProgressMsg and specialistCompleteMsg;
-//   - specialistUsageMsg, the live usage ingress (contract below).
-//
-// OnToolProgress turns each stream-json usage event of the child into one
-// specialistUsageMsg carrying the running totals of that Task call (the child
-// emits per-call deltas; the producer sums them). Update prices the totals
-// with the catalog and calls setUsage, which replaces the row's usage:
-//
-//	type specialistUsageMsg struct {
-//		runID            int
-//		toolCallID       string
-//		promptTokens     int64  // cumulative for this Task call
-//		completionTokens int64  // cumulative for this Task call
-//		modelID          string // child model, from its run_start event
-//	}
-//
-// Hermetic: fake HOME/XDG, QG_CRED_STORAGE=file, a dead local proxy for any
-// accidental HTTP, a session store under t.TempDir() and a frozen clock. A
-// tea.Cmd returned by Update runs only where a test says so (the stop
-// command); no ticker, network or subprocess.
 package tui
 
 import (
@@ -56,8 +19,7 @@ import (
 )
 
 var (
-	sub8Ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\a\x1b]*(?:\a|\x1b\\)`)
-	// pt-BR estimate: tilde mandatory, comma decimal separator.
+	sub8Ansi      = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\a\x1b]*(?:\a|\x1b\\)`)
 	sub8Money     = `~R\$ \d+,\d+`
 	sub8CompactRe = regexp.MustCompile(`● (\d+) subagentes? · (\d+) rodando`)
 	sub8PagingRe  = regexp.MustCompile(`(\d+) de (\d+) · ←→ outro subagente`)
@@ -73,9 +35,6 @@ const (
 	sub8ModelID       = "modelo-teste"
 )
 
-// sub8Child is one Task subagent. The marker is the first message of its
-// transcript, so a test can tell which conversation is on screen without
-// trusting the header it is checking.
 type sub8Child struct{ call, session, name, desc, marker string }
 
 var (
@@ -112,10 +71,6 @@ func sub8Append(t *testing.T, store *sessions.Store, sessionID string, kind sess
 	}
 }
 
-// sub8Model is an offline model inside the parent session, with a frozen
-// clock, the three child sessions (priced model, one marker message each), a
-// priced catalog entry for the ~R$ estimate and reasoning efforts so Ctrl+T
-// has something to cycle.
 func sub8Model(t *testing.T) (model, *sub8Clock) {
 	t.Helper()
 	sub8Env(t)
@@ -180,8 +135,6 @@ func sub8Update(t *testing.T, m model, msg tea.Msg) model {
 	return out
 }
 
-// sub8Start delivers a Task start in live order: the TUI hears the tool call
-// first, then the executor records the child session in the parent log.
 func sub8Start(t *testing.T, m model, clock *sub8Clock, child sub8Child, background bool) model {
 	t.Helper()
 	m = sub8Update(t, m, specialistStartMsg{runID: m.activeRunID, name: child.name, description: child.desc, childSessionID: child.call, background: background})
@@ -208,8 +161,6 @@ func sub8Usage(t *testing.T, m model, child sub8Child, prompt, completion int64)
 	return sub8Update(t, m, specialistUsageMsg{runID: m.activeRunID, toolCallID: child.call, promptTokens: prompt, completionTokens: completion, modelID: sub8ModelID})
 }
 
-// sub8Rollup appends the usage rollup the executor writes to the parent log
-// when the child ends, before the Task result reaches the TUI.
 func sub8Rollup(t *testing.T, m model, child sub8Child, prompt, completion int64) {
 	t.Helper()
 	sub8Append(t, m.sessionStore, sub8Parent, sessions.EventUsage, map[string]any{
@@ -229,13 +180,6 @@ func sub8Complete(t *testing.T, m model, child sub8Child, status specialistStatu
 	return sub8Update(t, m, specialistCompleteMsg{runID: m.activeRunID, toolCallID: child.call, childSessionID: child.session, status: status, errorMsg: errMsg})
 }
 
-// sub8FrameTimeline reproduces the Ampliado frame: reviewer starts at T0 and
-// finishes at T0+72s (1m12s, 8,1k tok); planner starts at T0+30s and fails
-// at T0+70s (40s, 3,2k tok); explorer starts at T0+72s and is still reading
-// payments/charge.go at T0+97s (25s, 12,0k tok). Totals: 1m37s since the
-// first visible start and 23,3k tokens. Finished children report live usage
-// while they run and their rollup at the end; the explorer only has live
-// usage so far.
 func sub8FrameTimeline(t *testing.T, m model, clock *sub8Clock) model {
 	t.Helper()
 	m = sub8Start(t, m, clock, sub8Reviewer, false)
@@ -265,8 +209,6 @@ func sub8FrameModel(t *testing.T) (model, *sub8Clock) {
 	return sub8FrameTimeline(t, m, clock), clock
 }
 
-// sub8ThreeRunning has explorer, reviewer and planner running, each row keyed
-// by its tool-call id as in a live run.
 func sub8ThreeRunning(t *testing.T) model {
 	t.Helper()
 	m, clock := sub8Model(t)
@@ -296,7 +238,6 @@ func sub8Line(view, needle string) string {
 	return ""
 }
 
-// sub8PanelLines returns the expanded panel's row lines, in screen order.
 func sub8PanelLines(t *testing.T, view string) []string {
 	t.Helper()
 	lines := strings.Split(view, "\n")
@@ -328,8 +269,6 @@ func sub8PanelRow(t *testing.T, view, name string) string {
 	return ""
 }
 
-// sub8PanelOrder lists the known children in the order the expanded panel
-// shows them; ↑↓ and ←→ walk this order.
 func sub8PanelOrder(t *testing.T, view string) []sub8Child {
 	t.Helper()
 	var order []sub8Child
@@ -346,8 +285,6 @@ func sub8PanelOrder(t *testing.T, view string) []sub8Child {
 	return order
 }
 
-// sub8Select is the user path to a row: Ctrl+G, then ↓ until the child's
-// row, starting from the first row.
 func sub8Select(t *testing.T, m model, child sub8Child) model {
 	t.Helper()
 	if !sub8Expanded(sub8View(m)) {
@@ -405,8 +342,6 @@ func sub8Paging(view string) (int, int, bool) {
 	return index, total, true
 }
 
-// sub8WantConversation checks that the open conversation is the child's own:
-// its transcript, its header and its position among the visible subagents.
 func sub8WantConversation(t *testing.T, view string, child sub8Child, position int) {
 	t.Helper()
 	if !strings.Contains(view, child.marker) {
@@ -419,8 +354,6 @@ func sub8WantConversation(t *testing.T, view string, child sub8Child, position i
 		t.Fatalf("a posição de %s deve ser '%d de 3'; got %d de %d (ok=%v)", child.name, position, index, total, ok)
 	}
 }
-
-// --- Compacto (quadro Discreto) ---------------------------------------------
 
 func TestAcceptSubagents_CompactLineMatchesDiscretoFrame(t *testing.T) {
 	m, _ := sub8FrameModel(t)
@@ -532,8 +465,6 @@ func TestAcceptSubagents_StartEventAloneShowsCompactLineInSingular(t *testing.T)
 	sub8Want(t, "linha compacta", line, "● 1 subagente · 1 rodando · ⏱ 12s")
 }
 
-// --- Uso ao vivo --------------------------------------------------------------
-
 func TestAcceptSubagents_UsageMessagesCarryRunningTotals(t *testing.T) {
 	m, clock := sub8Model(t)
 	m = sub8Start(t, m, clock, sub8Explorer, false)
@@ -570,8 +501,6 @@ func TestAcceptSubagents_CompletionUsesTheChildRollup(t *testing.T) {
 	}
 	sub8WantRe(t, "linha reviewer", row, sub8Money)
 }
-
-// --- Ampliar e recolher ------------------------------------------------------
 
 func TestAcceptSubagents_CtrlGExpandsAndCollapses(t *testing.T) {
 	m, _ := sub8FrameModel(t)
@@ -701,8 +630,6 @@ func TestAcceptSubagents_UpStillEditsLastQueuedMessage(t *testing.T) {
 	}
 }
 
-// --- Ampliado ----------------------------------------------------------------
-
 func TestAcceptSubagents_ExpandedHeaderAndTotal(t *testing.T) {
 	m, _ := sub8FrameModel(t)
 	m = sub8Update(t, m, sub8Ctrl('g'))
@@ -746,7 +673,6 @@ func TestAcceptSubagents_ForegroundAndBackgroundShareOneList(t *testing.T) {
 	background := sub8Child{"call-bg", sub8Reviewer.session, "segundo-plano", "em segundo plano", sub8Reviewer.marker}
 	m = sub8Start(t, m, clock, foreground, false)
 	m = sub8Start(t, m, clock, background, true)
-	// A background Task returns at once: that result is the spawn ack.
 	m = sub8Complete(t, m, background, specialistCompleted, "")
 	clock.advance(5 * time.Second)
 	m = sub8Update(t, m, sub8Ctrl('g'))
@@ -798,8 +724,6 @@ func TestAcceptSubagents_NormalFinishAfterAStopRequestShowsPronto(t *testing.T) 
 		t.Fatalf("a parada não encerrou o filho (aqui não há processo vivo) e ele terminou normalmente: a linha deve dizer 'pronto', não 'parado'; linha=%q", row)
 	}
 }
-
-// --- Conversa do subagente (quadro ChatSub) ----------------------------------
 
 func TestAcceptSubagents_EnterOpensEachRowsOwnConversation(t *testing.T) {
 	order := sub8PanelOrder(t, sub8View(sub8Update(t, sub8ThreeRunning(t), sub8Ctrl('g'))))
@@ -888,7 +812,6 @@ func TestAcceptSubagents_ConversationFollowsTheRunningChild(t *testing.T) {
 	sub8Append(t, m.sessionStore, sub8Explorer.session, sessions.EventMessage, map[string]any{"role": "assistant", "content": fresh})
 	m.pending = true
 	m = sub8Progress(t, m, sub8Explorer, "read_file", "payments/charge.go")
-	// The contract is "within a second", so a 1x/s reload throttle stays legal.
 	clock.advance(time.Second)
 	m = sub8Update(t, m, spinner.TickMsg{})
 	if !strings.Contains(sub8View(m), fresh) {
@@ -970,8 +893,6 @@ func TestAcceptSubagents_RightOpensASiblingThatFinishedAfterTheDrillIn(t *testin
 	}
 }
 
-// --- Relógio e parada ---------------------------------------------------------
-
 func TestAcceptSubagents_TickKeepsRunningWhileSubagentsVisibleAfterTheTurn(t *testing.T) {
 	m := sub8ThreeRunning(t)
 	if _, ok := sub8CompactLine(sub8View(m)); !ok {
@@ -1000,8 +921,6 @@ func TestAcceptSubagents_StopCommandDoesNotRaceTheUpdateLoop(t *testing.T) {
 	wg.Wait()
 }
 
-// --- Ajuda (?) ---------------------------------------------------------------
-
 func sub8HelpFits(t *testing.T, view, when string) {
 	t.Helper()
 	if lines := len(strings.Split(strings.TrimSuffix(view, "\n"), "\n")); lines > 40 {
@@ -1012,8 +931,6 @@ func sub8HelpFits(t *testing.T, view, when string) {
 	}
 }
 
-// sub8HelpShowsCtrlG looks for the Ctrl+G row; the fixture has no subagents,
-// so the compact line (which also cites Ctrl+G) is not on screen.
 func sub8HelpShowsCtrlG(view string) bool {
 	return strings.Contains(view, "Ctrl+G")
 }
@@ -1073,8 +990,6 @@ func TestAcceptSubagents_HelpStillExplainsEscAndTheMouseToggle(t *testing.T) {
 		}
 	}
 }
-
-// --- Fora de escopo ----------------------------------------------------------
 
 func TestAcceptSubagents_HeadlessTasksCommandStaysOutOfScope(t *testing.T) {
 	for _, name := range listCommandNames() {

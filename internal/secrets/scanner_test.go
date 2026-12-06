@@ -34,7 +34,6 @@ func TestRedactPrivateKeyBlockRemovesBody(t *testing.T) {
 	if len(findings) != 1 || findings[0].Type != "private_key_block" {
 		t.Fatalf("findings = %#v, want one private_key_block", findings)
 	}
-	// The KEY BODY (not just the header) must be gone.
 	for _, leaked := range []string{"MIIEowIBAAKCAQEA", "_secret_body_line_1", "_secret_body_line_2", "PRIVATE KEY"} {
 		if strings.Contains(redacted, leaked) {
 			t.Fatalf("redaction leaked key material %q: %q", leaked, redacted)
@@ -46,10 +45,6 @@ func TestRedactPrivateKeyBlockRemovesBody(t *testing.T) {
 }
 
 func TestRedactNestedSecretStillRemovesWholeBlock(t *testing.T) {
-	// A PEM body can contain a substring that matches a shorter pattern (here an
-	// AWS key shape, which sorts before private_key_block). Redaction must remove
-	// the WHOLE block: if the inner match were replaced first it would corrupt the
-	// block's exact string and leave the BEGIN/END header in the output.
 	key := "-----BEGIN PRIVATE KEY-----\nAKIAIOSFODNN7EXAMPLE\nMIIEowIBAAKCAQEAbody\n-----END PRIVATE KEY-----"
 	text := "leaked:\n" + key + "\ndone"
 
@@ -102,8 +97,6 @@ func TestRedactNoMatchReturnsInputUnchanged(t *testing.T) {
 }
 
 func TestScanDetectsModernPrefixedOpenAIKeys(t *testing.T) {
-	// Modern keys carry sk-proj-/sk-svcacct-/sk-admin- prefixes and use - and _ in
-	// the body; the legacy sk-<alnum> pattern would have missed them.
 	for _, key := range []string{
 		"sk-proj-abcDEF123_ghiJKL456-mnoPQR789stu",
 		"sk-svcacct-abcDEF123_ghiJKL456-mnoPQR789",
@@ -123,12 +116,8 @@ func TestScanDetectsModernPrefixedOpenAIKeys(t *testing.T) {
 }
 
 func TestScanDetectsHyphenatedOpenAICompatibleKeys(t *testing.T) {
-	// Vendor-prefixed keys (OpenRouter sk-or-v1-, Fireworks sk-fw-, live keys)
-	// use hyphens beyond the enumerated prefixes. The broad sk-[A-Za-z0-9_-]
-	// pattern plus the digit filter must catch them without listing every vendor.
 	for _, key := range []string{
 		"sk-or-v1-1234567890abcdef1234567890abcdef1234567890abcdef1234",
-		// Vendor prefixes not in any allow-list; digit filter still accepts them.
 		"sk-fw-1SENTINEL_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"sk-live-1SENTINELaaaaaaaaaa_bbbbbbbbbb-cccc",
 		"sk-test-secret1234567890",
@@ -147,8 +136,6 @@ func TestScanDetectsHyphenatedOpenAICompatibleKeys(t *testing.T) {
 }
 
 func TestScanDetectsLooseJWTForms(t *testing.T) {
-	// Compact JWS (three segments, including non-JSON payloads) and full
-	// compact JWE (five segments: header, encrypted key, IV, ciphertext, tag).
 	cases := []string{
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SENTINELsignature123",
 		"eyJhbGciOiJIUzI1NiJ9.U0VOVElORUxwYXlsb2Fk.SENTINELsignature123",
@@ -162,8 +149,6 @@ func TestScanDetectsLooseJWTForms(t *testing.T) {
 		if findings[0].Type != "jwt" {
 			t.Fatalf("expected jwt type for %q, got %#v", token, findings)
 		}
-		// Every segment must be gone: partial matches used to leave JWE
-		// ciphertext and authentication tags in the output.
 		if redacted != "auth=[REDACTED:jwt]" {
 			t.Fatalf("jwt incompletely redacted for %q: got %q", token, redacted)
 		}
@@ -193,8 +178,8 @@ func TestScanRedactsLongerKeysWithoutTailLeak(t *testing.T) {
 		wantType string
 		secret   string
 	}{
-		{"github_token", "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdef"}, // 50 chars instead of 40
-		{"google_api_key", "AIzaSyA1234567890abcdefghijklmnopqrstuv12345678"},        // 50 chars instead of 39
+		{"github_token", "ghp_1234567890abcdefghijklmnopqrstuvwxyz1234567890abcdef"},
+		{"google_api_key", "AIzaSyA1234567890abcdefghijklmnopqrstuv12345678"},
 	}
 	for _, tc := range cases {
 		text := "longer key is " + tc.secret + " in text"
@@ -210,11 +195,6 @@ func TestScanRedactsLongerKeysWithoutTailLeak(t *testing.T) {
 	}
 }
 
-// Patterns whose body class allows "-" (slack_token, google_api_key, the
-// modern openai_key branch, jwt) must redact a secret that ends in "-" right
-// before a delimiter: a trailing \b anchor would have no word/non-word
-// transition to match there, forcing the engine to drop that last character
-// from the match and leaking it.
 func TestScanRedactsTrailingHyphenWithoutTailLeak(t *testing.T) {
 	cases := []struct {
 		wantType string
@@ -242,13 +222,6 @@ func TestScanRedactsTrailingHyphenWithoutTailLeak(t *testing.T) {
 	}
 }
 
-// A credential with more word characters appended right after its body (a
-// copy-paste artifact, an env-var-style suffix) must still have its real
-// secret material redacted, even though the appended run itself is outside
-// the body class and so is left un-redacted. A trailing \b anchor would find
-// no word/non-word transition there and, for a fixed or unbounded-greedy
-// quantifier, fail the whole match instead of backtracking, leaking the
-// credential entirely.
 func TestScanRedactsCredentialWithAppendedSuffix(t *testing.T) {
 	cases := []struct {
 		wantType string
@@ -286,8 +259,6 @@ func TestScanIgnoresKebabCaseStartingWithSk(t *testing.T) {
 }
 
 func TestScanDetectsAlphabetOnlyKnownOpenAIPrefixes(t *testing.T) {
-	// Known OpenAI-issued prefixes redact even when the body has no digit.
-	// Unknown sk- forms still require a digit (see TestScanIgnoresKebabCase…).
 	for _, key := range []string{
 		"sk-proj-abcdefghijklmnopqrstuvwxyz",
 		"sk-svcacct-abcdefghijklmnopqrstuvwx",

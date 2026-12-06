@@ -5,14 +5,10 @@ import "charm.land/lipgloss/v2"
 const runDetailsMaxItems = 5
 const runDetailsMinWidth = 24
 
-// runDetailsAvailable reports whether the current session has useful state to
-// inspect without taking permanent width away from the conversation.
 func (m model) runDetailsAvailable() bool {
 	return !m.transcriptEmpty() && (m.sidebarHasContent() || m.sidebarTokenText() != "" || m.pending)
 }
 
-// runDetailsAllowed keeps the focused summary out of setup and selection flows
-// that already own the keyboard.
 func (m model) runDetailsAllowed() bool {
 	return m.altScreen && m.height > 0 && m.width >= runDetailsMinWidth && !m.subchat.active && !m.transcriptEmpty() &&
 		!m.setup.visible && m.mcpAddWizard == nil &&

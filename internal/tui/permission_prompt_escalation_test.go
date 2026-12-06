@@ -34,10 +34,6 @@ func prefixRequest(escalates bool) agent.PermissionRequest {
 	}
 }
 
-// Approving a prefix also runs the command outside the sandbox, and the
-// displayed label is the only place the person deciding could learn that.
-// Both prefix options escalate, so both must say so; covering only one would
-// leave the other as a silent path to the same outcome.
 func TestPrefixOptionsDiscloseLeavingTheSandbox(t *testing.T) {
 	labels := prefixDisplayedLabels(prefixRequest(true))
 	if len(labels) != 2 {
@@ -50,9 +46,6 @@ func TestPrefixOptionsDiscloseLeavingTheSandbox(t *testing.T) {
 	}
 }
 
-// The disclosure must survive rendering: the card shows the fixed short
-// labels plus the command on its own line, so both the warning and the full
-// command reach the person deciding.
 func TestRenderedPrefixOptionsDiscloseLeavingTheSandbox(t *testing.T) {
 	request := prefixRequest(true)
 	request.CommandPrefix = []string{"git", "status"}
@@ -69,10 +62,6 @@ func TestRenderedPrefixOptionsDiscloseLeavingTheSandbox(t *testing.T) {
 	}
 }
 
-// The rendered card must stay silent without the flag: the same prefixes
-// without escalation carry no warning and show no command block, so the card
-// must not cry wolf. The disclosure check is case-insensitive so a warning in
-// any lettering still trips it.
 func TestRenderedPrefixOptionsStaySilentWithoutFlag(t *testing.T) {
 	request := prefixRequest(false)
 	request.CommandPrefix = []string{"git", "status"}
@@ -94,9 +83,6 @@ func TestRenderedPrefixOptionsStaySilentWithoutFlag(t *testing.T) {
 	}
 }
 
-// The disclosure has to be conditional. When escalation will not happen, saying
-// it will is a false warning, and a prompt that cries wolf on every prefix is
-// one the user learns to ignore, which costs the disclosure its whole value.
 func TestPrefixOptionsStaySilentWhenNoEscalationHappens(t *testing.T) {
 	for _, label := range prefixDisplayedLabels(prefixRequest(false)) {
 		if strings.Contains(strings.ToLower(label), "fora do ambiente isolado") {
@@ -105,13 +91,6 @@ func TestPrefixOptionsStaySilentWhenNoEscalationHappens(t *testing.T) {
 	}
 }
 
-// The warning leads and the command wraps instead of being cut, so a narrow
-// card keeps the disclosure, the hotkeys, and the full command: no line of
-// the command block may carry an ellipsis.
-// The warning and the scope must survive narrow cards with the cursor on any
-// option: the fixed short labels carry the disclosure, the hotkeys stay
-// visible, and the full command rides on its own wrapped line(s) above the
-// options.
 func TestRenderedEscalatingPrefixKeepsWarningAndHotkeyWhenTruncated(t *testing.T) {
 	prefixes := []struct {
 		name string
@@ -153,8 +132,6 @@ func TestRenderedEscalatingPrefixKeepsWarningAndHotkeyWhenTruncated(t *testing.T
 	}
 }
 
-// cardLineWith returns the first card line containing mark, or "" when the
-// mark was truncated away.
 func cardLineWith(card, mark string) string {
 	for _, line := range strings.Split(card, "\n") {
 		if strings.Contains(line, mark) {
@@ -164,8 +141,6 @@ func cardLineWith(card, mark string) string {
 	return ""
 }
 
-// The non-prefix options do not escalate, so the flag must not bleed into
-// their displayed labels either.
 func TestNonPrefixOptionsNeverCarryTheDisclosure(t *testing.T) {
 	request := prefixRequest(true)
 	for _, option := range permissionOptions(request) {
@@ -178,8 +153,6 @@ func TestNonPrefixOptionsNeverCarryTheDisclosure(t *testing.T) {
 	}
 }
 
-// longPrefixCommands covers a command longer than the card: one that must wrap
-// by word and one single token that must break by cell.
 func longPrefixCommands() [][]string {
 	return [][]string{
 		{"docker", "compose", "-f", "docker-compose.production.yml", "up", "--build", "--remove-orphans"},
@@ -187,8 +160,6 @@ func longPrefixCommands() [][]string {
 	}
 }
 
-// commandBlockLines returns the card lines carrying the wrapped command: the
-// label line and every following line up to the first option (hotkey) line.
 func commandBlockLines(card string) []string {
 	lines := strings.Split(card, "\n")
 	start := -1
@@ -215,11 +186,6 @@ func spaceless(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "│", "")), "")
 }
 
-// TestRenderedLongPrefixWrapsCommandWithoutEllipsis pins the no-cut contract:
-// with a prefix longer than the line, the full command rides above the
-// options wrapped by word (or by cell for a single long token), and no line
-// of the command block carries an ellipsis. Widths sweep tiny to wide with
-// the cursor on every option.
 func TestRenderedLongPrefixWrapsCommandWithoutEllipsis(t *testing.T) {
 	for _, width := range []int{50, 58, 80, 120} {
 		for _, cmd := range longPrefixCommands() {
@@ -256,10 +222,6 @@ func TestRenderedLongPrefixWrapsCommandWithoutEllipsis(t *testing.T) {
 	}
 }
 
-// TestPrefixCardClickResolvesEachOptionWithWrappedCommand pins the click map
-// with a multi-line command block: clicking every option row must resolve
-// exactly that option's choice, so the options shifting down can never
-// misalign clicks.
 func TestPrefixCardClickResolvesEachOptionWithWrappedCommand(t *testing.T) {
 	for _, width := range []int{50, 80, 120} {
 		for _, cmd := range longPrefixCommands() {

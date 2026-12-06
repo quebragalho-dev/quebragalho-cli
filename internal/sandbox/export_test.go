@@ -1,4 +1,3 @@
-// Test seams: helpers only test code uses, kept out of the production binary.
 package sandbox
 
 import (
@@ -11,14 +10,6 @@ func FormatGrantList(grants []Grant) string {
 	return FormatGrantListWithCommandPrefixes(grants, nil)
 }
 
-// PinProcessCredentialBaseDir re-pins the directory relative credential
-// overrides resolve against, and restores it when the test ends.
-//
-// Production pins this once during package initialization, which is what makes
-// it equal the directory the token stores resolved against when they opened. A
-// test that chdirs to simulate a process running elsewhere has to move the pin
-// with it — re-reading the working directory per call is exactly the drift this
-// seam exists to keep out of the production path.
 func PinProcessCredentialBaseDir(t interface{ Cleanup(func()) }, dir string) {
 	previous := processCredentialBaseDir
 	processCredentialBaseDir = filepath.Clean(dir)
@@ -26,16 +17,9 @@ func PinProcessCredentialBaseDir(t interface{ Cleanup(func()) }, dir string) {
 }
 
 func DefaultPermissionProfile(workspaceRoot string) PermissionProfile {
-	// Linux-shaped baseline: the backend-plan tests that use it assert
-	// Linux/macOS plan rendering, and must not inherit host-shaped paths on a
-	// Windows host.
 	return PermissionProfileFromPolicyForGOOS(workspaceRoot, DefaultPolicy(), nil, "linux")
 }
 
-// writeRoots returns the full ordered write-root list for command plans:
-// the workspace root plus any granted extra roots. The single-root fallback
-// only applies to engines built without a workspace root (NewEngine always
-// builds a scope otherwise); it is kept as defense in depth.
 func (engine *Engine) writeRoots(workspaceRoot string) []string {
 	var roots []string
 	if engine.scope != nil {
@@ -43,10 +27,6 @@ func (engine *Engine) writeRoots(workspaceRoot string) []string {
 	} else {
 		roots = []string{workspaceRoot}
 	}
-	// Reflect the policy's AllowWrite roots in the OS backend write binds so a
-	// sandboxed shell command may write where the policy grants writes. DenyWrite
-	// is enforced at the policy gate, and on sandbox-exec additionally as an
-	// explicit deny rule (see sandboxExecProfile).
 	policy := engine.effectivePolicy(engine.policy)
 	if extra := resolveWriteRootPaths(policy.AllowWrite); len(extra) > 0 {
 		roots = dedupeStrings(append(roots, extra...))
@@ -55,7 +35,7 @@ func (engine *Engine) writeRoots(workspaceRoot string) []string {
 }
 
 func sandboxEnvironment(policy Policy, backend BackendName, workspaceRoot string) []string {
-	return sandboxEnvironmentForCommandWithSensitiveEnv(nil, policy, backend, workspaceRoot, nil)
+	return sandboxEnvironmentForCommandWithScrubMode(nil, policy, backend, workspaceRoot, true, nil)
 }
 
 func sandboxExecProfile(writeRoots []string, policy Policy, denialTag string) string {
@@ -89,10 +69,6 @@ func seatbeltCompatibilityPermissionProfile(writeRoots []string, policy Policy) 
 	}
 }
 
-// WindowsSandboxSetupPathForRunner derives the setup helper's path from a
-// standalone command-runner path (the sibling .exe in the release layout).
-// Retained for that layout; self-dispatch callers use
-// ResolveWindowsSandboxSetupHelper instead.
 func WindowsSandboxSetupPathForRunner(runnerPath string) string {
 	if strings.TrimSpace(runnerPath) == "" {
 		return ""

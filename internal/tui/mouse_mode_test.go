@@ -10,14 +10,6 @@ func envFrom(pairs map[string]string) func(string) string {
 	return func(key string) string { return pairs[key] }
 }
 
-// AllMotion (1003) buys hover highlighting and nothing else: wheel, click and
-// drag all arrive under CellMotion (1002). When a terminal does not support
-// 1003 the cost is not a missing highlight, it is that NO mouse event arrives
-// at all, and because the app holds the alternate screen the terminal's own
-// scrollback is gone too. The user cannot scroll by any means, and a screen of
-// cut-off output reads as a hang (#870).
-//
-// So the rule is: ask for AllMotion only where it is known to work.
 func TestMouseModeFallsBackWhereAllMotionIsUnreliable(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -37,17 +29,12 @@ func TestMouseModeFallsBackWhereAllMotionIsUnreliable(t *testing.T) {
 			want: tea.MouseModeAllMotion,
 		},
 		{
-			// Pre-existing carve-out: under PRoot the 1003 sequence is unreliable
-			// and breaks touch-gesture scrolling.
 			name:       "under PRoot",
 			goos:       "linux",
 			underPRoot: true,
 			want:       tea.MouseModeCellMotion,
 		},
 		{
-			// #870. The legacy Windows console does not handle 1003 reliably, and
-			// it is what a user gets by running qg.exe from anywhere that is not
-			// Windows Terminal.
 			name: "legacy Windows console",
 			goos: "windows",
 			want: tea.MouseModeCellMotion,
@@ -76,23 +63,6 @@ func TestMouseModeFallsBackWhereAllMotionIsUnreliable(t *testing.T) {
 	}
 }
 
-// A KNOWN LIMIT, pinned deliberately rather than left to be rediscovered.
-//
-// Windows children inherit the parent environment, so WT_SESSION or
-// TERM_PROGRAM can outlive the terminal that set them: a shell started from
-// Windows Terminal, or from Git Bash, that later runs qg.exe against a
-// different console host still carries them, and mouseModeFor then asks for
-// AllMotion on a host that may drop every mouse event. That is the #870 failure
-// class arriving by a narrower door.
-//
-// It is not fixed here, and this test says so out loud. Telling an inherited
-// variable from a live one needs the actual console host rather than the
-// environment, and guessing wrong in the other direction costs every Windows
-// Terminal user their hover highlighting. QG_MOUSE_MODE=cell is the recourse
-// until that host check exists, which is why the override is not a nicety.
-//
-// If someone later adds real host detection, this test SHOULD fail. That is the
-// point of it.
 func TestInheritedWindowsTerminalEnvStillAsksForAllMotion(t *testing.T) {
 	for _, env := range []map[string]string{
 		{"WT_SESSION": "inherited-from-an-ancestor"},
@@ -102,8 +72,6 @@ func TestInheritedWindowsTerminalEnvStillAsksForAllMotion(t *testing.T) {
 			t.Fatalf("mouseModeFor(windows, %v) = %v; if this now returns CellMotion the "+
 				"inherited-environment limit has been fixed, so delete this test and its note", env, got)
 		}
-		// The escape hatch has to keep working for exactly this case, since it is
-		// the only recourse a user has when the guess is wrong.
 		withOverride := map[string]string{mouseModeEnv: "cell"}
 		for key, value := range env {
 			withOverride[key] = value
@@ -114,9 +82,6 @@ func TestInheritedWindowsTerminalEnvStillAsksForAllMotion(t *testing.T) {
 	}
 }
 
-// The override exists so a user who hits an unsupported terminal can fix it
-// themselves without waiting for a release, and so a maintainer can ask a bug
-// reporter to test one specific mode.
 func TestMouseModeOverrideWins(t *testing.T) {
 	tests := []struct {
 		value string
@@ -131,8 +96,6 @@ func TestMouseModeOverrideWins(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.value, func(t *testing.T) {
-			// windows + PRoot would otherwise force CellMotion, so "all" proves the
-			// override beats the fallbacks rather than agreeing with them.
 			got := mouseModeFor("windows", envFrom(map[string]string{mouseModeEnv: test.value}), true)
 			if got != test.want {
 				t.Fatalf("%s=%q gave %v, want %v", mouseModeEnv, test.value, got, test.want)
@@ -141,8 +104,6 @@ func TestMouseModeOverrideWins(t *testing.T) {
 	}
 }
 
-// An unreadable override must not silently disable the mouse: fall through to
-// the normal decision rather than guessing.
 func TestMouseModeIgnoresAnUnknownOverride(t *testing.T) {
 	got := mouseModeFor("linux", envFrom(map[string]string{mouseModeEnv: "sideways"}), false)
 	if got != tea.MouseModeAllMotion {

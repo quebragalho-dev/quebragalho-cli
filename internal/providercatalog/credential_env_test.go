@@ -10,8 +10,8 @@ func TestWithoutQGCredentialsDropsBothQGKeyVars(t *testing.T) {
 		"PATH=/usr/bin",
 		"QG_API_KEY=qg-sk-primary",
 		"QUEBRAGALHO_API_KEY=qg-sk-catalog",
-		"qg_api_key=qg-sk-lowercase", // Windows env names are case-insensitive
-		"QG_API_KEY_HINT=keep",       // a different variable, only a shared prefix
+		"qg_api_key=qg-sk-lowercase",
+		"QG_API_KEY_HINT=keep",
 		"MALFORMED",
 		"HOME=/home/u",
 	}
@@ -35,8 +35,6 @@ func TestQGCredentialEnvVarsReturnsACopy(t *testing.T) {
 	}
 }
 
-// The catalog's own auth var must stay in the set: if the QG descriptor ever
-// renames it, the scrub list has to follow.
 func TestQGCredentialEnvVarsCoverCatalogAuthVars(t *testing.T) {
 	descriptor, ok := Get(QGID)
 	if !ok {

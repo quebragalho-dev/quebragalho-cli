@@ -48,9 +48,6 @@ func (e erroringVerifier) Verify(context.Context) (verify.Report, error) {
 }
 
 func TestSelfCorrectSurfacesCheckerErrorInsteadOfPassing(t *testing.T) {
-	// Manager.Check degrades missing servers to (nil, nil); a real error (LSP
-	// startup/sync failure or unreadable file) must fail the pass, not be swallowed
-	// into OutcomePassed.
 	sc := NewSelfCorrector("/root", erroringChecker{err: errors.New("lsp server crashed")}, nil, SelfCorrectConfig{
 		Enabled:    true,
 		IncludeLSP: true,
@@ -66,8 +63,6 @@ func TestSelfCorrectSurfacesCheckerErrorInsteadOfPassing(t *testing.T) {
 }
 
 func TestSelfCorrectSurfacesVerifierErrorInsteadOfPassing(t *testing.T) {
-	// DetectPlan returns an empty plan (not an error) when no tests exist, so a
-	// non-nil Verify error means verification could not run — it must fail the pass.
 	sc := NewSelfCorrector("/root", nil, erroringVerifier{err: errors.New("plan detection failed")}, SelfCorrectConfig{
 		Enabled:      true,
 		IncludeTests: true,
@@ -83,9 +78,6 @@ func TestSelfCorrectSurfacesVerifierErrorInsteadOfPassing(t *testing.T) {
 }
 
 func TestLSPDiagnosticsCheckerPropagatesReadError(t *testing.T) {
-	// A read failure (e.g. the edit deleted the file) must propagate so callers
-	// can decide how to handle it, rather than being swallowed as "no diagnostics".
-	// manager is never reached on a read error, so a nil manager is fine here.
 	c := lspDiagnosticsChecker{}
 	if _, err := c.Check(context.Background(), "/nonexistent/qg-selfcorrect/missing.go"); err == nil {
 		t.Fatal("expected Check to propagate the file-read error, got nil")

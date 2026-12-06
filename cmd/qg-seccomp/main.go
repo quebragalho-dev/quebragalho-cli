@@ -1,9 +1,5 @@
 //go:build linux
 
-// Command qg-seccomp is retained as a compatibility wrapper for existing Linux
-// installs and scripts. The main sandbox path now applies the same optional
-// Unix-socket filter inside qg-linux-sandbox when sandbox.blockUnixSockets is
-// enabled.
 package main
 
 import (

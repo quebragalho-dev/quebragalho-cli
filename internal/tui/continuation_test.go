@@ -18,8 +18,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// continuationEchoTool stands in for a read-only tool so turn 1 can carry a
-// real tool call and result in the stored history.
 type continuationEchoTool struct{}
 
 func (continuationEchoTool) Name() string { return "read_it" }
@@ -47,9 +45,6 @@ func textScripts(answers ...string) [][]qgruntime.StreamEvent {
 	return scripts
 }
 
-// continuationHarness builds a model whose provider answers every turn from
-// scripts, recording each request. One scripted answer is consumed per
-// completion call; the last script repeats when exhausted.
 func continuationHarness(t *testing.T, store *sessions.Store, provider *scriptedProvider, registry *tools.Registry) model {
 	t.Helper()
 	if registry == nil {
@@ -63,15 +58,9 @@ func continuationHarness(t *testing.T, store *sessions.Store, provider *scripted
 		Registry:     registry,
 		SessionStore: store,
 	})
-	// Turns take a session presence lease that outlives the test body; drop
-	// it before TempDir removal (an open locked presence.lock cannot be
-	// unlinked on Windows). The store usually comes from testSessionStore,
-	// which registers the same hook: the release is idempotent.
 	if store != nil {
 		releaseSessionLocksUnder(t, store.RootDir)
 	}
-	// The async snapshot writer outlives any single turn: drain it before the
-	// test's TempDirs are removed, or a background write races RemoveAll.
 	writer := m.snapshotWriter
 	t.Cleanup(func() {
 		if writer != nil {
@@ -81,10 +70,6 @@ func continuationHarness(t *testing.T, store *sessions.Store, provider *scripted
 	return m
 }
 
-// runTextTurn submits prompt through the composer, runs the agent command to
-// completion, and feeds the response back, returning the settled model.
-// It drains the async snapshot writer first so no background write can race
-// the test's TempDir cleanup.
 func runTextTurn(t *testing.T, m model, prompt string) model {
 	t.Helper()
 	m.input.SetValue(prompt)
@@ -105,9 +90,6 @@ func runTextTurn(t *testing.T, m model, prompt string) model {
 	return m
 }
 
-// settleModel drains the async snapshot writer so no background write can
-// race the test's TempDir cleanup. Call before the test ends whenever the
-// test ran an agent command outside runTextTurn (which settles itself).
 func settleModel(t *testing.T, m model) {
 	t.Helper()
 	if m.snapshotWriter != nil {
@@ -128,18 +110,12 @@ func requestContains(req qgruntime.CompletionRequest, substr string) bool {
 	return false
 }
 
-// TestRebuiltContinuationSurfacesInterruptedNotice (B3): when the submit
-// gate cannot reuse the stored wire and rebuilds from the event log instead,
-// the rebuild must not be silent: the model is told once, in pt-BR, that the
-// history came from the saved log and lost the immediate wire's artifacts.
 func TestRebuiltContinuationSurfacesInterruptedNotice(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: textScripts("first answer", "after lapse")}
 	m := continuationHarness(t, store, provider, nil)
 	m = runTextTurn(t, m, "first question")
 
-	// The in-memory wire lapses (cancel with nothing stored, a goal change…),
-	// so the next submit rebuilds from the session log.
 	m.continuation = turnContinuation{}
 	m = runTextTurn(t, m, "after lapse")
 
@@ -213,8 +189,6 @@ func TestTUISecondTurnSendsRealHistory(t *testing.T) {
 	}
 }
 
-// dropTurns runs two text turns (the second proves the continuation is live)
-// and returns the model and provider for the trigger step.
 func dropTurns(t *testing.T, m model) model {
 	t.Helper()
 	m = runTextTurn(t, m, "first question")
@@ -253,9 +227,6 @@ func assertRealHistoryTurn(t *testing.T, provider *scriptedProvider, index int, 
 	}
 }
 
-// assertSnapshotFileClean proves the B3 file contract: the persisted wire
-// never bakes in the textual summary, so no future turn or resume can
-// resurrect "Previous session context" from disk.
 func assertSnapshotFileClean(t *testing.T, store *sessions.Store, sessionID string) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(store.RootDir, sessionID, sessions.ContinuationFile))
@@ -267,12 +238,7 @@ func assertSnapshotFileClean(t *testing.T, store *sessions.Store, sessionID stri
 	}
 }
 
-// TestModelSwitchDropsForeignReasoning (I4): a turn recorded with reasoning
-// blocks, followed by a model switch, sends no foreign Reasoning to the new
-// provider — while the conversation itself survives.
 func TestModelSwitchDropsForeignReasoning(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: append([][]qgruntime.StreamEvent{{
@@ -295,7 +261,6 @@ func TestModelSwitchDropsForeignReasoning(t *testing.T) {
 	})
 	m = runTextTurn(t, m, "first")
 	assertSnapshotFileClean(t, store, m.activeSession.SessionID)
-	// Control: the old wire really carried the reasoning block.
 	raw, err := os.ReadFile(filepath.Join(store.RootDir, m.activeSession.SessionID, sessions.ContinuationFile))
 	if err != nil {
 		t.Fatal(err)
@@ -332,14 +297,11 @@ func TestModelSwitchDropsForeignReasoning(t *testing.T) {
 	assertSnapshotFileClean(t, store, m.activeSession.SessionID)
 }
 
-// testSessionStoreOf reaches the store behind a settled test model.
 func testSessionStoreOf(m model) *sessions.Store {
 	return m.sessionStore
 }
 
 func TestTUIContinuationSurvivesTriggers(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	newTextHarness := func(t *testing.T) (model, *scriptedProvider) {
 		provider := &scriptedProvider{scripts: textScripts("first answer", "second answer", "third answer", "fourth answer")}
@@ -381,8 +343,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		m = updated.(model)
 
 		m = runTextTurn(t, m, "after resume")
-		// /resume reloads the exact wire: the next turn replays history,
-		// never the textual summary.
 		if len(provider.requests) != 3 {
 			t.Fatalf("provider requests = %d, want 3", len(provider.requests))
 		}
@@ -408,8 +368,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		m = updated.(model)
 
 		m = runTextTurn(t, m, "after rewind")
-		// Post-rewind the log is rebuilt from the surviving events and the
-		// snapshot rewritten: the next turn still sends real messages.
 		assertRealHistoryTurn(t, provider, 2, "after rewind", "")
 	})
 
@@ -433,7 +391,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		}
 
 		m = runTextTurn(t, m, "after compact")
-		// Post-compact same as rewind: real history, never the summary.
 		assertRealHistoryTurn(t, provider, 2, "after compact", "second answer")
 	})
 
@@ -468,11 +425,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		}
 
 		m = runTextTurn(t, m, "after switch")
-		// A model switch keeps the real conversation (provider-native ids
-		// filtered) instead of falling back to the textual summary. The
-		// prompt may carry a [context update] drift note for the new model,
-		// so assert the shape: prior answer present, no summary wrapper,
-		// prompt at the end.
 		if len(provider.requests) != 3 {
 			t.Fatalf("provider requests = %d, want 3", len(provider.requests))
 		}
@@ -503,7 +455,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 
 		m.provider = inner
 		m = runTextTurn(t, m, "after error")
-		// A failed turn hands its (repaired) history to the next turn.
 		assertRealHistoryTurn(t, inner, 2, "after error", "second answer")
 		assertSnapshotFileClean(t, testSessionStoreOf(m), m.activeSession.SessionID)
 	})
@@ -532,12 +483,9 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		if last := lastUserMessage(req); !strings.HasSuffix(last.Content, "after cancel") {
 			t.Fatalf("turn must end with the clean prompt, got %q", last.Content)
 		}
-		// The cancelled turn must keep the previous turn's history…
 		if !requestContains(req, "second answer") {
 			t.Fatal("cancelled turn must keep the previous turn's history")
 		}
-		// …and the cancelled turn's own wire (its prompt, its steps) must reach
-		// the model too, instead of being dropped with the stale response.
 		if !requestContains(req, "cancelled turn") {
 			t.Fatal("the cancelled turn's own messages must reach the model on the next turn")
 		}
@@ -563,8 +511,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		}
 
 		_ = runTextTurn(t, m, "after peer")
-		// Peer turns keep their own context: the next normal turn still
-		// replays the pre-peer history.
 		assertRealHistoryTurn(t, provider, 3, "after peer", "second answer")
 	})
 
@@ -602,7 +548,6 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		}
 
 		m = runTextTurn(t, m, "after goal")
-		// Goal cadence runs keep their own context like peer turns.
 		assertRealHistoryTurn(t, provider, 3, "after goal", "second answer")
 	})
 
@@ -634,15 +579,10 @@ func TestTUIContinuationSurvivesTriggers(t *testing.T) {
 		m.activeSession = updatedGoal
 
 		m = runTextTurn(t, m, "after change")
-		// A goal change invalidates the stored key, so the history is
-		// rebuilt from the session log — still messages, never the summary.
 		assertRealHistoryTurn(t, provider, 2, "after change", "second answer")
 	})
 }
 
-// failOnceProvider fails completion calls from failAt onward so the error-turn
-// drop path runs against a real agent failure (a single failure may be
-// retried by the loop, so only a sticky failure fails the run).
 type failOnceProvider struct {
 	inner  *scriptedProvider
 	failAt int
@@ -657,7 +597,6 @@ func (provider *failOnceProvider) StreamCompletion(ctx context.Context, request 
 	return provider.inner.StreamCompletion(ctx, request)
 }
 
-// /clear starts a fresh session like /new: the next turn carries no history.
 func TestTUIClearStartsFreshSession(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: textScripts("first answer", "second answer", "after clear")}
@@ -686,8 +625,6 @@ func TestTUIClearStartsFreshSession(t *testing.T) {
 	}
 }
 
-// submitHeldTurn submits a prompt and returns the model with the agent command
-// held back, so the test can cancel, switch sessions, or forge the response.
 func submitHeldTurn(t *testing.T, m model, prompt string) (model, tea.Cmd) {
 	t.Helper()
 	m.input.SetValue(prompt)
@@ -706,13 +643,10 @@ func TestTUILateResponseDoesNotLeakIntoNewSession(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("first answer", "late answer", "bee answer")}
 	m := continuationHarness(t, testSessionStore(t), provider, nil)
 
-	// Turn 1 in session A stores a continuation.
 	m = runTextTurn(t, m, "first question")
 
-	// Turn 2 starts in A but the command is held back.
 	m, lateCmd := submitHeldTurn(t, m, "second question")
 
-	// Real cancel path: first Esc arms the confirm, second Esc cancels.
 	updated, _ := m.Update(testKey(tea.KeyEsc))
 	m = updated.(model)
 	updated, _ = m.Update(testKey(tea.KeyEsc))
@@ -721,12 +655,10 @@ func TestTUILateResponseDoesNotLeakIntoNewSession(t *testing.T) {
 		t.Fatal("expected the run cancelled after the confirming Esc")
 	}
 
-	// New session before the late response lands.
 	m.input.SetValue("/new")
 	updated, _ = m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
 
-	// Only now the cancelled run's response arrives.
 	if msg, ok := execCmd(lateCmd).(agentResponseMsg); ok {
 		updated, _ = m.Update(msg)
 		m = updated.(model)
@@ -751,12 +683,8 @@ func TestTUILateResponseForeignSessionDropped(t *testing.T) {
 	provider := &scriptedProvider{scripts: textScripts("first answer", "second answer")}
 	m := continuationHarness(t, testSessionStore(t), provider, nil)
 
-	// Turn 1 stores session A's continuation.
 	m = runTextTurn(t, m, "first question")
 
-	// A stale duplicate delivery for the (idle) active run id carries a
-	// foreign session's messages. The store-time session guard must drop it
-	// without clobbering the valid continuation.
 	forged := agentResponseMsg{
 		runID: m.activeRunID,
 		continuation: &turnContinuation{
@@ -795,8 +723,6 @@ func TestTUIRealHistoryEnvIgnored(t *testing.T) {
 	m = runTextTurn(t, m, "again")
 	assertSecondTurnUsedHistory(t, provider)
 
-	// The kill switch is gone: even with the legacy env var set, turns
-	// still send the real conversation instead of the textual summary.
 	t.Setenv("QG_TUI_REAL_HISTORY", "0")
 	_ = runTextTurn(t, m, "third")
 	if len(provider.requests) != 3 {
@@ -821,9 +747,6 @@ func TestTUISystemPromptStableAcrossTurns(t *testing.T) {
 	m = runTextTurn(t, m, "first")
 	m = runTextTurn(t, m, "second")
 
-	// Drift the system prompt mid-session through the real /style command.
-	// The default style is concise, so switch to explanatory: the next run's
-	// sections then contain a directive the frozen system lacks.
 	m.input.SetValue("/style explanatory")
 	updated, _ := m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -845,8 +768,6 @@ func TestTUISystemPromptStableAcrossTurns(t *testing.T) {
 			t.Fatalf("request %d system message drifted", i)
 		}
 	}
-	// The drift must arrive as a [context update] note on the user turn, not
-	// in the cached system prefix.
 	last := lastUserMessage(provider.requests[2])
 	if !strings.HasPrefix(last.Content, "[context update]\n") {
 		t.Fatalf("changed-section turn must open with the context-update note, got %q", last.Content)

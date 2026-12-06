@@ -30,25 +30,20 @@ type setupState struct {
 	visible      bool
 	required     bool
 	configPath   string
-	providers    []SetupProviderOption // QG-only choice set (kept for the save path)
-	allProviders []SetupProviderOption // full catalog
+	providers    []SetupProviderOption
+	allProviders []SetupProviderOption
 	stage        setupStage
 	err          string
 	apiKey       textinput.Model
-	// keyCheck is true while the pasted key is being validated against the
-	// gateway; the credential screen accepts no input until the result lands.
-	keyCheck    bool
-	validate    func(context.Context, string) error
-	models      []providerWizardModel
-	modelIndex  int
-	modelScroll listScroll
-	modelQuery  string
-	modelForID  string
-	modelGen    uint64
+	keyCheck     bool
+	validate     func(context.Context, string) error
+	models       []providerWizardModel
+	modelIndex   int
+	modelScroll  listScroll
+	modelQuery   string
+	modelForID   string
+	modelGen     uint64
 
-	// Browser (device-flow) login. deviceCancel is non-nil while a login is
-	// in flight; deviceGen binds async results to that login so a reply that
-	// lands after Esc/Tab cannot move the screen.
 	credMode     setupCredMode
 	deviceStart  func(context.Context) (DeviceAuth, any, error)
 	deviceWait   func(context.Context, any) (string, error)
@@ -56,7 +51,7 @@ type setupState struct {
 	deviceAuth   *DeviceAuth
 	deviceCancel context.CancelFunc
 	deviceGen    uint64
-	browserHint  bool // the opener failed; the printed link is the way in
+	browserHint  bool
 }
 
 type setupCredMode int
@@ -84,8 +79,6 @@ type setupBrowserOpenedMsg struct {
 	err error
 }
 
-// setupKeyCheckMsg carries the async GET /v1/models validation result back to
-// the credential screen; gen binds it to the key that was submitted.
 type setupKeyCheckMsg struct {
 	gen uint64
 	err error
@@ -107,8 +100,6 @@ func newSetupState(options SetupOptions) setupState {
 	apiKey.Placeholder = "cole sua chave de API do Quebra Galho"
 	apiKey.EchoMode = textinput.EchoPassword
 	apiKey.EchoCharacter = '*'
-	// Bubble's Ctrl+V binding reads the clipboard itself. Keep it disabled so
-	// terminal bracketed paste (Paste: true) is the single paste path.
 	apiKey.KeyMap.Paste.SetEnabled(false)
 	apiKey.Focus()
 	state := setupState{
@@ -150,9 +141,6 @@ func (m model) handleSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.exitSetupToChat()
 	case keyIs(msg, tea.KeyEnter):
-		// Welcome advances like Space: it carries no input and confirms
-		// nothing, so Enter cannot submit anything by accident. At
-		// credentials Enter stays with the key field and browser flow.
 		if m.setup.stage == setupStageModel || m.setup.stage == setupStageWelcome {
 			return m.advanceSetup()
 		}
@@ -204,7 +192,6 @@ func (m model) handleSetupKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) handleSetupPaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case m.setupBrowserMode() && !m.setup.keyCheck:
-		// Pasting means the user has a key: switch to paste mode and take it.
 		m.cancelDeviceLogin()
 		m.setup.credMode = credModeKey
 		fallthrough
@@ -222,9 +209,6 @@ func (m model) handleSetupPaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m model) handleSetupMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	// A right-click pastes the clipboard into the focused setup field, mirroring
-	// handleMouse (mouse.go) so paste behaves identically in setup mode — routePaste
-	// targets the active setup input.
 	if mouseRightPress(msg) {
 		return m, pasteFromClipboardCmd()
 	}
@@ -379,14 +363,6 @@ func (m model) completeSetup() (tea.Model, tea.Cmd) {
 		m.providerProfile = result.Provider
 		m.providerName = result.Provider.Name
 		m.modelName = result.Provider.Model
-		// Export QG_PROVIDER alongside the committed profile fields (and the
-		// config setupSave already persisted as active). Unlike command_center's
-		// switch — which commits everything only after a successful build — setup
-		// commits config + profile unconditionally here, so the env must match
-		// them unconditionally too: applyEnv makes QG_PROVIDER WIN over config,
-		// so a stale value from an earlier /model switch left in place would send
-		// spawned children to the OLD provider even though config now names the
-		// new one. That is the exact D3 gap this closes.
 		config.SetActiveProviderEnv(result.Provider.Name)
 		if m.newProvider != nil {
 			if provider, providerErr := m.newProvider(result.Provider); providerErr == nil {
@@ -400,9 +376,6 @@ func (m model) completeSetup() (tea.Model, tea.Cmd) {
 	}
 	updated, _ := m.exitSetupToChat()
 	m = updated.(model)
-	// Init warms discovery only when a provider already exists at launch, which a
-	// first run does not; without it per-call cost and the context window are
-	// unknown until the model picker is opened.
 	var warm tea.Cmd
 	if descriptor, ok := m.activeProviderDescriptor(); ok {
 		warm = m.modelPickerProviderDiscoveryCmd(descriptor, m.providerProfile)
@@ -421,9 +394,6 @@ func (m *model) resetSetupModels() {
 	m.setup.modelForID = provider.ID
 }
 
-// setupKeyCheckCmd validates the pasted key against GET /v1/models off the UI
-// thread; gen binds the result to the key that was submitted so a stale reply
-// cannot move a screen the user already left.
 func (m model) setupKeyCheckCmd() tea.Cmd {
 	validate := m.setup.validate
 	if validate == nil {
@@ -438,8 +408,6 @@ func (m model) setupKeyCheckCmd() tea.Cmd {
 	}
 }
 
-// applySetupKeyCheck lands the validation result: a rejection keeps the
-// credential screen with a redacted error; success advances to the model list.
 func (m model) applySetupKeyCheck(msg setupKeyCheckMsg) model {
 	if !m.setup.visible || m.setup.stage != setupStageCredentials || m.setup.modelGen != msg.gen {
 		return m
@@ -448,8 +416,6 @@ func (m model) applySetupKeyCheck(msg setupKeyCheckMsg) model {
 	if msg.err != nil {
 		m.setup.err = redaction.RedactString(msg.err.Error(), redaction.Options{ExtraSecretValues: []string{strings.TrimSpace(m.setup.apiKey.Value())}})
 		if m.setup.credMode == credModeBrowser {
-			// The rejected key came from the browser login; never leave it
-			// behind in the paste field.
 			m.setup.apiKey.SetValue("")
 		}
 		return m
@@ -464,8 +430,6 @@ func (m model) setupBrowserMode() bool {
 	return m.setupCredentialInputActive() && m.setup.credMode == credModeBrowser
 }
 
-// cancelDeviceLogin stops any in-flight browser login and invalidates its
-// pending messages.
 func (m *model) cancelDeviceLogin() {
 	if m.setup.deviceCancel != nil {
 		m.setup.deviceCancel()
@@ -480,7 +444,6 @@ func (m model) deviceLoginCurrent(gen uint64) bool {
 	return m.setup.visible && m.setup.stage == setupStageCredentials && m.setup.deviceCancel != nil && m.setup.deviceGen == gen
 }
 
-// startDeviceLogin requests a device code off the UI thread.
 func (m model) startDeviceLogin() (tea.Model, tea.Cmd) {
 	m.cancelDeviceLogin()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -493,8 +456,6 @@ func (m model) startDeviceLogin() (tea.Model, tea.Cmd) {
 	}
 }
 
-// applySetupDeviceStarted shows the code and URL, then polls for approval and
-// opens the browser concurrently; a failed opener never stops the poll.
 func (m model) applySetupDeviceStarted(msg setupDeviceStartedMsg) (tea.Model, tea.Cmd) {
 	if !m.deviceLoginCurrent(msg.gen) {
 		return m, nil
@@ -504,7 +465,7 @@ func (m model) applySetupDeviceStarted(msg setupDeviceStartedMsg) (tea.Model, te
 		m.setup.err = deviceLoginError(msg.err, "")
 		return m, nil
 	}
-	m.setup.deviceCancel() // release the code request's timeout
+	m.setup.deviceCancel()
 	ctx, cancel := context.WithCancel(context.Background())
 	m.setup.deviceCancel = cancel
 	auth := msg.auth
@@ -525,8 +486,6 @@ func (m model) applySetupDeviceStarted(msg setupDeviceStartedMsg) (tea.Model, te
 	return m, tea.Batch(cmds...)
 }
 
-// applySetupDeviceDone feeds an approved key through the same validation as a
-// pasted one; denial or expiry returns to the login choice.
 func (m model) applySetupDeviceDone(msg setupDeviceDoneMsg) (tea.Model, tea.Cmd) {
 	if !m.deviceLoginCurrent(msg.gen) {
 		return m, nil
@@ -673,7 +632,6 @@ func (m model) handleSetupCredentialKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.killStatuslineSync()
 		return m, tea.Quit
 	case m.setup.keyCheck:
-		// The gateway check owns the screen until its result lands.
 		return m, nil
 	case keyIs(msg, tea.KeyTab) && m.setup.deviceStart != nil:
 		m.cancelDeviceLogin()
@@ -686,7 +644,6 @@ func (m model) handleSetupCredentialKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keyIs(msg, tea.KeyEsc) || keyIs(msg, tea.KeyLeft):
 		if m.setup.deviceCancel != nil {
-			// Waiting on the browser: back to the login choice, not out.
 			m.cancelDeviceLogin()
 			return m, nil
 		}
@@ -722,8 +679,6 @@ func (m model) setupCredentialAPIKey(option SetupProviderOption) string {
 	return strings.TrimSpace(m.setup.apiKey.Value())
 }
 func (m model) setupProvider() SetupProviderOption {
-	// The wizard is QG-only: always pick the Quebra Galho entry so the model
-	// list and save path never depend on a selection screen that no longer exists.
 	for _, option := range m.setup.providers {
 		if option.ID == providercatalog.QGID {
 			return option
@@ -925,8 +880,6 @@ func (m model) setupBrowserLines(width int) []string {
 			"",
 			"Código  " + qgTheme.accent.Bold(true).Render(auth.UserCode),
 		}
-		// A truncated URL is neither clickable nor copyable: show the
-		// pre-filled link only when it fits whole.
 		if full := auth.VerificationURIComplete; full != "" && full != auth.VerificationURI && lipgloss.Width(full) <= width {
 			lines = append(lines, "", qgTheme.faint.Render("Ou abra o link já com o código:"), qgTheme.accent.Render(full))
 		}

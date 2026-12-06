@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// fakeProvider is an httptest server that plays a token endpoint.
 type fakeProvider struct {
 	server    *httptest.Server
 	tokenHits atomic.Int32
@@ -47,9 +46,6 @@ func managerFor(t *testing.T, env map[string]string) *Manager {
 	return m
 }
 
-// AllowPresets layers the opt-in onto the manager's env so a login/refresh for a
-// preset provider resolves; without it (and no Env) the env stays nil so callers
-// and tests remain hermetic.
 func TestNewManagerAllowPresetsForcesOptIn(t *testing.T) {
 	store, err := NewStore(StoreOptions{FilePath: filepath.Join(t.TempDir(), "tok.json")})
 	if err != nil {
@@ -71,9 +67,6 @@ func TestNewManagerAllowPresetsForcesOptIn(t *testing.T) {
 	}
 }
 
-// A provider configured with only an issuer URL (no TOKEN_URL) must still be
-// refreshable: GetFresh resolves the token endpoint via discovery before
-// refreshing. Guards resolveConfigForKey calling resolveEndpoints.
 func TestManagerGetFreshDiscoversIssuerEndpoints(t *testing.T) {
 	var tokenHits int32
 	mux := http.NewServeMux()
@@ -88,7 +81,7 @@ func TestManagerGetFreshDiscoversIssuerEndpoints(t *testing.T) {
 	})
 	env := map[string]string{
 		"QG_OAUTH_ISSUERONLY_CLIENT_ID":  "client",
-		"QG_OAUTH_ISSUERONLY_ISSUER_URL": server.URL, // no TOKEN_URL → discovered
+		"QG_OAUTH_ISSUERONLY_ISSUER_URL": server.URL,
 	}
 	m := managerFor(t, env)
 	if err := m.store.Save(ProviderKey("issueronly"), Token{AccessToken: "stale", RefreshToken: "rt", ExpiresAt: time.Now().Add(-time.Hour)}); err != nil {
@@ -114,7 +107,6 @@ func TestResolveEndpointsRejectsInsecureDiscoveredEndpoint(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
-		// Loopback issuer, but an attacker-controlled http authorization endpoint.
 		_, _ = io.WriteString(w, `{"issuer":"`+server.URL+`","token_endpoint":"`+server.URL+`/token","authorization_endpoint":"http://evil.example/authorize"}`)
 	})
 	m := managerFor(t, map[string]string{})
@@ -131,7 +123,6 @@ func TestManagerGetFreshRefreshesExpired(t *testing.T) {
 		"QG_OAUTH_DEMO_TOKEN_URL": fp.server.URL + "/token",
 	}
 	m := managerFor(t, env)
-	// Seed an expired token with a refresh token.
 	if err := m.store.Save(ProviderKey("demo"), Token{AccessToken: "stale", RefreshToken: "rt", ExpiresAt: time.Now().Add(-time.Hour)}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -145,7 +136,6 @@ func TestManagerGetFreshRefreshesExpired(t *testing.T) {
 	if fp.tokenHits.Load() != 1 {
 		t.Fatalf("token endpoint hit %d times, want 1 refresh", fp.tokenHits.Load())
 	}
-	// The refreshed token is persisted.
 	stored, _, _ := m.store.Load(ProviderKey("demo"))
 	if stored.AccessToken != "fresh-at" {
 		t.Fatalf("stored token not updated: %+v", stored)
@@ -176,7 +166,6 @@ func TestManagerHandle401ForcesRefresh(t *testing.T) {
 		"QG_OAUTH_DEMO_TOKEN_URL": fp.server.URL + "/token",
 	}
 	m := managerFor(t, env)
-	// Token is still valid by clock, but Handle401 forces a refresh anyway.
 	_ = m.store.Save(ProviderKey("demo"), Token{AccessToken: "valid", RefreshToken: "rt", ExpiresAt: time.Now().Add(time.Hour)})
 	access, err := m.Handle401(context.Background(), ProviderKey("demo"))
 	if err != nil {

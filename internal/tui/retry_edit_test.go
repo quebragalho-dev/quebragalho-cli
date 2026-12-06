@@ -19,7 +19,6 @@ func TestCommandsRegistered(t *testing.T) {
 	}
 }
 
-// /edit recalls the last prompt into the composer for editing.
 func TestEditRecallsLastPrompt(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.lastPrompt = "refactor the parser"
@@ -33,9 +32,6 @@ func TestEditRecallsLastPrompt(t *testing.T) {
 	}
 }
 
-// /edit must re-stage the remembered attachments alongside the recalled text, so an
-// edited resend of a vision/PDF-backed prompt carries the same image/document
-// context instead of silently sending a text-only version.
 func TestEditRestagesAttachments(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
 	m.lastPrompt = "describe the diagram"
@@ -59,8 +55,6 @@ func TestEditRestagesAttachments(t *testing.T) {
 	}
 }
 
-// /retry with no prior prompt reports that there's nothing to resend rather than
-// launching an empty run.
 func TestRetryWithoutPriorPromptIsNoOp(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.input.SetValue("/retry")
@@ -73,8 +67,6 @@ func TestRetryWithoutPriorPromptIsNoOp(t *testing.T) {
 	}
 }
 
-// /retry must not launch a run while compaction is rewriting session state — the
-// same guard a normal prompt has.
 func TestRetryBlockedDuringCompaction(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	m.lastPrompt = "do the thing"

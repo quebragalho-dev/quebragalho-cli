@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// scopeOutsideDefaults builds a Scope directly instead of through NewScope.
-//
-// NewScope adds the system temp directory as a write root, so a target under
-// t.TempDir() is already covered and AddTemporaryRead returns before it ever
-// touches the refcount. A test built that way exercises none of this and passes
-// against the bug — which is how the first version of this test passed.
 func scopeOutsideDefaults(t *testing.T) (*Scope, string) {
 	t.Helper()
 	workspace := t.TempDir()
@@ -21,23 +15,12 @@ func scopeOutsideDefaults(t *testing.T) (*Scope, string) {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		t.Fatalf("mkdir target: %v", err)
 	}
-	// Built directly, NOT via NewScope: real directories are needed because
-	// normalizeScopeRoot requires them to exist, but NewScope's default temp
-	// write root would then cover the target and short-circuit the path.
 	return &Scope{workspaceRoot: workspace}, target
 }
 
-// The refcount and the root list have to move together.
-//
-// Release used to delete the refcount, drop the lock, then strip the root in a
-// second acquisition. In that window the root was still in readRoots but no
-// longer in tempReads, so a concurrent AddTemporaryRead read it as a PERMANENT
-// root and handed its caller a no-op undo — then the release stripped it and
-// that caller silently lost access it believed it held.
 func TestReleasingATemporaryReadCannotStripALiveGrant(t *testing.T) {
 	scope, target := scopeOutsideDefaults(t)
 
-	// First holder establishes the root.
 	first, releaseFirst, err := scope.AddTemporaryRead(target)
 	if err != nil {
 		t.Fatalf("AddTemporaryRead: %v", err)
@@ -46,27 +29,22 @@ func TestReleasingATemporaryReadCannotStripALiveGrant(t *testing.T) {
 		t.Fatal("precondition: the grant should be refcounted, not covered by a default root")
 	}
 
-	// Second holder takes a reference on the same root.
 	second, releaseSecond, err := scope.AddTemporaryRead(target)
 	if err != nil {
 		t.Fatalf("AddTemporaryRead (second): %v", err)
 	}
 
-	// The first holder leaving must not revoke the second's access.
 	releaseFirst()
 	if block := scope.validateRead(second); block != nil {
 		t.Fatalf("the second holder lost its grant when the first released: %v", block)
 	}
 
-	// Only the last release retires the root.
 	releaseSecond()
 	if block := scope.validateRead(first); block == nil {
 		t.Error("the root outlived its last holder")
 	}
 }
 
-// Under contention the same invariant has to hold: while a grant is live, its
-// root is readable.
 func TestTemporaryReadGrantsSurviveConcurrentReleases(t *testing.T) {
 	scope, target := scopeOutsideDefaults(t)
 
@@ -102,13 +80,6 @@ func TestTemporaryReadGrantsSurviveConcurrentReleases(t *testing.T) {
 	}
 }
 
-// A read covered by a TEMPORARY WRITE root must take a reference too.
-//
-// permanentWriteRootCoversLocked scans extraRoots, and AddTemporaryWrite appends
-// temporary write roots there — so "covered by a write root" does not mean
-// "covered permanently". Without a reference the write holder's cleanup silently
-// revoked the reader's access: the same defect the refcount closes, reached
-// across the read/write boundary instead of within one side of it.
 func TestAReadCoveredByATemporaryWriteSurvivesItsRelease(t *testing.T) {
 	workspace := t.TempDir()
 	outer := filepath.Join(t.TempDir(), "outer")
@@ -116,8 +87,6 @@ func TestAReadCoveredByATemporaryWriteSurvivesItsRelease(t *testing.T) {
 	if err := os.MkdirAll(inner, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Built directly for the same reason scopeOutsideDefaults is: NewScope's
-	// default temp write root would cover the fixture and short-circuit this.
 	scope := &Scope{workspaceRoot: workspace}
 
 	_, releaseWrite, err := scope.AddTemporaryWrite(outer)
@@ -141,13 +110,11 @@ func TestAReadCoveredByATemporaryWriteSurvivesItsRelease(t *testing.T) {
 		t.Fatal("the reader did not hold access before any release")
 	}
 
-	// The WRITE holder finishes first; the reader has not released.
 	releaseWrite()
 	if !covered() {
 		t.Errorf("the write holder's cleanup revoked a live read grant on %s", readRoot)
 	}
 
-	// And once the reader releases too, the root is genuinely gone.
 	releaseRead()
 	if covered() {
 		t.Errorf("the root outlived its last holder: %v", scope.ReadRoots())
@@ -163,13 +130,6 @@ func hasExtraRoot(scope *Scope, root string) bool {
 	return false
 }
 
-// A PERMANENT GRANT MUST OUTLIVE THE TEMPORARY ONE IT LANDED ON TOP OF.
-//
-// extraRoots holds temporary write roots alongside permanent ones, so Add asked
-// only "is this already covered" — and a session-scoped grant made while a
-// temporary holder happened to cover the path recorded nothing, then vanished
-// when that holder released. Outliving the request that prompted it is the
-// entire difference between Add and AddTemporaryWrite.
 func TestAPermanentGrantSurvivesTheTemporaryOneItCovered(t *testing.T) {
 	t.Run("write, same root", func(t *testing.T) {
 		scope, _, outside := scopeOutsideRoots(t)
@@ -201,9 +161,6 @@ func TestAPermanentGrantSurvivesTheTemporaryOneItCovered(t *testing.T) {
 		}
 	})
 
-	// The nested shape: a BROAD temporary root covering a NARROW permanent one.
-	// Promoting in place cannot help here — the narrow root has to be recorded
-	// in its own right, or it goes when the broad one does.
 	t.Run("broad temporary over narrow permanent", func(t *testing.T) {
 		scope, _, outside := scopeOutsideRoots(t)
 		inner := filepath.Join(outside, "inner")
@@ -229,11 +186,6 @@ func TestAPermanentGrantSurvivesTheTemporaryOneItCovered(t *testing.T) {
 		}
 	})
 
-	// THE READ MIRROR OF BOTH SHAPES ABOVE. AddRead makes two claims that the
-	// subtests so far only made for Add: the loop over extraRoots skips coverage
-	// that is a temporary WRITE, and the loop over readRoots skips coverage that
-	// is a temporary READ. Each claim is a separate branch, and neither was
-	// exercised from the read side.
 	t.Run("permanent read under a temporary write", func(t *testing.T) {
 		scope, _, outside := scopeOutsideRoots(t)
 		_, releaseWrite, err := scope.AddTemporaryWrite(outside)
@@ -269,14 +221,6 @@ func TestAPermanentGrantSurvivesTheTemporaryOneItCovered(t *testing.T) {
 	})
 }
 
-// ONE HOLDER'S UNDO DROPS ONE HOLDER'S REFERENCE, HOWEVER OFTEN IT IS CALLED.
-//
-// The count flooring at qg stops it going negative; it does not stop a
-// holder's second call consuming somebody else's reference. With two readers,
-// calling the first's undo twice took the count 2 -> 1 -> 0 and removed a root
-// the second was still using — the exact revocation this refcount exists to
-// prevent, reached through a duplicate call rather than a sibling's cleanup.
-// Deferred cleanups in a retry path are how a real caller does this by accident.
 func TestOneHoldersUndoIsIdempotent(t *testing.T) {
 	scope, workspace, outside := scopeOutsideRoots(t)
 	_, undoFirst, err := scope.AddTemporaryRead(outside)
@@ -298,9 +242,6 @@ func TestOneHoldersUndoIsIdempotent(t *testing.T) {
 		t.Error("the root outlived its last holder")
 	}
 
-	// The write side takes the same rule. Built directly for the same reason the
-	// helper is: NewScope would seed the system temp directory as a permanent
-	// write root, which already covers this fixture and makes the grant vacuous.
 	writeScope := &Scope{workspaceRoot: workspace}
 	_, undoWriteFirst, err := writeScope.AddTemporaryWrite(outside)
 	if err != nil {
@@ -321,16 +262,6 @@ func TestOneHoldersUndoIsIdempotent(t *testing.T) {
 	}
 }
 
-// temporaryWriteFixture builds a nested pair of real directories and a scope
-// that covers neither: an OUTER directory a temporary write grant will take,
-// and an INNER one below it that a temporary read grant will ask for.
-//
-// Built directly rather than through NewScope, for the reason
-// scopeOutsideDefaults documents: NewScope seeds the system temp directory as a
-// PERMANENT write root, which would cover the whole fixture and send every
-// branch under test down the "genuinely permanent" path instead. Both paths are
-// returned symlink-resolved because normalizeScopeRoot resolves what it stores,
-// and on macOS the fixture's /var spelling is a symlink to /private/var.
 func temporaryWriteFixture(t *testing.T) (scope *Scope, workspace, outer, inner string) {
 	t.Helper()
 	outer = filepath.Join(t.TempDir(), "outer")
@@ -351,17 +282,6 @@ func resolvedFixturePath(t *testing.T, path string) string {
 	return resolved
 }
 
-// A READER MUST NOT INHERIT ITS WRITER'S AUTHORITY.
-//
-// The reader's dependency on a covering TEMPORARY WRITE root was recorded as a
-// reference on that root — one reference standing for both the lifetime and the
-// capability. Release the WRITER first and the reference kept the path in
-// extraRoots, which is the list Roots() feeds validate(), so the surviving
-// read-only holder could WRITE anywhere below a write grant that had already
-// ended — including paths it never asked to read.
-//
-// This is TestAReadGrantIsReadableButNotWritable's property for temporary
-// grants: read authority stays read authority, whichever holder leaves first.
 func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 	t.Run("the writer releases first", func(t *testing.T) {
 		scope, workspace, outer, inner := temporaryWriteFixture(t)
@@ -380,12 +300,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 		if readRoot != inner {
 			t.Fatalf("temporary read granted %q, want %q", readRoot, inner)
 		}
-		// The reader holds a read root of its own and NO reference on the write
-		// root. Both halves matter: the first is what survives the writer, the
-		// second is what stops the write root surviving with it.
-		//
-		// Errorf, not Fatalf: these say WHY the behavior below breaks, and a
-		// bookkeeping check that aborts the run hides the behavior it explains.
 		scope.mu.RLock()
 		writeHolders := scope.tempWrites[outer]
 		readHolders := scope.tempReads[inner]
@@ -397,7 +311,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 			t.Errorf("tempReads[%s] = %d, want 1: the reader kept no read root of its own", inner, readHolders)
 		}
 
-		// The WRITE holder finishes; only the read-only holder is left.
 		releaseWrite()
 
 		if got := writeRootsBeyondWorkspace(scope); len(got) != 0 {
@@ -421,9 +334,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 		if block.Path != target {
 			t.Errorf("write block path = %q, want %q", block.Path, target)
 		}
-		// The escalation was never confined to the path the reader asked for —
-		// a borrowed reference carries the whole covering root — so a sibling
-		// the reader never named has to be denied too.
 		sibling := filepath.Join(outer, "sibling.txt")
 		if block := scope.validate(sibling); block == nil {
 			t.Errorf("a read-only holder of %q may still WRITE %q, which it never asked to read", inner, sibling)
@@ -435,11 +345,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 		}
 	})
 
-	// A CONTROL, NOT COVERAGE FOR THE FINDING. This subtest passes on the
-	// unfixed tree too — the escalation needs the WRITER to go first, which the
-	// subtest above exercises. It earns its place by pinning that the opposite
-	// release order was not broken while fixing the dangerous one, and it is
-	// labelled so nobody counts it as evidence the finding is closed.
 	t.Run("the reader releases first (control: passes unfixed)", func(t *testing.T) {
 		scope, _, outer, inner := temporaryWriteFixture(t)
 
@@ -452,8 +357,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 			t.Fatalf("temporary read: %v", err)
 		}
 
-		// The other order, which the fix must not break: the writer keeps FULL
-		// authority for as long as it holds the grant.
 		releaseRead()
 		buildLog := filepath.Join(outer, "build.log")
 		if block := scope.validate(buildLog); block != nil {
@@ -473,15 +376,6 @@ func TestAReaderOutlivingItsWriterKeepsReadAuthorityOnly(t *testing.T) {
 	})
 }
 
-// A NARROWER WRITE HOLDER MUST NOT INHERIT ITS NEIGHBOUR'S TREE.
-//
-// The write-side twin of the read-side escalation above, and the same root
-// cause: a nested holder used to take a reference on the BROADER temporary root
-// that happened to cover it. That kept the nested holder alive, which was the
-// point, but it kept the covering root alive to do it — and extraRoots is what
-// validate() authorises writes from. Once the broad holder released, a caller
-// that had asked for one subdirectory held write authority over the whole tree,
-// siblings included. Reported by CodeRabbit.
 func TestANestedWriteHolderKeepsOnlyItsOwnSubtree(t *testing.T) {
 	scope, _, outsideBase := scopeOutsideRoots(t)
 	outer := filepath.Join(outsideBase, "outer")
@@ -501,8 +395,6 @@ func TestANestedWriteHolderKeepsOnlyItsOwnSubtree(t *testing.T) {
 		t.Fatalf("temporary write on the nested root: %v", err)
 	}
 
-	// THE BROAD HOLDER GOES FIRST — the nested holder outliving it is what
-	// exposes whose authority it is actually holding.
 	releaseOuter()
 
 	if block := scope.validate(filepath.Join(inner, "mine.txt")); block != nil {
@@ -521,8 +413,6 @@ func TestANestedWriteHolderKeepsOnlyItsOwnSubtree(t *testing.T) {
 	}
 }
 
-// The opposite order, as a control: the nested holder releasing first must not
-// disturb the broad holder that is still live.
 func TestANestedWriteHolderReleasingFirstLeavesTheBroadGrant(t *testing.T) {
 	scope, _, outsideBase := scopeOutsideRoots(t)
 	outer := filepath.Join(outsideBase, "outer")
@@ -551,8 +441,6 @@ func TestANestedWriteHolderReleasingFirstLeavesTheBroadGrant(t *testing.T) {
 	}
 }
 
-// TWO HOLDERS OF THE SAME ROOT SHARE ONE ENTRY. Only an exact match shares —
-// a narrower request must not, which is what the escalation test above pins.
 func TestTwoHoldersOfTheSameWriteRootShareOneEntry(t *testing.T) {
 	scope, _, outsideBase := scopeOutsideRoots(t)
 	target := filepath.Join(outsideBase, "shared")
@@ -578,14 +466,6 @@ func TestTwoHoldersOfTheSameWriteRootShareOneEntry(t *testing.T) {
 	}
 }
 
-// writeRootsBeyondWorkspace is Roots() without the workspace entry.
-//
-// These tests need to see which BEYOND-WORKSPACE write roots a scope currently
-// holds. There was an ExtraRoots() accessor that answered exactly this, but it
-// had no production caller — it belongs to #829's child-grant propagation, whose
-// consumer side is not on this branch, and @jatmn was right that carrying it here
-// leaves unrelated production surface in a PR scoped to refcounting. The
-// inspection is a test concern, so it lives in the tests.
 func writeRootsBeyondWorkspace(scope *Scope) []string {
 	all := scope.Roots()
 	if len(all) == 0 {

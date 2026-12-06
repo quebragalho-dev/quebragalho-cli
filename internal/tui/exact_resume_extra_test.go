@@ -28,8 +28,6 @@ func TestCompactRewritesSnapshot(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("snapshot missing: %v", err)
 	}
-	// Exercise the local compact path: the handler receives the post-compact
-	// state and must rewrite the snapshot from it, not delete it.
 	m.compactInFlight = true
 	updated, _ := m.Update(compactResultMsg{
 		result:             CompactResult{Compacted: true, Summary: "talked about hi"},
@@ -53,7 +51,6 @@ func TestCompactRewritesSnapshot(t *testing.T) {
 	if snap.EventSeq != m.activeSession.EventCount {
 		t.Fatalf("rewritten snapshot head = %d, want log head %d", snap.EventSeq, m.activeSession.EventCount)
 	}
-	// A resume right after compact continues exact, with no summary fallback.
 	fresh := continuationHarness(t, store, &scriptedProvider{scripts: textScripts("x")}, nil)
 	fresh, _ = fresh.handleResumeCommand(m.activeSession.SessionID)
 	if !fresh.resumedExact || fresh.reconstructedResume {
@@ -90,7 +87,6 @@ func TestRewindRewritesSnapshot(t *testing.T) {
 	if snap.EventSeq != m.activeSession.EventCount {
 		t.Fatalf("rewritten snapshot head = %d, want log head %d", snap.EventSeq, m.activeSession.EventCount)
 	}
-	// A resume right after rewind continues exact, with no summary fallback.
 	fresh := continuationHarness(t, store, &scriptedProvider{scripts: textScripts("x")}, nil)
 	fresh, _ = fresh.handleResumeCommand(m.activeSession.SessionID)
 	if !fresh.resumedExact || fresh.reconstructedResume {
@@ -113,9 +109,6 @@ func TestModelSwitchFiltersProviderIDs(t *testing.T) {
 	m := continuationHarness(t, store, provider, registry)
 	m = runTextTurn(t, m, "read it")
 	m = runTextTurn(t, m, "Sim")
-	// Simulate a model switch by changing the model name directly (the
-	// dedicated switch path is covered elsewhere; the filter applies at submit
-	// for any model change).
 	m.modelName = "other-model"
 	m = runTextTurn(t, m, "after switch")
 	req := provider.requests[len(provider.requests)-1]
@@ -154,9 +147,6 @@ func TestWriteFarewellShowsContinueLine(t *testing.T) {
 	}
 }
 
-// deafEchoTool blocks until released and ignores context cancellation, like
-// a slow shell command that outlives Esc: the cancelled run's goroutine keeps
-// living and drains late, after the next turn already finished.
 type deafEchoTool struct {
 	release chan struct{}
 }
@@ -176,11 +166,6 @@ func (t deafEchoTool) Run(_ context.Context, _ map[string]any) tools.Result {
 	return tools.Result{Status: tools.StatusOK, Output: "slow ok"}
 }
 
-// TestCancelledRunLateWriteKeepsNewerTurn is the B1 scenario from the audit:
-// Esc on turn A (slow tool), turn B runs to completion and saves its
-// snapshot, then A's tool returns and A's goroutine drains late. The late
-// write must not overwrite B: the file keeps B's wire, and A's late events
-// still reach the log (for /rewind) through the cancelled-run flush.
 func TestCancelledRunLateWriteKeepsNewerTurn(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -205,14 +190,9 @@ func TestCancelledRunLateWriteKeepsNewerTurn(t *testing.T) {
 	sessionID := m.activeSession.SessionID
 	snapPath := filepath.Join(store.RootDir, sessionID, sessions.ContinuationFile)
 	waitForSnapshotCall(t, snapPath, "call-slow")
-	// Barrier: the opening snapshot can exist while the agent goroutine still
-	// has A's tool_call event write in flight. Wait until the log records it
-	// before touching the session, so everything B persists afterwards agrees
-	// with the log head deterministically.
 	waitForLogToolCall(t, store, sessionID, "call-slow")
 	runA := m.activeRunID
 
-	// Esc cancels A (context and all); the deaf tool keeps the goroutine alive.
 	m.cancelRun()
 	m = runTextTurn(t, m, "run B")
 	if len(provider.requests) != 2 {
@@ -220,7 +200,6 @@ func TestCancelledRunLateWriteKeepsNewerTurn(t *testing.T) {
 	}
 	headAfterB := m.activeSession.EventCount
 
-	// A's tool returns late; A's goroutine drains with the old run id.
 	close(release)
 	late := <-doneA
 	updated, _ = m.Update(late)
@@ -240,12 +219,9 @@ func TestCancelledRunLateWriteKeepsNewerTurn(t *testing.T) {
 	if err := json.Unmarshal(data, &snap); err != nil {
 		t.Fatalf("snapshot must decode: %v", err)
 	}
-	// The snapshot keeps B's head: A's late events land in the log (by
-	// design, for /rewind) but must not rewrite the file.
 	if snap.EventSeq != headAfterB {
 		t.Fatalf("snapshot head = %d, want B's head %d", snap.EventSeq, headAfterB)
 	}
-	// A's late events still reached the log through the cancelled-run flush.
 	events, err := store.ReadEvents(sessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -263,9 +239,6 @@ func TestCancelledRunLateWriteKeepsNewerTurn(t *testing.T) {
 	_ = runA
 }
 
-// TestKillBeforeFirstStepResumesExact (M10): the opening emitStep lands the
-// initial wire before the provider unblocks, so a kill before the first
-// tool call still resumes exact.
 func TestKillBeforeFirstStepResumesExact(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -285,7 +258,6 @@ func TestKillBeforeFirstStepResumesExact(t *testing.T) {
 	go func() { done <- execCmd(cmd) }()
 	waitForSnapshotContent(t, snapPath, "early prompt")
 
-	// Kill before the first step: abandon the blocked run.
 	freshProvider := &scriptedProvider{scripts: textScripts("after")}
 	fresh := continuationHarness(t, store, freshProvider, nil)
 	fresh, _ = fresh.handleResumeCommand(sessionID)
@@ -303,19 +275,12 @@ func TestKillBeforeFirstStepResumesExact(t *testing.T) {
 	if !requestContains(req, "early prompt") {
 		t.Fatal("resumed turn must carry the killed turn's prompt")
 	}
-	// Let the abandoned run finish after the assertions so nothing leaks.
 	close(release)
 	<-done
 	settleModel(t, m)
 }
 
-// TestResumeRestoresModelThroughProviderRebuild (B4): a snapshot recorded
-// under another model switches the live provider/profile through the same
-// core path as /model, so the next request really goes out on the restored
-// model — and a stored effort the new model does not support is dropped.
 func TestResumeRestoresModelThroughProviderRebuild(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	const restored = "muse-spark-1.3-contributor"
 	store := testSessionStore(t)
@@ -348,7 +313,6 @@ func TestResumeRestoresModelThroughProviderRebuild(t *testing.T) {
 		t.Fatalf("setup requests = %d, want 1", len(oldProvider.requests))
 	}
 
-	// Rewrite the snapshot as recorded under another model with a bogus effort.
 	raw, err := os.ReadFile(filepath.Join(store.RootDir, sessionID, sessions.ContinuationFile))
 	if err != nil {
 		t.Fatal(err)
@@ -398,8 +362,6 @@ func TestResumeRestoresModelThroughProviderRebuild(t *testing.T) {
 	}
 }
 
-// TestResumeRejectsForeignGoalKey (M16): a snapshot recorded under another
-// goal must not resume exact.
 func TestResumeRejectsForeignGoalKey(t *testing.T) {
 	store := testSessionStore(t)
 	m := continuationHarness(t, store, &scriptedProvider{scripts: textScripts("hi back")}, nil)
@@ -437,10 +399,6 @@ func TestResumeRejectsForeignGoalKey(t *testing.T) {
 	}
 }
 
-// TestExactResumeMultiToolWithImage proves the wire-identical claim beyond
-// text: one turn with two tool calls plus an attached image round-trips
-// through kill + resume, and the next request still carries both results
-// and the image (an event reconstruction would drop the image).
 func TestExactResumeMultiToolWithImage(t *testing.T) {
 	const visionModel = "muse-spark-1.3-contributor"
 	store := testSessionStore(t)
@@ -462,8 +420,6 @@ func TestExactResumeMultiToolWithImage(t *testing.T) {
 	m.pendingImageLabels = []string{"photo.png"}
 	m = runTextTurn(t, m, "look twice")
 	m = runTextTurn(t, m, "again")
-	// Turn 1 takes two completion calls (tool advertisement, then the final
-	// answer), so turn 2's request is the last one.
 	if len(provider.requests) != 3 {
 		t.Fatalf("requests = %d, want 3", len(provider.requests))
 	}
@@ -557,12 +513,6 @@ func (t blockEchoTool) Run(ctx context.Context, _ map[string]any) tools.Result {
 	}
 }
 
-// TestKillMidTurnResumesExactWithBackfill simulates kill -9 in the middle of
-// a tool call: the agent goroutine is abandoned (its in-memory turn is lost
-// like a killed process), then a fresh model resumes the same session. The
-// snapshot on disk holds the advertised call; the resume backfills its events
-// so log, screen and model agree, and the next request carries the recovered
-// steps plus an "interrupted" result for the pending call.
 func TestKillMidTurnResumesExactWithBackfill(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -582,8 +532,6 @@ func TestKillMidTurnResumesExactWithBackfill(t *testing.T) {
 		t.Fatal("expected an agent command")
 	}
 	sessionID := m.activeSession.SessionID
-	// Abandon the agent goroutine mid-tool: this is the kill -9. Its
-	// in-memory messages vanish; only the on-disk snapshot survives.
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -598,7 +546,6 @@ func TestKillMidTurnResumesExactWithBackfill(t *testing.T) {
 	if !fresh.resumedExact || fresh.reconstructedResume {
 		t.Fatal("post-kill resume must be exact, not reconstructed")
 	}
-	// The backfilled tool card must show on screen what the model receives.
 	seenTool, seenRecovery := false, false
 	for _, row := range fresh.transcript {
 		if strings.Contains(row.text, "Turno interrompido recuperado") {
@@ -639,18 +586,11 @@ func TestKillMidTurnResumesExactWithBackfill(t *testing.T) {
 	if !foundInterrupted {
 		t.Fatal("next request must close the pending call with an interrupted result")
 	}
-	// Let the abandoned pre-kill run finish so nothing leaks past the test.
 	close(release)
 	<-done
 	settleModel(t, m)
 }
 
-// waitForLogToolCall polls the session log until the tool_call event for
-// callID is durable. The update-loop goroutine can observe the opening
-// snapshot while the agent goroutine still has the tool_call event write in
-// flight; events written after that point move the log head past whatever a
-// turn persisted, so ordering guarantees have to start from the durable log,
-// not from the snapshot file.
 func waitForLogToolCall(t *testing.T, store *sessions.Store, sessionID, callID string) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -681,17 +621,12 @@ func waitForSnapshotCall(t *testing.T, path, callID string) {
 	t.Fatalf("snapshot %s never recorded call %s", path, callID)
 }
 
-// TestNewModelWarnsAndLogsOnRepeatedSnapshotFailure (I2): a snapshot writer
-// that fails three times in a row surfaces one notice through the runtime
-// sink (rendered by the TUI as a system row) instead of degrading silently.
 func TestNewModelWarnsAndLogsOnRepeatedSnapshotFailure(t *testing.T) {
 	store := testSessionStore(t)
 	session, err := store.Create(sessions.CreateInput{SessionID: "snapshot_fail_session"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A directory where continuation.json goes makes every write fail
-	// deterministically.
 	snapPath := filepath.Join(store.RootDir, session.SessionID, sessions.ContinuationFile)
 	if err := os.MkdirAll(snapPath, 0o700); err != nil {
 		t.Fatal(err)
@@ -739,8 +674,6 @@ func TestNewModelWarnsAndLogsOnRepeatedSnapshotFailure(t *testing.T) {
 	}
 }
 
-// deferredSlowDeployTool is deferred-eligible like an MCP tool wrapper, so
-// partitionTools hides it until tool_search loads it.
 type deferredSlowDeployTool struct{}
 
 func (deferredSlowDeployTool) Name() string { return "slow_deploy" }
@@ -768,9 +701,6 @@ func toolSearchLoadScript(callID, query string) []qgruntime.StreamEvent {
 	}
 }
 
-// TestCompactPreservesLoadedDeferredTools (I3): /compact rewrites the exact
-// snapshot; tools the model loaded via tool_search must stay loaded across the
-// rewrite, or the next turn silently loses them.
 func TestCompactPreservesLoadedDeferredTools(t *testing.T) {
 	store := testSessionStore(t)
 	registry := tools.NewRegistry()
@@ -839,12 +769,7 @@ func TestCompactPreservesLoadedDeferredTools(t *testing.T) {
 	}
 }
 
-// TestResumeRestoresRecordedProvider (B4): a snapshot recorded under another
-// saved provider switches the live provider — through the same core path as a
-// manual switch — instead of only renaming the model.
 func TestResumeRestoresRecordedProvider(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	store := testSessionStore(t)
 	configPath := filepath.Join(t.TempDir(), "config.json")
@@ -888,7 +813,6 @@ func TestResumeRestoresRecordedProvider(t *testing.T) {
 		t.Fatalf("setup requests = %d, want 1", len(oldProvider.requests))
 	}
 
-	// Rewrite the snapshot as recorded under the backup provider.
 	raw, err := os.ReadFile(filepath.Join(store.RootDir, sessionID, sessions.ContinuationFile))
 	if err != nil {
 		t.Fatal(err)
@@ -933,9 +857,6 @@ func TestResumeRestoresRecordedProvider(t *testing.T) {
 	}
 }
 
-// TestResumeKeepsCurrentProviderWithWarning (B4): when the recorded provider
-// is not saved in the user config, the session keeps the current provider and
-// a pt-BR warning lists recorded × current.
 func TestResumeKeepsCurrentProviderWithWarning(t *testing.T) {
 	store := testSessionStore(t)
 	configPath := filepath.Join(t.TempDir(), "config.json")
@@ -1000,11 +921,6 @@ func TestResumeKeepsCurrentProviderWithWarning(t *testing.T) {
 	}
 }
 
-// TestQuitHoldsPresenceLockUntilFarewell (B2): the farewell flush happens
-// after the tea program exits; the presence lease must still be held then —
-// releasing it in quit() lets a new qg process take the session and write its
-// own snapshot before the farewell write lands, stamping this process's stale
-// wire onto the shared log head.
 func TestQuitHoldsPresenceLockUntilFarewell(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: textScripts("first answer")}
@@ -1030,12 +946,6 @@ func TestQuitHoldsPresenceLockUntilFarewell(t *testing.T) {
 	}
 }
 
-// TestHandlerFinalWriteKeepsResumeExact (M09): after a completed turn the
-// snapshot must cover the post-flush log head, or the next resume sees a
-// stale delta (the assistant answer event lands after the last per-step
-// snapshot) and falls back to reconstruct. The agentResponseMsg handler
-// queues one final snapshot for exactly this — removing it defeats exact
-// resume even though every step already persists one.
 func TestHandlerFinalWriteKeepsResumeExact(t *testing.T) {
 	store := testSessionStore(t)
 	provider := &scriptedProvider{scripts: textScripts("resposta final")}
@@ -1070,12 +980,6 @@ func TestHandlerFinalWriteKeepsResumeExact(t *testing.T) {
 	}
 }
 
-// TestCancelledRunLateDrainKeepsResumeExact (stale branch final write): a
-// turn cancelled mid-step, drained late with NO newer turn afterwards,
-// must leave the on-disk snapshot aligned with the post-drain log head, and
-// a fresh resume must be exact. This pins the stale-branch snapshot Queue in
-// the agentResponseMsg handler: without it, whatever the per-step writes left
-// behind decides the resume's fidelity.
 func TestCancelledRunLateDrainKeepsResumeExact(t *testing.T) {
 	store := testSessionStore(t)
 	release := make(chan struct{})
@@ -1093,7 +997,6 @@ func TestCancelledRunLateDrainKeepsResumeExact(t *testing.T) {
 		t.Fatal("session must not exist before the first turn")
 	}
 
-	// Turn A starts; the deaf tool blocks inside the run.
 	m.input.SetValue("run A")
 	updated, cmdA := m.Update(testKey(tea.KeyEnter))
 	m = updated.(model)
@@ -1105,11 +1008,8 @@ func TestCancelledRunLateDrainKeepsResumeExact(t *testing.T) {
 	snapPath := filepath.Join(store.RootDir, m.activeSession.SessionID, sessions.ContinuationFile)
 	waitForSnapshotCall(t, snapPath, "call-slow")
 
-	// Esc cancels A (context and all); the deaf tool keeps the goroutine alive.
 	m.cancelRun()
-	// NO turn B.
 
-	// A's tool returns late; A's goroutine drains with the old run id.
 	close(release)
 	late := <-doneA
 	updated, _ = m.Update(late)

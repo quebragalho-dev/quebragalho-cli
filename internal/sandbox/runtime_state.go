@@ -114,9 +114,6 @@ func prepareSandboxRuntimeLease(root string) (*sandboxRuntimeLease, error) {
 	return acquireSandboxRuntimeLease(root)
 }
 
-// cleanupSandboxRuntimeRoots applies a conservative age/count policy. Cleanup
-// is best-effort and never removes the runtime selected for the current
-// command, so cache maintenance cannot turn a valid execution into a failure.
 func cleanupSandboxRuntimeRoots(parent, current string, now time.Time) {
 	entries, err := os.ReadDir(parent)
 	if err != nil {

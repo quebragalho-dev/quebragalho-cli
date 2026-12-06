@@ -14,11 +14,6 @@ import (
 	"github.com/ebitengine/purego/objc"
 )
 
-// Estes testes leem um NSPasteboard com nome próprio, criado para cada caso:
-// nunca a área de transferência geral da pessoa. Só rodam no macOS.
-
-// requireAppKit carrega o AppKit antes de qualquer chamada Objective-C do teste.
-// Sem ele, as classes são nil e a primeira mensagem derruba o teste.
 func requireAppKit(t *testing.T) {
 	t.Helper()
 	if err := loadAppKit(); err != nil {
@@ -26,7 +21,6 @@ func requireAppKit(t *testing.T) {
 	}
 }
 
-// namedPasteboard cria um pasteboard de teste e o solta ao fim do teste.
 func namedPasteboard(t *testing.T) objc.ID {
 	t.Helper()
 	requireAppKit(t)
@@ -45,7 +39,6 @@ func namedPasteboard(t *testing.T) objc.ID {
 	return pb
 }
 
-// nsDataFrom cria um NSData com cópia dos bytes.
 func nsDataFrom(data []byte) objc.ID {
 	var ptr unsafe.Pointer
 	if len(data) > 0 {
@@ -54,8 +47,6 @@ func nsDataFrom(data []byte) objc.ID {
 	return objc.ID(objc.GetClass("NSData")).Send(objc.RegisterName("dataWithBytes:length:"), ptr, uint(len(data)))
 }
 
-// fillPasteboard limpa o pasteboard e declara um único tipo com os bytes dados.
-// Com data nil, só declara o tipo, sem conteúdo.
 func fillPasteboard(pb objc.ID, typ string, data []byte) {
 	withAutoreleasePool(func() {
 		pb.Send(objc.RegisterName("clearContents"))
@@ -67,8 +58,6 @@ func fillPasteboard(pb objc.ID, typ string, data []byte) {
 	})
 }
 
-// fillPasteboardWithFile escreve um NSURL de arquivo (ou de outro esquema, se
-// urlString não começar com file:) no pasteboard, como o Finder faz.
 func fillPasteboardWithFile(pb objc.ID, path string, isFile bool) {
 	withAutoreleasePool(func() {
 		pb.Send(objc.RegisterName("clearContents"))
@@ -82,14 +71,12 @@ func fillPasteboardWithFile(pb objc.ID, path string, isFile bool) {
 	})
 }
 
-// addToPasteboard acrescenta um tipo com dados ao pasteboard já preenchido.
 func addToPasteboard(pb objc.ID, typ string, data []byte) {
 	withAutoreleasePool(func() {
 		pb.Send(objc.RegisterName("setData:forType:"), nsDataFrom(data), nsStringFrom(typ))
 	})
 }
 
-// encodePNG devolve um PNG 2x2 real, para o tipo PNG e para a conversão de TIFF.
 func encodePNG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
@@ -101,7 +88,6 @@ func encodePNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-// tiffFromPNG converte o PNG em TIFF pelo próprio AppKit, para montar o caso.
 func tiffFromPNG(t *testing.T, pngBytes []byte) []byte {
 	t.Helper()
 	requireAppKit(t)
@@ -112,7 +98,7 @@ func tiffFromPNG(t *testing.T, pngBytes []byte) []byte {
 			t.Fatal("NSBitmapImageRep não leu o PNG de teste")
 		}
 		data := rep.Send(objc.RegisterName("representationUsingType:properties:"),
-			uint(0), // NSBitmapImageFileTypeTIFF
+			uint(0),
 			objc.ID(objc.GetClass("NSDictionary")).Send(objc.RegisterName("dictionary")))
 		if data == 0 {
 			t.Fatal("AppKit não gerou TIFF do PNG de teste")
@@ -122,7 +108,6 @@ func tiffFromPNG(t *testing.T, pngBytes []byte) []byte {
 	return tiff
 }
 
-// Mesma regra de darwinClipboardContentScript, agora lida direto do pasteboard.
 func TestReadPasteboardContentRules(t *testing.T) {
 	requireAppKit(t)
 	pngBytes := encodePNG(t)
@@ -134,7 +119,7 @@ func TestReadPasteboardContentRules(t *testing.T) {
 		imageWithFiles bool
 		want           ClipboardContent
 		wantErr        error
-		anyPNG         bool // o TIFF vira PNG; o conteúdo exato não é o mesmo
+		anyPNG         bool
 	}{
 		{
 			name: "texto é silêncio",
@@ -152,9 +137,6 @@ func TestReadPasteboardContentRules(t *testing.T) {
 			anyPNG: true,
 		},
 		{
-			// O macOS devolve o caminho com o acento decomposto (NFD: "o" mais
-			// U+0301). O nome vai em NFD aqui, como o Finder o entrega, para a
-			// comparação ser exata; o produto não normaliza nada.
 			name: "arquivo copiado suprime a imagem",
 			fill: func(pb objc.ID) {
 				fillPasteboardWithFile(pb, "/Users/g/Relatório mensal.pdf", true)

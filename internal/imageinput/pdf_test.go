@@ -13,11 +13,6 @@ import (
 
 const minimalPDFTextChunkSize = 80
 
-// buildMinimalPDF assembles a tiny, single-page PDF whose content stream draws
-// the given text. It computes a real cross-reference table and trailer so a
-// pure-Go PDF parser (ledongthuc/pdf) accepts it. Generating the fixture in-test
-// keeps the repo free of opaque binary blobs while still exercising the real
-// text-extraction path on real PDF bytes.
 func buildMinimalPDF(text string) []byte {
 	var buf bytes.Buffer
 	offsets := make([]int, 0, 8)
@@ -25,23 +20,23 @@ func buildMinimalPDF(text string) []byte {
 
 	buf.WriteString("%PDF-1.4\n")
 
-	startObj() // object 1: catalog
+	startObj()
 	buf.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
 
-	startObj() // object 2: page tree
+	startObj()
 	buf.WriteString("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
 
 	pageHeight := minimalPDFPageHeight(text)
-	startObj() // object 3: page
+	startObj()
 	buf.WriteString("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 " + strconv.Itoa(pageHeight) + "] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n")
 
 	content := minimalPDFTextContent(text, pageHeight-92)
-	startObj() // object 4: content stream
+	startObj()
 	buf.WriteString("4 0 obj\n<< /Length " + strconv.Itoa(len(content)) + " >>\nstream\n")
 	buf.WriteString(content)
 	buf.WriteString("\nendstream\nendobj\n")
 
-	startObj() // object 5: font
+	startObj()
 	buf.WriteString("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
 
 	xrefStart := buf.Len()
@@ -146,9 +141,6 @@ func TestLoadDocumentTextExtraction(t *testing.T) {
 	}
 }
 
-// A .pdf-named file that is not actually a PDF must be rejected with a clear
-// error rather than silently treated as a document (extension is never trusted
-// over magic bytes).
 func TestLoadDocumentRejectsFakePDF(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "fake.pdf"), []byte("this is plainly not a PDF document"), 0o644); err != nil {
@@ -188,8 +180,6 @@ func TestLoadDocumentRejectsNonRegular(t *testing.T) {
 	}
 }
 
-// The per-document byte cap is enforced before parsing, mirroring the image cap,
-// so an unbounded file never reaches the parser or a provider.
 func TestLoadDocumentOversizeRejected(t *testing.T) {
 	root := t.TempDir()
 	big := make([]byte, MaxDocumentBytes+1)
@@ -206,11 +196,8 @@ func TestLoadDocumentOversizeRejected(t *testing.T) {
 	}
 }
 
-// Extracted text longer than the cap is truncated (with a marker) rather than
-// rejected: a large but valid spec/doc should still be partially usable.
 func TestLoadDocumentTruncatesLongText(t *testing.T) {
 	root := t.TempDir()
-	// Many short lines so the *extracted text* (not the file) exceeds the cap.
 	var body strings.Builder
 	line := "The quick brown fox jumps over the lazy dog. "
 	for body.Len() < MaxDocumentTextBytes+65536 {
@@ -234,16 +221,11 @@ func TestLoadDocumentTruncatesLongText(t *testing.T) {
 	}
 }
 
-// A PDF with no extractable text layer and no rasterization/OCR available must
-// surface the explicit "no extractable text" message, never a silent empty
-// success.
 func TestLoadDocumentNoTextNoRaster(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "scan.pdf"), buildEmptyTextPDF(), 0o644); err != nil {
 		t.Fatalf("write scan: %v", err)
 	}
-	// Force the pure-Go path with no external rasterizer so the no-text branch is
-	// deterministic regardless of what is installed on the test host.
 	_, err := LoadDocument("scan.pdf", root, DocumentOptions{disableExternalTools: true})
 	if err == nil {
 		t.Fatal("expected an error for a PDF with no extractable text and no raster")
@@ -256,8 +238,6 @@ func TestLoadDocumentNoTextNoRaster(t *testing.T) {
 	}
 }
 
-// buildEmptyTextPDF is a valid single-page PDF with an empty content stream:
-// structurally a PDF, but with no text layer to extract.
 func buildEmptyTextPDF() []byte {
 	var buf bytes.Buffer
 	offsets := make([]int, 0, 8)
@@ -285,8 +265,6 @@ func buildEmptyTextPDF() []byte {
 	return buf.Bytes()
 }
 
-// Malformed PDF bytes that pass the header check but break the parser must be
-// turned into a clean error, never a panic that escapes the package.
 func TestLoadDocumentMalformedDoesNotPanic(t *testing.T) {
 	root := t.TempDir()
 	bad := []byte("%PDF-1.4\nthis header is valid but the body and xref are garbage\nstartxref\n9\n%%EOF\n")
@@ -299,8 +277,6 @@ func TestLoadDocumentMalformedDoesNotPanic(t *testing.T) {
 	}
 }
 
-// When the external poppler tools are absent (or disabled), extraction falls
-// back to the pure-Go text path and still succeeds; absence is never an error.
 func TestLoadDocumentFallsBackToPureGo(t *testing.T) {
 	root := t.TempDir()
 	want := "Pure Go fallback text"
@@ -316,8 +292,6 @@ func TestLoadDocumentFallsBackToPureGo(t *testing.T) {
 	}
 }
 
-// Vision-mode extraction without an available rasterizer must not error: it
-// degrades to the text layer (a vision model can still read the text block).
 func TestLoadDocumentVisionWithoutRasterizerUsesText(t *testing.T) {
 	root := t.TempDir()
 	want := "Vision degrade to text"
@@ -336,11 +310,7 @@ func TestLoadDocumentVisionWithoutRasterizerUsesText(t *testing.T) {
 	}
 }
 
-// capDocumentText must keep the final payload (text + marker) at or under the
-// advertised cap: the marker is counted against MaxDocumentTextBytes, not added
-// on top of it.
 func TestCapDocumentTextRespectsCap(t *testing.T) {
-	// Text comfortably over the cap so truncation triggers.
 	over := strings.Repeat("a", MaxDocumentTextBytes+1024)
 	got, truncated := capDocumentText(over)
 	if !truncated {
@@ -353,7 +323,6 @@ func TestCapDocumentTextRespectsCap(t *testing.T) {
 		t.Fatal("capped text should end with the truncation marker")
 	}
 
-	// At-or-under the cap is returned unchanged with no marker.
 	under := strings.Repeat("b", MaxDocumentTextBytes)
 	got, truncated = capDocumentText(under)
 	if truncated {
@@ -364,11 +333,6 @@ func TestCapDocumentTextRespectsCap(t *testing.T) {
 	}
 }
 
-// capDocumentText must back up to a rune boundary when the cut lands inside
-// a multi-byte rune, and must treat invalid bytes exactly like valid ones
-// (any non-continuation byte is a boundary). These expectations are
-// hand-derived from the cut arithmetic, so they pin the byte-exact output
-// across implementation changes (manual bit test vs unicode/utf8).
 func TestCapDocumentTextRuneBoundaries(t *testing.T) {
 	cut := MaxDocumentTextBytes - len(documentTruncatedMarker)
 	cases := []struct {
@@ -427,9 +391,6 @@ func TestCapDocumentTextRuneBoundaries(t *testing.T) {
 	}
 }
 
-// pdfPageCount must report the real page count from PDF bytes (this is what
-// backs Document.Pages on the poppler text path, where pdftotext gives no count)
-// and must return 0 -- not panic -- on garbage.
 func TestPDFPageCount(t *testing.T) {
 	if got := pdfPageCount(buildMinimalPDF("one page")); got != 1 {
 		t.Fatalf("pdfPageCount = %d, want 1", got)
@@ -439,19 +400,14 @@ func TestPDFPageCount(t *testing.T) {
 	}
 }
 
-// LooksLikeDocumentFile sniffs PDF content by magic bytes, so a real PDF with no
-// ".pdf" extension is still recognized while a non-PDF (even named .pdf) is not.
 func TestLooksLikeDocumentFile(t *testing.T) {
 	root := t.TempDir()
-	// A real PDF named without a .pdf extension.
 	if err := os.WriteFile(filepath.Join(root, "spec"), buildMinimalPDF("hi"), 0o644); err != nil {
 		t.Fatalf("write pdf: %v", err)
 	}
-	// A non-PDF named with a .pdf extension.
 	if err := os.WriteFile(filepath.Join(root, "fake.pdf"), []byte("not a pdf"), 0o644); err != nil {
 		t.Fatalf("write fake: %v", err)
 	}
-	// A directory must not be treated as a document.
 	if err := os.Mkdir(filepath.Join(root, "adir"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}

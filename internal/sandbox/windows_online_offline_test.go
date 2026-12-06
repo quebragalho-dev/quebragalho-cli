@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// windowsRuntimeTokenSIDs is the per-mode restricting-SID composer: both modes
-// keep the write-capability SIDs (write-jail), deny additionally carries the
-// offline-marker SID the WFP block filter matches.
 func TestWindowsRuntimeTokenSIDs(t *testing.T) {
 	caps := []string{"S-1-write-a", "S-1-write-b"}
 	offline := "S-1-offline"
@@ -21,8 +18,6 @@ func TestWindowsRuntimeTokenSIDs(t *testing.T) {
 	if containsString(allow, offline) {
 		t.Errorf("allow token must NOT carry the offline-marker SID: %v", allow)
 	}
-	// Both modes keep the write-capability SIDs — the workspace write-jail holds
-	// either way.
 	for _, mode := range []NetworkMode{NetworkDeny, NetworkAllow} {
 		got := windowsRuntimeTokenSIDs(caps, offline, mode)
 		for _, c := range caps {
@@ -33,8 +28,6 @@ func TestWindowsRuntimeTokenSIDs(t *testing.T) {
 	}
 }
 
-// The provisioned infrastructure is identical for allow and deny configs, so one
-// setup serves both modes (and its fingerprint is stable across modes).
 func TestBuildWindowsNetworkInfraPlanIsModeIndependent(t *testing.T) {
 	home := t.TempDir()
 	mk := func(mode NetworkMode) WindowsSandboxCommandConfig {
@@ -64,7 +57,6 @@ func TestBuildWindowsNetworkInfraPlanIsModeIndependent(t *testing.T) {
 	if denyHash != allowHash || denyHash == "" {
 		t.Fatalf("infra hash must be identical across modes: deny=%q allow=%q", denyHash, allowHash)
 	}
-	// The plan is scoped to the offline-marker SID, never the write-capability SIDs.
 	offline, err := WindowsOfflineMarkerSID(home)
 	if err != nil {
 		t.Fatalf("offline SID: %v", err)
@@ -74,8 +66,6 @@ func TestBuildWindowsNetworkInfraPlanIsModeIndependent(t *testing.T) {
 	}
 }
 
-// A pre-existing schema-1 capability file (no Offline SID) is upgraded in place:
-// an Offline SID is minted and persisted, idempotently.
 func TestLoadOrCreateWindowsCapabilitySIDsUpgradesOffline(t *testing.T) {
 	home := t.TempDir()
 	legacy := WindowsCapabilitySIDs{SchemaVersion: 1, ReadOnly: "S-1-ro"}
@@ -96,7 +86,6 @@ func TestLoadOrCreateWindowsCapabilitySIDsUpgradesOffline(t *testing.T) {
 	if caps.ReadOnly != "S-1-ro" {
 		t.Errorf("upgrade must preserve existing ReadOnly SID, got %q", caps.ReadOnly)
 	}
-	// Idempotent: reload returns the same persisted Offline SID.
 	again, err := LoadOrCreateWindowsCapabilitySIDs(home)
 	if err != nil {
 		t.Fatalf("reload: %v", err)

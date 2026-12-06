@@ -11,22 +11,6 @@ import (
 	"time"
 )
 
-// A FORMATTER THAT RUNS OUT OF TIME MUST NOT LOOK LIKE ONE THAT SUCCEEDED.
-//
-// Every other way format-on-write falls back is a standing fact about the
-// environment: the toggle is off, the extension has no formatter, the binary is
-// not installed. Those are silent because nothing is wrong. A deadline firing is
-// different: formatting was configured, available and expected, and the file was
-// written unformatted anyway because the machine was slow. Silent, the caller
-// believes it wrote canonical style and learns otherwise from a CI format check
-// it cannot see, which is the failure this feature exists to prevent.
-//
-// THE DEADLINE IS SHRUNK RATHER THAN THE FORMATTER SLOWED. A formatter that
-// really sleeps has to be killed, and on Windows the batch file that hosts the
-// sleep leaves the sleeping grandchild holding the working directory, so the
-// test then fails in TempDir cleanup rather than on anything it asserts. An
-// expired budget against an ordinary fast formatter reaches the same branch by
-// the same route, deterministically and in microseconds.
 func TestFormatOnWriteReportsATimeout(t *testing.T) {
 	formatter := installFakeFormatter(t, ".fastfmt", "fastfmt", succeedingFormatterScript())
 	shortenFormatOnWriteTimeout(t, time.Nanosecond)
@@ -54,8 +38,6 @@ func TestFormatOnWriteReportsATimeout(t *testing.T) {
 	}
 }
 
-// And the same formatter inside its budget says nothing at all, or the notice
-// above would be reporting the deadline rather than the miss.
 func TestFormatOnWriteStaysQuietWhenTheFormatterFinishes(t *testing.T) {
 	installFakeFormatter(t, ".fastfmt", "fastfmt", succeedingFormatterScript())
 	t.Setenv("QG_FORMAT_ON_WRITE", "1")
@@ -75,9 +57,6 @@ func TestFormatOnWriteStaysQuietWhenTheFormatterFinishes(t *testing.T) {
 	}
 }
 
-// The caller cancelling is not this notice's business: that run is already
-// being reported as cancelled, and saying the formatter was too slow on top of
-// it would be wrong about why.
 func TestFormatOnWriteStaysQuietWhenTheCallerCancels(t *testing.T) {
 	installFakeFormatter(t, ".fastfmt", "fastfmt", succeedingFormatterScript())
 	t.Setenv("QG_FORMAT_ON_WRITE", "1")
@@ -103,9 +82,6 @@ func TestFormatOnWriteStaysQuietWhenTheCallerCancels(t *testing.T) {
 	}
 }
 
-// A formatter that runs and refuses the file is also not a timeout. It usually
-// means content it could not parse, which the write does not promise to fix,
-// and reporting it as a slow machine would be wrong about the cause.
 func TestFormatOnWriteStaysQuietWhenTheFormatterFails(t *testing.T) {
 	installFakeFormatter(t, ".failfmt", "failfmt", failingFormatterScript())
 	t.Setenv("QG_FORMAT_ON_WRITE", "1")
@@ -125,8 +101,6 @@ func TestFormatOnWriteStaysQuietWhenTheFormatterFails(t *testing.T) {
 	}
 }
 
-// installFakeFormatter puts a formatter on PATH and registers it in the command
-// table for the test's duration, returning the binary name the notice carries.
 func installFakeFormatter(t *testing.T, extension, name, script string) string {
 	t.Helper()
 	binaryName := name + formatterScriptExtension()
@@ -169,7 +143,6 @@ func failingFormatterScript() string {
 	return "#!/bin/sh\nexit 3\n"
 }
 
-// shortenFormatOnWriteTimeout narrows the production deadline for one test.
 func shortenFormatOnWriteTimeout(t *testing.T, timeout time.Duration) {
 	t.Helper()
 	previous := formatOnWriteTimeout
@@ -177,14 +150,6 @@ func shortenFormatOnWriteTimeout(t *testing.T, timeout time.Duration) {
 	t.Cleanup(func() { formatOnWriteTimeout = previous })
 }
 
-// A FAILED FORMATTER MUST NOT LEAVE THE FILE HALF-REWRITTEN.
-//
-// These commands edit in place, so one killed by the deadline, killed by the
-// caller, or exiting partway through its own rewrite can leave the target
-// truncated: neither the input nor the output. Returning the written bytes on
-// top of that would leave the tracker baseline and the diff preview describing
-// a file that is not on disk, and the next edit would compare against content
-// the file does not have.
 func TestFormatOnWriteRestoresTheFileWhenTheFormatterFails(t *testing.T) {
 	installFakeFormatter(t, ".clobberfmt", "clobberfmt", clobberingFormatterScript())
 	t.Setenv("QG_FORMAT_ON_WRITE", "1")
@@ -213,8 +178,6 @@ func TestFormatOnWriteRestoresTheFileWhenTheFormatterFails(t *testing.T) {
 	}
 }
 
-// And the same for a run cut off by the deadline, which is the case the notice
-// already covers: the disclosure and the file have to agree.
 func TestFormatOnWriteRestoresTheFileOnTimeout(t *testing.T) {
 	installFakeFormatter(t, ".clobberfmt", "clobberfmt", clobberingFormatterScript())
 	shortenFormatOnWriteTimeout(t, time.Nanosecond)
@@ -244,8 +207,6 @@ func TestFormatOnWriteRestoresTheFileOnTimeout(t *testing.T) {
 	}
 }
 
-// clobberingFormatterScript truncates the file it is handed and then fails, the
-// way an interrupted in-place formatter leaves a partial rewrite.
 func clobberingFormatterScript() string {
 	if runtime.GOOS == "windows" {
 		return "@echo off\r\necho CLOBBERED> %1\r\nexit /b 3\r\n"
@@ -253,12 +214,6 @@ func clobberingFormatterScript() string {
 	return "#!/bin/sh\necho CLOBBERED > \"$1\"\nexit 3\n"
 }
 
-// requireFormatterClobbers proves the fixture really does damage the file it is
-// handed, on a throwaway copy.
-//
-// It cannot be checked on the real target: restoration is the behaviour under
-// test, so when it works the evidence is gone, and asserting on the target
-// afterwards would either pass vacuously or report the opposite of what it saw.
 func requireFormatterClobbers(t *testing.T, written string) {
 	t.Helper()
 	probe := filepath.Join(t.TempDir(), "probe.clobberfmt")

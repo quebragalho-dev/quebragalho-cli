@@ -8,15 +8,6 @@ import (
 	"testing"
 )
 
-// file_links_blocked_test.go é a regressão do achado #1 da auditoria: um
-// Ctrl/Cmd+clique num link de transcript nunca pode entregar um executável ou
-// lançador ao visualizador do SO (no macOS o `open` executa .command no
-// Terminal, no Linux o xdg-open despacha .desktop, no Windows o rundll32
-// executa .exe/.bat/.lnk). A recusa vira fileLinkOpenFailedMsg — o mesmo
-// caminho de aviso curto em português que uma abertura com falha já usa — e o
-// opener nunca roda.
-
-// recordFileLinkOpener troca o opener por um falso que só anota os caminhos.
 func recordFileLinkOpener(t *testing.T) *[]string {
 	t.Helper()
 	var opened []string
@@ -69,9 +60,6 @@ func TestFileLinkOpenCmdRefusesExecutablesAndLaunchers(t *testing.T) {
 		filepath.Join("Foo.APP", "x"), // bundle macOS: o dir conta pelo nome
 		filepath.Join("coisa.app", "Contents", "MacOS", "x"),
 	}
-	// .bat/.cmd/.ps1/.vbs/.js/.py e cia saíram da lista comum: só o ramo
-	// windows os bloqueia (viram código legítimo no macOS/Linux), cobertos
-	// em TestFileLinkWindowsOnlyExtsBlockedOnWindows.
 	opened := recordFileLinkOpener(t)
 	for _, name := range dangerous {
 		path := name
@@ -108,11 +96,6 @@ func TestFileLinkOpenCmdAllowsOrdinaryFiles(t *testing.T) {
 	}
 }
 
-// file_links symlink: o nome do link (foto.png) é inocente, o alvo não. A
-// checagem resolve o alvo com EvalSymlinks e aplica a denylist e o walk de
-// .app ao link E ao alvo; o exec-bit continua lido no alvo (Unix). No
-// Windows — onde o exec-bit não existe — qualquer alvo perigoso atrás de um
-// nome inocente passava e abria no rundll32.
 func TestFileLinkOpenCmdRefusesSymlinkToDangerousTarget(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("criar symlink exige privilégio no Windows; o ramo windows roda em fileLinkBlockedReasonForGOOS")
@@ -134,9 +117,6 @@ func TestFileLinkOpenCmdRefusesSymlinkToDangerousTarget(t *testing.T) {
 		"foto-command.png": commandTarget, // .command 0644 atrás de .png
 		"foto-desktop.png": desktopTarget, // .desktop 0644 atrás de .png
 	}
-	// Binário +x sem extensão perigosa: o exec-bit é regra só do Unix (no
-	// Windows ele não existe e o alvo sem extensão não está na denylist),
-	// então o ramo windows permite e o ramo Unix recusa pelo alvo resolvido.
 	binLink := filepath.Join(dir, "foto-bin.png")
 	for name, target := range links {
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
@@ -158,13 +138,13 @@ func TestFileLinkOpenCmdRefusesSymlinkToDangerousTarget(t *testing.T) {
 			t.Errorf("ramo windows: fileLinkBlockedReasonForGOOS(%q) = nil (alvo %q), want recusa", name, links[name])
 		}
 	}
-	// Binário +x: recusa no Unix pelo bit do ALVO resolvido...
+	// Binário +x: recusa no Unix pelo bit do ALVO resolvido.
 	if msg := execCmd(fileLinkOpenCmd(binLink)); msg == nil {
 		t.Error("fileLinkOpenCmd(foto-bin.png) abriu binário +x, want recusa")
 	} else if failed, ok := msg.(fileLinkOpenFailedMsg); !ok || !strings.Contains(failed.err.Error(), "segurança") {
 		t.Errorf("fileLinkOpenCmd(foto-bin.png) = %#v, want aviso em português", msg)
 	}
-	// ...e permite no ramo windows (sem exec-bit lá; alvo sem extensão
+	// ...e permite no ramo windows (sem exec-bit lá: alvo sem extensão
 	// denylisted não é suspeito para o rundll32 por este gate).
 	if err := fileLinkBlockedReasonForGOOS("windows", binLink); err != nil {
 		t.Errorf("ramo windows: foto-bin.png recusado (%v), want permitir (exec-bit é só Unix)", err)
@@ -174,10 +154,6 @@ func TestFileLinkOpenCmdRefusesSymlinkToDangerousTarget(t *testing.T) {
 	}
 }
 
-// NTFS ADS: "x.exe::$DATA" e "x.exe:stream" viravam ".exe::$data" e
-// escapavam da denylist. Os casos divididos ($DATA vs stream nomeado,
-// maiúscula, .bat) provam que a normalização roda ANTES do match: sem o
-// corte no ':', nenhuma dessas grafias igualaria a entrada da lista.
 func TestFileLinkWindowsADSStreamBlocked(t *testing.T) {
 	dir := t.TempDir()
 	streams := []string{
@@ -192,13 +168,9 @@ func TestFileLinkWindowsADSStreamBlocked(t *testing.T) {
 			t.Errorf("ramo windows: fileLinkBlockedReasonForGOOS(%q) = nil, want recusa", name)
 		}
 	}
-	// Grafia Windows com drive e barras invertidas, resolvida no host Linux.
 	if err := fileLinkBlockedReasonForGOOS("windows", `C:\Users\qg\x.exe::$DATA`); err == nil {
 		t.Error(`ramo windows: C:\Users\qg\x.exe::$DATA = nil, want recusa`)
 	}
-	// Drive-relativo sem separador após o drive (C:foo): o ':' do drive
-	// não é ADS e não pode engolir o nome — o corte de stream procura
-	// depois da letra do drive.
 	for _, name := range []string{`C:foo.exe::$DATA`, `C:foo.exe:stream`, `C:foo.exe`, `C:evil.bat:stream`} {
 		if err := fileLinkBlockedReasonForGOOS("windows", name); err == nil {
 			t.Errorf("ramo windows: fileLinkBlockedReasonForGOOS(%q) = nil, want recusa", name)
@@ -207,15 +179,11 @@ func TestFileLinkWindowsADSStreamBlocked(t *testing.T) {
 	if err := fileLinkBlockedReasonForGOOS("windows", `C:\Windows\System32\cmd.exe`); err == nil {
 		t.Error(`ramo windows: cmd.exe com drive = nil, want recusa`)
 	}
-	// A letra do drive sozinha não é extensão e não pode bloquear.
 	if err := fileLinkBlockedReasonForGOOS("windows", `C:`); err != nil {
 		t.Errorf(`ramo windows: "C:" recusado (%v), want permitir`, err)
 	}
 }
 
-// Divisão por GOOS num único gate injetável: só o ramo windows bloqueia
-// script/código (.js .py .ps1 .bat ...); no macOS e no Linux são código
-// legítimo que abre no editor. .jar continua comum (bloqueado nos 3).
 func TestFileLinkWindowsOnlyExtsBlockedOnWindows(t *testing.T) {
 	dir := t.TempDir()
 	scripts := []string{
@@ -240,8 +208,6 @@ func TestFileLinkWindowsOnlyExtsBlockedOnWindows(t *testing.T) {
 	}
 }
 
-// Ponta a ponta no Unix: um .js 0644 abre normalmente (é código legítimo),
-// o opener recebe o caminho e nenhuma recusa aparece.
 func TestFileLinkScriptOpensNormallyOnUnix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no Windows .js é bloqueado; os ramos darwin/linux rodam em TestFileLinkWindowsOnlyExtsBlockedOnWindows")

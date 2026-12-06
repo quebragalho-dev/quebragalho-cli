@@ -13,10 +13,6 @@ import (
 
 var markerPattern = regexp.MustCompile(`msg-\d+`)
 
-// sizeLimitedSummarizer returns a context-limit error when the rendered
-// transcript carries more than maxMarkers messages, and otherwise "summarizes"
-// by echoing the message markers it saw — so a successful summary records exactly
-// which messages it covered.
 type sizeLimitedSummarizer struct {
 	maxMarkers int
 	calls      int32
@@ -51,9 +47,6 @@ func (p *errorSummarizer) StreamCompletion(_ context.Context, _ qgruntime.Comple
 	return ch, nil
 }
 
-// compressingSummarizer fails on more than maxMarkers messages but returns a
-// SHORT marker-free summary, so two partial summaries combine into something that
-// fits — modelling real summarization that shrinks its input.
 type compressingSummarizer struct {
 	maxMarkers int
 	calls      int32
@@ -85,8 +78,6 @@ func TestSummarizeWithFallbackReSummarizesPartialsIntoOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("summarizeWithPlanner failed: %v", err)
 	}
-	// The two chunk summaries ("S" / "S") are re-summarized into ONE unit, not
-	// returned as the joined "S\n\nS" blob — so a later compaction can shrink it.
 	if strings.Contains(summary, "\n\n") {
 		t.Fatalf("expected a single re-summarized result, got a joined blob: %q", summary)
 	}
@@ -101,8 +92,6 @@ func TestSummarizeWithFallbackChunksOnContextLimit(t *testing.T) {
 	for i := range messages {
 		messages[i] = qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: fmt.Sprintf("msg-%d some content", i)}
 	}
-	// The summarizer can only handle 2 messages per call, so the 8-message slice
-	// must be split recursively until each chunk fits.
 	provider := &sizeLimitedSummarizer{maxMarkers: 2}
 
 	summary, err := summarizeWithPlanner(context.Background(), provider, messages, nil, newContextPlanner(contextPlannerConfig{}), nil)
@@ -134,7 +123,6 @@ func TestSummarizeWithFallbackPropagatesNonContextErrors(t *testing.T) {
 }
 
 func TestSummarizeWithFallbackSingleMessageContextLimitSurfaces(t *testing.T) {
-	// A single message that still won't fit can't be split further → error surfaces.
 	provider := &sizeLimitedSummarizer{maxMarkers: 0}
 	_, err := summarizeWithPlanner(context.Background(), provider, []qgruntime.Message{
 		{Role: qgruntime.MessageRoleUser, Content: "msg-0 too big"},
@@ -144,8 +132,6 @@ func TestSummarizeWithFallbackSingleMessageContextLimitSurfaces(t *testing.T) {
 	}
 }
 
-// usageReportingSummarizer emits a usage event so a test can assert the
-// summarizer's token cost is forwarded to OnUsage.
 type usageReportingSummarizer struct{}
 
 func (usageReportingSummarizer) StreamCompletion(_ context.Context, _ qgruntime.CompletionRequest) (<-chan qgruntime.StreamEvent, error) {
@@ -157,8 +143,6 @@ func (usageReportingSummarizer) StreamCompletion(_ context.Context, _ qgruntime.
 }
 
 func TestSummarizeForwardsUsageButNotText(t *testing.T) {
-	// Compaction must stay invisible to the user (no OnText), but its token cost
-	// MUST be counted, so OnUsage has to fire for the summarizer call.
 	var got qgruntime.Usage
 	var calls int
 	summary, err := summarizeWithPlanner(context.Background(), usageReportingSummarizer{}, []qgruntime.Message{

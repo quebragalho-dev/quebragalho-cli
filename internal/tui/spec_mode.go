@@ -19,9 +19,6 @@ func (m model) handleSpecCommand(task string) (tea.Model, tea.Cmd) {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Usage: /spec <task>"})
 		return m, nil
 	}
-	// m.exiting guards the post-Ctrl+C flush window: starting a run there would
-	// let the deferred tea.Quit kill it mid-flight and orphan its checkpoints —
-	// the same gate handleSubmit applies to plain prompts.
 	if m.pending || m.exiting {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendError, text: "Cannot start spec mode while a run is active."})
 		return m, nil
@@ -30,9 +27,6 @@ func (m model) handleSpecCommand(task string) (tea.Model, tea.Cmd) {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Review the pending spec before drafting another one."})
 		return m, nil
 	}
-	// Same reason /resume is refused: the compaction result replaces
-	// activeSession and the transcript wholesale when it lands, so it would
-	// overwrite the draft session created below.
 	if m.compactInFlight {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Spec\nCompactação em andamento. Tente de novo quando ela terminar."})
 		return m, nil
@@ -214,10 +208,6 @@ func (m model) approveSpecReview() (tea.Model, tea.Cmd) {
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Spec approved. Starting implementation session " + impl.SessionID + "."})
 	runCtx, cancel := context.WithCancel(m.ctx)
 	m = m.beginRun(cancel)
-	// Seed the streaming-text fade state for the spec-impl run. The normal
-	// launchPrompt path lets the first agentTextMsg do this; the spec-impl path
-	// calls runAgent directly, so we seed explicitly. The first incoming delta
-	// will re-stamp the in-progress entry and the fade will start naturally.
 	m.resetStreamingFade()
 	m.fadeActive = true
 	return m, tea.Batch(m.runAgent(m.activeRunID, runCtx, prompt, nil), m.spinner.Tick)
@@ -259,9 +249,6 @@ func cloneToolRegistry(registry *tools.Registry) *tools.Registry {
 	return registry.Clone()
 }
 
-// renderFocusedSpecReviewPrompt draws the spec-review gate in the shared card
-// language (badge + body + key chips) with line borders. Key handling lives
-// in handleSpecReviewKey, unchanged.
 func renderFocusedSpecReviewPrompt(review pendingSpecReviewPrompt, width int) string {
 	fill := qgTheme.onPanel
 	actions := qgTheme.badge.Render(" [a] approve ") +

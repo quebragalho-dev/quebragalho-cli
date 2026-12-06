@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// A stream that ends cleanly (EOF) after partial text, WITHOUT [DONE] and
-// without any finish_reason, is a truncated transport — not a complete
-// answer. It must surface a retryable error and never a Done.
 func TestStreamCleanEOFAfterPartialIsTransportError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"content":"PARCIAL"}}]}`)
@@ -45,7 +42,6 @@ func TestStreamCleanEOFAfterPartialIsTransportError(t *testing.T) {
 	}
 }
 
-// EOF before any byte is the same truncation, with nothing streamed yet.
 func TestStreamEOFBeforeAnyByteIsTransportError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(server.Close)
@@ -68,8 +64,6 @@ func TestStreamEOFBeforeAnyByteIsTransportError(t *testing.T) {
 	}
 }
 
-// A finish_reason of length without [DONE]: the model stopped on the token
-// budget — a legitimate, complete (if model-truncated) answer. No error.
 func TestStreamLengthFinishWithoutDoneSucceeds(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"content":"cut by budget"},"finish_reason":"length"}]}`)
@@ -89,7 +83,6 @@ func TestStreamLengthFinishWithoutDoneSucceeds(t *testing.T) {
 	}
 }
 
-// A finish_reason of content_filter without [DONE]: same legitimate end.
 func TestStreamContentFilterFinishWithoutDoneSucceeds(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"content":"partial"},"finish_reason":"content_filter"}]}`)
@@ -106,8 +99,6 @@ func TestStreamContentFilterFinishWithoutDoneSucceeds(t *testing.T) {
 	}
 }
 
-// A finish_reason of tool_calls without [DONE]: a complete tool-call turn ends
-// legitimately; the tool call closes exactly once and no error fires.
 func TestStreamToolCallsFinishWithoutDoneSucceeds(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":""}}]}}]}`)
@@ -132,10 +123,6 @@ func TestStreamToolCallsFinishWithoutDoneSucceeds(t *testing.T) {
 	}
 }
 
-// A tool-call stream cut by clean EOF mid-arguments, WITHOUT finish_reason and
-// WITHOUT [DONE]: truncated. The partial call is closed (so nothing dangles),
-// an error ends the stream, and Done never fires — so the agent retries the
-// whole turn instead of executing a half-written tool call.
 func TestStreamToolCallTruncatedByCleanEOFErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}`)
@@ -158,7 +145,6 @@ func TestStreamToolCallTruncatedByCleanEOFErrors(t *testing.T) {
 	}
 }
 
-// A finish_reason without [DONE] is a legitimate end: no error, Done emitted.
 func TestStreamFinishReasonWithoutDoneSucceeds(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"content":"complete"}}]}`)
@@ -179,7 +165,6 @@ func TestStreamFinishReasonWithoutDoneSucceeds(t *testing.T) {
 	}
 }
 
-// [DONE] without finish_reason is a legitimate end: no error, Done emitted.
 func TestStreamDoneWithoutFinishReasonSucceeds(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeSSE(w, `{"choices":[{"delta":{"content":"complete"}}]}`)

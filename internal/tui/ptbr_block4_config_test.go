@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// /config sem argumento abre o painel único de configurações em português.
 func TestPTBRConfigCommand(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "muse-spark-1.3-contributor", ProviderName: "qg"})
 	m.input.SetValue("/config")
@@ -34,7 +33,6 @@ func TestPTBRConfigCommand(t *testing.T) {
 		}
 	}
 
-	// Os dois ramos de escrita continuam falando português.
 	if _, text := m.handleConfigCommand("recaps on"); !strings.Contains(text, "recaps: ativado") {
 		t.Fatalf("recaps on wrong:\n%s", text)
 	}

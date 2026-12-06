@@ -19,11 +19,6 @@ func (escalationStubProvider) StreamCompletion(context.Context, qgruntime.Comple
 	return ch, nil
 }
 
-// THE ESCALATED PROFILE IS THE RUN'S PROFILE WITH THE MODEL REPLACED.
-//
-// Everything else has to travel: the base URL, the credential and the headers.
-// Building a bare profile with only the model set would escalate onto an
-// unauthenticated endpoint, and the failure would look like a provider outage.
 func TestEscalationSwitchersKeepTheProfileAndReplaceOnlyTheModel(t *testing.T) {
 	profile := config.ProviderProfile{Name: "acme", Model: "small", BaseURL: "https://acme.test", APIKey: "sk-live"}
 	var asked config.ProviderProfile
@@ -45,12 +40,6 @@ func TestEscalationSwitchersKeepTheProfileAndReplaceOnlyTheModel(t *testing.T) {
 	}
 }
 
-// A (nil, nil) RETURN MEANS NO SWAP, AND MUST CHANGE NOTHING.
-//
-// The agent loop reassigns the provider only when it gets a non-nil one, so a nil
-// provider leaves the run on its current model. Anything the caller tracks
-// through onSwitch has to stay in step with that, or usage gets attributed to a
-// model the run never moved to.
 func TestEscalationSwitchersDoNotReportASwitchThatDidNotHappen(t *testing.T) {
 	switched := []string{}
 	switcher, _ := EscalationSwitchers(
@@ -70,7 +59,6 @@ func TestEscalationSwitchersDoNotReportASwitchThatDidNotHappen(t *testing.T) {
 	}
 }
 
-// An error reaches the loop, which records it and stays on the current model.
 func TestEscalationSwitchersReportProviderErrors(t *testing.T) {
 	want := errors.New("no credential for that model")
 	switched := []string{}
@@ -87,7 +75,6 @@ func TestEscalationSwitchersReportProviderErrors(t *testing.T) {
 	}
 }
 
-// And a real swap does report itself, or the caller's attribution never moves.
 func TestEscalationSwitchersReportARealSwitch(t *testing.T) {
 	switched := []string{}
 	switcher, _ := EscalationSwitchers(
@@ -105,11 +92,6 @@ func TestEscalationSwitchersReportARealSwitch(t *testing.T) {
 	}
 }
 
-// A RUN THAT STARTED ON THE DEFAULT ADAPTER STAYS ON IT.
-//
-// The session switcher is installed only when the run START is optimized, so
-// escalation cannot quietly change the transport underneath a session that never
-// had one.
 func TestEscalationSwitchersOmitTheSessionSwitcherForAnUnoptimizedStart(t *testing.T) {
 	_, sessionSwitcher := EscalationSwitchers(
 		config.ProviderProfile{Name: "acme", Model: "small"}, escalationStubProvider{},
@@ -121,7 +103,6 @@ func TestEscalationSwitchersOmitTheSessionSwitcherForAnUnoptimizedStart(t *testi
 	}
 }
 
-// No provider factory means no escalation rather than a switcher that panics.
 func TestEscalationSwitchersRequireAProviderFactory(t *testing.T) {
 	switcher, sessionSwitcher := EscalationSwitchers(config.ProviderProfile{}, escalationStubProvider{}, nil, nil)
 	if switcher != nil || sessionSwitcher != nil {

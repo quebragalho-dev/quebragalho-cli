@@ -8,11 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Table test: every (phase x event) fixes which stream transitions are legal.
-// Only toolDelta is restricted (a fragment needs a live tool call); every
-// other event is accepted in every phase, preserving the exact pre-machine
-// behavior (first delta from Idle, coalesced output, empty-turn end, cancel
-// with nothing streamed).
 func TestStreamPhaseTableAllCombinations(t *testing.T) {
 	allPhases := []StreamPhase{StreamIdle, StreamText, StreamReasoning, StreamTool, StreamClearPending}
 	allEvents := []StreamEv{
@@ -35,7 +30,6 @@ func TestStreamPhaseTableAllCombinations(t *testing.T) {
 			}
 		}
 	}
-	// String() must name every phase/event (padrão item 1).
 	for _, p := range allPhases {
 		if p.String() == "unknown" {
 			t.Errorf("phase %d has no String", int(p))
@@ -48,10 +42,6 @@ func TestStreamPhaseTableAllCombinations(t *testing.T) {
 	}
 }
 
-// Invariant walk: begin -> text -> reasoning -> toolStart -> toolDelta ->
-// clearThrottle -> clearFlush -> retryDiscard -> end -> begin, plus cancel
-// paths. After each step the fields must map to a valid phase and never to
-// an impossible mix (half tool triple, clear without run, live without run).
 func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	m := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
@@ -63,7 +53,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("initial state must be valid")
 	}
 
-	// begin: fresh run zeroes every twin, phase stays Idle until output.
 	m = m.beginRun(nil)
 	withFrozenClock(&m, t0)
 	if got := m.streamPhase(); got != StreamIdle {
@@ -74,7 +63,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 	}
 	rid := m.activeRunID
 
-	// text -> Text.
 	cmd, err := m.streamTransition(StreamEvText, streamArgs{delta: "hello"})
 	if err != nil {
 		t.Fatalf("text in idle: %v", err)
@@ -89,7 +77,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after text state must be valid")
 	}
 
-	// reasoning accumulates alongside text without moving the phase.
 	if _, err := m.streamTransition(StreamEvReasoning, streamArgs{delta: "hmm"}); err != nil {
 		t.Fatalf("reasoning in text: %v", err)
 	}
@@ -100,7 +87,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after reasoning state must be valid")
 	}
 
-	// toolStart -> Tool; live text survives the start (pre-machine parity).
 	if _, err := m.streamTransition(StreamEvToolStart, streamArgs{toolID: "c1", toolName: "write_file"}); err != nil {
 		t.Fatalf("toolStart in text: %v", err)
 	}
@@ -114,7 +100,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after toolStart state must be valid")
 	}
 
-	// toolDelta with a superseded id is dropped, never fed, no error.
 	before := m.streamCallDecoder
 	if cmd, err := m.streamTransition(StreamEvToolDelta, streamArgs{toolID: "old", fragment: "x"}); err != nil || cmd != nil {
 		t.Fatalf("superseded delta must drop silently, cmd=%v err=%v", cmd, err)
@@ -123,7 +108,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("superseded delta must not touch the decoder")
 	}
 
-	// Matching delta feeds the decoder and marks the call live.
 	if _, err := m.streamTransition(StreamEvToolDelta, streamArgs{toolID: "c1", fragment: `{"path":"a.go","content":"x`}); err != nil {
 		t.Fatalf("toolDelta in tool: %v", err)
 	}
@@ -134,7 +118,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after toolDelta state must be valid")
 	}
 
-	// text after tool drops the decoder tail, never merges it.
 	if _, err := m.streamTransition(StreamEvText, streamArgs{delta: "prose"}); err != nil {
 		t.Fatalf("text in tool: %v", err)
 	}
@@ -148,7 +131,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after tool->text state must be valid")
 	}
 
-	// Throttled newline -> ClearPending; flush inside the window is a no-op.
 	if _, err := m.streamTransition(StreamEvText, streamArgs{delta: "one\n"}); err != nil {
 		t.Fatalf("newline text: %v", err)
 	}
@@ -168,7 +150,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatalf("no-op flush must keep phase, got %s", got)
 	}
 
-	// Flush past the window fires ClearScreen and returns to Text.
 	withFrozenClock(&m, t0.Add(streamClearThrottle))
 	cmd, err = m.streamTransition(StreamEvClearFlush, streamArgs{})
 	if err != nil {
@@ -185,7 +166,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 	}
 	_ = rid
 
-	// retryDiscard drops text/tool/fade; reasoning survives.
 	if _, err := m.streamTransition(StreamEvRetryDiscard, streamArgs{}); err != nil {
 		t.Fatalf("retryDiscard: %v", err)
 	}
@@ -200,7 +180,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after discard state must be valid")
 	}
 
-	// end settles everything including the live estimate (the proven leak).
 	cmd, err = m.streamTransition(StreamEvEnd, streamArgs{})
 	if err != nil {
 		t.Fatalf("end: %v", err)
@@ -218,7 +197,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after end state must be valid")
 	}
 
-	// end with pending flushes the ClearScreen at stream end.
 	m2 := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
 	m2 = m2.beginRun(nil)
 	withFrozenClock(&m2, t0)
@@ -239,7 +217,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after end-with-pending state must be valid")
 	}
 
-	// cancel drops a pending clear silently and settles everything.
 	m3 := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
 	m3 = m3.beginRun(nil)
 	withFrozenClock(&m3, t0)
@@ -267,9 +244,6 @@ func TestStreamInvariantsAcrossEventSequence(t *testing.T) {
 	}
 }
 
-// execStreamCmd runs a command to completion with a generous failure-only
-// timeout (a deadlock guard, not synchronization: the scheduled flush below
-// is armed for ~1ms of real time).
 func execStreamCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
 	t.Helper()
 	if cmd == nil {
@@ -286,9 +260,6 @@ func execStreamCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
 	}
 }
 
-// Two throttled newlines in a row schedule exactly ONE deferred flush: the
-// first defers and arms the one-shot timer, the second coalesces onto it
-// without arming another. Kills the `if true` mutant on the pending guard.
 func TestStreamClearThrottleCoalescesScheduledFlush(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	m := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
@@ -299,8 +270,6 @@ func TestStreamClearThrottleCoalescesScheduledFlush(t *testing.T) {
 	updated, _ := m.Update(agentTextMsg{runID: rid, delta: "one\n"})
 	m = updated.(model)
 
-	// 99ms into the 100ms window: still throttled, but the armed flush fires
-	// after ~1ms of real time instead of the full window.
 	withFrozenClock(&m, t0.Add(99*time.Millisecond))
 	updated, cmd2 := m.Update(agentTextMsg{runID: rid, delta: "two\n"})
 	m = updated.(model)
@@ -323,8 +292,6 @@ func TestStreamClearThrottleCoalescesScheduledFlush(t *testing.T) {
 	}
 }
 
-// A toolDelta outside Tool is refused with an error while keeping state:
-// feeding it would dereference a nil decoder.
 func TestStreamIllegalToolDeltaRefused(t *testing.T) {
 	t0 := time.Unix(1_700_000_000, 0)
 	for _, setup := range []struct {
@@ -346,8 +313,6 @@ func TestStreamIllegalToolDeltaRefused(t *testing.T) {
 		}},
 		{"clearPending", func(t *testing.T, m *model) {
 			t.Helper()
-			// Direct transition calls bypass the Update throttle predicate,
-			// so stamp the clock with an immediate clear first.
 			if _, err := m.streamTransition(StreamEvText, streamArgs{delta: "one\n"}); err != nil {
 				t.Fatalf("setup text: %v", err)
 			}
@@ -384,9 +349,6 @@ func TestStreamIllegalToolDeltaRefused(t *testing.T) {
 	}
 }
 
-// validStreamState pins the impossible mixes and the one benign exception:
-// a set fade latch without line ages (spec-impl seed, terminal resize) is
-// legal — the renderer falls back to solid ink until the next delta reseeds.
 func TestStreamValidState(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-4.1"})
 	if !m.validStreamState() {

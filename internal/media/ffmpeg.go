@@ -25,9 +25,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 )
 
-// FFmpegVersion é o build estático fixado para todas as plataformas com
-// pacote próprio: ffmpeg 8.1.3 (build n8.1.3-27-g8dca1586f4 do BtbN,
-// variante LGPL — sem componentes GPL).
 const FFmpegVersion = "n8.1.3-27-g8dca1586f4"
 
 // ffmpegReleaseTag é o tag do GitHub onde os assets fixados moram. Os builds
@@ -37,8 +34,6 @@ const ffmpegReleaseTag = "autobuild-2026-10-31-12-59"
 
 const defaultFFmpegBaseURL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/" + ffmpegReleaseTag
 
-// defaultFFmpegMaxArchiveBytes limita o download do pacote (o maior asset
-// fixado tem ~168 MB; a folga cobre metadados do container).
 const defaultFFmpegMaxArchiveBytes = 256 << 20
 
 const defaultFFmpegTimeout = 10 * time.Minute
@@ -77,20 +72,11 @@ var ffmpegAssets = map[[2]string]FFmpegAsset{
 	},
 }
 
-// FFmpegAssetFor devolve os metadados do pacote fixado para goos/goarch.
-// macOS (e qualquer outro par sem pacote) devolve ok=false: lá vale só o
-// ffmpeg do sistema (brew install ffmpeg).
 func FFmpegAssetFor(goos, goarch string) (FFmpegAsset, bool) {
 	asset, ok := ffmpegAssets[[2]string{strings.TrimSpace(goos), strings.TrimSpace(goarch)}]
 	return asset, ok
 }
 
-// FFmpegMissingHint diz, em português, como instalar o ffmpeg na plataforma
-// pedida. A orientação é só a daquele sistema — listar os três de uma vez
-// confundia quem só precisa da sua — e o download gerenciado só aparece quando
-// existe pacote fixado (FFmpegAssetFor), o que exclui o macOS. A frase já vem
-// com o verbo da ação ("Instale com:", "Baixe com:") para quem a concatena só
-// precisar do contexto e do ponto final.
 func FFmpegMissingHint(goos, goarch string) string {
 	_, downloadable := FFmpegAssetFor(goos, goarch)
 	switch strings.TrimSpace(goos) {
@@ -114,8 +100,6 @@ func FFmpegMissingHint(goos, goarch string) string {
 	}
 }
 
-// DefaultFFmpegRoot devolve a pasta padrão do QG para o ffmpeg baixado:
-// <config do qg>/tools/ffmpeg, a mesma raiz dos outros componentes gerenciados.
 func DefaultFFmpegRoot() (string, error) {
 	userConfigDir, err := config.UserConfigDir()
 	if err != nil {
@@ -124,7 +108,6 @@ func DefaultFFmpegRoot() (string, error) {
 	return filepath.Join(userConfigDir, "qg", "tools", "ffmpeg"), nil
 }
 
-// FFmpegInstallOptions configura a instalação/reaproveitamento do ffmpeg.
 type FFmpegInstallOptions struct {
 	Root       string
 	HTTPClient *http.Client
@@ -137,13 +120,10 @@ type FFmpegInstallOptions struct {
 	Timeout        time.Duration
 }
 
-// managedFFmpegDir é o layout instalado: root/<versão>-<goos>-<goarch>/ com
-// ffmpeg(+ffprobe) e o marcador de instalação.
 func managedFFmpegDir(root, goos, goarch string) string {
 	return filepath.Join(root, fmt.Sprintf("%s-%s-%s", FFmpegVersion, goos, goarch))
 }
 
-// ffmpegExeName é o nome do binário dentro e fora do pacote.
 func ffmpegExeName(goos string) string {
 	if goos == "windows" {
 		return "ffmpeg.exe"
@@ -151,7 +131,6 @@ func ffmpegExeName(goos string) string {
 	return "ffmpeg"
 }
 
-// ffprobeExeName é o nome do binário de probe dentro e fora do pacote.
 func ffprobeExeName(goos string) string {
 	if goos == "windows" {
 		return "ffprobe.exe"
@@ -159,15 +138,11 @@ func ffprobeExeName(goos string) string {
 	return "ffprobe"
 }
 
-// FFmpegManagedPaths devolve os caminhos dos binários dentro de um root
-// gerenciado, sem verificar existência.
 func FFmpegManagedPaths(root, goos, goarch string) (ffmpegPath, ffprobePath string) {
 	dir := managedFFmpegDir(root, goos, goarch)
 	return filepath.Join(dir, ffmpegExeName(goos)), filepath.Join(dir, ffprobeExeName(goos))
 }
 
-// managedFFmpegInstalled diz se o root já tem o ffmpeg desta versão com os
-// dois binários executáveis.
 func managedFFmpegInstalled(root, goos, goarch string) bool {
 	dir := managedFFmpegDir(root, goos, goarch)
 	marker, err := os.ReadFile(filepath.Join(dir, ffmpegInstalledMarker))
@@ -189,15 +164,10 @@ func isExecutableFile(path string) bool {
 	return info.Mode().Perm()&0o111 != 0
 }
 
-// LookPathFFmpeg procura ffmpeg (e ffprobe, opcional) no PATH do sistema —
-// argumentos diretos, sem shell, então caminhos com espaço ou acento passam
-// intactos no Windows. Devolve ok=false quando não há ffmpeg no PATH.
-// VideoExtensions são os contêineres de vídeo anexáveis (quadros via ffmpeg).
 var VideoExtensions = map[string]bool{
 	".mov": true, ".mp4": true, ".webm": true, ".mkv": true, ".m4v": true,
 }
 
-// IsVideoPath diz se o caminho é um vídeo anexável pela extensão.
 func IsVideoPath(path string) bool {
 	return VideoExtensions[strings.ToLower(filepath.Ext(strings.TrimSpace(path)))]
 }
@@ -211,8 +181,6 @@ func LookPathFFmpeg() (ffmpegPath, ffprobePath string, ok bool) {
 	return ffmpegPath, ffprobePath, true
 }
 
-// ResolveFFmpeg devolve o ffmpeg do sistema ou o gerenciado já instalado,
-// sem nunca baixar nada. É o que o anexo de vídeo usa; baixar é decisão explícita do operador (qg ffmpeg baixar).
 func ResolveFFmpeg() (ffmpegPath, ffprobePath string, ok bool) {
 	if ffmpegPath, ffprobePath, ok := LookPathFFmpeg(); ok {
 		return ffmpegPath, ffprobePath, true
@@ -229,9 +197,6 @@ func ResolveFFmpeg() (ffmpegPath, ffprobePath string, ok bool) {
 	return ffmpegPath, ffprobePath, true
 }
 
-// EnsureFFmpeg garante o ffmpeg da versão fixada: reaproveita a instalação
-// gerenciada quando válida, senão baixa o pacote do upstream, confere o
-// SHA-256 fixo e extrai ffmpeg+ffprobe. Devolve os dois caminhos absolutos.
 func EnsureFFmpeg(ctx context.Context, opts FFmpegInstallOptions) (string, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -333,8 +298,6 @@ func EnsureFFmpeg(ctx context.Context, opts FFmpegInstallOptions) (string, strin
 	return ffmpegPath, ffprobePath, nil
 }
 
-// requireSecureFFmpegURL exige https, liberando http só para loopback
-// (testes herméticos com httptest).
 func requireSecureFFmpegURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -357,7 +320,6 @@ func requireSecureFFmpegURL(raw string) error {
 	}
 }
 
-// fetchAndVerify baixa o asset com limite de tamanho e confere o SHA-256.
 func fetchAndVerify(ctx context.Context, client *http.Client, downloadURL, assetName, expectedSHA256 string, maxBytes int64) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
@@ -397,7 +359,6 @@ func fetchAndVerify(ctx context.Context, client *http.Client, downloadURL, asset
 	return data, nil
 }
 
-// extractFFmpegArchive extrai ffmpeg+ffprobe do pacote (.zip ou .tar.xz).
 func extractFFmpegArchive(archive []byte, fileName, destDir, goos string) error {
 	lower := strings.ToLower(fileName)
 	switch {
@@ -410,8 +371,6 @@ func extractFFmpegArchive(archive []byte, fileName, destDir, goos string) error 
 	}
 }
 
-// matchArchiveBinary diz se a entrada do pacote é um dos binários procurados,
-// seja qual for o diretório de topo do pacote.
 func matchArchiveBinary(entry, goos string) (string, bool) {
 	normalized := strings.ToLower(filepath.ToSlash(entry))
 	for _, want := range []string{"bin/" + ffmpegExeName(goos), "bin/" + ffprobeExeName(goos)} {

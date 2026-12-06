@@ -27,11 +27,10 @@ type testWriter func([]byte) (int, error)
 
 func (w testWriter) Write(p []byte) (int, error) { return w(p) }
 
-// connPair wires two Conns together over in-memory pipes and serves both.
 func connPair(t *testing.T) (a, b *Conn, stop func()) {
 	t.Helper()
-	ar, bw := io.Pipe() // b -> a
-	br, aw := io.Pipe() // a -> b
+	ar, bw := io.Pipe()
+	br, aw := io.Pipe()
 	a = NewConn(ar, aw)
 	b = NewConn(br, bw)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -47,9 +46,6 @@ func connPair(t *testing.T) (a, b *Conn, stop func()) {
 func TestConnServeCancellationInterruptsIdleRead(t *testing.T) {
 	pipeReader, writer := io.Pipe()
 	t.Cleanup(func() { _ = writer.Close() })
-	// Buffered + non-blocking send, not close: interruptibleReader retries each
-	// underlying Read on its own goroutine, so if bufio ever calls this more than
-	// once, a close() here would panic on the second call.
 	readStarted := make(chan struct{}, 1)
 	closeCalls := make(chan struct{}, 2)
 	reader := testReadCloser{
@@ -107,9 +103,6 @@ func TestConnServePreservesTerminalReadErrorDuringCancellation(t *testing.T) {
 					},
 				}
 			}
-			// Buffered + non-blocking send, not close: a later change adding a
-			// second write (e.g. an additional error frame) must not panic on a
-			// repeated close of an already-closed channel.
 			writeStarted := make(chan struct{}, 1)
 			releaseWrite := make(chan struct{})
 			writer := testWriter(func(p []byte) (int, error) {
@@ -122,9 +115,6 @@ func TestConnServePreservesTerminalReadErrorDuringCancellation(t *testing.T) {
 			})
 			newConn := NewConn
 			if closable {
-				// Ownership matters here: this case exists to prove that even a
-				// Conn entitled to close its reader on cancellation still
-				// preserves a terminal error that was already decided.
 				newConn = NewOwnedConn
 			}
 			conn := newConn(reader, writer)
@@ -150,35 +140,12 @@ func TestConnServePreservesTerminalReadErrorDuringCancellation(t *testing.T) {
 	}
 }
 
-// TestConnServePreservesReadErrorBufferedAlongsideAPriorLine is the deterministic
-// regression test for jatmn's #782 finding: a real, non-EOF ReadBytes failure can
-// be DECIDED before cancellation ever happens, yet only SURFACE afterward, and
-// must still be reported rather than swallowed as a clean shutdown.
-//
-// bufio.Reader can obtain data AND a terminal error from ONE underlying Read call
-// (io.Reader explicitly permits returning (n>0, err) together). If a delimiter is
-// found within that data, ReadBytes returns the line with a nil error for THIS
-// call, but bufio caches the error internally and returns it — WITHOUT calling the
-// underlying reader again — on the very next ReadBytes call. This test forces that
-// exact sequence: the underlying reader hands back one complete, validly-framed
-// line together with wantErr in a SINGLE call (asserted below to be its ONLY
-// call), the loop dispatches that line through a synchronous path that blocks the
-// read loop, cancellation is asserted to have happened before the loop attempts
-// its next read, and only then is the block released. By the time the read loop
-// asks for more input, cancellation is already in effect and the underlying
-// reader is never touched again — so if Serve attributed the resulting error to
-// cancellation merely because ctx was already done, it would incorrectly return
-// nil. It must instead recognize that this read was answered entirely from
-// bufio's own cache, never raced against ctx.Done(), and report wantErr.
+// Regression test for jatmn's #782 finding: a decided non-EOF read failure must be reported, not swallowed as clean shutdown.
 func TestConnServePreservesReadErrorBufferedAlongsideAPriorLine(t *testing.T) {
 	wantErr := errors.New("read failed")
 	var readCalls atomic.Int32
 	read := testReader(func(p []byte) (int, error) {
 		readCalls.Add(1)
-		// An unsupported jsonrpc version with an id takes the SYNCHRONOUS
-		// writeError path in handleLine (not a dispatched goroutine), giving this
-		// test a reliable blocking point between processing this line and the
-		// loop's next ReadBytes call.
 		return copy(p, `{"jsonrpc":"1.0","id":1}`+"\n"), wantErr
 	})
 	writeStarted := make(chan struct{}, 1)
@@ -199,10 +166,6 @@ func TestConnServePreservesReadErrorBufferedAlongsideAPriorLine(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- conn.Serve(ctx) }()
 
-	// The synchronous write confirms the first (and, per the panic guard above,
-	// only) read has already returned and is being processed — cancelling now
-	// lands squarely in the gap between that read and the loop's next one, never
-	// racing an in-flight interruptibleReader.Read call.
 	select {
 	case <-writeStarted:
 	case <-time.After(time.Second):
@@ -224,15 +187,7 @@ func TestConnServePreservesReadErrorBufferedAlongsideAPriorLine(t *testing.T) {
 	}
 }
 
-// TestInterruptibleReaderPrefersDecidedResultOverCancellation is the regression
-// test for jatmn's second #782 finding: interruptibleReader.Read's select
-// between resultCh and ctx.Done() chooses pseudo-randomly when both are ready,
-// so a real, already-decided outcome (e.g. a terminal transport error) could be
-// misattributed to cancellation purely because ctx also happened to be done by
-// the time the select ran. Each iteration lets the underlying Read return (so
-// resultCh already holds the real outcome) before cancelling, maximizing the
-// odds of landing exactly in that ambiguous window; the generation counter must
-// never advance when the real, already-decided result is what gets returned.
+// Regression test for jatmn's second #782 finding: a decided result must win over cancellation.
 func TestInterruptibleReaderPrefersDecidedResultOverCancellation(t *testing.T) {
 	wantErr := errors.New("read failed")
 	for i := 0; i < 100; i++ {
@@ -251,7 +206,7 @@ func TestInterruptibleReaderPrefersDecidedResultOverCancellation(t *testing.T) {
 		}()
 
 		<-resultReady
-		time.Sleep(time.Millisecond) // bias resultCh's send ahead of cancel
+		time.Sleep(time.Millisecond)
 		cancel()
 
 		res := <-readDone
@@ -265,10 +220,6 @@ func TestInterruptibleReaderPrefersDecidedResultOverCancellation(t *testing.T) {
 	}
 }
 
-// TestInterruptibleReadCompletionWinsBeforeResultPublication exercises the
-// actual inner-read wrapper at the handoff between the underlying Read and the
-// helper goroutine's result publication. Cancellation must not reclassify a
-// result returned by this wrapper as interrupted.
 func TestInterruptibleReadCompletionWinsBeforeResultPublication(t *testing.T) {
 	wantErr := errors.New("read failed")
 	read := testReader(func(p []byte) (int, error) {
@@ -471,20 +422,14 @@ func TestConnHandlerError(t *testing.T) {
 	}
 }
 
-// TestConnBidirectionalDuringHandler proves that while one peer is inside a
-// request handler it can issue an outbound request back to the caller and the
-// caller answers it — exactly the session/prompt -> session/request_permission
-// pattern. If the read loop blocked on the handler, this would deadlock.
 func TestConnBidirectionalDuringHandler(t *testing.T) {
 	a, b, stop := connPair(t)
 	defer stop()
 
-	// a answers an "approve?" callback.
 	a.Handle("approve", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return map[string]bool{"ok": true}, nil
 	})
 
-	// b's "run" handler calls back to a mid-flight.
 	b.Handle("run", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		var approval struct{ OK bool }
 		if err := b.Call(ctx, "approve", nil, &approval); err != nil {
@@ -504,11 +449,9 @@ func TestConnBidirectionalDuringHandler(t *testing.T) {
 	}
 }
 
-// TestConnSurvivesMalformedLine proves a single bad ndjson line yields a -32700
-// and does NOT tear down the connection — a following valid request still works.
 func TestConnSurvivesMalformedLine(t *testing.T) {
-	clientR, serverW := io.Pipe() // server -> client
-	serverR, clientW := io.Pipe() // client -> server
+	clientR, serverW := io.Pipe()
+	serverR, clientW := io.Pipe()
 	server := NewConn(serverR, serverW)
 	server.Handle("ping", func(_ context.Context, _ json.RawMessage) (any, error) { return "pong", nil })
 	ctx, cancel := context.WithCancel(context.Background())

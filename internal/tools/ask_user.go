@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// AskUserQuestion is one clarifying question the agent wants the user to answer.
-// Options/MultiSelect are presentation hints for an interactive front-end; the
-// tool itself never blocks on input.
 type AskUserQuestion struct {
 	Question           string
 	Header             string
@@ -18,9 +15,6 @@ type AskUserQuestion struct {
 	MultiSelect        bool
 }
 
-// askUserNonInteractiveMessage is returned both by the tool's own Run() fallback
-// and by the agent loop when no interactive user is wired up, so the model gets
-// identical, actionable guidance in either path.
 const askUserNonInteractiveMessage = "No interactive user is available to answer questions. " +
 	"Proceed with your best assumption, explicitly stating the assumptions you are making."
 
@@ -28,10 +22,6 @@ type askUserTool struct {
 	baseTool
 }
 
-// NewAskUserTool builds the ask_user tool. It is read-only (it gathers input,
-// never mutates the workspace). The agent loop intercepts ask_user calls and
-// routes them to an interactive front-end when one exists; this tool's Run() is
-// the fallback used when nothing intercepts the call (e.g. headless runs).
 func NewAskUserTool() *askUserTool {
 	return &askUserTool{
 		baseTool: baseTool{
@@ -87,17 +77,12 @@ func NewAskUserTool() *askUserTool {
 				Required:             []string{"questions"},
 				AdditionalProperties: false,
 			},
-			safety: readOnlySafety("Asks the user clarifying questions; gathers input only."),
-			// EffectInteractive: blocks on user input; ordering matters.
+			safety:       readOnlySafety("Asks the user clarifying questions; gathers input only."),
 			capabilities: ToolCapabilities{Effect: EffectInteractive, ThreadSafe: false},
 		},
 	}
 }
 
-// Run is the fallback path: it is only reached when nothing intercepted the call
-// (no interactive user). It validates the arguments so a malformed call still
-// gets useful feedback, then tells the model to proceed with its best assumption.
-// It never blocks on input.
 func (tool *askUserTool) Run(_ context.Context, args map[string]any) Result {
 	if _, err := ParseAskUserQuestions(args); err != nil {
 		return errorResult("Error: Invalid arguments for ask_user: " + err.Error())
@@ -105,15 +90,10 @@ func (tool *askUserTool) Run(_ context.Context, args map[string]any) Result {
 	return okResult(askUserNonInteractiveMessage)
 }
 
-// AskUserNonInteractiveMessage exposes the shared graceful-degradation message so
-// the agent loop and the tool fallback stay in lock-step.
 func AskUserNonInteractiveMessage() string {
 	return askUserNonInteractiveMessage
 }
 
-// ParseAskUserQuestions extracts the questionnaire from raw tool arguments. It is
-// shared by the tool's Run() fallback and the agent loop's interactive path so
-// both validate identically.
 func ParseAskUserQuestions(args map[string]any) ([]AskUserQuestion, error) {
 	raw, ok := args["questions"]
 	if !ok || raw == nil {
@@ -129,8 +109,6 @@ func ParseAskUserQuestions(args map[string]any) ([]AskUserQuestion, error) {
 
 	questions := make([]AskUserQuestion, 0, len(items))
 	for index, item := range items {
-		// Weak models sometimes send a question as a bare string instead of an
-		// object — accept that as a free-text question.
 		if text, ok := item.(string); ok {
 			if strings.TrimSpace(text) == "" {
 				return nil, fmt.Errorf("question %d must not be empty", index+1)
@@ -146,27 +124,20 @@ func ParseAskUserQuestions(args map[string]any) ([]AskUserQuestion, error) {
 		if err != nil {
 			return nil, fmt.Errorf("question %d %s", index+1, err.Error())
 		}
-		// multiSelect is a UI hint; treat an uncoercible value as the default rather
-		// than failing the whole call (mirrors the best-effort options path).
 		multiSelect, _ := boolArg(object, "multiSelect", false)
-		options, optionDescriptions := coerceAskUserOptions(object["options"], object["optionDescriptions"]) // best-effort; never errors
+		options, optionDescriptions := coerceAskUserOptions(object["options"], object["optionDescriptions"])
 		questions = append(questions, AskUserQuestion{
 			Question:           text,
 			Header:             firstStringKey(object, "header"),
 			Options:            options,
 			OptionDescriptions: optionDescriptions,
-			Recommended:        recommendedOption(object["recommended"], options), // only kept if it matches an option
+			Recommended:        recommendedOption(object["recommended"], options),
 			MultiSelect:        multiSelect,
 		})
 	}
 	return questions, nil
 }
 
-// questionTextArg reads the question text, accepting common key variants used by
-// weaker models. It enforces a non-empty trimmed string but, unlike
-// aliasedStringArg, treats a present-but-non-string or blank value as "not
-// present" and falls through to the next alias (question text is best-effort
-// across spellings, not type-strict).
 func questionTextArg(object map[string]any) (string, error) {
 	for _, key := range []string{"question", "prompt", "text", "q", "title"} {
 		if v, ok := object[key]; ok && v != nil {
@@ -178,11 +149,6 @@ func questionTextArg(object map[string]any) (string, error) {
 	return "", fmt.Errorf("question is required")
 }
 
-// recommendedOption returns the model's recommended choice ONLY when it resolves to
-// one of the supplied options (exact, then case-insensitive trim match). It returns
-// the canonical option text (not the model's raw spelling) so the front-end can
-// match it by equality, and "" when there is no usable recommendation — keeping the
-// invariant that Recommended is always either empty or a member of Options.
 func recommendedOption(value any, options []string) string {
 	raw, ok := value.(string)
 	if !ok {
@@ -205,7 +171,6 @@ func recommendedOption(value any, options []string) string {
 	return ""
 }
 
-// firstStringKey returns the first non-empty string value among the given keys.
 func firstStringKey(object map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value, ok := object[key]; ok {
@@ -217,13 +182,6 @@ func firstStringKey(object map[string]any, keys ...string) string {
 	return ""
 }
 
-// coerceAskUserOptions extracts option labels and their aligned descriptions from
-// the raw "options" value without ever failing (options are presentation hints, so
-// a malformed shape must not break the call). Each option may be a bare string (no
-// description) or an object {label/value/text, description/desc/detail}. The
-// question-level "optionDescriptions" array (descsValue) fills any description left
-// empty, aligned by index. The returned descriptions slice is nil when every entry
-// is empty, so a plain options list stays single-line.
 func coerceAskUserOptions(optionsValue, descsValue any) (labels []string, descriptions []string) {
 	if items, ok := optionsValue.([]any); ok {
 		for _, item := range items {
@@ -243,11 +201,9 @@ func coerceAskUserOptions(optionsValue, descsValue any) (labels []string, descri
 			}
 		}
 	} else {
-		// Non-array shape (e.g. newline-delimited string): reuse the shared coercion.
 		labels = coerceStringSlice(optionsValue)
 		descriptions = make([]string, len(labels))
 	}
-	// Fill any still-empty descriptions from the parallel optionDescriptions array.
 	parallel := coerceStringSlice(descsValue)
 	for index := range labels {
 		if index < len(descriptions) && strings.TrimSpace(descriptions[index]) != "" {
@@ -271,14 +227,6 @@ func coerceAskUserOptions(optionsValue, descsValue any) (labels []string, descri
 	return labels, nil
 }
 
-// FormatAskUserAnswers renders question/answer pairs into a clear, model-readable
-// block. Missing answers are surfaced explicitly so the model never silently
-// treats an unanswered question as answered.
-//
-// It distinguishes two shapes of "empty" the model would otherwise conflate: a
-// wholesale dismissal (the user closed the prompt without answering ANYTHING) is
-// flagged up front as a skip, so the model doesn't invent a default; a single
-// blank field amid other answers is marked "(left blank)".
 func FormatAskUserAnswers(questions []AskUserQuestion, answers []string) string {
 	anyAnswered := false
 	for index := range questions {

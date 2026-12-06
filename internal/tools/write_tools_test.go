@@ -171,8 +171,6 @@ func TestWriteFileToolRecordsCreatedFileButNotOverwrite(t *testing.T) {
 	if overwrote.Status != StatusOK {
 		t.Fatalf("expected overwrite ok, got %s: %s", overwrote.Status, overwrote.Output)
 	}
-	// Overwriting an existing file is not a "new" creation, so CreatedFiles
-	// must not gain a second (duplicate) entry for it.
 	if got := tracker.CreatedFiles(); len(got) != 1 || got[0] != absPath {
 		t.Fatalf("CreatedFiles() after overwrite = %v, want unchanged [%s]", got, absPath)
 	}
@@ -225,7 +223,6 @@ func TestApplyPatchRecordsCreatedFileButNotExistingEdits(t *testing.T) {
 func TestWriteFileSummaryReportsLineCount(t *testing.T) {
 	root := t.TempDir()
 	tool := NewScopedWriteFileTool(root, nil)
-	// Three lines, no trailing newline -> "3 lines" (not a byte count).
 	result := tool.Run(context.Background(), map[string]any{
 		"path":    "multi.txt",
 		"content": "one\ntwo\nthree",
@@ -385,8 +382,6 @@ func TestEditFileToolEmitsUnifiedDiff(t *testing.T) {
 	if res.Status != StatusOK {
 		t.Fatalf("edit failed: %s", res.Output)
 	}
-	// The model-facing Output stays the one-line summary; the red/green diff lives
-	// on the card-only Display.Preview, so it costs the model zero tokens.
 	if !strings.HasPrefix(res.Output, "Successfully edited") {
 		t.Fatalf("summary must be the Output: %q", res.Output)
 	}
@@ -920,8 +915,6 @@ func TestStructuredPatchFailedDeleteDoesNotRecreateMissingFile(t *testing.T) {
 	}
 }
 
-// A move whose source vanishes after planning is refused by the pre-commit
-// recheck before the destination is published, so nothing is left half-done.
 func TestStructuredPatchMoveWithMissingSourceIsRefusedBeforePublishing(t *testing.T) {
 	root := t.TempDir()
 	workspace, err := os.OpenRoot(root)
@@ -938,7 +931,6 @@ func TestStructuredPatchMoveWithMissingSourceIsRefusedBeforePublishing(t *testin
 		to:     structuredPatchTarget{absolute: destinationPath, relative: "destination.txt"},
 		before: "removed source\n", after: "moved content\n", mode: 0o644,
 	}
-	// The source exists at planning time and disappears just before commit.
 	removed := false
 	structuredPatchBeforeCommit = func(structuredPatchChange) {
 		if err := os.Remove(sourcePath); err != nil {
@@ -1211,9 +1203,6 @@ func TestApplyPatchToolRejectsMalformedOrEscapingStructuredPatchBeforeWriting(t 
 	}
 }
 
-// A hunk-body line that removes content beginning with "-- " appears in the diff
-// as "--- ..."; it must NOT be mistaken for a file header (which previously made
-// apply_patch reject a valid patch as targeting an outside path).
 func TestApplyPatchToolHandlesHunkBodyLookingLikeHeader(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "notes.md"), "keep\n-- /etc/old\n")
@@ -1244,10 +1233,6 @@ func TestApplyPatchToolHandlesHunkBodyLookingLikeHeader(t *testing.T) {
 func TestApplyPatchToolRejectsHunkCountInflationHidingEscapePath(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "safe.txt"), "old\n")
-	// A crafted section heading after the closing "@@" injects a "+9,999999"
-	// token. If parseHunkCounts scanned the whole line it would treat 999999 as
-	// the new-line count, stay stuck in hunk mode, and swallow the second file
-	// header below — hiding the ../escape.txt write from path validation.
 	patch := strings.Join([]string{
 		"diff --git a/safe.txt b/safe.txt",
 		"--- a/safe.txt",
@@ -1332,9 +1317,6 @@ func TestApplyPatchToolRejectsOutsideWorkspace(t *testing.T) {
 	}
 }
 
-// Finding 3: apply_patch with cwd != "." must report WORKSPACE-relative
-// ChangedFiles (cwd-prefixed), not cwd-relative paths. Otherwise the session's
-// rewind/diff layer keys off the wrong path.
 func TestApplyPatchReportsWorkspaceRelativeChangedFilesUnderCwd(t *testing.T) {
 	root := t.TempDir()
 	subdir := filepath.Join(root, "sub", "dir")
@@ -1421,7 +1403,6 @@ func TestApplyPatchReportsChangedFiles(t *testing.T) {
 
 func TestWriteFileAcceptsContentAlias(t *testing.T) {
 	root := t.TempDir()
-	// minimax-style: content under an alias key instead of "content".
 	res := NewScopedWriteFileTool(root, nil).Run(context.Background(), map[string]any{
 		"path":     "shop.html",
 		"contents": "<html>hi</html>",
@@ -1435,10 +1416,6 @@ func TestWriteFileAcceptsContentAlias(t *testing.T) {
 	}
 }
 
-// gitApplyUnavailable reports whether an apply_patch failure is due to the git
-// binary being absent (an environment condition worth skipping) rather than a
-// real regression (which must fail the test). apply_patch shells out to
-// `git apply`; a missing binary surfaces as exec's "executable file not found".
 func gitApplyUnavailable(output string) bool {
 	return strings.Contains(output, "executable file not found")
 }

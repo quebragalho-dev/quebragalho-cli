@@ -26,8 +26,6 @@ func runEdit(t *testing.T, dir, initial string, args map[string]any) (Result, st
 }
 
 func TestEditExactMatchStillPreferred(t *testing.T) {
-	// The fast path must keep byte-exact semantics: an exact match wins even
-	// when fuzzy strategies would also find candidates elsewhere.
 	result, after := runEdit(t, t.TempDir(), "alpha\nbeta\ngamma\n", map[string]any{
 		"old_string": "beta",
 		"new_string": "delta",
@@ -41,9 +39,6 @@ func TestEditExactMatchStillPreferred(t *testing.T) {
 }
 
 func TestEditFuzzyLineTrimmed(t *testing.T) {
-	// Model reproduced the lines without the file's leading indentation; the
-	// line-trimmed strategy must find the real indented span and preserve the
-	// file's own indentation on the replaced region boundary.
 	initial := "func a() {\n\tx := 1\n\treturn x\n}\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "x := 1\nreturn x",
@@ -52,8 +47,6 @@ func TestEditFuzzyLineTrimmed(t *testing.T) {
 	if result.Status != StatusOK {
 		t.Fatalf("expected ok, got %q", result.Output)
 	}
-	// new_string was written at old_string's outdented shape; the span's
-	// indentation must be re-applied so the file keeps its tabs.
 	if !strings.Contains(after, "\ty := 2\n\treturn y\n}") {
 		t.Fatalf("unexpected content: %q", after)
 	}
@@ -63,8 +56,6 @@ func TestEditFuzzyLineTrimmed(t *testing.T) {
 }
 
 func TestEditFuzzyWhitespaceNormalizedSingleLine(t *testing.T) {
-	// Whitespace runs collapsed: "x  :=   1" in the file, single spaces from
-	// the model.
 	initial := "start\nx  :=   1\nend\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "x := 1",
@@ -94,8 +85,6 @@ func TestEditFuzzyRejectsInteriorDrift(t *testing.T) {
 }
 
 func TestEditFuzzyIndentationFlexible(t *testing.T) {
-	// The whole block sits one nesting level deeper in the file than in the
-	// model's old_string, with interior relative indentation preserved.
 	initial := "if ok {\n\t\tfor i := range xs {\n\t\t\tsum += xs[i]\n\t\t}\n}\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "for i := range xs {\n\tsum += xs[i]\n}",
@@ -104,17 +93,12 @@ func TestEditFuzzyIndentationFlexible(t *testing.T) {
 	if result.Status != StatusOK {
 		t.Fatalf("expected ok, got %q", result.Output)
 	}
-	// The replacement lands at the span's real depth (two tabs), not at
-	// old_string's outdented depth.
 	if !strings.Contains(after, "\t\tsum += total(xs)") || strings.Contains(after, "range xs") {
 		t.Fatalf("unexpected content: %q", after)
 	}
 }
 
 func TestEditFuzzyCRLFLineTrimmedPreservesCarriageReturns(t *testing.T) {
-	// CRLF file + a multi-line outdented old_string: the resolved span carries
-	// tabs and trailing CRs; the replacement must inherit both so the file's
-	// CRLF pairs and indentation survive the edit.
 	initial := "func a() {\r\n\tx := 1\r\n\treturn x\r\n}\r\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "x := 1\nreturn x",
@@ -153,8 +137,6 @@ func TestUniformIndentDelta(t *testing.T) {
 }
 
 func TestAdaptReplacementLeavesNonUniformSpansAlone(t *testing.T) {
-	// A non-uniform span has no safe indentation delta, so the replacement must
-	// pass through untouched.
 	span := "\tfunc h() {\n\t\t// drifted comment\n\t}"
 	find := "func h() {\n// different comment\n}"
 	if got := adaptReplacementToSpan(span, find, "replacement()"); got != "replacement()" {
@@ -163,8 +145,6 @@ func TestAdaptReplacementLeavesNonUniformSpansAlone(t *testing.T) {
 }
 
 func TestEditFuzzyEscapeNormalized(t *testing.T) {
-	// Model reproduced the line as it would appear inside a quoted string
-	// literal, with escaped quotes.
 	initial := "console.log(\"hello world\")\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": `console.log(\"hello world\")`,
@@ -179,8 +159,6 @@ func TestEditFuzzyEscapeNormalized(t *testing.T) {
 }
 
 func TestEditFuzzyTrimmedBoundary(t *testing.T) {
-	// Stray whitespace around an otherwise-exact old_string; "  two  " is not a
-	// substring of the file, so only the fuzzy cascade can resolve it.
 	initial := "one\ntwo\nthree\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "  two  ",
@@ -204,13 +182,9 @@ func TestTrimmedBoundaryReplacerYieldsTrimmedSpan(t *testing.T) {
 	}
 }
 
-// Two identical blocks that only match old_string after indentation-tolerant
-// matching: exact search finds nothing, fuzzy finds both.
 const ambiguousBlocks = "\tif x {\n\t\tgo()\n\t}\nmid\n\tif x {\n\t\tgo()\n\t}\n"
 
 func TestEditFuzzyAmbiguousReportsError(t *testing.T) {
-	// No strategy can disambiguate identical blocks, so the tool must refuse
-	// rather than guess, and the file must be untouched.
 	result, after := runEdit(t, t.TempDir(), ambiguousBlocks, map[string]any{
 		"old_string": "if x {\n\tgo()\n}",
 		"new_string": "stop()",
@@ -224,7 +198,6 @@ func TestEditFuzzyAmbiguousReportsError(t *testing.T) {
 }
 
 func TestEditFuzzyReplaceAll(t *testing.T) {
-	// replace_all applies the fuzzy-resolved span at every occurrence.
 	result, after := runEdit(t, t.TempDir(), ambiguousBlocks, map[string]any{
 		"old_string":  "if x {\n\tgo()\n}",
 		"new_string":  "stop()",
@@ -252,8 +225,6 @@ func TestEditFuzzyNotFoundKeepsExactError(t *testing.T) {
 }
 
 func TestEditFuzzyCRLFFile(t *testing.T) {
-	// CRLF file + LF old_string with indentation drift: the CRLF translation
-	// feeds the cascade and the replacement preserves CRLF endings.
 	initial := "func a() {\r\n\tx := 1\r\n}\r\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "x := 1",
@@ -268,7 +239,6 @@ func TestEditFuzzyCRLFFile(t *testing.T) {
 }
 
 func TestIsDisproportionateEditMatch(t *testing.T) {
-	// A candidate span that dwarfs old_string must be refused.
 	big := strings.Repeat("line\n", 10)
 	if !isDisproportionateEditMatch(big, "a\nb\nc") {
 		t.Fatal("10-line span for 3-line find must be disproportionate")
@@ -285,10 +255,6 @@ func TestIsDisproportionateEditMatch(t *testing.T) {
 }
 
 func TestEditFuzzyDistinctCandidatesAreAmbiguous(t *testing.T) {
-	// Two same-content blocks at DIFFERENT indentation: each resolved span is
-	// distinct and occurs exactly once, so the old literal-uniqueness check
-	// passed and silently edited the first block. Distinct-shaped candidates
-	// from one strategy must instead report ambiguity and leave the file alone.
 	initial := "\tif x {\n\t\tgo()\n\t}\nmid\n\t\tif x {\n\t\t\tgo()\n\t\t}\n"
 	result, after := runEdit(t, t.TempDir(), initial, map[string]any{
 		"old_string": "if x {\n\tgo()\n}",
@@ -303,8 +269,6 @@ func TestEditFuzzyDistinctCandidatesAreAmbiguous(t *testing.T) {
 }
 
 func TestEditFuzzyDoesNotChooseBetweenDriftedBlocks(t *testing.T) {
-	// Shared first and last lines do not make either drifted interior safe to
-	// replace. Neither block may be selected.
 	initial := strings.Join([]string{
 		"func setup(cfg Config) {",
 		"\tvalue := compute(alpha, beta, gamma)",

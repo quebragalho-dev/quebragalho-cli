@@ -51,34 +51,17 @@ var (
 	hostShell     shellRuntime
 )
 
-// windowsMsysProneNames is the single source of truth for POSIX coreutil and
-// shell names that commonly resolve to a Git-for-Windows MSYS/Cygwin binary
-// rather than a cmd.exe-native command, and so fail under the write-restricted
-// Windows sandbox (#458). Every Windows MSYS-detection path (the preflight
-// command scan below, the exported MsysProneCommandName, and the
-// known-safe-segment guard in internal/agent/command_prefix.go) derives from
-// this one set, so they cannot drift out of sync with each other.
 var windowsMsysProneNames = map[string]bool{
 	"cat": true, "cut": true, "expr": true, "grep": true, "head": true,
 	"id": true, "ls": true, "nl": true, "paste": true, "rev": true,
 	"seq": true, "stat": true, "tail": true, "tr": true, "uname": true,
 	"uniq": true, "wc": true, "which": true, "awk": true, "sed": true,
 	"xargs": true,
-	// Shells. Git-for-Windows bash.exe/sh.exe are MSYS binaries and die during
-	// MSYS runtime init under the restricted token ("couldn't create signal
-	// pipe" or "CreateFileMapping <SID>.1", both Win32 error 5), and the
-	// System32 WSL bash launcher fails equivalently at a different layer (the
-	// restricted token cannot connect to the WSL service:
-	// Bash/Service/CreateInstance/E_ACCESSDENIED), so every executable a bare
-	// `bash` can resolve to fails under the sandbox.
-	"bash": true, "sh": true,
+	"bash":  true, "sh": true,
 }
 
 var (
-	windowsBashStyleCDPattern = regexp.MustCompile(`(?i)(^|[&|;]\s*)cd\s+/(?:[a-ce-z0-9_./~-]|d[a-z0-9_./~-])[a-z0-9_./~-]*`)
-	// windowsMsysBinaryPathPattern catches explicit Git-for-Windows / MSYS usr\bin
-	// paths. These executables are valid Windows PE files but fail under the
-	// write-restricted sandbox with CreateFileMapping ACCESS_DENIED (#458).
+	windowsBashStyleCDPattern    = regexp.MustCompile(`(?i)(^|[&|;]\s*)cd\s+/(?:[a-ce-z0-9_./~-]|d[a-z0-9_./~-])[a-z0-9_./~-]*`)
 	windowsMsysBinaryPathPattern = regexp.MustCompile(`(?i)(?:\\usr\\bin\\|\\mingw64\\bin\\|msys-2\.0\.dll|cygwin1\.dll)`)
 )
 
@@ -144,29 +127,15 @@ func (shell shellRuntime) arguments(command string) []string {
 	}
 }
 
-// HostShellCommand returns the shell executable and argv used for a command on
-// this host. Keeping this in one place makes agent tools and the user-typed TUI
-// shell escape use the same Windows shell and fallback behavior.
 func HostShellCommand(command string) (string, []string) {
 	shell := detectShellRuntime(runtime.GOOS)
 	return shell.Executable, shell.arguments(command)
 }
 
-// HostExecCommandShellGuidance returns the shell guidance appended to
-// exec_command's description on this host, or "" where none is appended.
-//
-// Exported for the per-turn token ratchet in internal/agent. That budget has to
-// separate what every host pays for the tool schemas from what THIS host pays
-// for its shell guidance, because the guidance varies by shell and by
-// PowerShell version, and a single number covering both silently means a
-// different thing on each machine.
 func HostExecCommandShellGuidance() string {
 	return hostExecCommandShellGuidance(runtimeGOOS())
 }
 
-// hostExecCommandShellGuidance is the guidance a host running goos appends. It
-// is the pair of execCommandDescription, so the two can be checked against each
-// other for every platform rather than only for the running one.
 func hostExecCommandShellGuidance(goos string) string {
 	if goos != "windows" {
 		return ""
@@ -174,9 +143,6 @@ func hostExecCommandShellGuidance(goos string) string {
 	return shellGuidanceForGOOS(goos)
 }
 
-// NewHostShellCommandContext constructs a direct host-shell command. The
-// cmd.exe fallback needs a Windows-specific raw command line, while PowerShell
-// and POSIX shells use normal argv handling.
 func NewHostShellCommandContext(ctx context.Context, commandText string) *exec.Cmd {
 	shell := detectShellRuntime(runtime.GOOS)
 	command := exec.CommandContext(ctx, shell.Executable, shell.arguments(commandText)...)
@@ -203,8 +169,6 @@ func shellGuidanceForRuntime(shell shellRuntime) string {
 	return guidance
 }
 
-// HostShellEnvironmentGuidance returns the concise, model-facing shell rule
-// for the current host.
 func HostShellEnvironmentGuidance() string {
 	return hostShellEnvironmentGuidanceForRuntime(detectShellRuntime(runtime.GOOS))
 }
@@ -252,15 +216,6 @@ func windowsMsysSandboxIssue(message string) *shellIssue {
 	}
 }
 
-// windowsCommandSegments splits a command into cmd.exe-operator-separated
-// segments (&, |, and their doubled forms &&/||), respecting double quotes
-// (cmd.exe's grouping construct) and the caret (^) escape character, so an
-// operator or command name mentioned inside a quoted argument (e.g. a commit
-// message or PR comment body), or an operator escaped with ^ (cmd.exe prints
-// `echo ^| head` as literal text instead of piping to head), is not mistaken
-// for a real segment boundary or invocation. Unlike bash, cmd.exe does not
-// treat ; as a statement separator, so it is left as ordinary argument text
-// (e.g. `echo foo; head` is a single `echo` invocation with literal args).
 func windowsCommandSegments(command string) []string {
 	var segments []string
 	var current strings.Builder
@@ -294,15 +249,6 @@ func windowsCommandSegments(command string) []string {
 	return segments
 }
 
-// firstCommandWord returns the first token of a command segment. A leading
-// double-quoted span counts as one token with its quotes stripped, since
-// cmd.exe treats a quoted path as a single argument: the command invoked by
-// `"C:\Program Files\Git\usr\bin\head.exe" file.txt` is the quoted path, not
-// "C:\Program. For an unquoted command, the token ends at whitespace or a
-// redirection operator (<, >): cmd.exe accepts redirection attached directly
-// to the command name with no separating space (head>out.txt, cat<in.txt), so
-// stopping only at whitespace would return "head>out.txt" as one word and
-// miss the invoked command.
 func firstCommandWord(segment string) string {
 	trimmed := strings.TrimSpace(segment)
 	if trimmed == "" {
@@ -324,10 +270,6 @@ func isCommandWordBoundary(r rune) bool {
 	return unicode.IsSpace(r) || r == '<' || r == '>'
 }
 
-// msysProneCommandWord reports whether word (the first token of a command
-// segment, as returned by firstCommandWord) names an MSYS-prone coreutil,
-// bare or with a directory prefix and/or .exe suffix (head, head.exe,
-// C:\...\usr\bin\head.exe, ...).
 func msysProneCommandWord(word string) bool {
 	word = strings.Trim(word, `"`)
 	if i := strings.LastIndexAny(word, `\/`); i >= 0 {
@@ -342,13 +284,6 @@ func detectShellCommandIssueForRuntime(command string, shell shellRuntime) *shel
 		return nil
 	}
 	trimmed := strings.TrimSpace(command)
-	// Blank out double-quoted spans before matching, so a `cd /foo`-shaped
-	// string that only appears inside a quoted argument value (e.g. a `gh`
-	// or `git commit` message) is not mistaken for an actual command cmd.exe
-	// would interpret. Then neutralize cmd.exe caret escapes of its own
-	// metacharacters (foo^|cat is the literal token foo|cat, not a pipe into
-	// cat), so an escaped metachar can't stand in as a fake segment boundary
-	// either.
 	unquoted := stripCmdCaretEscapes(stripDoubleQuotedSpans(trimmed))
 	if shell.Kind == shellKindPowerShell {
 		unquoted = stripPowerShellQuotedSpans(trimmed)
@@ -374,13 +309,6 @@ func detectShellCommandIssueForRuntime(command string, shell shellRuntime) *shel
 			Suggestion: "Use the cwd argument instead of cd, use Windows cmd.exe syntax, or use native tools such as list_directory, read_file, grep, and glob.",
 		}
 	}
-	// Check the first word of each operator-separated segment (not the raw
-	// text anywhere in the command) against the MSYS binary-path pattern and
-	// the single MSYS-prone name set, covering bare names (head), .exe names
-	// (head.exe), and directory-prefixed forms (C:\...\head.exe) uniformly.
-	// Being segment/word anchored rather than a whole-string regex or scan,
-	// neither check matches text that only appears inside a quoted argument
-	// (e.g. a commit message or PR comment body discussing head.exe).
 	segments := windowsCommandSegments(trimmed)
 	if shell.Kind == shellKindPowerShell {
 		segments = powerShellCommandSegments(trimmed)
@@ -400,11 +328,6 @@ func detectShellCommandIssueForRuntime(command string, shell shellRuntime) *shel
 	return nil
 }
 
-// powerShellCommandSegments splits the subset of PowerShell syntax needed for
-// command-position checks. It respects single/double quoted strings and the
-// backtick escape, then splits on pipeline/statement operators. Complex script
-// interpretation remains PowerShell's job; this scanner only determines
-// whether a known-incompatible MSYS executable is actually invoked.
 func powerShellCommandSegments(command string) []string {
 	var segments []string
 	var current strings.Builder
@@ -482,8 +405,6 @@ func stripPowerShellQuotedSpans(command string) string {
 		if quote != 0 {
 			b.WriteRune(' ')
 			if c == quote {
-				// PowerShell escapes a single quote inside a single-quoted
-				// string by doubling it.
 				if quote == '\'' && index+1 < len(runes) && runes[index+1] == '\'' {
 					index++
 					b.WriteRune(' ')
@@ -503,12 +424,6 @@ func stripPowerShellQuotedSpans(command string) string {
 	return b.String()
 }
 
-// stripDoubleQuotedSpans replaces the contents of every double-quoted span
-// (quotes included) with spaces, preserving the string's length and the
-// position of unquoted text. cmd.exe treats a double-quoted span as a single
-// literal token, so operators/utility names inside one are not real command
-// syntax; blanking them out keeps the Windows command-issue regexes anchored
-// to text cmd.exe would actually interpret.
 func stripDoubleQuotedSpans(command string) string {
 	var b strings.Builder
 	b.Grow(len(command))
@@ -528,26 +443,11 @@ func stripDoubleQuotedSpans(command string) string {
 	return b.String()
 }
 
-// cmdEscapedMetacharPattern matches a cmd.exe caret escape of one of its own
-// metacharacters. cmd.exe treats the escaped character as a literal, not an
-// operator, so e.g. `foo^|cat` is the single literal token foo|cat, not a
-// pipe into cat.
 var cmdEscapedMetacharPattern = regexp.MustCompile(`\^[&|;^<>]`)
 
-// stripCmdCaretEscapes blanks out cmd.exe caret-escape sequences (both
-// characters), so an escaped metacharacter cannot be mistaken by the Windows
-// command-issue regexes for a real operator/segment boundary.
 func stripCmdCaretEscapes(command string) string {
 	return cmdEscapedMetacharPattern.ReplaceAllString(command, "  ")
 }
-
-// detectShellOutputIssue looks for MSYS runtime crash markers and cmd.exe
-// syntax-error text in output only, never in the command that was run. The
-// command line is attacker/user-controlled argument text (e.g. a `gh pr
-// comment --body` quoting a sample failure), not something the shell
-// produced, so treating it as evidence would reintroduce the same
-// quoted-text false positives the preflight command-position check exists to
-// avoid, just after execution instead of before it.
 
 func detectShellOutputIssueForRuntime(output string, shell shellRuntime, exitCode int, wrapped bool) *shellIssue {
 	lower := strings.ToLower(output)
@@ -578,14 +478,6 @@ const windowsSandboxStartupKind = "windows_sandbox_startup"
 
 const windowsSandboxStartupSuggestion = "This is not a problem with your command; do not retry it unchanged. Run `qg sandbox setup` from an elevated (Administrator) terminal to complete the sandbox, then retry. If the command is safe and still cannot start, rerun it with sandbox_permissions: \"require_escalated\" and a narrow justification."
 
-// detectWindowsSandboxStartupIssue matches programs that cannot start inside
-// QG's write-restricted Windows sandbox. PowerShell and common tools start
-// normally since Everyone returned to the restricted-SID list, so only the
-// failures that remain get a hint: some system tools at DLL init (0xC0000142)
-// and generic access-denied failures carrying the CLR marker (80070005). It
-// requires the wrapped (sandboxed) run and a non-zero startup exit code.
-// MSYS/WSL markers above keep precedence, with their own escalation-only
-// suggestion: `qg sandbox setup` cannot fix a runtime the token cannot host.
 func detectWindowsSandboxStartupIssue(lower string, shell shellRuntime, exitCode int, wrapped bool) *shellIssue {
 	if shell.GOOS != "windows" || !wrapped || exitCode == 0 {
 		return nil
@@ -593,12 +485,8 @@ func detectWindowsSandboxStartupIssue(lower string, shell shellRuntime, exitCode
 	code := uint32(exitCode)
 	switch code {
 	case 0xC0000142:
-		// A generic tool failing at DLL init: never generalize to the shell.
 		return windowsSandboxStartupIssue()
 	default:
-		// 80070005 alone is generic E_ACCESSDENIED: a command that ran but
-		// had a write denied by the jail can print it, and "could not
-		// start" would then be false. Require the CLR marker with it.
 		if strings.Contains(lower, "80070005") && strings.Contains(lower, "clr") {
 			return windowsSandboxStartupIssue()
 		}
@@ -630,9 +518,6 @@ func msysRuntimeFailedInOutput(lower string) bool {
 	if !strings.Contains(lower, "win32 error 5") || !strings.Contains(lower, "terminating") {
 		return false
 	}
-	// Anchor the broad win32-error-5 fallback to an MSYS-specific marker so
-	// unrelated access-denied failures are not mislabeled as MSYS sandbox
-	// incompatibilities.
 	return strings.Contains(lower, `usr\bin\`) ||
 		strings.Contains(lower, "cygheap") ||
 		strings.Contains(lower, "msys-2.0.dll") ||
@@ -640,10 +525,6 @@ func msysRuntimeFailedInOutput(lower string) bool {
 		strings.Contains(lower, "[main]")
 }
 
-// wslServiceDeniedInOutput matches the WSL bash launcher's failure to open its
-// service connection under the restricted token. The launcher writes UTF-16LE
-// to its (piped, non-console) stderr, which the byte-based capture renders as
-// ASCII interleaved with NUL bytes, so the NULs are stripped before matching.
 func wslServiceDeniedInOutput(lower string) bool {
 	compact := strings.ReplaceAll(lower, "\x00", "")
 	return strings.Contains(compact, "bash/service/") && strings.Contains(compact, "e_accessdenied")

@@ -8,13 +8,6 @@ import (
 	"testing"
 )
 
-// editTrackerFixture writes a numbered file and returns its real path plus a
-// tracker that has already recorded the whole content as the current version.
-//
-// EvalSymlinks matters: on macOS t.TempDir() hands back /var/..., the tools
-// resolve it to /private/var/..., and a tracker keyed on the unresolved path
-// silently misses every lookup — which makes an edit fail for the very reason
-// this file is about, and for entirely the wrong cause.
 func editTrackerFixture(t *testing.T, lines []string) (string, *FileTracker, Tool) {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -51,12 +44,6 @@ func runTrackedEdit(t *testing.T, tool Tool, tracker *FileTracker, path, oldStri
 	}, RunOptions{FileTracker: tracker})
 }
 
-// ONE EDIT MUST NOT ERASE EVERY OTHER READ, and this is the run that made the
-// point: a 371-line file read in three pieces (40-45, 85-260, 260-371), one
-// two-line edit at line 92, and then six consecutive refusals to edit regions
-// that HAD been read and that the edit never touched — until the
-// repeated-failure guard halted the run. The error told the model to re-read,
-// which its next successful edit would have undone again.
 func TestASuccessfulEditKeepsTheReadsItDidNotDisturb(t *testing.T) {
 	path, tracker, tool := editTrackerFixture(t, numberedLines(371, map[int]string{
 		92:  "cmp := keyCmp(k, n.split)",
@@ -78,7 +65,6 @@ func TestASuccessfulEditKeepsTheReadsItDidNotDisturb(t *testing.T) {
 	if !tracker.SeenRange(path, 200, 200) {
 		t.Error("line 200 was read, the edit at line 92 did not touch it, and the file still has 371 lines — but it is no longer considered seen")
 	}
-	// The assertion that matters: the SECOND edit is what the run could never do.
 	second := runTrackedEdit(t, tool, tracker, path, "prio: l.prio, split: l.split,", "prio: l.prio, pivot: l.pivot,")
 	if strings.Contains(second.Output, "not been read exactly in this session") {
 		t.Fatalf("a second edit into an already-read region was refused as unseen: %s", second.Output)
@@ -88,8 +74,6 @@ func TestASuccessfulEditKeepsTheReadsItDidNotDisturb(t *testing.T) {
 	}
 }
 
-// LINE NUMBERS MOVE WHEN AN EDIT CHANGES THE LINE COUNT, so a range after the
-// edit has to be carried across SHIFTED, not left where it was.
 func TestReadsAfterAnEditAreShiftedByTheLineDelta(t *testing.T) {
 	path, tracker, tool := editTrackerFixture(t, numberedLines(100, map[int]string{
 		10: "short",
@@ -98,13 +82,11 @@ func TestReadsAfterAnEditAreShiftedByTheLineDelta(t *testing.T) {
 	tracker.RecordSeenRange(path, 5, 20, 100)
 	tracker.RecordSeenRange(path, 70, 90, 100)
 
-	// Replace one line with three: everything after line 10 moves down by two.
 	res := runTrackedEdit(t, tool, tracker, path, "short", "one\ntwo\nthree")
 	if strings.Contains(res.Output, "Error") {
 		t.Fatalf("setup edit failed: %s", res.Output)
 	}
 
-	// "target line" was line 80 and is now line 82. It was read either way.
 	content, _ := os.ReadFile(path)
 	moved := strings.Count(strings.SplitN(string(content), "target line", 2)[0], "\n") + 1
 	if moved != 82 {
@@ -119,14 +101,11 @@ func TestReadsAfterAnEditAreShiftedByTheLineDelta(t *testing.T) {
 	}
 }
 
-// THE GUARD STILL GUARDS. Carrying reads across must not credit the model with
-// content it never saw — that is the whole reason the check exists.
 func TestAnUnreadRegionIsStillRefusedAfterAnEdit(t *testing.T) {
 	path, tracker, tool := editTrackerFixture(t, numberedLines(300, map[int]string{
 		50:  "seen line",
 		250: "never read line",
 	}))
-	// Only 40-60 is read. Line 250 is not.
 	tracker.RecordSeenRange(path, 40, 60, 300)
 
 	if res := runTrackedEdit(t, tool, tracker, path, "seen line", "seen line edited"); strings.Contains(res.Output, "Error") {
@@ -138,12 +117,6 @@ func TestAnUnreadRegionIsStillRefusedAfterAnEdit(t *testing.T) {
 	}
 }
 
-// A RANGE THE EDIT SPANS IS SPLIT, NOT DROPPED — and getting this wrong is not
-// hypothetical: dropping on overlap was my first attempt, and it left the
-// original defect exactly in place. A read almost always CONTAINS the line it
-// is about to edit, because containing it is why it was read.
-//
-// So the flanks survive and only the rewritten lines stop being known.
 func TestARangeTheEditSpansIsSplitAroundIt(t *testing.T) {
 	path, tracker, tool := editTrackerFixture(t, numberedLines(100, map[int]string{
 		20: "alpha",
@@ -152,28 +125,21 @@ func TestARangeTheEditSpansIsSplitAroundIt(t *testing.T) {
 	}))
 	tracker.RecordSeenRange(path, 15, 30, 100)
 
-	// Replace a three-line span with one line, entirely inside the read range.
 	if res := runTrackedEdit(t, tool, tracker, path, "alpha\nbeta\ngamma", "merged"); strings.Contains(res.Output, "Error") {
 		t.Fatalf("setup edit failed: %s", res.Output)
 	}
 
-	// Before the edit: still known, still at the same line numbers.
 	if !tracker.SeenRange(path, 15, 19) {
 		t.Error("lines 15-19 sit before the edit and did not move, but were forgotten")
 	}
-	// After it: still known, shifted up by the two lines the edit removed.
 	if !tracker.SeenRange(path, 21, 28) {
 		t.Error("lines 23-30 were read and merely moved to 21-28, but were forgotten")
 	}
-	// The rewritten span itself is no longer described by that read.
 	if tracker.SeenRange(path, 15, 30) {
 		t.Error("the whole original range still reads as seen, so the model is credited with content the edit replaced")
 	}
 }
 
-// AN EXTERNAL CHANGE STILL INVALIDATES EVERYTHING. RecordEdit is only for edits
-// we made; a file changed behind our back is exactly the case the blanket drop
-// is right for, and it must keep working.
 func TestAnExternalChangeStillDropsEveryRead(t *testing.T) {
 	path, tracker, _ := editTrackerFixture(t, numberedLines(100, map[int]string{50: "hello"}))
 	tracker.RecordSeenRange(path, 40, 60, 100)
@@ -181,7 +147,6 @@ func TestAnExternalChangeStillDropsEveryRead(t *testing.T) {
 		t.Fatal("setup: line 50 should be seen")
 	}
 
-	// Something outside QG rewrites the file.
 	changed := strings.Repeat("different\n", 100)
 	if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
 		t.Fatal(err)
@@ -194,8 +159,6 @@ func TestAnExternalChangeStillDropsEveryRead(t *testing.T) {
 	}
 }
 
-// A file read in FULL stays read in full: an edit of ours does not make that
-// untrue, and re-reading a whole file after every edit is the cost this avoids.
 func TestAWhollyReadFileStaysWhollyRead(t *testing.T) {
 	path, tracker, tool := editTrackerFixture(t, numberedLines(40, map[int]string{5: "one"}))
 	tracker.RecordSeenRange(path, 1, 40, 40)
@@ -211,8 +174,6 @@ func TestAWhollyReadFileStaysWhollyRead(t *testing.T) {
 	}
 }
 
-// The span helpers, directly: these decide what survives, so their edges are
-// worth pinning independently of the tool.
 func TestChangedSpanHelpers(t *testing.T) {
 	t.Run("a single line replaced in place", func(t *testing.T) {
 		first, last, delta := changedLineSpan("a\nb\nc", "a\nB\nc")
@@ -240,11 +201,6 @@ func TestChangedSpanHelpers(t *testing.T) {
 	})
 }
 
-// A file read whole IN PIECES must stay seen-whole after an edit. SeenWhole
-// derives its answer from the ranges precisely because the raw flag is only set
-// by a single covering read; RecordEdit branching on the flag instead sent this
-// case down the split path, and the write_file refusal the derived answer exists
-// to prevent came back within one edit.
 func TestAFileReadWholeInPiecesStaysWholeAfterAnEdit(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "chunked.go")
@@ -255,7 +211,6 @@ func TestAFileReadWholeInPiecesStaysWholeAfterAnEdit(t *testing.T) {
 	tracker := NewFileTracker()
 	info, _ := os.Stat(path)
 	tracker.Record(path, []byte(content), info)
-	// Two reads that together cover the file, neither covering it alone.
 	tracker.RecordSeenRange(path, 1, 2, 4)
 	tracker.RecordSeenRange(path, 3, 4, 4)
 	if !tracker.SeenWhole(path) {
@@ -274,11 +229,6 @@ func TestAFileReadWholeInPiecesStaysWholeAfterAnEdit(t *testing.T) {
 	}
 }
 
-// observation.total is compared against read ranges, so it has to be the line
-// count a READER would give. strings.Split leaves an empty final element for
-// content ending in a newline, which counted one line too many — and since
-// SeenWhole asks whether the ranges cover 1..total, that made full coverage
-// unreachable for a file that had just been read in full.
 func TestCountLinesMatchesWhatAReaderWouldSay(t *testing.T) {
 	for _, testCase := range []struct {
 		content string

@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// The hangup watcher must not touch an ignored SIGHUP (nohup): installing
-// signal.Notify would undo the ignore, so the ignore surviving the watch
-// proves the guard. Repeatable under any starting disposition: ignore,
-// watch, require the ignore intact, then reset so later tests' children
-// inherit the default.
 func TestSighupWatcherStaysOutWhenIgnored(t *testing.T) {
 	signal.Ignore(syscall.SIGHUP)
 	stop := make(chan struct{})

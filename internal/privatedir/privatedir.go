@@ -1,5 +1,3 @@
-// Package privatedir creates and safely hardens current-user-owned state
-// directories without applying permission changes through a path-only check.
 package privatedir
 
 import (
@@ -9,9 +7,6 @@ import (
 	"path/filepath"
 )
 
-// Ensure creates path when needed and enforces owner-only access. Existing
-// directories are hardened only after ownership is verified through a bound
-// directory handle; foreign-owned paths fail closed.
 func Ensure(path string) error {
 	root, err := Open(path)
 	if err != nil {
@@ -23,8 +18,6 @@ func Ensure(path string) error {
 	return nil
 }
 
-// Open creates path when needed, enforces owner-only access, and returns a
-// traversal-resistant handle that callers can retain across subsequent I/O.
 func Open(path string) (*os.Root, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {

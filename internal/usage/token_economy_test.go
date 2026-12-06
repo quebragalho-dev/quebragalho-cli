@@ -10,10 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// The persistence round-trip is LOSSLESS for cost: a cache-heavy + reasoning turn
-// priced live reconstructs to the SAME cost from the persisted event. Before the
-// cache/reasoning breakdown was persisted, BuildReport billed all input at the
-// full rate and dropped reasoning, over-pricing the session.
 func TestEventUsageRoundTripPreservesCacheAndReasoningCost(t *testing.T) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -53,8 +49,6 @@ func TestEventUsageRoundTripPreservesCacheAndReasoningCost(t *testing.T) {
 		t.Fatalf("reconstructed cost = %v, live = %v (cache/reasoning lost in persistence)", report.Total.TotalCost, liveCost.TotalCost)
 	}
 
-	// Regression guard: the old lossy reconstruction (prompt/completion only) bills
-	// all 500k input at the full rate — strictly MORE than the true cost.
 	lossy, err := modelregistry.CalculateCost(model, qgruntime.Usage{InputTokens: 500_000, OutputTokens: 20_000})
 	if err != nil {
 		t.Fatalf("CalculateCost(lossy): %v", err)
@@ -64,8 +58,6 @@ func TestEventUsageRoundTripPreservesCacheAndReasoningCost(t *testing.T) {
 	}
 }
 
-// QG cache/reasoning fields are omitted so non-cache turns stay compact and
-// decode identically to the pre-feature payload.
 func TestEventUsagePayloadOmitsZeroFields(t *testing.T) {
 	p := EventUsagePayload(qgruntime.Usage{InputTokens: 1000, OutputTokens: 200})
 	for _, k := range []string{"cachedInputTokens", "cacheWriteTokens", "reasoningTokens"} {

@@ -25,12 +25,10 @@ func TestExecuteToolCallCategorizesFilteredDenial(t *testing.T) {
 }
 
 func TestDeniedPermissionResultCategories(t *testing.T) {
-	// Plain approval-declined.
 	plain := deniedPermissionResult(ToolCall{ID: "c1", Name: "bash"}, "needs approval", PermissionEvent{ToolName: "bash"})
 	if plain.DenialReason != DenialPermissionDenied {
 		t.Fatalf("plain denial = %q, want %q", plain.DenialReason, DenialPermissionDenied)
 	}
-	// Sandbox-block-driven denial.
 	sandboxDenied := deniedPermissionResult(ToolCall{ID: "c2", Name: "bash"}, "outside workspace", PermissionEvent{
 		ToolName: "bash",
 		Block:    &sandbox.Block{Code: "outside_workspace"},

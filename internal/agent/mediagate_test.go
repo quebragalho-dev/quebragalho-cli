@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// fakeMediaTool is the stand-in for the future generate_image tool: it
-// declares an explicit model argument AND balance spending, but never touches
-// the network.
 type fakeMediaTool struct {
 	runCalls  int
 	runModel  string
@@ -27,7 +24,6 @@ func (t *fakeMediaTool) Parameters() tools.Schema {
 	return tools.Schema{Type: "object"}
 }
 func (t *fakeMediaTool) Safety() tools.Safety {
-	// Deliberately permissive: the spender rule must ignore it.
 	return tools.Safety{Permission: tools.PermissionAllow}
 }
 func (t *fakeMediaTool) Run(_ context.Context, args map[string]any) tools.Result {
@@ -132,8 +128,6 @@ func TestExplicitModelGateRefusesWithoutNetwork(t *testing.T) {
 	}
 }
 
-// fakeReadTool stands in for read_file: its output is attacker-controlled
-// file content reaching the model as a tool result.
 type fakeReadTool struct {
 	runs    int
 	content string
@@ -166,7 +160,6 @@ func TestBalanceSpenderSeesCanonicalModelID(t *testing.T) {
 			return PermissionDecision{Action: PermissionDecisionAllow}, nil
 		},
 	}
-	// O argumento chega como nome de exibição; Reason e Run recebem o id.
 	result, err := executeToolCall(context.Background(), registry, mediaTestCall(`{"model":"GPT Image 2.6"}`), PermissionModeAuto, options)
 	if err != nil {
 		t.Fatalf("executeToolCall: %v", err)
@@ -199,7 +192,6 @@ func TestBalanceSpenderAlwaysAsksInUnsafe(t *testing.T) {
 			return PermissionDecision{Action: PermissionDecisionAllow}, nil
 		},
 	}
-	// --auto high (unsafe) com Safety Allow: ainda assim pede aprovação.
 	result, err := executeToolCall(context.Background(), registry, mediaTestCall(`{"model":"gpt-image-2.6"}`), PermissionModeUnsafe, options)
 	if err != nil {
 		t.Fatalf("executeToolCall: %v", err)
@@ -228,7 +220,6 @@ func TestBalanceSpenderRefusedHeadless(t *testing.T) {
 		Registry:    registry,
 		HumanPrompt: "use o gpt-image-2.6 e gere um cavalo",
 		MediaModels: testMediaCatalog(),
-		// Sem OnPermissionRequest: qg exec e modos sem TUI.
 	}
 	result, err := executeToolCall(context.Background(), registry, mediaTestCall(`{"model":"gpt-image-2.6"}`), PermissionModeAuto, options)
 	if err != nil {
@@ -248,11 +239,6 @@ func TestBalanceSpenderRefusedHeadless(t *testing.T) {
 	}
 }
 
-// fakeHalfSpender prices balance spending but forgets the model argument:
-// without the loop-side guard it would run as an ordinary tool, gate and
-// mandatory approval silently skipped. Standalone (no embedding): embedding
-// fakeMediaTool would promote its ExplicitModelArg and complete the
-// interface, defeating the test.
 type fakeHalfSpender struct {
 	runs   int
 	reason string
@@ -310,8 +296,6 @@ func TestBalanceSpenderOutOfContractDecisionBecomesDeny(t *testing.T) {
 		MediaModels: testMediaCatalog(),
 		OnPermissionRequest: func(_ context.Context, _ PermissionRequest) (PermissionDecision, error) {
 			asked = true
-			// Handler fora do contrato: sessão/prefixo/always não existem
-			// para gasto de mídia. O loop nega sem gravar grant algum.
 			return PermissionDecision{Action: PermissionDecisionAllowForSession}, nil
 		},
 	}
@@ -374,8 +358,6 @@ func TestBalanceSpenderNeverOfferedAlwaysAllow(t *testing.T) {
 			t.Fatalf("decisions = %#v, want sem always_allow para gasto de saldo", got)
 		}
 	}
-	// Só permitir/negar: nem sessão, nem prefixo, nem always — o loop honra
-	// só o allow deste turno.
 	want := []PermissionDecisionAction{PermissionDecisionAllow, PermissionDecisionDeny}
 	if len(got) != len(want) {
 		t.Fatalf("decisions = %#v, want exatamente %#v", got, want)
@@ -387,9 +369,6 @@ func TestBalanceSpenderNeverOfferedAlwaysAllow(t *testing.T) {
 	}
 }
 
-// providerCallingMediaThenAnswer scripts the model to call read_file, then
-// generate_image, then answer. The read output carries the injected model
-// name; the human prompt never does.
 func providerCallingReadThenMedia(readArgs, mediaArgs, answer string) *mockProvider {
 	return &mockProvider{
 		turns: [][]qgruntime.StreamEvent{

@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/lockutil"
 )
 
-// The sidecar must not outlive its work: once an uncontended holder releases,
-// the lock file is removed so `qg auth logout` leaves no residue behind.
 func TestAcquireFileLockRemovesLockFileOnRelease(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "oauth-tokens.json.lockfile")
 	unlock, err := acquireFileLock(path, time.Now)
@@ -26,9 +24,6 @@ func TestAcquireFileLockRemovesLockFileOnRelease(t *testing.T) {
 	}
 }
 
-// Cleanup only happens to a file THIS caller held: while an external holder owns
-// the lock, a timed-out acquire must leave the file alone (removing it would
-// split the flock rendezvous across inodes).
 func TestAcquireFileLockKeepsLockFileWhileContended(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "oauth-tokens.json.lockfile")
 	held, err := lockutil.TryAcquireFileLock(path)
@@ -44,7 +39,7 @@ func TestAcquireFileLockKeepsLockFileWhileContended(t *testing.T) {
 		if calls == 1 {
 			return base
 		}
-		return base.Add(fileLockTimeout + time.Second) // expire the deadline on the first retry
+		return base.Add(fileLockTimeout + time.Second)
 	}
 	unlock, err := acquireFileLock(path, now)
 	if err == nil {

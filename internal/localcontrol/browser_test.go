@@ -839,8 +839,6 @@ func TestBrowserRunWindowsEdgeFallback(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				// Include edgeX86 on C:\ too: env-derived roots must win, keeping
-				// hardcoded C:\Program Files* strictly as last resort.
 				stubWindowsBrowserFS(t, "windows", []string{edgeX86, edgeX64, tc.want}, nil)
 				for k, v := range tc.env {
 					t.Setenv(k, v)

@@ -50,8 +50,6 @@ func (tool listDirectoryTool) RunWithOptions(_ context.Context, args map[string]
 }
 
 func (tool listDirectoryTool) run(args map[string]any, unsafe bool, directBudget bool) Result {
-	// Optional with a "." default: treat an explicit empty path (a common
-	// weak-model quirk) the same as the key being absent rather than erroring.
 	requestedPath, err := aliasedStringArg(args, []string{"path", "directory", "dir"}, ".", false, true)
 	if err != nil {
 		return errorResult("Error: Invalid arguments for list_directory: " + err.Error())

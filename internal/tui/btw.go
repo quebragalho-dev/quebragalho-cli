@@ -13,10 +13,7 @@ import (
 
 const (
 	btwSessionTag = "btw"
-	// btwRunIDGap keeps the hidden parent's current run below the first side run.
-	// A parent cannot start another user turn while its surface is hidden; the
-	// monotonic btwRunIDSeq separately prevents collisions across BTW re-entry.
-	btwRunIDGap = 1_000_000
+	btwRunIDGap   = 1_000_000
 
 	btwContextBoundary = `You are in an isolated side conversation. The inherited session history is reference context only.
 Do not continue or complete earlier tasks, plans, tool calls, approvals, or requests. Only instructions submitted after this boundary are active.
@@ -24,9 +21,6 @@ Answer questions and explore lightly. Do not modify workspace state unless the u
 Nothing from this side conversation will be merged into the main session.`
 )
 
-// btwState keeps the main surface alive while an isolated side conversation is
-// visible. The parent model continues receiving its own run messages, but its
-// transcript and session events stay hidden until the user returns.
 type btwState struct {
 	active           bool
 	parent           *model
@@ -71,8 +65,6 @@ func (m model) handleBTWCommand(question string) (model, tea.Cmd) {
 		return m.appendSystemNotice("Could not load BTW conversation: " + err.Error()), nil
 	}
 
-	// Foreground loops are session-scoped. Stop them only after the side session
-	// is ready, so a failed fork cannot destroy work in the main session.
 	parent := m
 	clearedLoops := 0
 	if updated, cleared := parent.clearLoopsForSessionSwitch(); cleared > 0 {
@@ -85,9 +77,6 @@ func (m model) handleBTWCommand(question string) (model, tea.Cmd) {
 	}
 	parent.btw = btwState{}
 	parent.goalContinuationsSuspended = true
-	// A scrollback print that was already scheduled may acknowledge after the
-	// side surface is active. The hidden model does not receive that unscoped
-	// acknowledgement, so clear its print latch and rebuild on return.
 	parent.printInFlight = false
 	parent.flushQueue = nil
 
@@ -132,9 +121,6 @@ func (m model) handleBTWCommand(question string) (model, tea.Cmd) {
 	side.pendingAskUser = nil
 	side.pendingSpecReview = nil
 	side.queuedMessages = nil
-	// The side conversation is isolated from the parent: its own interleave
-	// buffer, so a pending parent instruction never leaks into the side's
-	// provider requests. The parent keeps hers.
 	side.interleave = &interleaveBuffer{}
 	side.lastPrompt = ""
 	side.lastImages = nil
@@ -196,14 +182,9 @@ func (m model) leaveBTW() (model, tea.Cmd) {
 	parent.goalContinuationsSuspended = false
 	parent.btwRunIDSeq = maxInt(parent.btwRunIDSeq, m.runID)
 	parent.btw = btwState{}
-	// A hidden parent completion may have scheduled an unscoped git-sweep result
-	// that landed on the side surface. Re-run it after restoring the parent so
-	// its FILES sidebar cannot stay permanently marked in-flight or stale.
 	parent.gitSweepInFlight = false
 	var sweepCmd tea.Cmd
 	parent, sweepCmd = parent.maybeGitSweep()
-	// The side surface owns its own spinner tick chain. If the hidden parent is
-	// still active, explicitly restart that chain after restoring it.
 	parent.spinnerTicking = false
 	var spinnerCmd tea.Cmd
 	if parent.pending || parent.compactInFlight || parent.doctorInFlight || parent.sidebarHasAgents() {
@@ -231,26 +212,18 @@ func btwCommandUnavailable(command parsedCommand) bool {
 	case commandProvider:
 		return arg != "status"
 	case commandAutoCompact:
-		// The side conversation runs on a copy of the session: a limit set
-		// there would be saved to the config while the parent kept the old one.
 		return arg != "status"
 	case commandTheme:
 		return arg != "list"
 	case commandConfig:
 		return arg != ""
 	case commandStatusline:
-		// Bare /statusline is a read-only status card; reset/setup mutate
-		// config and spawn turns, so they stay on the main session.
 		return arg != ""
 	default:
 		return false
 	}
 }
 
-// resizeBTWParent carries terminal geometry into the hidden parent. Window-size
-// messages have no run ID, so normal BTW routing intentionally leaves them on
-// the visible side surface; copying the layout fields prevents stale wrapping
-// after the parent is restored.
 func (m model) resizeBTWParent(msg tea.WindowSizeMsg) model {
 	if !m.btw.active || m.btw.parent == nil {
 		return m
@@ -274,9 +247,6 @@ func btwTitle(parent string) string {
 	return parent + " (BTW)"
 }
 
-// routeBTWParentMessage lets a main-session run finish while the side surface is
-// active. Side run IDs start far above the captured parent's counter, so messages
-// below that boundary unambiguously belong to the hidden parent model.
 func (m model) routeBTWParentMessage(msg tea.Msg) (model, tea.Cmd, bool) {
 	if !m.btw.active || m.btw.parent == nil {
 		return m, nil, false

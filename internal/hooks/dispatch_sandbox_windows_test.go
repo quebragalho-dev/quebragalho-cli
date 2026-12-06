@@ -19,13 +19,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sandbox"
 )
 
-// TestDispatchTrivialHookThroughWindowsSandboxReturnsPromptly exercises a real
-// hook routed through execution.Runner -> sandbox.Engine ->
-// qg-windows-command-runner.exe in the unelevated tier with a fresh sandbox
-// home. It verifies both that the trivial hook completes promptly with exit 0
-// and that the helper grants the host TEMP root without retroactively
-// propagating ACLs onto pre-existing files inside TEMP (which stalled past the
-// 30s hook deadline on machines with large %TEMP% directories).
 func TestDispatchTrivialHookThroughWindowsSandboxReturnsPromptly(t *testing.T) {
 	helperExe := resolveOrBuildWindowsCommandRunner(t)
 
@@ -48,7 +41,6 @@ func TestDispatchTrivialHookThroughWindowsSandboxReturnsPromptly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Keep the test strictly hermetic across all config/cache/state/temp roots.
 	t.Setenv("XDG_CONFIG_HOME", xdgConfig)
 	t.Setenv("XDG_DATA_HOME", xdgData)
 	t.Setenv("XDG_CACHE_HOME", xdgCache)
@@ -121,8 +113,6 @@ func TestDispatchTrivialHookThroughWindowsSandboxReturnsPromptly(t *testing.T) {
 		t.Fatalf("completed audit = %#v, want status=%q exitCode=0", completed, AuditCompleted)
 	}
 
-	// Verify the freshly minted TEMP capability SID was stamped on hostTemp
-	// itself but NOT retroactively propagated onto preExistingTempFile.
 	resolvedHostTemp, err := filepath.EvalSymlinks(hostTemp)
 	if err != nil {
 		t.Fatalf("EvalSymlinks(%q): %v", hostTemp, err)

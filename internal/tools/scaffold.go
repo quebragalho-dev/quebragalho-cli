@@ -1,12 +1,5 @@
 package tools
 
-// Distribution: scaffold a new plugin-tool skeleton in the user's toolbox dir.
-// It writes a plugin manifest (schemaVersion 1, one prompt-gated tool with an
-// empty parameter schema and a command pointing at the entry stub) plus a
-// runnable stub carrying a clear TODO. After plugin activation the scaffolded
-// tool is loadable like any other local plugin. Generated content is data only —
-// scaffolding never executes anything.
-
 import (
 	"encoding/json"
 	"fmt"
@@ -16,9 +9,6 @@ import (
 	"strings"
 )
 
-// ScaffoldRuntime selects the entry-stub language. The default is a POSIX shell
-// stub, which has no interpreter install dependency; node/python are offered for
-// authors who prefer them. Runtimes are deliberately model-provider-agnostic.
 type ScaffoldRuntime string
 
 const (
@@ -27,24 +17,15 @@ const (
 	RuntimePython ScaffoldRuntime = "python"
 )
 
-// scaffoldNamePattern matches a safe single-segment tool name (also a valid
-// plugin id and directory component).
 var scaffoldNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// ScaffoldOptions configures a single tool scaffold.
 type ScaffoldOptions struct {
-	// Name is the tool/plugin id (a single path segment).
-	Name string
-	// Dir is the toolbox directory to create the plugin under (typically the user
-	// plugins root).
-	Dir string
-	// Description is an optional human description; a default is used when empty.
+	Name        string
+	Dir         string
 	Description string
-	// Runtime selects the entry-stub language; defaults to RuntimeShell.
-	Runtime ScaffoldRuntime
+	Runtime     ScaffoldRuntime
 }
 
-// ScaffoldResult reports the generated layout.
 type ScaffoldResult struct {
 	Name         string `json:"name"`
 	PluginDir    string `json:"pluginDir"`
@@ -52,14 +33,9 @@ type ScaffoldResult struct {
 	EntryPath    string `json:"entryPath"`
 }
 
-// runtimeSpec describes how to invoke a stub of a given runtime and what stub
-// body/filename to emit.
 type runtimeSpec struct {
-	entryFile string
-	command   string
-	// argsBefore are command args that precede the entry path (e.g. interpreter
-	// scripts pass the script path as an arg; an executable shell script is the
-	// command itself and needs no preceding args).
+	entryFile     string
+	command       string
 	usesScriptArg bool
 	mode          os.FileMode
 	body          func(name string, description string) string
@@ -96,9 +72,6 @@ func runtimeSpecFor(runtime ScaffoldRuntime) (runtimeSpec, error) {
 	}
 }
 
-// Scaffold generates a plugin-tool skeleton under options.Dir/<name>/ and returns
-// the created paths. It refuses an invalid name, a missing dir, or an existing
-// target so it never clobbers prior work.
 func Scaffold(options ScaffoldOptions) (ScaffoldResult, error) {
 	name := strings.TrimSpace(options.Name)
 	if name == "" {
@@ -138,9 +111,6 @@ func Scaffold(options ScaffoldOptions) (ScaffoldResult, error) {
 		return ScaffoldResult{}, fmt.Errorf("write entry stub: %w", err)
 	}
 
-	// The command points at the stub. Args reference the entry by its path
-	// RELATIVE to the plugin dir, matching how the loader resolves plugin tool
-	// args (plugin paths stay inside the plugin directory).
 	args := []string{}
 	if spec.usesScriptArg {
 		args = append(args, spec.entryFile)
@@ -161,8 +131,6 @@ func Scaffold(options ScaffoldOptions) (ScaffoldResult, error) {
 				"properties":           map[string]any{},
 				"additionalProperties": false,
 			},
-			// Prompt-gated by default: a freshly scaffolded tool must never be
-			// auto-approved. Activation applies the normal permission flow.
 			"permission": "prompt",
 		}},
 	}

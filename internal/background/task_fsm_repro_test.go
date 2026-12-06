@@ -4,9 +4,6 @@ import (
 	"testing"
 )
 
-// Commit A (M1): reproduces terminal resurrection via UpdateStatus and the
-// incoherent twins (killed with exit 0). FAILS on untouched dev; passes once
-// the explicit state machine lands.
 func TestTaskUpdateStatusRefusesTerminalResurrection(t *testing.T) {
 	reach := []struct {
 		name     string
@@ -56,8 +53,6 @@ func TestTaskUpdateStatusRefusesTerminalResurrection(t *testing.T) {
 	}
 }
 
-// Running tasks must never become killed through UpdateStatus: only Kill
-// signals the process, and a killed mark with exit 0 is incoherent.
 func TestTaskUpdateStatusRunningToKilledRefused(t *testing.T) {
 	manager, err := NewManagerWithOptions(ManagerOptions{RootDir: t.TempDir()})
 	if err != nil {

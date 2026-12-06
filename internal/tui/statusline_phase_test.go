@@ -29,7 +29,6 @@ func statusOffModel() model {
 	return m
 }
 
-// Exhaustive phase x event table for the statusline command lifecycle.
 func TestStatusPhaseTable(t *testing.T) {
 	want := map[StatusPhase]map[StatusEvent]bool{
 		StatusOff: {
@@ -45,7 +44,6 @@ func TestStatusPhaseTable(t *testing.T) {
 			StatusEvStart: true, StatusEvApply: true, StatusEvCancel: true, StatusEvTick: true, StatusEvReconfig: true,
 		},
 	}
-	// Only Start-in-Off is illegal.
 	mkModel := map[StatusPhase]func() model{
 		StatusOff: func() model { return statusOffModel() },
 		StatusIdle: func() model {
@@ -83,13 +81,10 @@ func TestStatusPhaseTable(t *testing.T) {
 			}
 			_, err := m.statusTransition(ev, args)
 			if legal != (err == nil) {
-				// Start-in-Off is the single illegal cell; stale seq/gen are
-				// covered by the guard tests below, not here.
 				t.Errorf("phase %v event %v: legal=%v err=%v", phase, ev, legal, err)
 			}
 		}
 	}
-	// The single illegal cell keeps state.
 	off := statusOffModel()
 	if _, err := off.statusTransition(StatusEvStart, statusArgs{}); err == nil {
 		t.Fatal("Start in Off must be refused")
@@ -99,7 +94,6 @@ func TestStatusPhaseTable(t *testing.T) {
 	}
 }
 
-// Stale seq/gen are refused keeping state even in legal cells.
 func TestStatusPhaseStaleGuards(t *testing.T) {
 	m := statusActiveModel(true, false)
 	m.statuslineTickGen = 7
@@ -117,8 +111,6 @@ func TestStatusPhaseStaleGuards(t *testing.T) {
 	}
 }
 
-// RefreshDue is set by construction on forced start during flight and
-// consumed by the matching apply starting the next run.
 func TestStatusPhaseRefreshDueCycle(t *testing.T) {
 	m := statusActiveModel(false, false)
 	cmd, err := m.statusTransition(StatusEvStart, statusArgs{})

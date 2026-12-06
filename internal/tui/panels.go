@@ -34,10 +34,6 @@ func (m model) panelReasoningEfforts() []modelregistry.ReasoningEffort {
 	return efforts
 }
 
-// panelReasoningEffortsFor resolves the accepted levels for a marked (not
-// necessarily active) model: the active model's ring when it matches,
-// otherwise live discovery, the registry (catalog + name inference), and the
-// QG reasoning fallback. Nil when the model exposes no effort controls.
 func (m model) panelReasoningEffortsFor(modelID string) []modelregistry.ReasoningEffort {
 	if id := strings.TrimSpace(modelID); id == "" || strings.EqualFold(id, strings.TrimSpace(m.modelName)) {
 		return m.panelReasoningEfforts()
@@ -62,9 +58,6 @@ func (m model) panelReasoningEffortsFor(modelID string) []modelregistry.Reasonin
 
 func (m model) effortPreferenceKey() string { return m.providerName + "/" + m.modelName }
 
-// effortDisplayLabel maps a reasoning-effort value to its Portuguese display
-// label. Values (low, medium, ...) stay English everywhere else: config,
-// protocol and tests keep comparing the raw value.
 func effortDisplayLabel(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "auto":
@@ -88,9 +81,6 @@ func effortDisplayLabel(value string) string {
 	}
 }
 
-// canonicalEffortInput maps a Portuguese display label (with or without
-// accent) or an English value to its canonical English value. Auto accepts
-// both languages. Unknown inputs return the trimmed input unchanged.
 func canonicalEffortInput(input string) string {
 	switch strings.ToLower(strings.TrimSpace(input)) {
 	case "automático", "automatico":
@@ -184,10 +174,6 @@ func (m model) liveQGModelPicker() *commandPicker {
 	return &commandPicker{kind: pickerModel, title: "Escolher modelo", items: items, allItems: append([]pickerItem{}, items...), selected: selected, panel: true}
 }
 
-// orderLivePaletteItems groups the live palette the way the generic picker
-// does — favorites first ("Favoritos"), then the active model and recent
-// history ("Recentes"), then the rest ("Catálogo") — keeping discovery order
-// inside each group and pointing selected at the active model.
 func orderLivePaletteItems(m model, items []pickerItem) ([]pickerItem, int) {
 	recent := map[string]bool{}
 	for _, pair := range m.recentModelPairsForPicker() {
@@ -265,7 +251,6 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 		return m, nil, false
 	}
 	if keyIs(key, tea.KeyEsc) {
-		// A Tab-opened ladder restores the palette; every other overlay closes.
 		if p.kind == pickerEffort && p.resume != nil {
 			m.picker = p.resume
 			return m, nil, true
@@ -289,9 +274,6 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if p.kind == pickerEffort {
-		// The ladder has no search, so "s" keeps its shortcut meaning with or
-		// without Alt. Arrows and Backspace fall through to the shared picker
-		// keys; everything else is swallowed so it never reaches the composer.
 		if keyIs(key, tea.KeyEnter) || strings.EqualFold(keyText(key), "s") {
 			next, cmd := m.applyPanelChoice(keyIs(key, tea.KeyEnter))
 			return next, cmd, true
@@ -309,17 +291,12 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	}
-	// Model palette from here on.
 	if m.modelPickerIsLoading() {
 		return m, nil, true
 	}
 	if !p.panel {
-		// The registry fallback keeps the generic popup behavior (global keys).
 		return m, nil, false
 	}
-	// The palette searches as you type, so letter shortcuts moved to Alt:
-	// Alt+s applies to the session, Alt+f toggles the favorite (Ctrl+f kept
-	// as a synonym). Plain letters fall through to the shared query filter.
 	if keyAlt(key) {
 		switch {
 		case strings.EqualFold(keyText(key), "s"):
@@ -331,7 +308,6 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if keyIs(key, tea.KeyTab) {
-		// Zoom into the marked model's levels; Esc returns to the palette.
 		if item, ok := p.current(); ok && strings.TrimSpace(item.Value) != "" {
 			preselect := p.effort
 			if preselect == "" {
@@ -372,7 +348,6 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	}
-	// ↑/↓ move, Backspace deletes, printable keys filter: shared handling.
 	return m, nil, false
 }
 
@@ -414,7 +389,6 @@ func (m model) applyPanelChoice(persist bool) (model, tea.Cmd) {
 			m = m.loadPanelEffort()
 		}
 	} else if target := strings.TrimSpace(p.effortModel); target != "" && !strings.EqualFold(target, strings.TrimSpace(m.modelName)) {
-		// Tab ladder over a marked model: switch to it, then set the level.
 		var switched bool
 		m, detail, switched, err = m.applyModelEffortSwitch(target, item.Value, persist)
 		if !switched {
@@ -451,9 +425,6 @@ func (m model) applyPanelChoice(persist bool) (model, tea.Cmd) {
 	return m.showTransientNoticeInline(notice, tone), cmd
 }
 
-// applyModelEffortSwitch switches to the ladder's marked model and sets the
-// chosen level on top, mirroring the palette branch (provider persistence
-// failure surfaces through err for the shared notice tail).
 func (m model) applyModelEffortSwitch(target, effort string, persist bool) (model, string, bool, error) {
 	m, detail, switched, err := m.handleModelCommandScope(target, persist)
 	if !switched {
@@ -566,8 +537,6 @@ func (m *model) selectEffortPanelAtMouse(msg tea.MouseMsg) (mouseSelectionTarget
 	width := chatWidth(m.width)
 	overlay := m.effortLadderOverlay(width)
 	hit, ok := m.overlayMouseHit(msg, overlay, width)
-	// Ladder rows start after the top border, the "Nível" title and the
-	// accepted-range line; auto is row 0, one row per level after it.
 	index := hit.y - 3
 	if !ok || index < 0 || index >= len(m.picker.items) {
 		return mouseSelectionTarget{}, false

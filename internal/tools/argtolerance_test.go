@@ -9,10 +9,7 @@ import (
 	"testing"
 )
 
-// --- shared helper unit tests -------------------------------------------------
-
 func TestAliasedStringArgPrefersPrimaryThenAliases(t *testing.T) {
-	// primary present wins over aliases.
 	got, err := aliasedStringArg(map[string]any{"path": "primary", "file": "alias"}, []string{"path", "file"}, "", true, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -21,7 +18,6 @@ func TestAliasedStringArgPrefersPrimaryThenAliases(t *testing.T) {
 		t.Fatalf("expected primary value, got %q", got)
 	}
 
-	// primary missing -> first present alias is used.
 	got, err = aliasedStringArg(map[string]any{"file": "alias"}, []string{"path", "file", "file_path"}, "", true, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -30,7 +26,6 @@ func TestAliasedStringArgPrefersPrimaryThenAliases(t *testing.T) {
 		t.Fatalf("expected alias value, got %q", got)
 	}
 
-	// alias order is respected: first matching alias in the list wins.
 	got, err = aliasedStringArg(map[string]any{"filename": "second", "file": "first"}, []string{"path", "file", "filename"}, "", true, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -58,8 +53,6 @@ func TestAliasedStringArgMissingOptionalUsesFallback(t *testing.T) {
 }
 
 func TestAliasedStringArgPresentNonStringErrorsWithPrimaryKey(t *testing.T) {
-	// Type-strictness is preserved: a present-but-non-string under ANY matched key
-	// errors using the PRIMARY key name, not the alias.
 	_, err := aliasedStringArg(map[string]any{"file": 42}, []string{"path", "file"}, "", true, false)
 	if err == nil || err.Error() != "path must be a string" {
 		t.Fatalf("expected \"path must be a string\", got %v", err)
@@ -67,12 +60,10 @@ func TestAliasedStringArgPresentNonStringErrorsWithPrimaryKey(t *testing.T) {
 }
 
 func TestAliasedStringArgEmptySemantics(t *testing.T) {
-	// allowEmpty=false rejects an empty string.
 	_, err := aliasedStringArg(map[string]any{"path": ""}, []string{"path"}, "", true, false)
 	if err == nil || err.Error() != "path must be a non-empty string" {
 		t.Fatalf("expected non-empty error, got %v", err)
 	}
-	// allowEmpty=true accepts an empty string.
 	got, err := aliasedStringArg(map[string]any{"path": ""}, []string{"path"}, "fallback", true, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -83,8 +74,6 @@ func TestAliasedStringArgEmptySemantics(t *testing.T) {
 }
 
 func TestAliasedStringArgAllowEmptySkipsEmptyPrimaryForPopulatedAlias(t *testing.T) {
-	// allowEmpty=true: an empty PRIMARY value must NOT mask a populated alias.
-	// {"content":"","text":"hi"} -> "hi" (write_file content/text data loss).
 	got, err := aliasedStringArg(map[string]any{"content": "", "text": "hi"}, []string{"content", "contents", "text", "body", "data", "file_content"}, "", true, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -93,7 +82,6 @@ func TestAliasedStringArgAllowEmptySkipsEmptyPrimaryForPopulatedAlias(t *testing
 		t.Fatalf("expected populated alias to win over empty primary, got %q", got)
 	}
 
-	// {"path":"","file":"x"} -> "x" (list_directory/glob wrong dir).
 	got, err = aliasedStringArg(map[string]any{"path": "", "file": "x"}, []string{"path", "file", "file_path"}, ".", false, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -102,8 +90,6 @@ func TestAliasedStringArgAllowEmptySkipsEmptyPrimaryForPopulatedAlias(t *testing
 		t.Fatalf("expected populated alias to win over empty primary, got %q", got)
 	}
 
-	// allowEmpty=true: when EVERY key is present-but-empty, return "" (preserving
-	// the existing empty-string-preserved contract, NOT the fallback).
 	got, err = aliasedStringArg(map[string]any{"path": "", "file": ""}, []string{"path", "file"}, "fallback", false, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -112,8 +98,6 @@ func TestAliasedStringArgAllowEmptySkipsEmptyPrimaryForPopulatedAlias(t *testing
 		t.Fatalf("expected empty when all keys empty, got %q", got)
 	}
 
-	// allowEmpty=true, required=true: all keys present-but-empty still returns ""
-	// (must not regress TestAliasedStringArgEmptySemantics).
 	got, err = aliasedStringArg(map[string]any{"path": ""}, []string{"path"}, "fallback", true, true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -124,11 +108,9 @@ func TestAliasedStringArgAllowEmptySkipsEmptyPrimaryForPopulatedAlias(t *testing
 }
 
 func TestCoerceStringSliceShapes(t *testing.T) {
-	// []string passes through.
 	if got := coerceStringSlice([]string{"a", "b"}); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("[]string = %v", got)
 	}
-	// []any of strings/scalars/objects.
 	got := coerceStringSlice([]any{
 		"plain",
 		42.0,
@@ -138,17 +120,13 @@ func TestCoerceStringSliceShapes(t *testing.T) {
 	if len(got) != 4 || got[0] != "plain" || got[1] != "42" || got[2] != "Modern" || got[3] != "Classic" {
 		t.Fatalf("[]any = %v", got)
 	}
-	// newline-delimited string.
 	if got := coerceStringSlice("A\r\nB\n\nC"); len(got) != 3 || got[0] != "A" || got[1] != "B" || got[2] != "C" {
 		t.Fatalf("string = %v", got)
 	}
-	// nil -> nil, never errors.
 	if got := coerceStringSlice(nil); got != nil {
 		t.Fatalf("nil = %v", got)
 	}
 }
-
-// --- per-tool alias acceptance tests -----------------------------------------
 
 func TestReadFileToolAcceptsPathAliases(t *testing.T) {
 	root := t.TempDir()
@@ -181,7 +159,6 @@ func TestListDirectoryToolAcceptsDirAliases(t *testing.T) {
 func TestGlobToolAcceptsPatternAndCwdAliases(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "sub", "a.go"), "package sub")
-	// pattern aliases
 	for _, key := range []string{"glob", "match", "query", "expression"} {
 		res := NewScopedGlobTool(root, nil).Run(context.Background(), map[string]any{key: "**/*.go"})
 		if res.Status != StatusOK {
@@ -191,7 +168,6 @@ func TestGlobToolAcceptsPatternAndCwdAliases(t *testing.T) {
 			t.Fatalf("pattern alias %q: expected match, got %q", key, res.Output)
 		}
 	}
-	// cwd aliases (scope the scan to sub/)
 	for _, key := range []string{"dir", "directory", "path"} {
 		res := NewScopedGlobTool(root, nil).Run(context.Background(), map[string]any{"pattern": "*.go", key: "sub"})
 		if res.Status != StatusOK {
@@ -227,9 +203,6 @@ func TestGrepToolAcceptsPatternAndPathAliases(t *testing.T) {
 }
 
 func TestOptionalPathArgsTreatEmptyAsDefault(t *testing.T) {
-	// Weak models sometimes send an explicit empty path/cwd. These optional
-	// path args should fall back to "." (workspace root) just as if the key
-	// were absent, rather than erroring with "must be a non-empty string".
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "main.go"), "func main() {}\n")
 
@@ -275,7 +248,6 @@ func TestEditFileToolAcceptsAliases(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "code.go")
 	writeTestFile(t, path, "const a = 1\n")
-	// path/old/new aliases all at once.
 	res := NewScopedEditFileTool(root, nil).Run(context.Background(), map[string]any{
 		"file": "code.go",
 		"old":  "const a = 1",
@@ -289,7 +261,6 @@ func TestEditFileToolAcceptsAliases(t *testing.T) {
 		t.Fatalf("edit via aliases = %q", got)
 	}
 
-	// other alias spellings for old_string/new_string.
 	writeTestFile(t, path, "const a = 1\n")
 	res = NewScopedEditFileTool(root, nil).Run(context.Background(), map[string]any{
 		"file_path": "code.go",
@@ -357,7 +328,6 @@ func TestBoolArgCoercesModelVariants(t *testing.T) {
 			t.Errorf("boolArg(%v=%T) = %v,%v; want false", v, v, got, err)
 		}
 	}
-	// genuinely uncoercible still errors
 	if _, err := boolArg(map[string]any{"overwrite": []any{1}}, "overwrite", false); err == nil {
 		t.Error("array should not coerce to bool")
 	}
@@ -373,8 +343,6 @@ func TestIntArgCoercesStringNumbers(t *testing.T) {
 	if _, err := intArg(map[string]any{"n": "abc"}, "n", 0, 1, 0); err == nil {
 		t.Error("non-numeric string should error")
 	}
-	// Fail closed on non-finite / non-integral floats (and their string forms)
-	// before an implementation-defined cast.
 	if _, err := intArg(map[string]any{"n": math.NaN()}, "n", 0, 0, 0); err == nil {
 		t.Error("NaN float should error")
 	}
@@ -387,8 +355,6 @@ func TestIntArgCoercesStringNumbers(t *testing.T) {
 	if _, err := intArg(map[string]any{"n": 5.5}, "n", 0, 0, 0); err == nil {
 		t.Error("non-integral float should error")
 	}
-	// Exactly 2^63 is out of int64 range: float64(MaxInt) rounds up to it, so the
-	// guard must reject it (float and string forms) rather than cast.
 	if _, err := intArg(map[string]any{"n": 9223372036854775808.0}, "n", 0, 0, 0); err == nil {
 		t.Error("2^63 float should error (out of int64 range)")
 	}
@@ -402,7 +368,6 @@ func TestWriteFileAcceptsStringOverwrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "shop.html"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// minimax-style: overwrite as the string "true".
 	res := NewScopedWriteFileTool(root, nil).Run(context.Background(), map[string]any{
 		"path": "shop.html", "content": "new", "overwrite": "true",
 	})

@@ -14,8 +14,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
-// The escalated-shell reason stays canonical up to the approval; the card
-// renders Portuguese through the shared agent mapping.
 func TestPTBRPermissionEscalationReasonCard(t *testing.T) {
 	for _, tc := range []struct{ reason, wantPT string }{
 		{agent.ReasonShellNeedsUnsandboxed, "Este comando precisa rodar fora do ambiente isolado."},
@@ -43,10 +41,7 @@ func TestPTBRPermissionEscalationReasonCard(t *testing.T) {
 	}
 }
 
-// /model cards render Portuguese at 50 and 80 columns.
 func TestPTBRModelCards(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests (hermetic suite).
 	t.Setenv(config.ActiveProviderEnv, "")
 	m := newModel(context.Background(), Options{ModelName: "gpt-test", ProviderName: "qg"})
 	cards := []struct {
@@ -71,7 +66,6 @@ func TestPTBRModelCards(t *testing.T) {
 		}
 	}
 
-	// The full /model hint fits at 120 columns.
 	wide := plainRender(t, m.renderRow(transcriptRow{kind: rowSystem, text: m.modelText("")}, 120, buildRowContext(nil)))
 	if !strings.Contains(wide, "para trocar o modelo") {
 		t.Fatalf("model hint missing Portuguese at 120:\n%s", wide)
@@ -80,7 +74,6 @@ func TestPTBRModelCards(t *testing.T) {
 		t.Fatalf("model hint kept English at 120:\n%s", wide)
 	}
 
-	// The /model switch summary keeps the note when persistence fails.
 	root := t.TempDir()
 	blockedParent := filepath.Join(root, "not-a-directory")
 	if err := os.WriteFile(blockedParent, []byte("block config directory creation"), 0o600); err != nil {
@@ -103,7 +96,6 @@ func TestPTBRModelCards(t *testing.T) {
 	}
 }
 
-// Missing effort labels map to Portuguese; the stored value stays English.
 func TestPTBREffortMissingLabels(t *testing.T) {
 	for value, want := range map[string]string{"none": "nenhum", "minimal": "mínimo"} {
 		card := plainRender(t, model{reasoningEffort: modelregistry.ReasoningEffort(value)}.effortStatusCard(value, "detalhe"))
@@ -123,7 +115,6 @@ func TestPTBREffortMissingLabels(t *testing.T) {
 	}
 }
 
-// Choosing the Portuguese label stores the canonical English value.
 func TestPTBREffortCanonicalStoredEnglish(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "future-reasoner", ProviderName: "test-provider"})
 	m.providerProfile.CatalogID = "test-provider"
@@ -142,7 +133,6 @@ func TestPTBREffortCanonicalStoredEnglish(t *testing.T) {
 	}
 }
 
-// The step-explanation prompt asks for Brazilian Portuguese.
 func TestPTBRDisplayPermissionReasonTable(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"destructive shell command requires approval", "Comando destrutivo precisa de aprovação."},
@@ -165,7 +155,6 @@ func TestPTBRDisplayPermissionReasonTable(t *testing.T) {
 	}
 }
 
-// The grant-matched detail renders through the same map.
 func TestPTBRGrantMatchedDetailRendersPortuguese(t *testing.T) {
 	detail := permissionDetailText(agent.PermissionEvent{Action: agent.PermissionActionAllow, GrantMatched: true})
 	if !strings.Contains(detail, "aprovado por permissão salva") {
@@ -176,7 +165,6 @@ func TestPTBRGrantMatchedDetailRendersPortuguese(t *testing.T) {
 	}
 }
 
-// A denied row renders the mapped reason without new cuts.
 func TestPTBRDenyRowRendersPortuguese(t *testing.T) {
 	for _, width := range []int{50, 80, 120} {
 		event := &agent.PermissionEvent{ToolName: "bash", Action: agent.PermissionActionDeny, Reason: "run cancelled"}

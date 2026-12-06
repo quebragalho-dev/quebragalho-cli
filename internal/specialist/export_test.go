@@ -1,4 +1,3 @@
-// Test seams: helpers only test code uses, kept out of the production binary.
 package specialist
 
 import (
@@ -21,11 +20,6 @@ func NewStopTool(manager *background.Manager) *StopTool {
 }
 
 func ParseStream(reader io.Reader) ([]streamjson.Event, error) {
-	// Read with a bufio.Reader rather than bufio.Scanner: a Scanner caps a single
-	// token at 64 KiB/1 MiB and returns bufio.ErrTooLong past it, which aborted the
-	// whole specialist run when a child emitted one large stream-json line (a big
-	// tool result or final answer). ReadString has no per-line limit; the child is
-	// our own trusted subprocess, so its line length is the legitimate bound.
 	buffered := bufio.NewReader(reader)
 	events := []streamjson.Event{}
 	lineNumber := 0

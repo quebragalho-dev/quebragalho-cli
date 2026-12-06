@@ -23,8 +23,6 @@ func TestOpenProcessErrorMeansAliveOnInvalidParameter(t *testing.T) {
 }
 
 func TestOpenProcessErrorMeansAliveOnAmbiguousErrors(t *testing.T) {
-	// Any error other than INVALID_PARAMETER is ambiguity under
-	// processAlive's fail-closed contract (handle pressure, OOM, etc.).
 	for _, err := range []error{
 		windows.ERROR_ACCESS_DENIED,
 		windows.ERROR_NOT_ENOUGH_MEMORY,

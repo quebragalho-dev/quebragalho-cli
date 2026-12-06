@@ -76,8 +76,6 @@ func TestEveryModeResolvesToRealRegistryModel(t *testing.T) {
 			if !ValidReasoningEffort(mode.Effort) {
 				t.Fatalf("mode %q has invalid effort %q", mode.Name, mode.Effort)
 			}
-			// The effort the mode requests should be honored by the resolved
-			// model (so the preset never silently downgrades on apply).
 			if effective := EffectiveReasoningEffort(entry, mode.Effort); effective != mode.Effort {
 				t.Fatalf("mode %q effort %q is not supported by %s (effective %q)", mode.Name, mode.Effort, entry.ID, effective)
 			}

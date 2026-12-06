@@ -44,8 +44,6 @@ func TestContextPlannerPreservesProviderRequest(t *testing.T) {
 		t.Fatal("stable tool fingerprint rebuilt the immutable schema snapshot")
 	}
 
-	// A plan owns its request snapshot; later caller mutation cannot change its
-	// messages or its recursively nested tool schema.
 	messages[1].Content = "changed"
 	messages[1].Images[0].Data[0] = 9
 	toolDefs[0].Name = "changed_tool"

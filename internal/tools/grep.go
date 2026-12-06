@@ -68,17 +68,9 @@ func (tool grepTool) RunWithOptions(ctx context.Context, args map[string]any, op
 	if options.Sandbox != nil {
 		exclude = sandboxReadExcluder(options.Sandbox)
 	}
-	// Grep follows the workspace boundary like the read tools: in unsafe mode
-	// the entry check is lifted and the walk is anchored at the requested
-	// target itself (see below), so outside matches are found, not silently
-	// skipped. DenyRead exclusions still apply per file.
 	return tool.runWith(ctx, args, exclude, false, unsafeMode(options))
 }
 
-// RunWithSandbox runs the search while skipping subtrees the sandbox policy
-// denies reads to (DenyRead), so grep never surfaces content from a read-denied
-// path. With no DenyRead configured the excluder is a no-op and behavior is
-// unchanged.
 func (tool grepTool) RunWithSandbox(ctx context.Context, args map[string]any, engine *sandbox.Engine) Result {
 	return tool.runWith(ctx, args, sandboxReadExcluder(engine), true, false)
 }
@@ -88,8 +80,6 @@ func (tool grepTool) runWith(ctx context.Context, args map[string]any, exclude r
 	if err != nil {
 		return errorResult("Error: Invalid arguments for grep: " + err.Error())
 	}
-	// Optional with a "." default: treat an explicit empty path (a common
-	// weak-model quirk) the same as the key being absent rather than erroring.
 	targetPath, err := aliasedStringArg(args, []string{"path", "dir", "directory"}, ".", false, true)
 	if err != nil {
 		return errorResult("Error: Invalid arguments for grep: " + err.Error())
@@ -134,22 +124,11 @@ func (tool grepTool) runWith(ctx context.Context, args map[string]any, exclude r
 		return errorResult("Error running grep: " + err.Error())
 	}
 
-	// Resolve the workspace root through symlinks ONCE so (a) confinement checks
-	// and (b) Rel computations both use the canonical root. tool.workspaceRoot is
-	// only Abs-normalized (no EvalSymlinks); using it directly would produce
-	// "../"-laden relative paths when the root itself lives under a symlink (e.g.
-	// macOS /tmp -> /private/tmp) and would not catch files that resolve outside.
-	// When a scope is present, pick the scope root that contains the resolved
-	// target so that confineGrepFile computes correct relative paths.
 	resolvedRoot, err := resolveGrepRoot(tool.workspaceRoot, tool.scope, target)
 	if err != nil {
 		return errorResult("Error running grep: " + err.Error())
 	}
 	if unsafe {
-		// In unsafe mode the walk may start outside the workspace: anchor
-		// confinement at the requested target itself so its files are not
-		// silently skipped. Symlink escapes are still skipped by
-		// confineGrepFile below, and DenyRead exclusions still apply.
 		resolvedRoot = target
 	}
 
@@ -200,10 +179,6 @@ func applyDirectSearchBudget(result Result, directBudget bool, hint string) Resu
 	return applyLegacyByteBudgetToResult(result, searchOutputBudgetBytes, hint)
 }
 
-// resolveGrepRoot picks the scope root whose EvalSymlinks-resolved path contains
-// the already-resolved target, so that confineGrepFile computes correct
-// workspace-relative paths even when the target lives in an extra root.
-// Falls back to EvalSymlinks(workspaceRoot) when no scoped root matches.
 func resolveGrepRoot(workspaceRoot string, scope PathScope, resolvedTarget string) (string, error) {
 	roots, err := scopedRoots(workspaceRoot, scope)
 	if err != nil {
@@ -222,17 +197,9 @@ func resolveGrepRoot(workspaceRoot string, scope PathScope, resolvedTarget strin
 			return resolved, nil
 		}
 	}
-	// Fall back to the workspace root.
 	return filepath.EvalSymlinks(workspaceRoot)
 }
 
-// confineGrepFile resolves a candidate file through symlinks and returns its
-// clean, slash-separated path RELATIVE to the (already symlink-resolved) root.
-// It returns ok=false when the resolved file escapes the workspace root, so a
-// symlink inside the workspace that points outside is never searched/returned —
-// mirroring resolveWorkspaceTargetPath / read_file confinement. resolvedRoot must
-// already be EvalSymlinks-resolved so the Rel result is "../"-free for in-root
-// files even when the root lives under a symlink.
 func confineGrepFile(resolvedRoot string, path string) (string, string, bool) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -245,9 +212,6 @@ func confineGrepFile(resolvedRoot string, path string) (string, string, bool) {
 	if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
 		return "", "", false
 	}
-	// Return the symlink-resolved absolute path too: callers must read THAT (not
-	// the unresolved input) so a symlink swap between this check and the read
-	// cannot escape the workspace boundary.
 	return filepath.ToSlash(relative), resolved, true
 }
 
@@ -268,8 +232,6 @@ func walkGrepFiles(ctx context.Context, resolvedRoot string, target string, glob
 		if exclude.fileExcluded(target) {
 			return nil
 		}
-		// A single explicit file is matched by its base name so a pattern like
-		// "*.go" applies regardless of how deep the file sits under the workspace.
 		if globMatcher == nil || globMatcher.MatchString(filepath.Base(target)) {
 			return visit(target)
 		}
@@ -277,10 +239,6 @@ func walkGrepFiles(ctx context.Context, resolvedRoot string, target string, glob
 	}
 
 	return filepath.WalkDir(target, func(path string, entry os.DirEntry, walkErr error) error {
-		// Checked first, ahead of walkErr: an unscoped search over a large tree
-		// (e.g. a broad parent directory, not just the workspace) can run long
-		// enough that cancelling the run must stop the walk promptly rather than
-		// visiting every remaining entry to completion.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -300,7 +258,6 @@ func walkGrepFiles(ctx context.Context, resolvedRoot string, target string, glob
 			return filepath.SkipDir
 		}
 		if entry.IsDir() {
-			// Skip a read-denied subtree (sandbox DenyRead) wholesale.
 			if exclude.dirExcluded(path) {
 				return filepath.SkipDir
 			}
@@ -309,8 +266,6 @@ func walkGrepFiles(ctx context.Context, resolvedRoot string, target string, glob
 		if exclude.fileExcluded(path) {
 			return nil
 		}
-		// Confine each candidate through symlinks: a symlink inside the workspace
-		// pointing to a file OUTSIDE the root must be skipped, not searched.
 		relative, _, ok := confineGrepFile(resolvedRoot, path)
 		if !ok {
 			return nil
@@ -318,10 +273,6 @@ func walkGrepFiles(ctx context.Context, resolvedRoot string, target string, glob
 		if shouldSkipWorkspaceFile(relative) {
 			return nil
 		}
-		// Match the glob against the path relative to the SEARCH directory, not the
-		// workspace root, so "*.go" with path="subdir" matches subdir/a.go (as
-		// "a.go") — matching ripgrep's --glob semantics. Falls back to the
-		// workspace-relative path if Rel fails.
 		globPath := relative
 		if rel, relErr := filepath.Rel(target, path); relErr == nil {
 			globPath = filepath.ToSlash(rel)
@@ -367,8 +318,6 @@ func scanGrepMatches(ctx context.Context, resolvedRoot string, target string, gl
 }
 
 func scanGrepFile(ctx context.Context, resolvedRoot string, absolutePaths bool, file string, matcher grepLineMatcher, emit func(grepMatch) bool) error {
-	// Re-confine at read time (defense-in-depth) AND to compute the clean
-	// workspace-relative path used in output.
 	relative, resolvedPath, ok := confineGrepFile(resolvedRoot, file)
 	if !ok {
 		return nil
@@ -378,15 +327,9 @@ func scanGrepFile(ctx context.Context, resolvedRoot string, absolutePaths bool, 
 	}
 	fileLabel := relative
 	if absolutePaths {
-		// Extra-root search: report the absolute, symlink-resolved path
-		// confineGrepFile already validated, so a bare workspace-relative
-		// name can't resolve under the workspace and hit the wrong file when
-		// the same name exists in both roots.
 		fileLabel = filepath.ToSlash(resolvedPath)
 	}
 
-	// Read the symlink-RESOLVED path that confineGrepFile validated, not the
-	// raw candidate, so a symlink swapped in after the check can't escape.
 	handle, err := os.Open(resolvedPath)
 	if err != nil {
 		return nil
@@ -432,9 +375,6 @@ func trimTrailingCarriageReturns(line []byte) []byte {
 	return line
 }
 
-// isBinaryHandle reports whether the open file looks binary: a NUL byte in
-// the first 8 KiB, like ripgrep. The offset is rewound so the caller can
-// scan from the start.
 func isBinaryHandle(handle *os.File) bool {
 	const peekSize = 8000
 	buf := make([]byte, peekSize)

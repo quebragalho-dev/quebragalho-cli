@@ -23,7 +23,7 @@ func TestNewPKCE(t *testing.T) {
 	if p.Method != MethodS256 {
 		t.Fatalf("method = %q, want S256", p.Method)
 	}
-	if len(p.Verifier) != 43 { // base64url(32 bytes) = 43 chars
+	if len(p.Verifier) != 43 {
 		t.Fatalf("verifier length = %d, want 43", len(p.Verifier))
 	}
 	sum := sha256.Sum256([]byte(p.Verifier))
@@ -83,8 +83,7 @@ func TestBuildAuthorizationURLIgnoresReservedExtras(t *testing.T) {
 	cfg := Config{
 		ClientID:              "c",
 		AuthorizationEndpoint: "https://auth.example.com/authorize",
-		// A hostile config tries to weaken the flow via extra params.
-		ExtraAuthParams: map[string]string{"state": "attacker", "code_challenge_method": "plain", "login_hint": "keep-me"},
+		ExtraAuthParams:       map[string]string{"state": "attacker", "code_challenge_method": "plain", "login_hint": "keep-me"},
 	}
 	pkce := PKCE{Challenge: "chal", Method: MethodS256}
 	raw, err := BuildAuthorizationURL(cfg, pkce, "real-state", "http://127.0.0.1:9/cb", map[string]string{"redirect_uri": "http://evil/cb"})
@@ -148,7 +147,7 @@ func redirectTrap(t *testing.T, status int) (endpoint string, attackerHits func(
 }
 
 func TestPostTokenRefusesRedirect(t *testing.T) {
-	endpoint, hits := redirectTrap(t, http.StatusTemporaryRedirect) // 307
+	endpoint, hits := redirectTrap(t, http.StatusTemporaryRedirect)
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", "the-code")
@@ -163,7 +162,7 @@ func TestPostTokenRefusesRedirect(t *testing.T) {
 }
 
 func TestExchangeCodeRefusesRedirect(t *testing.T) {
-	endpoint, hits := redirectTrap(t, http.StatusPermanentRedirect) // 308
+	endpoint, hits := redirectTrap(t, http.StatusPermanentRedirect)
 	_, err := ExchangeCode(context.Background(), http.DefaultClient,
 		Config{ClientID: "c", TokenEndpoint: endpoint}, "the-code", "verifier", "http://127.0.0.1/cb", nil)
 	if !errors.Is(err, ErrUnsafeRedirect) {
@@ -175,7 +174,7 @@ func TestExchangeCodeRefusesRedirect(t *testing.T) {
 }
 
 func TestRefreshRefusesRedirect(t *testing.T) {
-	endpoint, hits := redirectTrap(t, http.StatusTemporaryRedirect) // 307
+	endpoint, hits := redirectTrap(t, http.StatusTemporaryRedirect)
 	_, err := Refresh(context.Background(), http.DefaultClient,
 		Config{ClientID: "c", TokenEndpoint: endpoint}, Token{RefreshToken: "rt"}, nil)
 	if !errors.Is(err, ErrUnsafeRedirect) {
@@ -189,10 +188,10 @@ func TestRefreshRefusesRedirect(t *testing.T) {
 func TestValidateTokenEndpoint(t *testing.T) {
 	cases := map[string]bool{
 		"https://auth.example.com/token": true,
-		"http://127.0.0.1:1455/token":    true, // loopback exempt
+		"http://127.0.0.1:1455/token":    true,
 		"http://localhost:1455/token":    true,
 		"http://[::1]:1455/token":        true,
-		"http://auth.example.com/token":  false, // non-https, non-loopback
+		"http://auth.example.com/token":  false,
 		"ftp://auth.example.com/token":   false,
 	}
 	for endpoint, ok := range cases {
@@ -236,8 +235,6 @@ func TestExchangeCodeSuccess(t *testing.T) {
 }
 
 func TestExchangeCodeErrorRedactsBody(t *testing.T) {
-	// The error body contains a stray access_token-looking field; it must NOT
-	// surface in the returned error (only error/error_description do).
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"bad code","access_token":"SECRET-LEAK"}`))
@@ -272,7 +269,7 @@ func TestRefreshNoToken(t *testing.T) {
 
 func TestRefreshPreservesRefreshTokenWhenOmitted(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"new-at","expires_in":3600}`)) // no refresh_token in response
+		_, _ = w.Write([]byte(`{"access_token":"new-at","expires_in":3600}`))
 	}))
 	defer server.Close()
 	cfg := Config{ClientID: "c", TokenEndpoint: server.URL}
@@ -287,7 +284,7 @@ func TestRefreshPreservesRefreshTokenWhenOmitted(t *testing.T) {
 
 func TestRefreshPreservesTokenTypeWhenOmitted(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"access_token":"new-at","expires_in":3600}`)) // no token_type in response
+		_, _ = w.Write([]byte(`{"access_token":"new-at","expires_in":3600}`))
 	}))
 	defer server.Close()
 	cfg := Config{ClientID: "c", TokenEndpoint: server.URL}

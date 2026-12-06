@@ -13,10 +13,6 @@ var (
 	pythonBareEPERM    = regexp.MustCompile(`(?m)^permissionerror: \[errno 1\] operation not permitted\s*$`)
 )
 
-// OutputIndicatesBlockedNetwork reports whether combined command output
-// carries an unequivocal blocked-network signature. It only matches short,
-// tested DNS strings and exact network-syscall failures; file writes, echoed
-// text, and bare words never match.
 func OutputIndicatesBlockedNetwork(output string) bool {
 	lower := strings.ToLower(output)
 	if strings.Contains(lower, "nodename nor servname provided") {
@@ -47,17 +43,12 @@ func OutputIndicatesBlockedNetwork(output string) bool {
 	if strings.Contains(lower, "syscall: 'connect'") {
 		return true
 	}
-	// A file PermissionError always names its path; a refused socket connect
-	// ends the traceback with the bare message.
 	if pythonBareEPERM.MatchString(lower) && strings.Contains(lower, ".connect(") {
 		return true
 	}
 	return false
 }
 
-// NetworkDenialFromOutput builds the network denial the agent loop turns into
-// a permission retry when output carries a blocked-network signature. It
-// returns nil otherwise. The denial matches NetworkDenialFromBlocks.
 func NetworkDenialFromOutput(output string) *execution.Denial {
 	if !OutputIndicatesBlockedNetwork(output) {
 		return nil
@@ -71,9 +62,6 @@ func NetworkDenialFromOutput(output string) *execution.Denial {
 	}
 }
 
-// IsNetworkOutputFallbackEligible reports whether a plan may offer the output
-// fallback: macOS, wrapped, deny-network, tagged. The goos parameter keeps the
-// gate testable off macOS; callers pass runtime.GOOS.
 func IsNetworkOutputFallbackEligible(wrapped bool, targetBackend BackendName, networkMode NetworkMode, monitorTag string, goos string) bool {
 	if goos != "darwin" {
 		return false
@@ -93,15 +81,10 @@ func IsNetworkOutputFallbackEligible(wrapped bool, targetBackend BackendName, ne
 	return true
 }
 
-// EligibleForNetworkOutputFallback reports whether this plan may offer the
-// output fallback.
 func (plan CommandPlan) EligibleForNetworkOutputFallback() bool {
 	return IsNetworkOutputFallbackEligible(plan.Wrapped, plan.TargetBackend, plan.PermissionProfile.Network.Mode, plan.MonitorTag, runtime.GOOS)
 }
 
-// NetworkOutputFallbackDenial returns the output-based network denial for a
-// failed deny-network run without a tag hit, or nil. No extra wait: callers
-// invoke it synchronously after AwaitTag with the captured output.
 func NetworkOutputFallbackDenial(exitCode int, tagSeen bool, wrapped bool, targetBackend BackendName, networkMode NetworkMode, monitorTag string, goos string, output string) *execution.Denial {
 	if exitCode == 0 {
 		return nil

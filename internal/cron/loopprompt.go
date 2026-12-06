@@ -14,10 +14,6 @@ const builtinLoopPrompt = "Continue the ongoing task in this repository.\n" +
 	"Do not take destructive actions without strong justification.\n" +
 	"Report what you did succinctly."
 
-// ResolveLoopPrompt returns the loop prompt for a scheduled job: the first
-// readable loop.md found in <cwd>/.qg, <cwd>/.agents, <home>/.qg,
-// <home>/.agents, else the built-in fallback. Files over maxLoopPromptBytes
-// return an error; symlinks are skipped (never read) to prevent exfiltration.
 func ResolveLoopPrompt(cwd, home string) (string, error) {
 	dirs := []string{
 		filepath.Join(cwd, ".qg"),
@@ -29,10 +25,10 @@ func ResolveLoopPrompt(cwd, home string) (string, error) {
 		path := filepath.Join(dir, "loop.md")
 		info, err := os.Lstat(path)
 		if err != nil {
-			continue // not present
+			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			continue // never follow a symlinked loop.md
+			continue
 		}
 		if info.Size() > maxLoopPromptBytes {
 			return "", fmt.Errorf("loop prompt %s exceeds %d bytes", path, maxLoopPromptBytes)

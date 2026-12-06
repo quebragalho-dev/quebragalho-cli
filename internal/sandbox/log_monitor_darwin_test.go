@@ -124,8 +124,7 @@ func TestContainsTagToken(t *testing.T) {
 }
 func TestDenialAttributorPairsTagWithViolation(t *testing.T) {
 	tag := "qg-sandbox-denied-v1-9-9"
-	// Real shape: the violation line carries no tag; the tag follows on its
-	// own line. Interleaved noise must not break the pairing.
+
 	lines := []string{
 		`2026-11-02 01:34:01.217 E  kernel[0:18c8cb9] [com.apple.sandbox.reporting:violation] Sandbox: python3(87035) deny(1) mach-lookup com.apple.system.notification_center`,
 		`2026-11-02 01:34:01.222 E  cfprefsd[75504:18c65b4] [com.apple.defaults:cfprefsd] Could not open <private> due to Too many open files`,
@@ -152,15 +151,15 @@ func TestDenialAttributorPairsTagWithViolation(t *testing.T) {
 
 func TestDenialAttributorIgnoresUntaggedNoise(t *testing.T) {
 	attributor := newDenialAttributor("qg-sandbox-denied-v1-1-1")
-	// A tag line with no preceding violation attributes nothing.
+
 	if msg, ok := attributor.observe("qg-sandbox-denied-v1-1-1"); ok {
 		t.Fatalf("bare tag with no violation must not attribute, got %q", msg)
 	}
-	// A violation without a following tag stays pending, never reported.
+
 	if msg, ok := attributor.observe(`2026-11-02 01:34:01 E kernel[0:1] [com.apple.sandbox.reporting:violation] Sandbox: bash(123) deny(1) file-write-create /etc/x`); ok {
 		t.Fatalf("violation without tag must stay pending, got %q", msg)
 	}
-	// A noisier daemon's own chatter never attributes, even with its tag line.
+
 	other := newDenialAttributor("other-tag")
 	if msg, ok := other.observe(`2026-11-02 01:34:01 E kernel[0:1] [com.apple.sandbox.reporting:violation] Sandbox: mDNSResponder(9) deny(1) network-outbound /private/var/run/mDNSResponder`); ok {
 		t.Fatalf("noisy daemon must be filtered, got %q", msg)
@@ -180,17 +179,13 @@ func TestDenialAttributorKeepsLatestPending(t *testing.T) {
 	}
 }
 
-// TestDenialAttributorIgnoresLongerSequenceTags replays two concurrent runs
-// whose sequence numbers share a prefix (1 vs 10, 11 vs 110): the shorter
-// run must never attribute the longer run's network denial.
 func TestDenialAttributorIgnoresLongerSequenceTags(t *testing.T) {
 	pairs := [][2]int{{1, 10}, {11, 110}}
 	for _, pair := range pairs {
 		short, long := pair[0], pair[1]
 		shortTag := "qg-sandbox-denied-v1-77-" + strconv.Itoa(short)
 		longTag := "qg-sandbox-denied-v1-77-" + strconv.Itoa(long)
-		// Real narrow-feed shape: the violation line carries no tag, the
-		// network tag of the longer run follows on its own line.
+
 		lines := []string{
 			`2026-11-02 01:34:01 E kernel[0:1] [com.apple.sandbox.reporting:violation] Sandbox: Python(87035) deny(1) network-outbound remote:*:1`,
 			sandboxNetworkDenialTag(longTag),
@@ -211,8 +206,7 @@ func TestDenialAttributorIgnoresLongerSequenceTags(t *testing.T) {
 		if len(attributed) != 1 || !strings.Contains(attributed[0], "network-outbound") {
 			t.Fatalf("seq-%d attributor must attribute its own denial, got %q", long, attributed)
 		}
-		// The narrow feed classifies on the tag line alone: the short run's
-		// net tag must not fire on the long run's tag line either.
+
 		if _, ok := narrowObserve(sandboxNetworkDenialTag(longTag), sandboxNetworkDenialTag(shortTag)); ok {
 			t.Fatalf("seq-%d net tag must not match the seq-%d tag line", short, long)
 		}
@@ -222,13 +216,6 @@ func TestDenialAttributorIgnoresLongerSequenceTags(t *testing.T) {
 	}
 }
 
-// TestAwaitTagWakesOnTagAndBoundsMiss pins the AwaitTag contract: a tag that
-// lands mid-grace wakes the waiter with true, and a run with no tag returns
-// false after the grace instead of hanging. The grace is widened far beyond
-// production (restored afterwards) so loaded machines and CI runners still
-// pass with room to spare, while the mutants stay dead: without the channel
-// close a hit waits the full 2 s grace, and an 8x timer pushes a miss to
-// 800 ms.
 func TestAwaitTagWakesOnTagAndBoundsMiss(t *testing.T) {
 	previousGrace := denialMonitorTagGrace
 	t.Cleanup(func() { denialMonitorTagGrace = previousGrace })
@@ -260,8 +247,6 @@ func TestAwaitTagWakesOnTagAndBoundsMiss(t *testing.T) {
 		t.Fatalf("AwaitTag miss took %v, want the full grace wait bounded well below 8x", elapsed)
 	}
 
-	// A monitor that never connected, or one that already saw its tag, never
-	// waits.
 	noop := &DenialMonitor{done: make(chan struct{}), tagCh: make(chan struct{})}
 	close(noop.done)
 	if noop.AwaitTag() {

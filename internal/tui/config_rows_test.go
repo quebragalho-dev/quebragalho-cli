@@ -7,8 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Every /config row label in panel order: the budget, windowing and
-// indicators below are all expressed over these 15 rows.
 var configRowsPanelLabels = []string{
 	"Provedor",
 	"Modelo",
@@ -37,9 +35,6 @@ func renderConfigRowsPanel(t *testing.T, width, height, selected int) string {
 	return plainRender(t, m.pickerOverlay(width))
 }
 
-// renderConfigRowsView renders the whole frame like the real binary does: an
-// empty conversation in alt-screen mode, where the open panel shares the body
-// with the title bar above and the composer/status footer below.
 func renderConfigRowsView(t *testing.T, width, height, selected int) string {
 	t.Helper()
 	m := configPanelTestModel()
@@ -67,8 +62,6 @@ func assertConfigRowsLineCount(t *testing.T, height int, got string) {
 	}
 }
 
-// A tall terminal fits the whole panel: all 13 rows, the Shift+Tab hint from
-// the permission row's Detail, and no paging indicator.
 func TestConfigPanelShowsAllRowsOnTallTerminal(t *testing.T) {
 	got := renderConfigRowsPanel(t, 120, 40, 0)
 	for _, label := range configRowsPanelLabels {
@@ -85,7 +78,6 @@ func TestConfigPanelShowsAllRowsOnTallTerminal(t *testing.T) {
 	assertConfigRowsNoOverflow(t, 120, got)
 }
 
-// A tall terminal fits the whole frame too: panel plus app chrome.
 func TestConfigPanelFullViewOnTallTerminal(t *testing.T) {
 	got := renderConfigRowsView(t, 120, 40, 0)
 	for _, label := range configRowsPanelLabels {
@@ -100,8 +92,6 @@ func TestConfigPanelFullViewOnTallTerminal(t *testing.T) {
 	assertConfigRowsNoOverflow(t, 120, got)
 }
 
-// A short terminal keeps the panel chrome on screen: title, search, the
-// selected row and the footer, with a "↓ mais N" tail for the hidden rows.
 func TestConfigPanelFullViewOnShortTerminal(t *testing.T) {
 	got := renderConfigRowsView(t, 80, 24, 0)
 	for _, want := range []string{"Configurações", "buscar >", "❯ Provedor", "Esc fechar", "↓ mais 8"} {
@@ -118,8 +108,6 @@ func TestConfigPanelFullViewOnShortTerminal(t *testing.T) {
 	assertConfigRowsLineCount(t, 24, got)
 	assertConfigRowsNoOverflow(t, 80, got)
 
-	// Scrolled to the last row: it is visible and an "↑ mais" head names the
-	// hidden rows above, without losing the panel chrome.
 	got = renderConfigRowsView(t, 80, 24, len(configRowsPanelLabels)-1)
 	for _, want := range []string{"Configurações", "buscar >", "Chave de API", "↑ mais", "Esc fechar"} {
 		if !strings.Contains(got, want) {
@@ -130,9 +118,6 @@ func TestConfigPanelFullViewOnShortTerminal(t *testing.T) {
 	assertConfigRowsNoOverflow(t, 80, got)
 }
 
-// Rolling through every row on a short terminal never switches panel modes:
-// search and footer stay on screen from the first row to the last, with the
-// title and the selection always visible and the frame within the height.
 func TestConfigPanelKeepsFullModeWhileScrollingShortTerminal(t *testing.T) {
 	for sel := 0; sel < len(configRowsPanelLabels); sel++ {
 		got := renderConfigRowsView(t, 80, 16, sel)
@@ -146,9 +131,6 @@ func TestConfigPanelKeepsFullModeWhileScrollingShortTerminal(t *testing.T) {
 	}
 }
 
-// Going down to the last row and back up keeps the title and the selected
-// row on screen at every step, on any height: the window always contains the
-// selection and the overlay always fits the frame body.
 func TestConfigPanelSelectionAlwaysVisibleTinyTerminals(t *testing.T) {
 	for _, height := range []int{16, 12} {
 		var order []int
@@ -172,7 +154,6 @@ func TestConfigPanelSelectionAlwaysVisibleTinyTerminals(t *testing.T) {
 	}
 }
 
-// A very short terminal still shows the title, the selection and paging.
 func TestConfigPanelFullViewOnTinyTerminal(t *testing.T) {
 	got := renderConfigRowsView(t, 80, 16, 0)
 	for _, want := range []string{"Configurações", "buscar >", "Provedor", "↓ mais", "Esc fechar"} {

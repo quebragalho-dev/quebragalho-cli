@@ -9,22 +9,6 @@ import (
 	"time"
 )
 
-// ReadNDJSON parses an NDJSON trace emitted by WriteNDJSON back into a TurnTrace.
-// It is the inverse of WriteNDJSON and is used by the benchmark harness to turn a
-// captured trace file into structured per-span stats.
-//
-// It fails loudly on a corrupt file rather than silently returning an empty
-// trace. Empty or blank-only input is an error (an empty trace file means
-// emission never happened — e.g. the agent crashed before writing the header
-// or --trace was not honored — and must not masquerade as a valid qg-
-// attribution sample). A non-empty input must contain a "type":"trace" header
-// line; span/counter lines before it are an error; and a header that yields no
-// spans and no counters is treated as corrupt. Individual span/counter lines
-// with bad JSON are skipped only when a valid "trace" header has already been
-// seen — a truncated middle of a real trace should not fatal a run.
-//
-// Numbers are decoded with UseNumber so counter values round-trip as exact
-// int64s rather than going through float64 (which loses precision above 2^53).
 func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 	if r == nil {
 		return nil, nil
@@ -44,7 +28,6 @@ func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 		dec := json.NewDecoder(strings.NewReader(line))
 		dec.UseNumber()
 		if err := dec.Decode(&obj); err != nil {
-			// A non-JSON line before any header means the file is not a trace.
 			if !sawTraceHeader {
 				return nil, errors.New("parse trace: not a valid NDJSON trace (no type:trace header)")
 			}
@@ -76,12 +59,6 @@ func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 			if s.End.IsZero() && !s.Start.IsZero() {
 				s.End = s.Start.Add(s.Duration)
 			}
-			// Preserve exclusive time exactly as written. A legitimately-qg
-			// exclusive (a parent whose children cover its whole interval) is
-			// emitted as exclusive_ms: 0 and MUST round-trip as 0 — falling back
-			// to Duration here would re-introduce the double-counting the
-			// exclusive-time model exists to prevent. Only fall back to Duration
-			// when the key is genuinely absent (an older/duration-only emitter).
 			if ev, ok := obj["exclusive_ms"]; ok {
 				s.Exclusive = parseDurationMs(ev)
 			} else {
@@ -101,12 +78,6 @@ func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 			if !sawTraceHeader {
 				return nil, errors.New("parse trace: not a valid NDJSON trace (no type:trace header)")
 			}
-			// Round-trip the prefix-hash fields. Missing fields are
-			// accepted as empty strings (a partially-written trace from a
-			// crashed emitter must not fatal a parse). The decoder tolerates
-			// any shape the encoder produced and the keys are the
-			// contract — adding a new field is non-breaking; renaming one
-			// requires a schema version bump.
 			t.PrefixHashes = append(t.PrefixHashes, PrefixHash{
 				SystemPromptHash:       stringField(obj, "system_prompt"),
 				BaseInstructionsHash:   stringField(obj, "base_instructions"),
@@ -154,8 +125,6 @@ func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 				PlanParity:          stringField(obj, "plan_parity"),
 			})
 		default:
-			// Unknown event type: tolerate (forward-compat) but only after a
-			// header has been seen.
 			if !sawTraceHeader {
 				return nil, errors.New("parse trace: not a valid NDJSON trace (no type:trace header)")
 			}
@@ -165,9 +134,6 @@ func ReadNDJSON(r io.Reader) (*TurnTrace, error) {
 		return nil, err
 	}
 	if !sawInput {
-		// Empty or blank-only input: emission never produced a trace line, so
-		// this is not a valid trace. Surface it so the harness records a
-		// TraceIssue rather than treating a crashed run as clean qg-attribution.
 		return nil, errors.New("parse trace: empty input (no trace emitted)")
 	}
 	if !sawTraceHeader {
@@ -184,11 +150,6 @@ func boolField(obj map[string]any, key string) bool {
 	return value
 }
 
-// stringField returns obj[key] as a string, or "" if the key is missing or
-// the value is not a string. JSON-marshaled trace events always emit
-// string fields as JSON strings, so the type assertion is the right
-// narrowing; a missing key produces an empty hash, which is what the
-// encoder would have produced for the absent value.
 func stringField(obj map[string]any, key string) string {
 	s, _ := obj[key].(string)
 	return s
@@ -210,9 +171,6 @@ func parseDurationMs(v any) time.Duration {
 	return time.Duration(f * float64(time.Millisecond))
 }
 
-// parseInt64 parses a counter value. json.Number (from UseNumber) is parsed
-// directly to int64 so large counters round-trip without float64 precision
-// loss; other numeric kinds fall back to a float conversion.
 func parseInt64(v any) int64 {
 	switch n := v.(type) {
 	case json.Number:

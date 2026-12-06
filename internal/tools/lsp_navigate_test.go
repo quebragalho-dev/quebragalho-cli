@@ -9,10 +9,6 @@ import (
 )
 
 func TestLSPNavigateConfinesPathToWorkspace(t *testing.T) {
-	// Regression: lsp_navigate must enforce the same workspace confinement its
-	// sibling read-only tools do — an absolute or `..`-escaping path must be
-	// rejected before any read or LSP open, so it can't exfiltrate files off disk
-	// (reachable via indirect prompt injection).
 	root := t.TempDir()
 	tool := NewScopedLSPNavigateTool(root, nil) // workspace-only scope (nil)
 	escapes := []string{
@@ -32,7 +28,6 @@ func TestLSPNavigateConfinesPathToWorkspace(t *testing.T) {
 			if got.Status != StatusError {
 				t.Fatalf("path %q op %s: expected StatusError (confinement), got %s: %s", p, op, got.Status, got.Output)
 			}
-			// The error must not leak the resolved absolute path.
 			if strings.Contains(got.Output, "/etc/") && strings.Contains(got.Output, root) {
 				t.Fatalf("path %q: error should not echo an absolute out-of-workspace path: %q", p, got.Output)
 			}
@@ -58,8 +53,6 @@ func TestLSPNavigateRejectsBadArgs(t *testing.T) {
 
 func TestLSPNavigateUnsupportedFileDegrades(t *testing.T) {
 	root := t.TempDir()
-	// A file type with no language server → the tool returns OK with a clear
-	// "unavailable, fall back to grep" message rather than an error.
 	path := filepath.Join(root, "notes.unknownext")
 	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
@@ -87,8 +80,6 @@ func TestLSPNavigateIsReadOnly(t *testing.T) {
 }
 
 func TestLSPNavigateTellsModelToTrustWorkspace(t *testing.T) {
-	// An empty trust store: the fresh workspace below is untrusted, so the
-	// language server must not start and the model gets a usable message.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("APPDATA", t.TempDir())
 	root := t.TempDir()

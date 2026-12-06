@@ -6,7 +6,6 @@ import (
 )
 
 func TestWindowsDenyReadRestrictedTokenUnsupported(t *testing.T) {
-	// Both restricted-token runner levels reject DenyRead before launch/setup.
 	for _, level := range []WindowsSandboxLevel{
 		WindowsSandboxLevelRestrictedToken,
 		WindowsSandboxLevelUnelevated,
@@ -29,7 +28,6 @@ func TestWindowsDenyReadRestrictedTokenUnsupported(t *testing.T) {
 				t.Fatalf("%s error %q missing %q", level, msg, want)
 			}
 		}
-		// DenyRead often names credential or private-file paths; keep them out of stderr.
 		for _, secret := range []string{`C:\secret`, `D:\private`} {
 			if strings.Contains(msg, secret) {
 				t.Fatalf("%s error leaked DenyRead path %q: %q", level, secret, msg)
@@ -46,7 +44,6 @@ func TestWindowsDenyReadRestrictedTokenUnsupported(t *testing.T) {
 		}
 	}
 
-	// No DenyRead: allowed (WRITE_RESTRICTED path can launch system tools).
 	for _, level := range []WindowsSandboxLevel{
 		WindowsSandboxLevelRestrictedToken,
 		WindowsSandboxLevelUnelevated,

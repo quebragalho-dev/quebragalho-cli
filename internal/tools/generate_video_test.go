@@ -19,9 +19,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
-// fakeVideoGateway serves the QG endpoints behind a video generation:
-// catalog, balance, creations. Counters prove what the tool did and did
-// not touch on the network.
 type fakeVideoGateway struct {
 	modelsHits      *int32
 	generationsHits *int32
@@ -328,10 +325,6 @@ func TestVideoRequiresTracker(t *testing.T) {
 	}
 }
 
-// TestVideoTrackFailureCancelsJob: TrackVideo falhou depois do CreateVideo,
-// então a ferramenta devolve a reserva (DELETE) em vez de deixar o job
-// órfão sendo cobrado: exatamente 1 POST e 1 DELETE, recusa em português
-// com o job id e a reserva devolvida.
 func TestVideoTrackFailureCancelsJob(t *testing.T) {
 	var modelsHits, generationsHits, cancelsHits int32
 	server := httptest.NewServer((&fakeVideoGateway{
@@ -366,9 +359,6 @@ func TestVideoTrackFailureCancelsJob(t *testing.T) {
 	}
 }
 
-// TestVideoTrackFailureCancelFailsToo: nem o tracker nem o cancelamento
-// funcionaram — a mensagem avisa que o vídeo pode ser cobrado, com o job
-// id para conferência no gateway. Também 1 POST + 1 DELETE, sem retentativa.
 func TestVideoTrackFailureCancelFailsToo(t *testing.T) {
 	var modelsHits, generationsHits, cancelsHits int32
 	server := httptest.NewServer((&fakeVideoGateway{
@@ -403,10 +393,6 @@ func TestVideoTrackFailureCancelFailsToo(t *testing.T) {
 	}
 }
 
-// TestVideoRefusesWhenPriceRisesAfterApproval pins the approved==executed
-// rule: the catalog raises the per-second price between SpendingApprovalReason
-// and Run, so the run must refuse before CreateVideo — zero POST, in
-// Portuguese, asking for a fresh approval.
 func TestVideoRefusesWhenPriceRisesAfterApproval(t *testing.T) {
 	catalogLow := strings.Replace(fakeVideoCatalog, `"price_per_second": "0.55"`, `"price_per_second": "0.10"`, 1)
 	var modelsHits, generationsHits int32
@@ -436,8 +422,6 @@ func TestVideoRefusesWhenPriceRisesAfterApproval(t *testing.T) {
 	}
 }
 
-// TestVideoRunsWhenPriceDropsAfterApproval: a cheaper recalculation still
-// honors the approval (the user pays less, never more).
 func TestVideoRunsWhenPriceDropsAfterApproval(t *testing.T) {
 	var modelsHits, generationsHits int32
 	gateway := &fakeVideoGateway{modelsHits: &modelsHits, generationsHits: &generationsHits, balance: fakeVideoBalance, catalog: fakeVideoCatalog}
@@ -465,9 +449,6 @@ func TestVideoRunsWhenPriceDropsAfterApproval(t *testing.T) {
 	}
 }
 
-// TestVideoQuoteIsSingleUse: one approval releases exactly one run; a
-// second Run with the same arguments refuses without a fresh approval and
-// creates nothing.
 func TestVideoQuoteIsSingleUse(t *testing.T) {
 	tracker := &fakeVideoTracker{}
 	tool, _, generations := newFakeVideoTool(t, fakeVideoCatalog, fakeVideoBalance, tracker, t.TempDir())
@@ -490,9 +471,6 @@ func TestVideoQuoteIsSingleUse(t *testing.T) {
 	}
 }
 
-// TestJoinNoRetrySeparator pins the sentence boundary between a gateway
-// error and the no-retry instruction: ". " after a bare message, a single
-// space when the message already ends with punctuation — never glued.
 func TestJoinNoRetrySeparator(t *testing.T) {
 	cases := []struct {
 		name string
@@ -515,16 +493,11 @@ func TestJoinNoRetrySeparator(t *testing.T) {
 	}
 }
 
-// frameTestPNG is a minimal PNG: only the 8-byte signature matters to the
-// content sniffer (the gateway, not the CLI, validates decodability).
 var frameTestPNG = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D}
 
-// frameTestJPEG and frameTestWEBP carry just their magic bytes for the same reason.
 var frameTestJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}
 var frameTestWEBP = []byte{'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P'}
 
-// newFrameHarness serves catalog/balance/creation off httptest and captures
-// the creation body, so tests assert exactly what would be billed.
 func newFrameHarness(t *testing.T, workspace string, extra func(*fakeVideoGateway)) (*GenerateVideoTool, *int32, *int32, *[]byte) {
 	t.Helper()
 	var modelsHits, generationsHits int32
@@ -565,9 +538,6 @@ func decodeDataURI(t *testing.T, uri, wantPrefix string) []byte {
 	return data
 }
 
-// TestVideoFirstFrameSendsDataURI: the approved frame travels as a data URI
-// and the creation carries exactly the file bytes, for every supported
-// still type (content-sniffed, not by extension).
 func TestVideoFirstFrameSendsDataURI(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -611,8 +581,6 @@ func TestVideoFirstFrameSendsDataURI(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameAbsentOmitsField: without first_frame the POST carries
-// no input_reference at all.
 func TestVideoFirstFrameAbsentOmitsField(t *testing.T) {
 	root := t.TempDir()
 	tool, _, generations, body := newFrameHarness(t, root, nil)
@@ -635,8 +603,6 @@ func TestVideoFirstFrameAbsentOmitsField(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameRejectsOutsideWorkspace: paths escaping the workspace
-// (relative or absolute) refuse in Portuguese before any network.
 func TestVideoFirstFrameRejectsOutsideWorkspace(t *testing.T) {
 	root := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "fora.png")
@@ -667,8 +633,6 @@ func TestVideoFirstFrameRejectsOutsideWorkspace(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameRejectsEscapeSymlink: a symlink inside the workspace
-// pointing outside is not a regular workspace file — refused, no network.
 func TestVideoFirstFrameRejectsEscapeSymlink(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(t.TempDir(), "alvo.png")
@@ -692,8 +656,6 @@ func TestVideoFirstFrameRejectsEscapeSymlink(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameRejectsUnsupportedType sniffs content, not extension:
-// GIF bytes named .png are refused with the supported list.
 func TestVideoFirstFrameRejectsUnsupportedType(t *testing.T) {
 	root := t.TempDir()
 	gif := []byte{'G', 'I', 'F', '8', '9', 'a', 0x01, 0x00}
@@ -712,8 +674,6 @@ func TestVideoFirstFrameRejectsUnsupportedType(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameRejectsOversized: above the imageinput cap refuses
-// before any network, without ever buffering past the cap.
 func TestVideoFirstFrameRejectsOversized(t *testing.T) {
 	root := t.TempDir()
 	big := make([]byte, imageinput.MaxImageBytes+1)
@@ -733,9 +693,6 @@ func TestVideoFirstFrameRejectsOversized(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameChangedAfterApproval: the quote binds path plus sha256
-// of the approved bytes — editing the file between approval and run refuses
-// like a risen price, with zero POST.
 func TestVideoFirstFrameChangedAfterApproval(t *testing.T) {
 	root := t.TempDir()
 	rel := writeFrameFile(t, root, "quadro.png", frameTestPNG)
@@ -762,8 +719,6 @@ func TestVideoFirstFrameChangedAfterApproval(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameSameBytesStillRuns: rewriting identical bytes keeps the
-// hash — the approval still covers the run.
 func TestVideoFirstFrameSameBytesStillRuns(t *testing.T) {
 	root := t.TempDir()
 	rel := writeFrameFile(t, root, "quadro.png", frameTestPNG)
@@ -790,9 +745,6 @@ func TestVideoFirstFrameSameBytesStillRuns(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameGatewayRefusalDoesNotRetry: a 400 on the framed
-// creation (e.g. model without input_reference support) fails closed with
-// the no-retry instruction and no tracking.
 func TestVideoFirstFrameGatewayRefusalDoesNotRetry(t *testing.T) {
 	root := t.TempDir()
 	rel := writeFrameFile(t, root, "quadro.png", frameTestPNG)
@@ -813,9 +765,6 @@ func TestVideoFirstFrameGatewayRefusalDoesNotRetry(t *testing.T) {
 	}
 }
 
-// TestVideoFirstFrameAbsoluteInsideWorkspace: an absolute path resolving
-// inside the workspace is accepted and canonicalized to the relative form
-// shown on the approval card.
 func TestVideoFirstFrameAbsoluteInsideWorkspace(t *testing.T) {
 	root := t.TempDir()
 	rel := writeFrameFile(t, root, "qg-media/quadro.png", frameTestPNG)

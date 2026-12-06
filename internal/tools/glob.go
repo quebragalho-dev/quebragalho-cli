@@ -56,9 +56,6 @@ func (tool globTool) RunWithOptions(ctx context.Context, args map[string]any, op
 	return tool.runWith(ctx, args, exclude, false, unsafeMode(options))
 }
 
-// RunWithSandbox runs glob while skipping subtrees the sandbox policy denies
-// reads to (DenyRead). With no DenyRead configured the excluder is a no-op and
-// behavior is unchanged.
 func (tool globTool) RunWithSandbox(ctx context.Context, args map[string]any, engine *sandbox.Engine) Result {
 	return tool.runWith(ctx, args, sandboxReadExcluder(engine), true, false)
 }
@@ -68,8 +65,6 @@ func (tool globTool) runWith(ctx context.Context, args map[string]any, exclude r
 	if err != nil {
 		return errorResult("Error: Invalid arguments for glob: " + err.Error())
 	}
-	// Optional with a "." default: treat an explicit empty cwd (a common
-	// weak-model quirk) the same as the key being absent rather than erroring.
 	cwd, err := aliasedStringArg(args, []string{"cwd", "dir", "directory", "path"}, ".", false, true)
 	if err != nil {
 		return errorResult("Error: Invalid arguments for glob: " + err.Error())
@@ -138,9 +133,6 @@ func (tool globTool) runWith(ctx context.Context, args map[string]any, exclude r
 func scanGlob(ctx context.Context, root string, displayRoot string, matcher *regexp.Regexp, includeDirs bool, exclude readExcluder) ([]string, error) {
 	matches := []string{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		// Checked first, ahead of walkErr: an unscoped scan over a large tree can
-		// run long enough that cancelling the run must stop the walk promptly
-		// rather than visiting every remaining entry to completion.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -160,7 +152,6 @@ func scanGlob(ctx context.Context, root string, displayRoot string, matcher *reg
 			return filepath.SkipDir
 		}
 		if entry.IsDir() && exclude.dirExcluded(path) {
-			// Skip a read-denied subtree (sandbox DenyRead) wholesale.
 			return filepath.SkipDir
 		}
 		if entry.IsDir() && !includeDirs {
@@ -175,18 +166,11 @@ func scanGlob(ctx context.Context, root string, displayRoot string, matcher *reg
 		if !entry.IsDir() && shouldSkipWorkspaceFile(normalized) {
 			return nil
 		}
-		// A read-denied path (even an includeDirs directory with a nested allow we
-		// still descended into) must not appear in results.
 		if exclude.fileExcluded(path) {
 			return nil
 		}
 		if matcher.MatchString(normalized) {
 			match := normalized
-			// When cwd resolved to an extra (non-workspace) root, resolveScopedPath
-			// returns an absolute displayRoot. Emit absolute matches there so the
-			// agent can feed them straight back into read_file/edit_file; a bare
-			// relative "foo.txt" would otherwise resolve against the workspace and
-			// hit the wrong file when the same name exists in both roots.
 			if filepath.IsAbs(displayRoot) {
 				match = filepath.ToSlash(filepath.Join(displayRoot, relative))
 			}

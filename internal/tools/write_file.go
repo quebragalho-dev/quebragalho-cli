@@ -74,18 +74,11 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 		return errorResult("Error writing file " + relativePath + ": " + err.Error())
 	}
 
-	// On overwrite, refuse to clobber a tracked file that changed on disk outside
-	// QG since it was last read — the new content was likely composed against a
-	// stale view. Only read current bytes when there is a baseline to compare,
-	// so a first-touch create/overwrite stays a single write with no extra read.
 	if existed {
 		if options.FileTracker != nil && !options.FileTracker.SeenWhole(absolutePath) {
 			return errorResult(fileUnseenMessage(relativePath))
 		}
 		if _, tracked := options.FileTracker.Version(absolutePath); tracked {
-			// Fail CLOSED: if the tracked file can't be re-read to verify it, refuse
-			// the overwrite rather than clobbering a file whose current state is
-			// unknown (it may have been replaced or removed out from under us).
 			current, rerr := tool.readFile(absolutePath)
 			if rerr != nil {
 				return errorResult(fileConflictMessage(relativePath))
@@ -96,8 +89,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 		}
 	}
 
-	// Capture the prior content (before we replace it) so an overwrite can show a
-	// real diff; a fresh create stays "" and previews as all-additions.
 	priorContent := ""
 	priorContentKnown := !existed
 	if existed {
@@ -121,9 +112,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 		return errorResult("Error writing file " + relativePath + ": " + err.Error())
 	}
 	modelKnownContent := content
-	// Optional format-on-write (QG_FORMAT_ON_WRITE). Must run BEFORE the
-	// FileTracker baseline: recording pre-format content would make the very
-	// next edit look like an external modification and trip the conflict guard.
 	restoreMode := os.FileMode(0o644)
 	if priorInfo != nil {
 		restoreMode = priorInfo.Mode().Perm()
@@ -131,8 +119,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 	formatting := maybeFormatWrittenFileScoped(ctx, tool.workspaceRoot, tool.scope, absolutePath, content, restoreMode)
 	content = formatting.Content
 	finalContentKnown := formatting.ContentKnown
-	// Baseline the freshly written content so a later edit/overwrite in this
-	// session compares against what is now on disk.
 	newInfo := formatting.Info
 	if newInfo == nil {
 		newInfo, _ = os.Stat(absolutePath)
@@ -153,8 +139,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 	if existed {
 		verb = "Overwrote"
 	}
-	// Report line count (not bytes): "Wrote 282 lines" reads as real work at a
-	// glance, where a byte total is opaque noise.
 	lines := strings.Count(content, "\n")
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		lines++
@@ -166,8 +150,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 	}
 	result := okResult(summary)
 	result.ChangedFiles = []string{relativePath}
-	// Do not pretend an unreadable overwrite was a creation. The write may be
-	// valid, but ACP only receives an exact before/after pair we actually saw.
 	if priorContentKnown && finalContentKnown {
 		if diff, ok := boundedFileDiff(absolutePath, priorContent, content, existed, true); ok {
 			result.FileDiffs = []FileDiff{diff}
@@ -175,9 +157,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 			result.Redacted = true
 		}
 	}
-	// Card-only preview: a real unified diff (all-green for a create, red/green for
-	// an overwrite) on Display.Preview. Output stays the summary, so the model never
-	// re-reads the file — the rich preview costs qg model tokens.
 	preview := ""
 	if priorContentKnown && finalContentKnown {
 		preview = boundedUnifiedDiff(relativePath, priorContent, content)
@@ -186,12 +165,6 @@ func (tool writeFileTool) RunWithOptions(ctx context.Context, args map[string]an
 	return result
 }
 
-// fileContentArg reads the file body from "content" or a common alias that weaker
-// models sometimes use instead (contents/text/body/data/file_content). It
-// delegates to the shared aliasedStringArg so the present-but-non-string type
-// error ("content must be a string") and the required-but-missing error
-// ("content is required") stay consistent with every other tool. An empty string
-// is allowed (writing an empty file), so allowEmpty is true.
 func fileContentArg(args map[string]any) (string, error) {
 	return aliasedStringArg(args, []string{"content", "contents", "text", "body", "data", "file_content"}, "", true, true)
 }

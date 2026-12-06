@@ -44,7 +44,6 @@ func TestEscalateModelToolMetadata(t *testing.T) {
 	}
 }
 
-// A non-string reason argument is a soft error, not a panic.
 func TestEscalateModelToolRejectsNonStringReason(t *testing.T) {
 	tool := NewEscalateModelTool()
 	res := tool.Run(context.Background(), map[string]any{"reason": 42})
@@ -53,8 +52,6 @@ func TestEscalateModelToolRejectsNonStringReason(t *testing.T) {
 	}
 }
 
-// Resolving against the real catalog: a known mid-tier model escalates to its
-// configured stronger target and signals it via Meta["escalate_to_model"].
 func TestEscalateModelRunSignalsTarget(t *testing.T) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -82,9 +79,6 @@ func TestEscalateModelRunSignalsTarget(t *testing.T) {
 	}
 }
 
-// An explicitly empty reason (and an absent reason) is accepted: reason is
-// informational only, so it must never fail the escalation. Both forms still
-// return the escalation result with the target signalled via Meta.
 func TestEscalateModelRunAcceptsEmptyReason(t *testing.T) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -116,8 +110,6 @@ func TestEscalateModelRunAcceptsEmptyReason(t *testing.T) {
 	}
 }
 
-// A top-tier model (no upgrade target), an unknown model, and an empty model all
-// produce an informational, no-meta, OK result — the loop must not switch.
 func TestEscalateModelRunNoTarget(t *testing.T) {
 	registry, err := modelregistry.DefaultRegistry()
 	if err != nil {
@@ -155,8 +147,6 @@ func TestEscalateModelRunNoTarget(t *testing.T) {
 	}
 }
 
-// Sanity: the empty-args path (no reason) is valid and does not switch when on a
-// top-tier model.
 func TestEscalateModelRunDefaultsToNoEscalation(t *testing.T) {
 	tool := newEscalateModelTool(modelregistry.Registry{})
 	res := tool.RunWithOptions(context.Background(), map[string]any{}, RunOptions{Model: "claude-opus-4.1"})
@@ -168,9 +158,6 @@ func TestEscalateModelRunDefaultsToNoEscalation(t *testing.T) {
 	}
 }
 
-// End-to-end through the Registry: RunWithOptions must route to the tool's
-// optionsAwareTool branch (threading options.Model) and, because the tool is
-// PermissionAllow, run without a permission grant.
 func TestEscalateModelThroughRegistryDispatch(t *testing.T) {
 	modelReg, err := modelregistry.DefaultRegistry()
 	if err != nil {

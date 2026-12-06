@@ -2,26 +2,12 @@ package agent
 
 import "strings"
 
-// Per-model prompt specialization.
-//
-// Different model families respond to different framing: the GPT family benefits
-// from an explicit markdown/output spec and a strong "prefer native tools" nudge;
-// Gemini benefits from explicit tool-preference and conciseness guidance. The
-// Claude family is already aligned with the core prompt and needs no addendum —
-// comment discipline is universal in the core prompt now, so every family gets it.
-// modelPromptAddendum returns the family-specific block appended after the core
-// prompt, or "" when the family is unknown or needs no specialization.
-// Classification is by model id (the agent only has the model string — no registry
-// dependency).
-
 const (
 	familyOpenAI    = "openai"
 	familyGemini    = "gemini"
 	familyAnthropic = "anthropic"
 )
 
-// modelFamily classifies a model id into a prompt-tuning family, or "" when
-// unknown (in which case no addendum is added).
 func modelFamily(model string) string {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
@@ -39,8 +25,6 @@ func modelFamily(model string) string {
 	}
 }
 
-// modelPromptAddendum returns the family-specific prompt block for a model id,
-// or "" when the family is unknown.
 func modelPromptAddendum(model string) string {
 	switch modelFamily(model) {
 	case familyOpenAI:
@@ -48,9 +32,6 @@ func modelPromptAddendum(model string) string {
 	case familyGemini:
 		return geminiPromptAddendum
 	default:
-		// Anthropic (aligned with the core prompt) and unknown families get no
-		// family-specific block; comment discipline now lives in the core prompt
-		// for every model.
 		return ""
 	}
 }

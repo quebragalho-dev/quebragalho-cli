@@ -17,18 +17,7 @@ const (
 	cldDumped int32 = 3
 )
 
-// leaderWaitableExited reports whether pid has already exited and is waiting
-// to be reaped. This is the POSIX analogue of Windows GetExitCodeProcess
-// returning a value other than STILL_ACTIVE: the leader is waitable as exited
-// (typically a zombie) without collecting it. A true result does not mean the
-// process group is empty — descendants may still be running.
-//
-// Detection does not use ps. waitid(WNOHANG|WNOWAIT) asks the kernel whether
-// an exit status is already available. /proc/<pid>/stat state Z is the
-// fallback when waitid cannot answer (for example if procfs is the only
-// usable source). Either path is independent of PATH, which is the #862
-// failure mode: empty PATH makes ps unresolvable and kill(0) still succeeds
-// against a zombie.
+// Independent of PATH (the #862 failure mode: empty PATH makes ps unresolvable).
 func leaderWaitableExited(pid int) bool {
 	if pid <= 1 {
 		return false

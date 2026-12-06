@@ -6,9 +6,6 @@ import (
 	"testing"
 )
 
-// A combinação imagem+arquivos respeita a prioridade: erro de imagem domina
-// (a extração falhou sobre algo que existe); erro de arquivos só aparece sem
-// imagem (no Linux, ferramenta ausente com clipboard vazio de imagem).
 func TestReadClipboardContentMatrix(t *testing.T) {
 	restore := func() func() {
 		img, files := clipboardImageReader, clipboardFilesReader

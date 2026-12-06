@@ -242,7 +242,7 @@ func TestWriteSpecialistReplacementRetriesTransientWindowsRename(t *testing.T) {
 	err := writeSpecialistReplacementWith(path, "new content", func(src, dst string) error {
 		attempts++
 		if attempts == 1 {
-			return syscall.Errno(32) // ERROR_SHARING_VIOLATION
+			return syscall.Errno(32)
 		}
 		return os.Rename(src, dst)
 	}, func(string) error { return nil })
@@ -296,10 +296,6 @@ func TestSyncSpecialistDirIgnoresOpenFailure(t *testing.T) {
 	}
 }
 
-// TestWriteSpecialistReplacementKeepsTheOriginalAfterFailedReplace pins the caller
-// side of Windows partial-failure rollback: fsutil restores the original at dst,
-// reports the ReplaceFileW error, and leaves src for this function's deferred
-// temporary-file cleanup.
 func TestWriteSpecialistReplacementKeepsTheOriginalAfterFailedReplace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "safe.md")

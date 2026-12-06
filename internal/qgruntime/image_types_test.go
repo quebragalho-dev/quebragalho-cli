@@ -38,13 +38,11 @@ func TestNormalizeImageMediaType(t *testing.T) {
 }
 
 func TestMessageImagesFieldDefaultsNil(t *testing.T) {
-	// A text-only message must leave Images nil (today's behavior, byte-identical).
 	textOnly := Message{Role: MessageRoleUser, Content: "hello"}
 	if textOnly.Images != nil {
 		t.Fatalf("expected nil Images on a text-only message, got %#v", textOnly.Images)
 	}
 
-	// The field accepts ImageBlock values carrying raw bytes.
 	withImage := Message{
 		Role:    MessageRoleUser,
 		Content: "look",

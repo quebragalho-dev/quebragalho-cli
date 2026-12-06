@@ -19,7 +19,6 @@ func TestScaffoldCreatesManifestAndStub(t *testing.T) {
 		t.Fatalf("Scaffold returned error: %v", err)
 	}
 
-	// The plugin lives under dir/<name>/ with a manifest and an entry stub.
 	manifestPath := filepath.Join(dir, "foo", "plugin.json")
 	if result.ManifestPath != manifestPath {
 		t.Fatalf("ManifestPath = %q, want %q", result.ManifestPath, manifestPath)
@@ -34,7 +33,6 @@ func TestScaffoldCreatesManifestAndStub(t *testing.T) {
 		t.Fatalf("entry stub should live inside the plugin dir, got %q", result.EntryPath)
 	}
 
-	// The generated manifest parses against the real plugin schema.
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
@@ -62,13 +60,9 @@ func TestScaffoldCreatesManifestAndStub(t *testing.T) {
 	if tool.Command == "" {
 		t.Fatalf("tool command should not be empty")
 	}
-	// The command + args should point at the generated entry script (inside the
-	// plugin dir).
 	if !commandReferencesEntry(tool, result.EntryPath, filepath.Join(dir, "foo")) {
 		t.Fatalf("manifest command/args do not reference the entry script: cmd=%q args=%v entry=%q", tool.Command, tool.Args, result.EntryPath)
 	}
-	// A scaffolded tool defaults to prompt gating (never auto-allow) and an empty
-	// parameter schema.
 	if tool.Permission != plugins.PermissionPrompt {
 		t.Fatalf("scaffolded tool permission = %q, want prompt", tool.Permission)
 	}
@@ -86,10 +80,6 @@ func commandReferencesEntry(tool plugins.ToolExtension, entryPath string, plugin
 	return false
 }
 
-// TestScaffoldCoversAllRuntimes exercises every runtimeSpecFor branch (shell,
-// node, python) so template/manifest drift in the non-default runtimes is caught:
-// each must produce an entry stub inside the plugin dir, a manifest that parses
-// against the real plugin schema, and a tool command that references the entry.
 func TestScaffoldCoversAllRuntimes(t *testing.T) {
 	for _, runtime := range []tools.ScaffoldRuntime{tools.RuntimeShell, tools.RuntimeNode, tools.RuntimePython} {
 		runtime := runtime
@@ -160,7 +150,6 @@ func TestScaffoldStubIsRunnableShape(t *testing.T) {
 		t.Fatalf("read entry: %v", err)
 	}
 	body := string(data)
-	// The stub should carry a clear TODO so the author knows what to fill in.
 	if !strings.Contains(strings.ToUpper(body), "TODO") {
 		t.Fatalf("entry stub should contain a TODO marker:\n%s", body)
 	}
@@ -193,9 +182,6 @@ func TestScaffoldRequiresDir(t *testing.T) {
 
 func TestScaffoldRuntimeDefaultsAreLanguageAgnostic(t *testing.T) {
 	dir := t.TempDir()
-	// Default runtime: the test only asserts a stub is produced and the manifest
-	// parses; the specific interpreter is an implementation detail, but it must
-	// not name a model provider or hardcode anything provider-specific.
 	result, err := tools.Scaffold(tools.ScaffoldOptions{Name: "agnostic", Dir: dir})
 	if err != nil {
 		t.Fatalf("scaffold: %v", err)

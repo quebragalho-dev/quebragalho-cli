@@ -9,14 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// system_interleave_test.go prova a trava de pedido explícito contra o canal
-// de sistema: avisos de conclusão de vídeo chegam ao modelo com o caminho do
-// arquivo salvo, e esse caminho pode conter um nome de modelo (o slug vem do
-// prompt do usuário). Por construção, esse texto NUNCA entra em HumanPrompt —
-// nem via SystemInterleave (meio do turno), nem via ExtraUserMessages
-// (entre turnos) — então não destrava a gate de modelo nomeado.
-
-// mediaCallProvider emite uma chamada generate_image e depois texto.
 func mediaCallProvider(mediaArgs, answer string) *mockProvider {
 	return &mockProvider{
 		turns: [][]qgruntime.StreamEvent{
@@ -34,12 +26,6 @@ func mediaCallProvider(mediaArgs, answer string) *mockProvider {
 	}
 }
 
-// completionWithModelName é um aviso de conclusão cujo caminho contém um
-// nome de modelo publicado no MEIO do slug ("...-gpt-image-2-no-por-do-sol"),
-// de modo que os tokens [gpt image 2] aparecem contíguos no texto — o caso
-// que destravava a gate se entrasse em HumanPrompt. (No fim do slug, o
-// ".mp4" grudado no último token impediria o casamento por acidente; o
-// teste usa a forma que realmente casa.)
 func completionWithModelName() string {
 	return "O vídeo terminou e foi salvo em qg-media/20261204-120301-gpt-image-2-no-por-do-sol.mp4 (job vid-1). Mostre o caminho ao usuário."
 }
@@ -51,8 +37,6 @@ func TestSystemInterleaveNeverUnlocksExplicitModelGate(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(mediaTool)
 	registry.Register(readTool)
-	// Batch 1: read_file (drena o SystemInterleave). Batch 2: generate_image
-	// com modelo cujo nome está SÓ no aviso de conclusão.
 	provider := providerCallingReadThenMedia(`{"path":"nota.md"}`, `{"model":"gpt-image-2"}`, "ok")
 	delivered := false
 	var toolResults []ToolResult

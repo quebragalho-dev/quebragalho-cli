@@ -249,11 +249,6 @@ func TestTaskToolRunsBackgroundSpecialist(t *testing.T) {
 	}
 }
 
-// An instant-exit child (the waiter records completed before SetPID runs)
-// still launches successfully: SetPID on the terminal task is a silent
-// no-op that stores nothing, so the launch never takes the kill-pid and
-// fail-launch path. If the terminate path were taken, the result would be
-// an error (the old SetPID-error behavior) instead of StatusOK.
 func TestTaskToolInstantExitChildLaunchesSuccessfully(t *testing.T) {
 	manager, err := background.NewManager(t.TempDir())
 	if err != nil {

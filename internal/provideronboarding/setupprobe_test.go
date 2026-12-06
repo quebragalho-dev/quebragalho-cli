@@ -60,10 +60,6 @@ func TestClassifySetupProbeModelNotFound(t *testing.T) {
 }
 
 func TestClassifySetupProbeBadBaseURL404IsNotModel(t *testing.T) {
-	// A 404 from a wrong base URL/path is a common first-run mistake. It must not be
-	// classified as a missing model — that would send the user to change the model
-	// when the real fix is the endpoint. With no model-lookup context in the
-	// message, a provider-category 404 stays an unclassified provider error.
 	probeErr, ok := ClassifySetupProbe(providerhealth.Result{
 		Status: providerhealth.StatusFail,
 		Model:  "gpt-4.1",
@@ -80,8 +76,6 @@ func TestClassifySetupProbeBadBaseURL404IsNotModel(t *testing.T) {
 }
 
 func TestClassifySetupProbeModelNotFound404WithModelContext(t *testing.T) {
-	// A 404 whose message names a model lookup failure stays classified as a model
-	// problem.
 	probeErr, ok := ClassifySetupProbe(providerhealth.Result{
 		Status: providerhealth.StatusFail,
 		Model:  "gpt-4.1",
@@ -157,8 +151,6 @@ func TestClassifySetupProbeRateLimit(t *testing.T) {
 }
 
 func TestClassifySetupProbeNeverPanicsOnEmptyResult(t *testing.T) {
-	// The headline guarantee: a degenerate / empty probe result must classify to a
-	// stable error class, never panic and never dereference a nil check.
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("ClassifySetupProbe panicked on an empty result: %v", r)

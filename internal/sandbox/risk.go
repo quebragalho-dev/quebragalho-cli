@@ -10,46 +10,14 @@ import (
 )
 
 var (
-	// destructiveCommandPattern matches the highest-risk shell forms:
-	//   - rm -rf (with combined/reordered r/f flags) targeting /, $HOME (bare,
-	//     quoted, or ${HOME} braced), ~, or *, with an optional `--` before the
-	//     target. Each target alternative tolerates optional surrounding quotes
-	//     so `rm -rf "/"` / `rm -rf '/'` cannot slip past the gate.
-	//   - chmod with combined/reordered flags and an octal-or-777 mode applied
-	//     RECURSIVELY (a -R/-r flag) or to root / a sensitive SYSTEM tree
-	//     (/, /etc, /usr, /bin, /var, … — e.g. chmod -Rf 777 /, chmod -R 0777 /,
-	//     chmod 777 -R /etc, chmod 777 /etc). A single-file chmod 777 — including
-	//     an absolute non-system path like `chmod 777 /tmp/build.sh` or a relative
-	//     `chmod 777 script.sh` — is intentionally NOT flagged; the intent is
-	//     recursive/directory-tree or system-tree chmod.
-	//   - mkfs, dd if=, chown -R.
 	destructiveCommandPattern = regexp.MustCompile(`(?i)(\brm\s+(-[A-Za-z]*r[A-Za-z]*f|-rf|-fr)\s+(--\s+)?["']?(\$\{?HOME\}?|/|~|\*)["']?|\bmkfs\b|\bdd\s+if=|\bchmod\s+(-[A-Za-z]*[rR][A-Za-z]*\s+)+0?777\b|\bchmod\s+(-\S+\s+)*0?777\s+-[A-Za-z]*[rR][A-Za-z]*\b|\bchmod\s+(-\S+\s+)*0?777\s+["']?/(\s|$|["']|(etc|usr|bin|sbin|lib|lib64|var|boot|opt|root|sys|proc|dev)\b)|\bchown\s+-R\b)`)
-	// pipedInstallerPattern matches the fetch-and-execute idiom: a remote fetch
-	// (curl/wget/fetch/aria2c) piped into a POSIX shell, with or without a space
-	// and across sh/bash/zsh/ksh/dash (so `curl x|sh`, `wget url | bash`, `| zsh`).
-	// A purely local pipe into a shell (e.g. `printf … | sh`, `cat ./s | bash`)
-	// is NOT a piped installer and must not be flagged.
-	pipedInstallerPattern = regexp.MustCompile(`(?i)\b(curl|wget|fetch|aria2c)\b[^|]*\|\s*(ba|z|k|da)?sh\b`)
-	// unparseableNetworkPattern is used only after the shell parser fails. At
-	// that point the command is already marked too complex, so this intentionally
-	// favors catching obvious network programs over proving exact shell syntax.
+	pipedInstallerPattern     = regexp.MustCompile(`(?i)\b(curl|wget|fetch|aria2c)\b[^|]*\|\s*(ba|z|k|da)?sh\b`)
 	unparseableNetworkPattern = regexp.MustCompile(`(?i)\b(curl|wget|fetch|aria2c|ssh|scp|sftp|rsync|nc|ncat|netcat|telnet|ftp|npx|http-server|vite|next|nuxt|astro)\b|\b(npm|pnpm|yarn|bun|pip|pip2|pip3)\s+(install|add|publish|login|start|serve|dev|preview|run\s+(start|serve|dev|preview)|exec|x|dlx)\b|\bgo\s+get\b|\bgit\s+clone\b|\bpython(2|3)?\s+-m\s+(http\.server|pip\s+install)\b|\bgh\s+(api|repo\s+clone|release\s+download)\b`)
-	// destructiveExtraPatterns hold high-severity patterns that the legacy
-	// destructiveCommandPattern does not already cover. Folded in from the
-	// blueprint safe_bash.go without duplicating existing matches.
-	destructiveExtraPatterns = []*regexp.Regexp{
-		// Fork bomb (and minor spacing variants).
+	destructiveExtraPatterns  = []*regexp.Regexp{
 		regexp.MustCompile(`:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:`),
-		// Writing to a raw block device (dd of=, redirect to /dev/sdX, etc.).
 		regexp.MustCompile(`(?i)>\s*/dev/(sd[a-z]+\d*|nvme\d+n\d+(p\d+)?|hd[a-z]+\d*|xvd[a-z]+\d*|mmcblk\d+)`),
 		regexp.MustCompile(`(?i)\bof=/dev/(sd[a-z]+\d*|nvme\d+n\d+(p\d+)?|hd[a-z]+\d*|xvd[a-z]+\d*|mmcblk\d+)`),
-		// rm targeting a dangerous root (/, /*, ~, $HOME, *) with ANY mix of
-		// short/long flags (incl. --no-preserve-root) in any order, an optional
-		// `--` separator, and optional surrounding quotes — so e.g.
-		// `rm --no-preserve-root -rf -- "/"` and `rm --no-preserve-root -rf "/"`
-		// cannot slip past the gate.
 		regexp.MustCompile(`(?i)\brm\s+(-{1,2}\S+\s+)*(--\s+)?["']?(/\*?|~|\$\{?HOME\}?|\*)["']?(\s|$)`),
-		// mkfs.<fstype> form (e.g. mkfs.ext4) not caught by the bare \bmkfs\b above when followed by a dot.
 		regexp.MustCompile(`(?i)\bmkfs\.[a-z0-9]+\b`),
 	}
 )
@@ -104,13 +72,8 @@ func classifyWithScope(request Request, scope *Scope) Risk {
 	case SideEffectOutOfWorkspace:
 		add("out_of_workspace", RiskCritical)
 	case SideEffectNone:
-		// Control-only tool (e.g. escalate_model): no read/write/shell/network
-		// effect, so it contributes no side-effect risk category and stays low.
 	}
 
-	// The bash tool accepts the command under any of these aliases; resolve the
-	// first non-empty so destructive/network/piped-installer classification
-	// cannot be bypassed by choosing a different alias key.
 	command := firstArgString(request.Args, "command", "cmd", "script", "shell")
 	if command != "" {
 		if matchesDestructive(command) {
@@ -119,12 +82,6 @@ func classifyWithScope(request Request, scope *Scope) Risk {
 		if pipedInstallerPattern.MatchString(command) {
 			add("piped_installer", RiskCritical)
 		}
-		// AST second opinion (analyzer.go): walks the parsed shell tree, so it
-		// catches destructive/network programs the regexes miss — e.g. shred,
-		// fdisk, parted, and commands hidden behind sudo/env wrappers or a
-		// `sh -c <payload>` launcher — and flags an unparseable (obfuscated)
-		// script as elevated risk. It only ADDS categories, so a benign,
-		// parseable command is classified exactly as before.
 		analysis := AnalyzeCommand(command)
 		if analysis.Network {
 			add("network", RiskCritical)
@@ -226,7 +183,6 @@ func argString(args map[string]any, key string) string {
 	}
 }
 
-// firstArgString returns the first non-empty argument value among keys.
 func firstArgString(args map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value := argString(args, key); value != "" {
@@ -238,11 +194,6 @@ func firstArgString(args map[string]any, keys ...string) string {
 
 func requestPaths(request Request) []string {
 	paths := []string{}
-	// Keep this aligned with the path-arg alias lists the tools accept (see
-	// aliasedStringArg in write_file/edit_file/read_file/grep/glob/list). The
-	// sandbox gates by arg-key name, so any alias a tool resolves but the sandbox
-	// does not inspect would let a model route a write/read around the
-	// workspace+symlink boundary.
 	for _, key := range []string{"path", "file", "file_path", "filepath", "filename", "cwd", "workdir", "dir", "directory"} {
 		if value := argString(request.Args, key); value != "" {
 			paths = append(paths, value)
@@ -281,10 +232,6 @@ func applyPatchPathBlock(request Request) *pathBlock {
 	if patch == "" {
 		return nil
 	}
-	// Only relative traversal is rejected up front. Absolute paths flow through
-	// the regular workspace-scope validation below (requestPaths), which accepts
-	// one inside the workspace and denies one outside — a model that echoes the
-	// absolute path read_file showed it must not be blocked for that alone.
 	for _, path := range applyPatchPaths(patch) {
 		if path == "" || path == "/dev/null" {
 			continue
@@ -300,17 +247,8 @@ func applyPatchPathBlock(request Request) *pathBlock {
 	return nil
 }
 
-// structuredPatchMarkerPattern is the single classifier for structured-patch
-// markers, shared by the sandbox boundary and the apply_patch tool (which
-// imports this package). It accepts the canonical "*** Begin Patch" /
-// "*** End Patch" and the decorated spellings models emit ("*** Begin Patch ***",
-// "***Begin Patch", trailing whitespace). Both sides must agree: a spelling the
-// tool would apply but the sandbox did not recognise would make the sandbox
-// scan the patch as a unified diff, extract no targets, and validate nothing.
 var structuredPatchMarkerPattern = regexp.MustCompile(`^\*{3}\s*(Begin|End) Patch\s*\**\s*$`)
 
-// StructuredPatchMarker classifies a line as the "begin" or "end" marker of a
-// structured patch, or "" when it is neither.
 func StructuredPatchMarker(line string) string {
 	match := structuredPatchMarkerPattern.FindStringSubmatch(strings.TrimSpace(line))
 	if match == nil {
@@ -319,9 +257,6 @@ func StructuredPatchMarker(line string) string {
 	return strings.ToLower(match[1])
 }
 
-// IsStructuredPatch reports whether patch opens with a structured begin marker.
-// The tool applies exactly the patches this returns true for, so the sandbox
-// extracts structured header paths for exactly the same set.
 func IsStructuredPatch(patch string) bool {
 	first, _, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(patch, "\ufeff")), "\n")
 	return StructuredPatchMarker(first) == "begin"
@@ -334,10 +269,6 @@ func applyPatchPaths(patch string) []string {
 	return patchHeaderPaths(patch)
 }
 
-// structuredPatchHeaderPaths is intentionally a small, conservative scanner for
-// the sandbox boundary. The executor validates the complete hunk grammar before
-// writing; the sandbox only needs every possible target path so it can reject an
-// unsafe request before the tool runs.
 func structuredPatchHeaderPaths(patch string) []string {
 	var paths []string
 	for _, line := range strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n") {

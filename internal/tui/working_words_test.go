@@ -36,9 +36,6 @@ func fixedProfile(t *testing.T) {
 	t.Cleanup(clearWorkingLabelCache)
 }
 
-// The first word is drawn from the turn-start time plus the run ID, both
-// already injected. Same inputs draw the same word; different starts draw
-// different words; with no turn yet the brand word shows.
 func TestWorkingWordStartDrawnFromTurnStart(t *testing.T) {
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
 	first := workingWordStartIndex(base, 41)
@@ -48,8 +45,6 @@ func TestWorkingWordStartDrawnFromTurnStart(t *testing.T) {
 	if again := workingWordStartIndex(base, 41); again != first {
 		t.Fatalf("same turn start drew %q then %q, want a stable draw", workingStatusWords[again], workingStatusWords[first])
 	}
-	// A nanosecond later, or the next run ID, moves the draw: the mutant that
-	// always returns 0 (brand word every turn) fails here.
 	if next := workingWordStartIndex(base.Add(time.Nanosecond), 41); next == first {
 		t.Fatalf("adjacent turn start drew the same word %q, want rotation across turns", workingStatusWords[first])
 	}
@@ -61,7 +56,6 @@ func TestWorkingWordStartDrawnFromTurnStart(t *testing.T) {
 	}
 }
 
-// The word holds ~3s, then steps to the next without repeating the previous.
 func TestWorkingWordRotatesEveryThreeSeconds(t *testing.T) {
 	fixedProfile(t)
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
@@ -93,14 +87,11 @@ func TestWorkingWordRotatesEveryThreeSeconds(t *testing.T) {
 	if third == second {
 		t.Fatalf("elapsed 6s repeated %q, want no repeat of the previous word", second)
 	}
-	// Full cycle returns to the start: 9 words, one per 3s slot.
 	if got := wordAt(27 * time.Second); got != first {
 		t.Fatalf("elapsed 27s = %q, want the cycle back at %q", got, first)
 	}
 }
 
-// Consecutive slots always differ, for every seed: the no-repeat guard is
-// total, not just on the happy path.
 func TestWorkingWordNeverRepeatsPrevious(t *testing.T) {
 	fixedProfile(t)
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
@@ -123,7 +114,6 @@ func TestWorkingWordNeverRepeatsPrevious(t *testing.T) {
 	}
 }
 
-// Reduced motion pins the brand word: no draw, no rotation.
 func TestWorkingWordReducedMotionPinned(t *testing.T) {
 	fixedProfile(t)
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
@@ -149,8 +139,6 @@ func TestWorkingWordReducedMotionPinned(t *testing.T) {
 	}
 }
 
-// The fire emoji keeps its own color: the wave styles every letter around it,
-// never the emoji itself, which still occupies its 2 columns.
 func TestWorkingLabelFireEmojiKeepsOwnColor(t *testing.T) {
 	fixedProfile(t)
 	m := newModel(t.Context(), Options{})
@@ -171,8 +159,6 @@ func TestWorkingLabelFireEmojiKeepsOwnColor(t *testing.T) {
 	if lipgloss.Width(plainRender(t, got)) != lipgloss.Width(workingFireWord) {
 		t.Fatalf("fire label width mismatch: %q", plainRender(t, got))
 	}
-	// The emoji is the last rune: the bytes before it must end the previous
-	// letter's style instead of opening one for the emoji.
 	index := strings.Index(got, "🔥")
 	if index < 0 {
 		t.Fatalf("fire label missing the emoji: %q", got)
@@ -183,8 +169,6 @@ func TestWorkingLabelFireEmojiKeepsOwnColor(t *testing.T) {
 	}
 }
 
-// Without color (Ascii profile) or with m.noColor, the emoji drops and only
-// "Cozinhando" shows.
 func TestWorkingWordAsciiDropsEmoji(t *testing.T) {
 	previous := lipgloss.Writer.Profile
 	t.Cleanup(func() { lipgloss.Writer.Profile = previous })
@@ -217,8 +201,6 @@ func TestWorkingWordAsciiDropsEmoji(t *testing.T) {
 	}
 }
 
-// The longest word must survive narrow screens through the same cut rule the
-// final render applies: fitStyledLine truncates, never wraps or overflows.
 func TestWorkingStatusLineWidths(t *testing.T) {
 	fixedProfile(t)
 	base := time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)
@@ -244,15 +226,12 @@ func TestWorkingStatusLineWidths(t *testing.T) {
 		if width == 120 && !strings.Contains(plainRender(t, fitted), longest) {
 			t.Fatalf("width 120 should keep the whole %q:\n%q", longest, plainRender(t, fitted))
 		}
-		// The live suffix (elapsed clock) must still be there after the cut.
 		if width == 120 && !strings.Contains(plainRender(t, fitted), "0s") {
 			t.Fatalf("width 120 lost the elapsed clock:\n%q", plainRender(t, fitted))
 		}
 	}
 }
 
-// The cache is a pure function of (phase, word, profile): a hit returns
-// exactly what a fresh wave render produces, and a theme swap clears it.
 func TestWorkingLabelCacheHitMatchesMiss(t *testing.T) {
 	fixedProfile(t)
 	m := newModel(t.Context(), Options{})
@@ -269,12 +248,10 @@ func TestWorkingLabelCacheHitMatchesMiss(t *testing.T) {
 	if plain := plainRender(t, first); plain != workingStatusText {
 		t.Fatalf("cached Trabalhando label = %q, want %q", plain, workingStatusText)
 	}
-	// Same phase, different word: no cross-word collision.
 	m.workingWordSeed = workingWordIndex("Fuçando")
 	if got := m.workingStatusLabel(); got == first {
 		t.Fatalf("different word returned the cached %q", first)
 	}
-	// A theme swap invalidates: the table is empty right after applyTheme.
 	m.workingWordSeed = workingWordIndex(workingStatusText)
 	_ = m.workingStatusLabel()
 	if len(workingLabelCache) == 0 {

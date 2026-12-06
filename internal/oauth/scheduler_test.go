@@ -13,14 +13,11 @@ import (
 
 func TestRefreshSchedulerNoRefreshTokenIsNoop(t *testing.T) {
 	m := managerFor(t, map[string]string{"QG_OAUTH_DEMO_CLIENT_ID": "c"})
-	// Token without a refresh token => scheduler must exit promptly (no-op).
 	if err := m.store.Save(ProviderKey("demo"), Token{AccessToken: "a", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatalf("seed Save: %v", err)
 	}
 	s := NewRefreshScheduler()
 	s.Start(context.Background(), m, ProviderKey("demo"))
-	// Stop waits for the goroutine; if it didn't exit on its own this still returns
-	// because Stop cancels — but the loop should already be done.
 	s.Stop()
 }
 
@@ -38,7 +35,6 @@ func TestRefreshSchedulerRestartsAfterStop(t *testing.T) {
 	if started {
 		t.Fatal("Stop must reset started so the scheduler is not permanently inert (L14)")
 	}
-	// A second Start must take effect (previously a no-op forever after the first Stop).
 	s.Start(context.Background(), m, ProviderKey("demo"))
 	s.mu.Lock()
 	restarted := s.started
@@ -72,8 +68,6 @@ func TestRefreshSchedulerRefreshesBeforeExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	// Expiry just past the buffer so the scheduled delay is ~0 and a refresh fires
-	// almost immediately.
 	if err := store.Save(ProviderKey("demo"), Token{AccessToken: "old", RefreshToken: "rt", ExpiresAt: time.Now().Add(15 * time.Millisecond)}); err != nil {
 		t.Fatalf("seed Save: %v", err)
 	}
@@ -89,7 +83,7 @@ func TestRefreshSchedulerRefreshesBeforeExpiry(t *testing.T) {
 			t.Fatalf("Load: %v", err)
 		}
 		if stored.AccessToken == "refreshed" {
-			return // success
+			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

@@ -14,20 +14,8 @@ import (
 
 func ConfigureProcessGroup(cmd *exec.Cmd) {}
 
-// KillProcessTree asks taskkill /T to kill pid and descendants it can still
-// discover from that live root. If taskkill fails, it falls back to killing pid
-// alone but still returns the tree error because descendants may have survived.
-// Neither path can recover descendants after the root has exited.
 func KillProcessTree(pid int) error {
 	return killProcessTree(pid, runTaskkill, killRootProcess)
-}
-
-// KillProcessGroup kills the tree rooted at pid. On Windows there are no
-// launch-time process groups, so this is KillProcessTree: it works while the
-// root is alive, and an already-exited root leaves orphans to the caller's
-// WaitDelay backstop.
-func KillProcessGroup(pid int) error {
-	return KillProcessTree(pid)
 }
 
 func killProcessTree(pid int, killTree, killRoot func(int) error) error {

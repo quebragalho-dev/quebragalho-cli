@@ -257,7 +257,6 @@ func TestDetectShellCommandIssueFlagsShells(t *testing.T) {
 		}
 	}
 
-	// Shell names inside quoted argument text are not invocations.
 	for _, command := range []string{
 		`git commit -m "bash fails under the sandbox"`,
 		`gh pr comment --body "run sh -c manually"`,
@@ -380,7 +379,6 @@ func TestDetectShellCommandIssueIgnoresQuotedMsysMentions(t *testing.T) {
 		}
 	}
 
-	// A real invocation alongside quoted text must still be caught.
 	if issue := detectShellCommandIssue(`echo "not a real command" && head file.txt`, "windows"); issue == nil || issue.Kind != windowsMsysSandboxKind {
 		t.Fatalf("expected real head invocation to still be flagged, got %#v", issue)
 	}
@@ -402,7 +400,6 @@ func TestDetectShellCommandIssueIgnoresQuotedMsysPathMentions(t *testing.T) {
 		}
 	}
 
-	// A real invocation by full path must still be caught.
 	if issue := detectShellCommandIssue(`C:\Git\usr\bin\grep.exe pattern file.txt`, "windows"); issue == nil || issue.Kind != windowsMsysSandboxKind {
 		t.Fatalf("expected real MSYS path invocation to still be flagged, got %#v", issue)
 	}
@@ -425,7 +422,6 @@ func TestDetectShellCommandIssueRespectsCaretEscapedOperators(t *testing.T) {
 		}
 	}
 
-	// An unescaped pipe must still split into a real head invocation.
 	if issue := detectShellCommandIssue(`echo foo | head`, "windows"); issue == nil || issue.Kind != windowsMsysSandboxKind {
 		t.Fatalf("expected real head invocation to still be flagged, got %#v", issue)
 	}

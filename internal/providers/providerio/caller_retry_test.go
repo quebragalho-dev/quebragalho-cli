@@ -19,9 +19,6 @@ func TestCallerOwnsRetryDefaultsFalse(t *testing.T) {
 	}
 }
 
-// With the caller-retry marker the agent loop owns the policy: one attempt,
-// no status retries, no pre-send retries, no waits — so retries never stack
-// across layers.
 func TestSendWithRetryCallerOwnsRetryMakesOneAttempt(t *testing.T) {
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -49,8 +46,6 @@ func TestSendWithRetryCallerOwnsRetryMakesOneAttempt(t *testing.T) {
 	}
 }
 
-// A provably pre-send failure (refused dial) is also a single attempt under
-// the marker — the agent schedules the wait, not this layer.
 func TestSendWithRetryCallerOwnsRetrySkipsPreSendRetries(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	url := server.URL

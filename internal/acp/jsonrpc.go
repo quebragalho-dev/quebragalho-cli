@@ -1,7 +1,3 @@
-// Package acp implements the Agent Client Protocol (ACP) surface for QG: a
-// JSON-RPC 2.0 peer spoken over stdio (newline-delimited JSON) so editors such
-// as Zed, JetBrains, and Neovim can drive QG's agent core as a backend.
-//
 // The protocol shapes (method names, message fields) are derived solely from the
 // public, Apache-licensed ACP specification at agentclientprotocol.com and the
 // agentclientprotocol/agent-client-protocol repository (schema/v1). All logic
@@ -20,7 +16,6 @@ import (
 	"sync/atomic"
 )
 
-// JSON-RPC 2.0 standard error codes.
 const (
 	codeParseError     = -32700
 	codeInvalidRequest = -32600
@@ -29,7 +24,6 @@ const (
 	codeInternalError  = -32603
 )
 
-// rpcError is a JSON-RPC 2.0 error object.
 type rpcError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
@@ -43,18 +37,10 @@ func (e *rpcError) Error() string {
 	return fmt.Sprintf("jsonrpc error %d: %s", e.Code, e.Message)
 }
 
-// RPCError builds a protocol error to return from a handler. Use it when a
-// handler needs to control the wire-level error code; any other error a handler
-// returns is reported as a generic internal error.
 func RPCError(code int, message string) error {
 	return &rpcError{Code: code, Message: message}
 }
 
-// rpcMessage is the union of request, response, and notification frames. The
-// shape is disambiguated by which fields are present (per JSON-RPC 2.0):
-//   - request:      method + id
-//   - notification: method, no id
-//   - response:     id + (result | error), no method
 type rpcMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -68,32 +54,19 @@ func (m rpcMessage) isResponse() bool { return m.Method == "" && len(m.ID) > 0 }
 func (m rpcMessage) isRequest() bool  { return m.Method != "" && len(m.ID) > 0 }
 func (m rpcMessage) isNotify() bool   { return m.Method != "" && len(m.ID) == 0 }
 
-// HandlerFunc handles an inbound request and returns the result to encode, or an
-// error. Returning an *rpcError controls the wire code; any other error becomes
-// a generic internal error.
 type HandlerFunc func(ctx context.Context, params json.RawMessage) (any, error)
 
-// NotifyFunc handles an inbound notification (no response is sent).
 type NotifyFunc func(ctx context.Context, params json.RawMessage)
 
-// Conn is a JSON-RPC 2.0 peer over a single ndjson stream pair. It both serves
-// inbound requests/notifications (via registered handlers) and issues outbound
-// requests/notifications — needed because ACP is bidirectional (the agent calls
-// the client for session/request_permission, fs/*, terminal/*).
 type Conn struct {
-	rawReader    io.Reader // wrapped lazily in Serve, once ctx is known — see interruptibleReader
+	rawReader    io.Reader
 	readerCloser io.Closer
 	w            io.Writer
 
-	writeMu sync.Mutex // serializes all writes to w
+	writeMu sync.Mutex
 
-	handlers  map[string]HandlerFunc
-	notifiers map[string]NotifyFunc
-	// Notifications for one method are an ordered stream: session/update in
-	// particular is stateful, so dispatching every frame in an unrelated
-	// goroutine can make a later chunk overtake an earlier one. Different
-	// methods retain independent tails, keeping session/cancel responsive while
-	// an update handler is busy.
+	handlers    map[string]HandlerFunc
+	notifiers   map[string]NotifyFunc
 	notifyMu    sync.Mutex
 	notifyTails map[string]chan struct{}
 
@@ -102,15 +75,9 @@ type Conn struct {
 	pending map[int64]chan rpcMessage
 	closed  bool
 
-	wg sync.WaitGroup // tracks in-flight inbound handlers
+	wg sync.WaitGroup
 }
 
-// NewConn builds a peer reading ndjson from r and writing ndjson to w. This
-// Conn does not own r: cancelling Serve's context cannot forcibly close it, so
-// a Read on r that's genuinely idle (never returns on its own) leaves Serve
-// blocked until r itself produces something — e.g. a test that closes r's own
-// write side to unblock it. Use NewOwnedConn when this Conn should own r's
-// lifetime.
 func NewConn(r io.Reader, w io.Writer) *Conn {
 	return &Conn{
 		rawReader:   r,
@@ -122,34 +89,18 @@ func NewConn(r io.Reader, w io.Writer) *Conn {
 	}
 }
 
-// NewOwnedConn is like NewConn but declares that this Conn exclusively owns r:
-// if r implements io.Closer, Serve closes it on context cancellation to
-// interrupt an otherwise-idle blocking Read. Only pass a reader whose lifetime
-// this Conn should control — e.g. the process's own stdin — never a reader a
-// caller retains or shares elsewhere, since cancellation tears it down
-// permanently for every consumer, not just this Conn.
 func NewOwnedConn(r io.Reader, w io.Writer) *Conn {
 	c := NewConn(r, w)
 	c.readerCloser, _ = r.(io.Closer)
 	return c
 }
 
-// Handle registers a request handler for method.
 func (c *Conn) Handle(method string, fn HandlerFunc) { c.handlers[method] = fn }
 
-// HandleNotify registers a notification handler for method.
 func (c *Conn) HandleNotify(method string, fn NotifyFunc) { c.notifiers[method] = fn }
 
-// Serve runs the read loop until the stream ends, ctx is cancelled, or a fatal
-// decode error occurs. Inbound requests and notifications are dispatched on
-// their own goroutines so a long-running handler (e.g. session/prompt) never
-// blocks the loop from delivering session/cancel or a permission response.
 func (c *Conn) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
-	// On exit, cancel in-flight handlers (so a blocked outbound Call unblocks via
-	// ctx) and then wait for them to finish writing their responses. Without this,
-	// a finite input stream (e.g. piped ndjson that EOFs right after a request)
-	// would race the dispatch goroutine and drop the response.
 	defer func() {
 		cancel()
 		c.wg.Wait()
@@ -159,22 +110,6 @@ func (c *Conn) Serve(ctx context.Context) error {
 	reader := bufio.NewReader(interruptible)
 
 	for {
-		// One ndjson value per line. Framing per line (rather than streaming the
-		// decoder) keeps a single malformed line from making the whole connection
-		// unrecoverable — we report -32700 and continue.
-		//
-		// generation brackets this SPECIFIC ReadBytes call: bufio may invoke
-		// interruptible.Read zero or more times underneath it (zero when the
-		// answer is already sitting in bufio's own buffer — including a
-		// previously-buffered, not-yet-surfaced error: bufio can return a
-		// complete line with a nil error while quietly caching an error it
-		// received ALONGSIDE that line's bytes, which then surfaces on the VERY
-		// NEXT call with no further contact with interruptible.Read at all). The
-		// generation only advances inside interruptible.Read's own cancellation
-		// branch, so "unchanged across this call" is proof this call's outcome
-		// didn't pass through that branch — whether because it was answered from
-		// the buffer or because it raced ctx.Done() and won. Only that proof
-		// makes it safe to call the outcome genuine.
 		before := interruptible.generation()
 		line, err := reader.ReadBytes('\n')
 		interrupted := interruptible.generation() != before
@@ -192,22 +127,6 @@ func (c *Conn) Serve(ctx context.Context) error {
 	}
 }
 
-// interruptibleReader wraps a reader so a context cancellation can unblock a
-// currently in-flight Read without ever discarding — or misattributing — the
-// real outcome of a call that wasn't actually blocked.
-//
-// Each Read runs the underlying call on its own goroutine and races it against
-// ctx.Done(). If the underlying call finishes first, its result is returned
-// exactly as received; ctx being cancelled a moment later has no bearing on a
-// call that already had its answer. If ctx.Done() fires first, closer (when
-// non-nil) is closed to nudge a genuinely blocked read, the generation counter
-// is bumped, and the call STILL waits for and returns the underlying call's own
-// result — never a synthesized one — since closing a reader's outcome is
-// whatever the reader itself reports for it, not ours to invent.
-//
-// The counter is what lets Serve tell a call that was actually raced against
-// cancellation apart from one merely answered while cancellation happened to be
-// pending — the distinction the read loop's own doc comment explains.
 type interruptibleReader struct {
 	inner  io.Reader
 	closer io.Closer
@@ -228,10 +147,6 @@ type interruptibleReadResult struct {
 	err error
 }
 
-// interruptibleReadDecision arbitrates whether an underlying Read completed or
-// cancellation claimed it first. Completion is recorded before the result is
-// published so cancellation cannot misclassify a finished read merely because
-// its goroutine has not sent the result yet.
 type interruptibleReadDecision struct {
 	once sync.Once
 }
@@ -243,9 +158,6 @@ func (d *interruptibleReadDecision) interrupt() (claimed bool) {
 	return claimed
 }
 
-// readInner records completion in the Read call's deferred epilogue. It also
-// converts a reader panic into a terminal error so the helper goroutine always
-// publishes a result for Read to join.
 func (r *interruptibleReader) readInner(p []byte, decision *interruptibleReadDecision) (res interruptibleReadResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -267,27 +179,17 @@ func (r *interruptibleReader) Read(p []byte) (int, error) {
 	case res := <-resultCh:
 		return res.n, res.err
 	case <-r.ctx.Done():
-		// resultCh may not be readable yet even when inner.Read has returned: its
-		// goroutine can be descheduled between recording completion and publishing
-		// the result. Only interrupt a call that cancellation actually claims.
 		if decision.interrupt() {
 			r.gen.Add(1)
 			if r.closer != nil {
 				r.closeOnce.Do(func() { _ = r.closer.Close() })
 			}
 		}
-		// Wait for the real result rather than returning synthetically: p is
-		// still being written by the goroutine above until it does, so returning
-		// early would race that write, and the actual error (whatever closing
-		// the reader produced, or whatever the reader was already about to
-		// report) is what the caller should see.
 		res := <-resultCh
 		return res.n, res.err
 	}
 }
 
-// handleLine decodes and dispatches one ndjson frame. A parse failure replies
-// with -32700 (id null) and keeps the connection alive.
 func (c *Conn) handleLine(ctx context.Context, line []byte) {
 	var msg rpcMessage
 	if err := json.Unmarshal(bytes.TrimSpace(line), &msg); err != nil {
@@ -314,17 +216,12 @@ func (c *Conn) handleLine(ctx context.Context, line []byte) {
 			c.dispatchNotification(ctx, msg, fn)
 		}
 	default:
-		// Malformed frame; reply only if we can identify a request id.
 		if len(msg.ID) > 0 {
 			c.writeError(msg.ID, &rpcError{Code: codeInvalidRequest, Message: "invalid request"})
 		}
 	}
 }
 
-// dispatchNotification preserves wire order within one method without making
-// unrelated notification methods wait for each other. The read loop installs
-// each tail before starting its goroutine, so goroutine scheduling cannot
-// reorder the chain it observes.
 func (c *Conn) dispatchNotification(ctx context.Context, msg rpcMessage, fn NotifyFunc) {
 	c.notifyMu.Lock()
 	previous := c.notifyTails[msg.Method]
@@ -369,8 +266,6 @@ func (c *Conn) dispatchRequest(ctx context.Context, msg rpcMessage) {
 	c.writeResult(msg.ID, result)
 }
 
-// Call issues an outbound request and blocks until the response arrives, ctx is
-// cancelled, or the connection closes.
 func (c *Conn) Call(ctx context.Context, method string, params any, result any) error {
 	raw, err := marshalParams(params)
 	if err != nil {
@@ -413,7 +308,6 @@ func (c *Conn) Call(ctx context.Context, method string, params any, result any) 
 	}
 }
 
-// Notify issues an outbound notification (no response expected).
 func (c *Conn) Notify(method string, params any) error {
 	raw, err := marshalParams(params)
 	if err != nil {
@@ -434,9 +328,6 @@ func (c *Conn) deliver(msg rpcMessage) {
 	if ch == nil {
 		return
 	}
-	// Non-blocking: the pending channel is cap-1 and may have been abandoned (e.g.
-	// a Call cancelled by session/cancel). A duplicate or late response frame must
-	// never block the read-loop goroutine.
 	select {
 	case ch <- msg:
 	default:
@@ -484,7 +375,6 @@ func (c *Conn) write(msg rpcMessage) error {
 	return nil
 }
 
-// marshalParams encodes params, treating nil as an absent params field.
 func marshalParams(params any) (json.RawMessage, error) {
 	if params == nil {
 		return nil, nil

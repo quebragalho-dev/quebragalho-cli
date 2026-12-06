@@ -16,51 +16,34 @@ import (
 )
 
 const (
-	// Video job statuses returned by GET /v1/videos/{id}.
-	VideoStatusQueued    = "queued"
-	VideoStatusRunning   = "running"
-	VideoStatusCompleted = "completed"
-	VideoStatusFailed    = "failed"
-	VideoStatusExpired   = "expired"
-	// maxVideoBytes caps a downloaded MP4 at 1 GB.
-	maxVideoBytes = 1 << 30
-	// videoSniffLen is the prefix read before accepting a download: enough
-	// for the MP4 ftyp box check without committing to the whole file.
-	videoSniffLen = 512
-	// maxVideoJobIDLength bounds job ids before they enter a request path.
-	maxVideoJobIDLength = 128
-	// maxVideoStatusAttempts caps transient-failure retries of one status
-	// fetch. Polling to completion is the caller's loop, not this retry.
+	VideoStatusQueued      = "queued"
+	VideoStatusRunning     = "running"
+	VideoStatusCompleted   = "completed"
+	VideoStatusFailed      = "failed"
+	VideoStatusExpired     = "expired"
+	maxVideoBytes          = 1 << 30
+	videoSniffLen          = 512
+	maxVideoJobIDLength    = 128
 	maxVideoStatusAttempts = 8
-	// videoStatusRetryPause is the pause between status retries. A 429
-	// Retry-After overrides it, capped below.
-	videoStatusRetryPause = 2 * time.Second
-	// videoRetryAfterCap caps an honored Retry-After so a hostile header
-	// cannot stall the caller beyond this.
-	videoRetryAfterCap = 30 * time.Second
+	videoStatusRetryPause  = 2 * time.Second
+	videoRetryAfterCap     = 30 * time.Second
 )
 
-// VideoRequest describes one video job. Seconds is the requested duration;
-// AspectRatio "" omits the field. Reference images are a later slice.
 type VideoRequest struct {
-	Model       string
-	Prompt      string
-	Seconds     int
-	Resolution  string
-	AspectRatio string
-	// InputReference is the optional first frame: an https URL or a
-	// data:image/<png|jpeg|webp>;base64 URI. Empty omits the field.
+	Model          string
+	Prompt         string
+	Seconds        int
+	Resolution     string
+	AspectRatio    string
 	InputReference string
 }
 
-// VideoJob is one snapshot of GET /v1/videos/{id}.
 type VideoJob struct {
 	ID       string
 	Status   string
 	Progress int
 }
 
-// Done reports a terminal job: completed, failed or expired.
 func (j VideoJob) Done() bool {
 	switch j.Status {
 	case VideoStatusCompleted, VideoStatusFailed, VideoStatusExpired:
@@ -70,11 +53,6 @@ func (j VideoJob) Done() bool {
 	}
 }
 
-// GatewayStatusError carries the HTTP status of a definitive gateway
-// refusal (unknown or expired video job, other 4xx) so callers can branch
-// on the status — via errors.As — without matching Portuguese text. The
-// message stays the same Portuguese the tools and tracker already surface;
-// only the status rides along for classification.
 type GatewayStatusError struct {
 	StatusCode int
 	err        error
@@ -94,10 +72,6 @@ func (e *GatewayStatusError) Unwrap() error {
 	return e.err
 }
 
-// CreateVideo opens one video job (POST /v1/videos) and never retries it: a
-// repeated POST could reserve the balance twice. A network or 5xx failure
-// therefore says the job may already exist and must not be repeated without
-// asking the user.
 func (c *Client) CreateVideo(ctx context.Context, req VideoRequest) (VideoJob, error) {
 	if c.account == nil {
 		return VideoJob{}, fmt.Errorf("geração de vídeo indisponível: sem conta do QG")
@@ -143,9 +117,6 @@ func (c *Client) CreateVideo(ctx context.Context, req VideoRequest) (VideoJob, e
 		Status   string `json:"status"`
 		Progress int    `json:"progress"`
 	}
-	// Um 2xx malformado também pode ter criado e reservado: o gateway aceitou
-	// o pedido mas a resposta não trouxe o id, então vale o mesmo aviso dos
-	// outros caminhos incertos.
 	if err := json.NewDecoder(io.LimitReader(response.Body, errorBodyLimit)).Decode(&payload); err != nil {
 		return VideoJob{}, fmt.Errorf("o gateway aceitou o pedido mas a resposta veio ilegível (%v); o vídeo pode ter sido criado e reservado — não repita sem perguntar ao usuário", err)
 	}
@@ -155,8 +126,6 @@ func (c *Client) CreateVideo(ctx context.Context, req VideoRequest) (VideoJob, e
 	return VideoJob{ID: payload.ID, Status: payload.Status, Progress: payload.Progress}, nil
 }
 
-// videoCreateBody renders the POST fields: seconds as a JSON number,
-// aspect_ratio and input_reference only when set.
 func videoCreateBody(req VideoRequest) map[string]any {
 	body := map[string]any{
 		"model":      strings.TrimSpace(req.Model),
@@ -173,9 +142,6 @@ func videoCreateBody(req VideoRequest) map[string]any {
 	return body
 }
 
-// VideoStatus fetches one job snapshot, retrying network failures, HTTP 5xx
-// and 429 (honoring Retry-After up to a cap) with a short, ctx-cancelable
-// pause. Anything else — including 4xx — fails at once.
 func (c *Client) VideoStatus(ctx context.Context, id string) (VideoJob, error) {
 	if err := checkVideoJobID(id); err != nil {
 		return VideoJob{}, err
@@ -202,8 +168,6 @@ func (c *Client) VideoStatus(ctx context.Context, id string) (VideoJob, error) {
 	return VideoJob{}, err
 }
 
-// fetchVideoStatus performs one GET /v1/videos/{id}. A positive wait means
-// "retry after waiting"; a non-positive wait means the error is final.
 func (c *Client) fetchVideoStatus(ctx context.Context, id string) (VideoJob, time.Duration, bool, error) {
 	endpoint := strings.TrimRight(c.account.BaseURL, "/") + "/videos/" + id
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -247,8 +211,6 @@ func (c *Client) fetchVideoStatus(ctx context.Context, id string) (VideoJob, tim
 	}
 }
 
-// videoRetryPause honors Retry-After in seconds up to a cap; anything else
-// (absent, dates, garbage) falls back to the short pause.
 func videoRetryPause(header http.Header) time.Duration {
 	if secs, err := strconv.Atoi(strings.TrimSpace(header.Get("Retry-After"))); err == nil && secs >= 0 {
 		if wait := time.Duration(secs) * time.Second; wait <= videoRetryAfterCap {
@@ -259,14 +221,8 @@ func videoRetryPause(header http.Header) time.Duration {
 	return videoStatusRetryPause
 }
 
-// maxVideoDownloadAttempts caps download retries. Only attempts that wrote
-// nothing are repeated: once bytes land in w, the caller owns the partial
-// file and deletes it.
 const maxVideoDownloadAttempts = 3
 
-// videoDownloadError is one download attempt: reason without any charged
-// wrapper (DownloadVideo adds it once), retryable only while nothing was
-// written, and the pause before the next try.
 type videoDownloadError struct {
 	reason    string
 	retryable bool
@@ -275,14 +231,6 @@ type videoDownloadError struct {
 
 func (e *videoDownloadError) Error() string { return e.reason }
 
-// DownloadVideo fetches GET /v1/videos/{id}/content with gateway auth (the
-// gateway client refuses redirects) and streams the MP4 into w. The MP4
-// signature (ftyp box) is checked on the first bytes before the rest is
-// written; over 1 GB fails. A network failure, HTTP 5xx or 429 before any
-// byte is written retries up to 3 times with a short, ctx-cancelable pause
-// (429 honors Retry-After up to a cap). Anything written, 410, 4xx and a
-// non-MP4 body fail at once. Every failure is charged-aware: the job already
-// completed, so the video was billed.
 func (c *Client) DownloadVideo(ctx context.Context, id string, w io.Writer) (int64, error) {
 	if err := checkVideoJobID(id); err != nil {
 		return 0, err
@@ -311,9 +259,6 @@ func (c *Client) DownloadVideo(ctx context.Context, id string, w io.Writer) (int
 	return written, chargedVideoError(err)
 }
 
-// tryDownloadVideo performs one content fetch. The error is a
-// *videoDownloadError when the failure is classified; retryable is set only
-// for failures before any byte reaches w.
 func (c *Client) tryDownloadVideo(ctx context.Context, id string, w io.Writer) (int64, error) {
 	fail := func(reason string, retryable bool, wait time.Duration) (int64, error) {
 		return 0, &videoDownloadError{reason: reason, retryable: retryable, wait: wait}
@@ -361,21 +306,15 @@ func (c *Client) tryDownloadVideo(ctx context.Context, id string, w io.Writer) (
 		return written, &videoDownloadError{reason: "o vídeo passou de 1 GB, cancelado"}
 	}
 	if err != io.EOF {
-		// Retryable in principle (network), but DownloadVideo only repeats
-		// attempts that wrote nothing, so a partial file never grows garbage.
 		return written, &videoDownloadError{reason: fmt.Sprintf("leitura interrompida (%v)", unwrapURLError(err)), retryable: true, wait: videoStatusRetryPause}
 	}
 	return written, nil
 }
 
-// isMP4 checks the ftyp box at bytes 4..8: size (4 bytes) then "ftyp".
 func isMP4(prefix []byte) bool {
 	return len(prefix) >= 8 && string(prefix[4:8]) == "ftyp"
 }
 
-// CancelVideo deletes a job (DELETE /v1/videos/{id}). A missing job (404) or
-// an expired one (410) is already gone, not an error; anything else is
-// translated like any gateway failure.
 func (c *Client) CancelVideo(ctx context.Context, id string) error {
 	if err := checkVideoJobID(id); err != nil {
 		return err
@@ -406,8 +345,6 @@ func (c *Client) CancelVideo(ctx context.Context, id string) error {
 	}
 }
 
-// checkVideoJobID keeps job ids from becoming path injections: the gateway
-// mints opaque tokens, so anything else never reaches the network.
 func checkVideoJobID(id string) error {
 	if len(id) == 0 || len(id) > maxVideoJobIDLength {
 		return fmt.Errorf("id de job de vídeo inválido")
@@ -421,27 +358,15 @@ func checkVideoJobID(id string) error {
 	return nil
 }
 
-// setGatewayAuth signs a gateway request the qgaccount way: Bearer plus
-// x-api-key, never in the URL. Content headers stay with each call: GET and
-// DELETE carry no body, so they must not send Content-Type.
 func setGatewayAuth(request *http.Request, apiKey string) {
 	request.Header.Set("Authorization", "Bearer "+apiKey)
-	// The gateway accepts either header; send both like qgaccount does.
 	request.Header.Set("x-api-key", apiKey)
 }
 
-// chargedVideoError wraps any post-completion video failure: the job already
-// completed, so the video was billed. The motive is already redacted, with no
-// signed URL.
 func chargedVideoError(err error) error {
 	return fmt.Errorf("o vídeo foi gerado e cobrado, mas não chegou: %s", err)
 }
 
-// EstimateVideo quotes seconds at the per-second price of a resolution, in
-// both currencies, against the paid ("default") wallet: video models take
-// accepts_bonus=false, so bonus never counts. A bad resolution or duration,
-// a missing price, an unreadable balance, or a short balance is a Portuguese
-// error — never a job.
 func EstimateVideo(model qgaccount.ModelInfo, resolution string, seconds int, balance qgaccount.Balance) (Estimate, error) {
 	if seconds <= 0 {
 		return Estimate{}, fmt.Errorf("duração inválida: informe os segundos do vídeo (ex.: 6)")
@@ -484,8 +409,6 @@ func EstimateVideo(model qgaccount.ModelInfo, resolution string, seconds int, ba
 	}, nil
 }
 
-// videoPrice finds the raw per-second price for a resolution. Comparison
-// ignores case and surrounding spaces; empty rows never match.
 func videoPrice(rows []qgaccount.VideoPriceEntry, resolution string) (string, bool) {
 	for _, row := range rows {
 		if !strings.EqualFold(strings.TrimSpace(row.Resolution), resolution) {
@@ -499,11 +422,8 @@ func videoPrice(rows []qgaccount.VideoPriceEntry, resolution string) (string, bo
 	return "", false
 }
 
-// gatewayVideoError maps a non-2xx video answer to Portuguese, reusing the
-// shared media mapping with video nouns.
 func (c *Client) gatewayVideoError(response *http.Response) error {
 	return gatewayMediaError(response, videoNouns)
 }
 
-// videoNouns renders the shared gateway messages for video endpoints.
 var videoNouns = mediaNouns{singular: "vídeo", plural: "vídeos", generate: "gerar o vídeo"}

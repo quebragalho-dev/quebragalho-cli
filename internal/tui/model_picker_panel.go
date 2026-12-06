@@ -10,21 +10,11 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 )
 
-// Compact /model palette and /effort ladder rendering. The palette shows one
-// line per model (favorite star, name, context window, entry price); the
-// selected row expands into capabilities + exit price. The ladder shows one
-// line per accepted level with a five-dot gauge. Both overlays fit their lines
-// to the frame width so no line ever exceeds the terminal at 50/80/120.
-
 const (
 	modelPaletteMaxWidth = 78
 	effortLadderMaxWidth = 72
 )
 
-// formatPalettePriceBRL renders a BRL amount string ("1.648") as "R$ 1,65":
-// two decimals with a comma, the way prices read elsewhere in BRL. A positive
-// value that would round to zero shows "< R$ 0,01" (never "R$ 0,00"), the way
-// the per-call cost already does.
 func formatPalettePriceBRL(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -43,7 +33,6 @@ func formatPalettePriceBRL(value string) string {
 	return "R$ " + strings.ReplaceAll(value, ".", ",")
 }
 
-// formatPalettePriceUSD renders a catalog float cost ("$%g"), "" when unknown.
 func formatPalettePriceUSD(cost float64) string {
 	if cost <= 0 {
 		return ""
@@ -61,8 +50,6 @@ func apiModelContextWindow(info *qgaccount.ModelInfo) int {
 	return int(*info.ContextLength)
 }
 
-// orderAcceptedEfforts sorts accepted levels into ladder order (auto is the
-// ladder's first row, not part of this ring).
 func orderAcceptedEfforts(efforts []modelregistry.ReasoningEffort) []modelregistry.ReasoningEffort {
 	rank := map[modelregistry.ReasoningEffort]int{
 		modelregistry.ReasoningEffortNone:      0,
@@ -74,7 +61,6 @@ func orderAcceptedEfforts(efforts []modelregistry.ReasoningEffort) []modelregist
 		modelregistry.ReasoningEffortMax:       6,
 	}
 	ordered := append([]modelregistry.ReasoningEffort{}, efforts...)
-	// Stable insertion by rank; unknown values sink to the end in input order.
 	out := make([]modelregistry.ReasoningEffort, 0, len(ordered))
 	seen := map[modelregistry.ReasoningEffort]bool{}
 	for rankWant := 0; rankWant <= 6; rankWant++ {
@@ -98,7 +84,6 @@ func orderAcceptedEfforts(efforts []modelregistry.ReasoningEffort) []modelregist
 	return out
 }
 
-// effortLadderHint is the short phrase behind each ladder row.
 func effortLadderHint(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "auto":
@@ -122,7 +107,6 @@ func effortLadderHint(value string) string {
 	}
 }
 
-// effortLadderFilled maps a 1-based rank among total levels to filled dots.
 func effortLadderFilled(rank, total int) int {
 	if total <= 0 || rank <= 0 {
 		return 0
@@ -130,14 +114,10 @@ func effortLadderFilled(rank, total int) int {
 	return minInt(5, (rank*5+total-1)/total)
 }
 
-// paletteFrameWidth caps the overlay (~78 palette, ~72 ladder) and shrinks to
-// width-4 on smaller screens.
 func paletteFrameWidth(termWidth, max int) int {
 	return maxInt(1, minInt(max, termWidth-4))
 }
 
-// paletteFrame wraps fitted content lines in an accent border and centers the
-// block. Every returned line is exactly overlayWidth cells wide.
 func paletteFrame(content []string, overlayWidth int) string {
 	border := qgTheme.accent.Render
 	rows := make([]string, 0, len(content)+2)
@@ -150,8 +130,6 @@ func paletteFrame(content []string, overlayWidth int) string {
 	return strings.Join(rows, "\n")
 }
 
-// paletteHints renders footer/header hints: keys in ink, the rest faint,
-// wrapped into two lines when one would overflow.
 func paletteHints(inner int, keys []string, labels []string) []string {
 	full := ""
 	for i := range keys {
@@ -182,8 +160,6 @@ func paletteHints(inner int, keys []string, labels []string) []string {
 	return []string{fitStyledLine(first, inner), fitStyledLine(second, inner)}
 }
 
-// padCenteredBlock pads every line of a centered block to the terminal width,
-// like panelBlock does, so width assertions see uniform lines.
 func padCenteredBlock(block string, width int) string {
 	rows := strings.Split(block, "\n")
 	for i, row := range rows {
@@ -192,10 +168,6 @@ func padCenteredBlock(block string, width int) string {
 	return strings.Join(rows, "\n")
 }
 
-// ladderCurrentLevel is the level the ladder tags "atual": the session's
-// level when the ladder's model accepts it, else auto. The palette title
-// shows the session level for the active model; the ladder tag shows the
-// level that effectively applies to the ladder's (possibly marked) model.
 func (m model) ladderCurrentLevel(levels []pickerItem) string {
 	want := strings.ToLower(strings.TrimSpace(m.effortDisplay()))
 	if want == "" {
@@ -212,8 +184,6 @@ func (m model) ladderCurrentLevel(levels []pickerItem) string {
 	return "auto"
 }
 
-// paletteModelName is the model id shown in headers: the ladder target, else
-// the active model.
 func (m model) paletteModelName() string {
 	if m.picker != nil && strings.TrimSpace(m.picker.effortModel) != "" {
 		return strings.TrimSpace(m.picker.effortModel)
@@ -221,8 +191,6 @@ func (m model) paletteModelName() string {
 	return strings.TrimSpace(m.modelName)
 }
 
-// modelPalettePage slices the visible palette rows: the same row budget the
-// old panel used, plus "mais N" for the undisplayed tail.
 func (m model) modelPalettePage() (visible []pickerItem, start int, more int) {
 	p := m.picker
 	total := len(p.items)
@@ -245,11 +213,6 @@ func renderPaletteSearchLine(query string, width int) string {
 	return fitStyledLine(prompt+qgTheme.ink.Render(query)+cursor, width)
 }
 
-// renderPaletteRow renders one palette row (plus the expanded detail lines
-// for the selected row): "* "/two-space favorite mark, name left (truncated
-// with "…" when tight — window and entry price never drop), window + entry
-// price right ("1m · R$ 0,52"). Every inner cell of a selected row carries the
-// selection background so the band reads continuous edge to edge.
 func renderPaletteRow(inner int, selected bool, item pickerItem) []string {
 	surface := transparentSurface
 	marker := surface(qgTheme.faintest).Render("  ")
@@ -278,8 +241,6 @@ func renderPaletteRow(inner int, selected bool, item pickerItem) []string {
 	} else {
 		right = window
 	}
-	// The name is truncated last: window and entry price stay even on narrow
-	// frames, so a 50-column palette still reads "200k · R$ 1,65".
 	leftBase := marker + star
 	nameBudget := maxInt(1, inner-lipgloss.Width(leftBase)-1-lipgloss.Width(right)-1)
 	if lipgloss.Width(leftBase)+1+lipgloss.Width(name)+1+lipgloss.Width(right) > inner {
@@ -297,13 +258,6 @@ func renderPaletteRow(inner int, selected bool, item pickerItem) []string {
 	return lines
 }
 
-// renderPaletteDetail is the expanded lines under the selected row: present
-// capabilities on indented lines (same indent as the model name, wrapping
-// over as many lines as needed) and the exit price ("saída R$ 0,93") on its
-// own right-aligned line when both do not fit side by side, instead of
-// clipping the list mid-separator. Nil when there is nothing to show.
-// Selected lines carry the selection background on every cell, like the row
-// above them.
 func renderPaletteDetail(inner int, item pickerItem, selected bool) []string {
 	surface := transparentSurface
 	if selected {
@@ -338,10 +292,6 @@ func renderPaletteDetail(inner int, item pickerItem, selected bool) []string {
 		gap := inner - lipgloss.Width(left) - lipgloss.Width(right)
 		return []string{fillPaletteLine(left+surface(qgTheme.faint).Render(strings.Repeat(" ", maxInt(1, gap)))+right, inner, surface)}
 	}
-	// Both do not fit side by side: wrap the capability list over as many
-	// indented lines as needed (same indent as the model name above) and put
-	// the exit price on its own right-aligned line, instead of clipping the
-	// list mid-separator or dropping the indent.
 	sep := surface(qgTheme.faint).Render(" · ")
 	var wrapped []string
 	current := ""
@@ -371,9 +321,6 @@ func renderPaletteDetail(inner int, item pickerItem, selected bool) []string {
 	return lines
 }
 
-// modelPaletteOverlay renders the compact /model palette: 78-column frame,
-// "modelo" title left with the level shortcut right, immediate search,
-// faint group labels without numbering, expanded selected row, footer hints.
 func (m model) modelPaletteOverlay(width int) string {
 	p := m.picker
 	if m.modelPickerLoading {
@@ -421,10 +368,6 @@ func (m model) modelPaletteOverlay(width int) string {
 	return padCenteredBlock(centerRenderedBlock(paletteFrame(content, overlayWidth), width), width)
 }
 
-// effortLadderOverlay renders the /effort dot ladder: 72-column frame, the
-// accepted range up top, one row per level (name + five dots + hint), the
-// marked row with "›" on the selection background, the level in use tagged
-// "atual".
 func (m model) effortLadderOverlay(width int) string {
 	p := m.picker
 	overlayWidth := paletteFrameWidth(width, effortLadderMaxWidth)
@@ -438,8 +381,6 @@ func (m model) effortLadderOverlay(width int) string {
 		levels = append(levels, item)
 	}
 	current := m.ladderCurrentLevel(levels)
-	// The hint column shows only when every hint fits whole; on narrow frames
-	// the dots and the "atual" tag stay and the phrases go away.
 	showHints := true
 	for index, item := range p.items {
 		hintWidth := lipgloss.Width(effortLadderHint(item.Value))
@@ -474,11 +415,6 @@ func (m model) effortLadderOverlay(width int) string {
 	return padCenteredBlock(centerRenderedBlock(paletteFrame(content, overlayWidth), width), width)
 }
 
-// renderLadderRow renders one ladder row: "›"/blank mark, name in 13 columns,
-// five dots (accent filled, faint rest; auto uses "·····"), faint hint unless
-// the frame hides the column, right-aligned "atual" in accent for the level
-// in use. Every inner cell of a selected row carries the selection
-// background so the band reads continuous edge to edge.
 func renderLadderRow(inner int, selected bool, name string, filled int, hint string, isCurrent bool, showHints bool) []string {
 	surface := transparentSurface
 	mark := "  "
@@ -505,8 +441,6 @@ func renderLadderRow(inner int, selected bool, name string, filled int, hint str
 	if isCurrent {
 		current = surface(qgTheme.accent).Render("atual")
 	}
-	// The "atual" tag never clips: the hint shrinks first. Hide the hint
-	// column entirely when even the longest hint would not fit whole.
 	hintText := ""
 	if showHints {
 		hintText = truncateDisplayWidth(hint, maxInt(0, inner-lipgloss.Width(base)-2-lipgloss.Width(current)-1))

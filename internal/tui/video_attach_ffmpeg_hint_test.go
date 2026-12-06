@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// O aviso de ffmpeg ausente mostra só a orientação do sistema atual, com o
-// verbo da ação. No macOS não existe pacote fixado, então "qg ffmpeg baixar"
-// não pode aparecer; no Linux e no Windows ele entra junto da alternativa do
-// gerenciador de pacotes. O GOOS é injetado para o teste não depender do host.
 func TestVideoAttachFFmpegHintMatchesPlatform(t *testing.T) {
 	cases := []struct {
 		name        string

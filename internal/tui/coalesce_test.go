@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// recorder is a thread-safe sink that captures forwarded messages in order.
 type recorder struct {
 	mu   sync.Mutex
 	msgs []tea.Msg
@@ -28,9 +27,6 @@ func (r *recorder) snapshot() []tea.Msg {
 	return out
 }
 
-// manualTimer is a coalesceTimer that never fires on its own, so a test can prove
-// buffering deterministically without racing the real 16ms frame timer: the flush
-// happens only when the test calls c.flush() explicitly.
 type manualTimer struct{ stopped bool }
 
 func (m *manualTimer) Stop() bool {
@@ -39,21 +35,15 @@ func (m *manualTimer) Stop() bool {
 	return !prev
 }
 
-// Rapid deltas within one frame collapse into a single agentTextMsg carrying the
-// concatenated text.
 func TestCoalescerBatchesDeltas(t *testing.T) {
 	rec := &recorder{}
 	c := newTextCoalescer(rec.forward)
-	// Swap in a timer that never auto-fires so the "still buffered" assertion below
-	// cannot flake if the scheduler pauses this goroutine past the frame interval.
 	c.afterFunc = func(func()) coalesceTimer { return &manualTimer{} }
 
 	c.send(agentTextMsg{runID: 1, delta: "Hel"})
 	c.send(agentTextMsg{runID: 1, delta: "lo, "})
 	c.send(agentTextMsg{runID: 1, delta: "world"})
 
-	// Nothing forwarded yet — still buffered within the frame (the timer we injected
-	// never fires; only the explicit flush below delivers the text).
 	if got := rec.snapshot(); len(got) != 0 {
 		t.Fatalf("deltas should buffer, forwarded %d early: %#v", len(got), got)
 	}
@@ -70,8 +60,6 @@ func TestCoalescerBatchesDeltas(t *testing.T) {
 	}
 }
 
-// A non-text message flushes buffered text first, so ordering (text before the
-// tool call it precedes) is preserved.
 func TestCoalescerFlushesTextBeforeOtherMessages(t *testing.T) {
 	rec := &recorder{}
 	c := newTextCoalescer(rec.forward)
@@ -91,8 +79,6 @@ func TestCoalescerFlushesTextBeforeOtherMessages(t *testing.T) {
 	}
 }
 
-// A delta for a new run flushes the previous run's buffered text before buffering
-// the new run's, so text is never mis-attributed across runs.
 func TestCoalescerFlushesOnRunSwitch(t *testing.T) {
 	rec := &recorder{}
 	c := newTextCoalescer(rec.forward)
@@ -113,16 +99,11 @@ func TestCoalescerFlushesOnRunSwitch(t *testing.T) {
 	}
 }
 
-// Under concurrency (the frame timer firing while a non-text message is sent),
-// forwarding must stay serialized and ordered: buffered text is always delivered
-// before a following non-text message, never after it. Run with -race to catch
-// the interleaving CodeRabbit flagged.
 func TestCoalescerOrdersTextBeforeNonTextUnderConcurrency(t *testing.T) {
 	for iter := 0; iter < 200; iter++ {
 		rec := &recorder{}
 		c := newTextCoalescer(rec.forward)
 
-		// Buffer text, then let the timer race against an inline non-text send.
 		c.send(agentTextMsg{runID: 1, delta: "before-tool"})
 		done := make(chan struct{})
 		go func() {
@@ -131,7 +112,6 @@ func TestCoalescerOrdersTextBeforeNonTextUnderConcurrency(t *testing.T) {
 		}()
 		<-done
 
-		// Give the timer a chance to also fire, then settle.
 		time.Sleep(2 * streamCoalesceInterval)
 		c.flush()
 
@@ -156,8 +136,6 @@ func TestCoalescerOrdersTextBeforeNonTextUnderConcurrency(t *testing.T) {
 	}
 }
 
-// The frame timer flushes buffered text on its own without an explicit flush or a
-// following message.
 func TestCoalescerTimerFlushes(t *testing.T) {
 	rec := &recorder{}
 	c := newTextCoalescer(rec.forward)

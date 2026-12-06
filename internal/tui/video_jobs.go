@@ -14,30 +14,10 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
-// video_jobs.go connects the background video tracker (mediajobs.Tracker) to
-// the TUI: footer progress, transcript milestones persisted to the session,
-// completion captions, and agent notes that NEVER enter HumanPrompt.
-//
-// The tracker reports through Notify, which the model forwards to
-// program.Send as videoJobEventMsg. Progress only repaints the footer (the
-// line reads tracker.Active() live). Terminal states append a transcript row
-// AND persist it with appendSessionEvent, so /resume rebuilds them; the
-// agent learns through videoNotes, drained into ExtraUserMessages (between
-// turns) and SystemInterleave (mid-turn). Interleave/FIFO queues are
-// deliberately NOT used: their content enters HumanPrompt and could unlock
-// the explicit-model gate.
-
-// videoJobEventMsg carries one tracker event onto the Update goroutine. No
-// run gate: jobs outlive turns by design (same rationale as
-// swarmSessionsMsg).
 type videoJobEventMsg struct {
 	event mediajobs.Event
 }
 
-// videoNoteBox is a mutex-guarded queue of completion notes for the agent.
-// Drained at the next turn start (into ExtraUserMessages) and after every
-// tool batch (via SystemInterleave). Separate from interleaveBuffer on
-// purpose: interleave content enters HumanPrompt; this never does.
 type videoNoteBox struct {
 	mu    sync.Mutex
 	notes []string
@@ -70,7 +50,6 @@ func (b *videoNoteBox) drain() []string {
 	return out
 }
 
-// activeVideoJobs snapshots unfinished jobs, nil-safe when no tracker.
 func (m model) activeVideoJobs() []mediajobs.Snapshot {
 	if m.videoJobs == nil {
 		return nil
@@ -78,13 +57,10 @@ func (m model) activeVideoJobs() []mediajobs.Snapshot {
 	return m.videoJobs.Active()
 }
 
-// videoJobsActive reports whether the tracker holds unfinished jobs.
 func (m model) videoJobsActive() bool {
 	return len(m.activeVideoJobs()) > 0
 }
 
-// videoJobsLine renders the persistent footer progress, mirroring the
-// subagents compact line: one line, only while jobs are active.
 func (m model) videoJobsLine(width int) string {
 	active := m.activeVideoJobs()
 	if len(active) == 0 {
@@ -112,8 +88,6 @@ func (m model) videoJobsLine(width int) string {
 	return fitStyledLine(line, width)
 }
 
-// handleVideoJobEvent folds one tracker event into transcript, session and
-// agent notes. Progress only repaints (the footer reads Active() live).
 func (m model) handleVideoJobEvent(event mediajobs.Event) (model, tea.Cmd) {
 	switch event.Kind {
 	case mediajobs.EventProgress, mediajobs.EventCreated:
@@ -147,9 +121,6 @@ func (m model) handleVideoJobEvent(event mediajobs.Event) (model, tea.Cmd) {
 	}
 }
 
-// persistVideoMilestone appends one milestone to the session log so /resume
-// rebuilds it. appendSessionEvent is a no-op without an active session; the
-// in-memory row above always lands regardless.
 func (m model) persistVideoMilestone(text string) model {
 	if strings.TrimSpace(text) == "" {
 		return m
@@ -162,10 +133,6 @@ func (m model) persistVideoMilestone(text string) model {
 	return next
 }
 
-// videoCancelReportText renders a CancelReport honestly: how many were
-// cancelled with the reservation returned, which are already downloading
-// (charged, landing in instants, uncancellable), and each failure. Never a
-// bare count the user cannot audit.
 func videoCancelReportText(report mediajobs.CancelReport) string {
 	var parts []string
 	if len(report.Cancelled) > 0 {
@@ -183,9 +150,6 @@ func videoCancelReportText(report mediajobs.CancelReport) string {
 	return strings.Join(parts, " ")
 }
 
-// videoQuitWarning builds the farewell note for jobs a quit-time CancelAll
-// left behind: downloading or unconfirmed jobs may have been charged
-// without a local MP4, so the note names the job ids.
 func videoQuitWarning(report mediajobs.CancelReport) string {
 	var parts []string
 	if len(report.Downloading) > 0 {
@@ -197,10 +161,6 @@ func videoQuitWarning(report mediajobs.CancelReport) string {
 	return strings.Join(parts, " ")
 }
 
-// videoCompletionCaption renders the transcript caption for a finished video,
-// mirroring the image caption ("Imagem salva em …"): saved path, model and
-// cost in one Portuguese line. The path stays plain text so the transcript
-// file-link machinery makes it clickable.
 func videoCompletionCaption(event mediajobs.Event) string {
 	var caption strings.Builder
 	caption.WriteString("Vídeo salvo em ")
@@ -237,9 +197,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// drainVideoNotesForWire converts pending completion notes to wire messages
-// (role user, model-visible) WITHOUT touching HumanPrompt: the caller feeds
-// them to ExtraUserMessages (turn start) or SystemInterleave (mid-turn).
 func (m model) drainVideoNotesForWire() []qgruntime.Message {
 	var out []qgruntime.Message
 	for _, note := range m.videoNotes.drain() {
@@ -248,9 +205,6 @@ func (m model) drainVideoNotesForWire() []qgruntime.Message {
 	return out
 }
 
-// wireVideoNotesIntoOptions drains pending completion notes into the agent
-// options through the non-human channels: ExtraUserMessages at turn start,
-// SystemInterleave for mid-turn batches.
 func wireVideoNotesIntoOptions(m *model, options *agent.Options) {
 	if m == nil || m.videoNotes == nil || options == nil {
 		return

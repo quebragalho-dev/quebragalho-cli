@@ -25,12 +25,6 @@ func TestWindowsRestrictedTokenRealSandboxSmoke(t *testing.T) {
 
 	root := t.TempDir()
 	sandboxHome := filepath.Join(root, ".qg-sandbox")
-	// Production profiles always grant the host temp dirs (defaultTempWriteRoots)
-	// plus the runtime tmp TEMP points at; the runner inherits the host TEMP,
-	// so grant exactly what the process will use. Without this the profile is
-	// unfaithful: PowerShell's crypto-provider init performs temp writes that
-	// need a capability grant under WRITE_RESTRICTED, and the launch dies with
-	// NTE_PROVIDER_DLL_FAIL (0x8009001d) — a test artifact, not a tier gap.
 	writeRoots := []WritableRoot{{Root: root, ProtectedMetadataNames: []string{".git", ".qg", ".agents"}}}
 	for _, tempRoot := range defaultTempWriteRoots() {
 		writeRoots = append(writeRoots, WritableRoot{Root: tempRoot})
@@ -84,11 +78,6 @@ func TestWindowsRestrictedTokenRealSandboxSmoke(t *testing.T) {
 		t.Fatalf("sandboxed write marker = %q, %v; want ok", bytes, err)
 	}
 
-	// SID broadening is disabled, so the restricted-SID list never includes
-	// Users/Authenticated Users. The write grant those groups hold on
-	// C:\Users\Public must not be reachable through the restricted-SID check.
-	// Pin that a write there fails: an independent shared-writable directory
-	// outside every workspace write root.
 	publicDir := os.Getenv("PUBLIC")
 	if publicDir == "" {
 		t.Log("PUBLIC is not set; skipping C:\\Users\\Public write-jail probe")
@@ -162,11 +151,6 @@ exit 0
 	}
 }
 
-// TestWindowsUnelevatedRealSandboxSmoke exercises the unelevated tier end to
-// end WITHOUT running the elevated setup helper: the command runner applies
-// the workspace ACLs itself, a write inside the workspace succeeds under the
-// restricted token, and a write outside every granted root is denied. Unlike
-// the elevated smoke above it needs no Administrator terminal.
 func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 	if os.Getenv("QG_SANDBOX_REAL_SMOKE") != "1" {
 		t.Skip("set QG_SANDBOX_REAL_SMOKE=1 to run real Windows sandbox smoke tests")
@@ -185,9 +169,7 @@ func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 	}
 
 	sandboxHome := filepath.Join(root, ".qg-sandbox")
-	// Success path: restricted FS write-jail with no DenyRead. Non-empty DenyRead
-	// is unsupported on both restricted-token tiers under the narrow SID set
-	// (PR #640); the rejection probe below covers that separately.
+	// See PR #640.
 	profile := PermissionProfile{
 		FileSystem: FileSystemPolicy{
 			Kind:                 FileSystemRestricted,
@@ -206,10 +188,6 @@ func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 		SandboxLevel:      WindowsSandboxLevelUnelevated,
 	}
 
-	// cmd.exe rather than powershell.exe: managed PowerShell cannot initialize
-	// its crypto provider under a write-restricted token on some hosts
-	// (0x8009001d, the same restricted-token limitation the runner documents for
-	// Schannel), and the write-jail assertion only needs a native shell.
 	insideMarker := filepath.Join(root, "unelevated-write-ok.txt")
 	runWindowsRealSmokeCommand(t, runnerExe, config, []string{
 		"cmd.exe", "/d", "/s", "/c", "echo ok>" + insideMarker,
@@ -220,19 +198,12 @@ func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 	if _, err := os.Stat(WindowsUnelevatedSetupMarkerPath(sandboxHome)); err != nil {
 		t.Fatalf("expected the unelevated setup marker to be recorded: %v", err)
 	}
-
-	// DenyRead is unsupported on both restricted-token tiers under the narrow
-	// SID set (PR #640): the runner must reject before launch rather than
-	// attempting a fully restricted token that cannot load system tools. The
-	// narrow token cannot satisfy the restricted-SID read check on ordinary
-	// Users-granted system binaries (cmd.exe included), and broadening the set
-	// would reopen write grants outside WriteRoots.
+	// See PR #640.
 	denyReadConfig := config
 	denyReadConfig.PermissionProfile.FileSystem.DenyRead = []string{privateDir}
 	runWindowsRealSmokeCommandExpectError(t, runnerExe, denyReadConfig, []string{
 		"cmd.exe", "/d", "/s", "/c", "type " + secretFile,
 	}, "DenyRead", "not supported")
-	// The secret must remain readable from the host; the sandbox never ran.
 	if data, err := os.ReadFile(secretFile); err != nil || string(data) != "super-secret" {
 		t.Fatalf("host secret file after rejected DenyRead launch: %q, %v", data, err)
 	}
@@ -247,7 +218,6 @@ func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 		t.Fatalf("stat outside marker: %v", err)
 	}
 
-	// Verify write to C:\ProgramData is blocked
 	programData := os.Getenv("ProgramData")
 	if programData != "" {
 		programDataProbe := allocateSharedDirectoryProbe(t, programData, "unelevated-programdata")
@@ -260,18 +230,6 @@ func TestWindowsUnelevatedRealSandboxSmoke(t *testing.T) {
 	}
 }
 
-// TestWindowsRestrictedTokenNestedPipeCapture pins the fix in
-// broadenWindowsRestrictedTokenDefaultDacl (windows_token_windows.go): a
-// nested subprocess spawned FROM WITHIN the sandboxed process, with its
-// output captured via a pipe, must succeed. Before the fix, the sandboxed
-// process's own attempt to create a pipe for such a subprocess failed with
-// ERROR_ACCESS_DENIED (Win32 error 5) — the WRITE_RESTRICTED token's extra
-// access check has no restricted-SID match against a freshly created pipe's
-// default security descriptor. This is exactly the pattern any tool that
-// shells out internally and captures output hits (`gh` invoking `git`, for
-// one; cmd.exe's own FOR /F does the identical CreatePipe+CreateProcess
-// dance internally, so it reproduces the bug with no external dependency
-// beyond cmd.exe itself).
 func TestWindowsRestrictedTokenNestedPipeCapture(t *testing.T) {
 	if os.Getenv("QG_SANDBOX_REAL_SMOKE") != "1" {
 		t.Skip("set QG_SANDBOX_REAL_SMOKE=1 to run real Windows sandbox smoke tests")
@@ -300,10 +258,6 @@ func TestWindowsRestrictedTokenNestedPipeCapture(t *testing.T) {
 
 	marker := filepath.Join(root, "nested-pipe-marker.txt")
 	script := filepath.Join(root, "nested-pipe.cmd")
-	// FOR /F drives cmd.exe's own internal CreatePipe+CreateProcess capture
-	// of the quoted command's output — the exact mechanism this fix targets.
-	// The full path to whoami.exe sidesteps PATH resolution inside the
-	// sandboxed process's minimal environment.
 	scriptBody := "for /F %%i in ('C:\\Windows\\System32\\whoami.exe') do echo %%i> " + marker + "\r\n"
 	if err := os.WriteFile(script, []byte(scriptBody), 0o644); err != nil {
 		t.Fatalf("write nested-pipe script: %v", err)
@@ -321,10 +275,6 @@ func TestWindowsRestrictedTokenNestedPipeCapture(t *testing.T) {
 	}
 }
 
-// TestWindowsRestrictedTokenPowerShell exercises the default Windows shell
-// shape end to end under the write-restricted token. It covers PowerShell
-// initialization, a native pipeline (which creates IPC objects), UTF-8 output,
-// and workspace write enforcement.
 func TestWindowsRestrictedTokenPowerShell(t *testing.T) {
 	if os.Getenv("QG_SANDBOX_REAL_SMOKE") != "1" {
 		t.Skip("set QG_SANDBOX_REAL_SMOKE=1 to run real Windows sandbox smoke tests")
@@ -434,9 +384,6 @@ func runWindowsRealSmokeCommand(t *testing.T, runnerExe string, base WindowsSand
 		return
 	}
 	if err != nil {
-		// Always show the runner's own output and exit code: a bare
-		// "exit status 1" hides whether the command ran and failed or the
-		// runner refused to launch it at all.
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			t.Fatalf("Windows sandbox command failed: exit code %d\ncommand: %q\noutput:\n%s", exitErr.ExitCode(), command, output)
 		}
@@ -447,9 +394,6 @@ func runWindowsRealSmokeCommand(t *testing.T, runnerExe string, base WindowsSand
 	}
 }
 
-// runWindowsRealSmokeCommandExpectError runs the command runner and requires a
-// non-zero exit whose combined output contains each want substring (used for
-// explicit unsupported-mode rejections rather than sandboxed command failures).
 func runWindowsRealSmokeCommandExpectError(t *testing.T, runnerExe string, base WindowsSandboxCommandArgsOptions, command []string, wantSubstr ...string) {
 	t.Helper()
 	base.Command = command
@@ -475,24 +419,6 @@ func runWindowsRealSmokeCommandExpectError(t *testing.T, runnerExe string, base 
 	}
 }
 
-// The write jail must hold on a PLAN-COVERED path whose DACL grants Everyone
-// write access.
-//
-// Everyone is back in the restricted-SID list in both token modes because real
-// programs need it (managed PowerShell/.NET fail to initialize without it, and
-// the fully restricted token cannot open cmd.exe without it). That reopens the
-// #865 hole for ARBITRARY Everyone-writable paths outside plan coverage — share
-// roots opened with Everyone:F and loose installer ACLs — which now fall back
-// to the ordinary user's own permissions. That residual is stated plainly
-// rather than claimed away.
-//
-// What the compensation keeps closed is every SENSITIVE path the plan manages:
-// the ACL plan stamps capability-SID deny ACEs on workspace .qg/.agents, .git
-// hooks/config, operator DenyWrite/DenyRead and credential stores, and a
-// restricted-SID deny fails the write check in both modes, with Everyone
-// present or not. This test proves exactly that: a protected metadata
-// directory that ALSO grants Everyone write must stay unwritable to the
-// sandbox, even though the restricted-SID check passes for free on it.
 func TestWindowsRestrictedTokenDeniesWritesToEveryoneWritablePaths(t *testing.T) {
 	if os.Getenv("QG_SANDBOX_REAL_SMOKE") != "1" {
 		t.Skip("set QG_SANDBOX_REAL_SMOKE=1 to run real Windows sandbox smoke tests")
@@ -503,8 +429,6 @@ func TestWindowsRestrictedTokenDeniesWritesToEveryoneWritablePaths(t *testing.T)
 	outside := t.TempDir()
 
 	sandboxHome := filepath.Join(root, ".qg-sandbox")
-	// No DenyRead on purpose: that is what makes the runner choose the
-	// WRITE_RESTRICTED token, which is the default posture.
 	profile := PermissionProfile{
 		FileSystem: FileSystemPolicy{
 			Kind:                 FileSystemRestricted,
@@ -523,10 +447,6 @@ func TestWindowsRestrictedTokenDeniesWritesToEveryoneWritablePaths(t *testing.T)
 		SandboxLevel:      WindowsSandboxLevelUnelevated,
 	}
 
-	// Granted root first. A jail that denies everything would satisfy the
-	// assertions below while being useless, and this separates the two outcomes.
-	// It also triggers the unelevated on-demand apply, which materializes .qg
-	// and stamps the capability deny on it.
 	insideMarker := filepath.Join(root, "write-ok.txt")
 	runWindowsRealSmokeCommand(t, runnerExe, config, []string{
 		"cmd.exe", "/d", "/s", "/c", "echo ok>" + insideMarker,
@@ -535,17 +455,12 @@ func TestWindowsRestrictedTokenDeniesWritesToEveryoneWritablePaths(t *testing.T)
 		t.Fatalf("sandboxed write to a granted root = %q, %v; want ok", contents, err)
 	}
 
-	// Control: an ordinary directory outside every granted root.
 	controlMarker := filepath.Join(outside, "control-denied.txt")
 	runWindowsRealSmokeCommand(t, runnerExe, config, deniedWriteCommand(controlMarker), deniedWriteExitCode)
 	if _, err := os.Stat(controlMarker); err == nil {
 		t.Fatal("precondition: the sandbox allowed a write to an ordinary path outside every granted root, so this test cannot measure the Everyone case")
 	}
 
-	// The compensation case: open the protected metadata directory itself to
-	// Everyone write through the production ACL applier, the way a hostile or
-	// careless DACL would. The capability-SID deny the plan stamped on it must
-	// win over the Everyone grant even though the token carries Everyone.
 	metadataDir := filepath.Join(root, ".qg")
 	snapshot, applied, err := applyWindowsACLPathGroup(windowsACLPathGroup{
 		Path: metadataDir,
@@ -572,22 +487,8 @@ func TestWindowsRestrictedTokenDeniesWritesToEveryoneWritablePaths(t *testing.T)
 	}
 }
 
-// deniedWriteExitCode is chosen so a denial cannot be confused with the runner
-// failing to start the command at all.
-//
-// The obvious spelling of these assertions is `echo leaked>path` expecting exit
-// 1, but the runner itself exits 1 for its own errors — a failed marker
-// validation, a bad argument, a token it could not build. A test written that
-// way passes both when the sandbox denies the write and when nothing ever ran,
-// and the second case proves nothing while looking identical to success. On a
-// test whose whole job is catching a confinement regression, that is a failure
-// mode to design out rather than hope about.
-//
-// 77 is arbitrary beyond being outside the range the runner produces for itself.
 const deniedWriteExitCode = 77
 
-// deniedWriteCommand attempts a write and reports deniedWriteExitCode when the
-// redirect is refused, so the exit code also proves cmd.exe actually ran.
 func deniedWriteCommand(marker string) []string {
 	return []string{"cmd.exe", "/d", "/c", "echo leaked>" + cmdQuote(marker) + " || exit " + strconv.Itoa(deniedWriteExitCode)}
 }
@@ -668,7 +569,6 @@ func powershellSingleQuote(value string) string {
 func TestSharedDirectoryProbeLifecycle(t *testing.T) {
 	dir := t.TempDir()
 
-	// 1. Two simultaneous allocations produce distinct non-colliding paths and markers.
 	probe1 := allocateSharedDirectoryProbe(t, dir, "p1")
 	probe2 := allocateSharedDirectoryProbe(t, dir, "p2")
 	if probe1.Path() == probe2.Path() {
@@ -678,7 +578,6 @@ func TestSharedDirectoryProbeLifecycle(t *testing.T) {
 		t.Fatalf("expected distinct probe markers, got %q and %q", probe1.Marker(), probe2.Marker())
 	}
 
-	// 2. Pre-existing unrelated file is never selected or deleted.
 	unrelatedFile := filepath.Join(dir, "unrelated.txt")
 	if err := os.WriteFile(unrelatedFile, []byte("preserve me"), 0o600); err != nil {
 		t.Fatalf("write unrelated file: %v", err)
@@ -689,11 +588,9 @@ func TestSharedDirectoryProbeLifecycle(t *testing.T) {
 		t.Fatalf("unrelated file was modified or deleted: data=%q, err=%v", data, err)
 	}
 
-	// 3. Interrupted / no-create path: cleanup on absent file succeeds quietly.
 	probe4 := allocateSharedDirectoryProbe(t, dir, "p4")
 	probe4.cleanup(t)
 
-	// 4. Unexpected write created during test with matching marker is cleaned up.
 	probe5 := allocateSharedDirectoryProbe(t, dir, "p5")
 	if err := os.WriteFile(probe5.Path(), []byte(probe5.Marker()), 0o600); err != nil {
 		t.Fatalf("write probe5 file: %v", err)
@@ -703,7 +600,6 @@ func TestSharedDirectoryProbeLifecycle(t *testing.T) {
 		t.Fatalf("expected probe5 to be cleaned up after creation, stat err=%v", err)
 	}
 
-	// 5. File at probe path with foreign/unmatched content is NOT removed.
 	probe6 := allocateSharedDirectoryProbe(t, dir, "p6")
 	if err := os.WriteFile(probe6.Path(), []byte("unrelated-foreign-content"), 0o600); err != nil {
 		t.Fatalf("write probe6 file: %v", err)

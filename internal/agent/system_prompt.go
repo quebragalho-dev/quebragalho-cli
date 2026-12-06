@@ -15,62 +15,26 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/workspaceseed"
 )
 
-// coreSystemPrompt is the de-branded coding-craft instruction set: identity,
-// autonomy, workflow, editing discipline, the testing gate, tool use, and
-// communication style.
-//
 //go:embed system_prompt.md
 var coreSystemPrompt string
 
-// confirmationPolicy is the de-branded safety policy appended to the system
-// prompt so the model self-polices before risky actions. The sandbox enforces a
-// subset of these rules, but the model applies judgement first.
-//
 //go:embed confirmation_policy.md
 var confirmationPolicy string
 
-// fallbackSystemPrompt is used only if the embedded core prompt is somehow empty
-// (it never should be) so a run always has a non-empty system turn.
 const fallbackSystemPrompt = "You are QG, a terminal coding agent. Help with the current workspace and use tools when needed."
 
-// ProjectContextFiles are workspace docs injected into the system prompt so the
-// agent honors project-specific conventions (mirrors AGENTS.md / CLAUDE.md).
-// The first match at each directory level wins; the loader walks the chain
-// from the git root down to the cwd and injects the matches in
-// general-to-specific order.
-//
-// Shared with internal/contextreport, which renders the same guideline file
-// into its project_guidelines section — one list so the report and the prompt
-// can never disagree about which files count. Treat as read-only.
 var ProjectContextFiles = []string{"AGENTS.md", "QG.md", ".qg/AGENTS.md"}
 
-// userContextFile is the per-user instruction file, resolved under
-// config.UserConfigDir()/qg/ alongside the rest of QG's per-user config
-// (config.json, commands, specialists) so users can keep personal guidance out
-// of individual repositories.
 const userContextFile = "QG.md"
 
 var userConfigDirForPrompt = config.UserConfigDir
 
-// MaxProjectContextBytes caps how much of a single project doc is injected so
-// a large guidelines file can't blow the context budget. Shared with
-// internal/contextreport, which truncates its project_guidelines section to
-// the same per-file cap — one value so the report mirrors the prompt.
 const MaxProjectContextBytes = 8 << 10 // 8 KiB per file
 
-// maxProjectContextBytes is the in-package alias of MaxProjectContextBytes,
-// kept so existing references keep compiling without churn.
 const maxProjectContextBytes = MaxProjectContextBytes
 
-// maxProjectContextTotalBytes caps the total bytes across all matched
-// project guideline files. With path-walking, multiple files can match (root
-// + sub-tree), so a per-file cap alone is not enough.
 const maxProjectContextTotalBytes = 32 << 10 // 32 KiB total
 
-// MaxRepoMapContextBytes keeps the repository map useful but compact enough to
-// remain stable across normal agent turns. Shared with internal/contextreport,
-// which renders its workspace_map section to the same budget — one value so
-// the report mirrors the prompt.
 const MaxRepoMapContextBytes = 4 << 10 // 4 KiB
 
 const (
@@ -78,18 +42,10 @@ const (
 	workspaceSeedWidth    = 100
 )
 
-// buildSystemPrompt assembles the full system prompt for a run: the core
-// coding-craft instructions, dynamic workspace context (cwd, git branch, project
-// guidelines), and the safety confirmation policy. It is built once per run so
-// every turn shares one (cacheable) system turn.
 func buildSystemPrompt(options Options) string {
 	return buildSystemPromptParts(options).prompt
 }
 
-// systemPromptParts retains both the exact joined prompt and the diagnostic
-// sections used by prompt-prefix tracing. Building these together prevents the
-// tracing path from re-reading workspace state and guarantees that the hash is
-// computed from the same prompt bytes placed in the request.
 type systemPromptParts struct {
 	prompt             string
 	sections           []string
@@ -123,10 +79,6 @@ func buildSystemPromptParts(options Options) systemPromptParts {
 	if seed := workspaceSeedContext(options.Cwd); seed != "" {
 		sections = append(sections, seed)
 	}
-	// User guidelines are injected before workspace/project guidelines so the
-	// project's AGENTS.md/QG.md is the later, more specific instruction
-	// block. See userGuidelines for the explicit precedence note carried in
-	// the section text itself.
 	if user := userGuidelines(); user != "" {
 		sections = append(sections, user)
 	}
@@ -145,13 +97,7 @@ func buildSystemPromptParts(options Options) systemPromptParts {
 	if delegation := specialistDelegationContext(options); delegation != "" {
 		sections = append(sections, delegation)
 	}
-	// Ambient orchestrator detection runs here — once per prompt build, and the
-	// prompt is frozen for the whole run (never per turn). Detection always
-	// reads the run's skills and the live process environment, so every entry
-	// point (exec, TUI, resume) behaves identically with no bypass.
 	detected := DetectOrchestrators(options.Skills, nil)
-	// Ambient orchestrator block: rebuilt with the system prompt so it survives
-	// compaction. Kept beside the skill list it advertises.
 	if orc := OrchestratorsContext(detected); orc != "" {
 		sections = append(sections, orc)
 	}
@@ -176,10 +122,6 @@ func buildSystemPromptParts(options Options) systemPromptParts {
 	}
 }
 
-// continuationUserMessage builds the user turn appended to a prior turn's
-// messages: the prompt plus a [context update] note listing the current
-// system-prompt sections absent from the frozen system message. No drift
-// means the bare prompt, so the request prefix stays cache-stable.
 func continuationUserMessage(promptParts systemPromptParts, options Options, prompt string) qgruntime.Message {
 	content := prompt
 	if note := contextUpdateNote(promptParts.sections, options.Continuation[0].Content); note != "" {
@@ -188,11 +130,6 @@ func continuationUserMessage(promptParts systemPromptParts, options Options, pro
 	return qgruntime.Message{Role: qgruntime.MessageRoleUser, Content: content, Images: qgruntime.CloneImageBlocks(options.Images)}
 }
 
-// contextUpdateNote lists the sections missing from frozen, separated by a
-// blank line. Empty when nothing changed. The approvals section is reported
-// as a grant delta (only the new lines) instead of the whole accumulated
-// list, so a fresh approval stays a short note while the frozen prefix keeps
-// the older grants.
 func contextUpdateNote(sections []string, frozen string) string {
 	var missing []string
 	for _, section := range sections {
@@ -211,28 +148,23 @@ func contextUpdateNote(sections []string, frozen string) string {
 	return "[context update]\n" + strings.Join(missing, "\n\n")
 }
 
-// guidelineHeaderPrefix marks a per-file project guideline section, whose
-// label is the path in parentheses that follows it.
 const guidelineHeaderPrefix = "## Project guidelines ("
 
-// guidelineLabelOf extracts the label of a guideline section header line
-// like "## Project guidelines (sub/QG.md)". The label runs to the last ")",
-// so paths containing parentheses survive intact. Both sides of a drift
-// comparison go through this one function, so fresh sections and frozen
-// text can never disagree on where a label ends.
-func guidelineLabelOf(header string) (string, bool) {
+func parenTrailerLabel(header, prefix string) (string, bool) {
 	trimmed := strings.TrimSpace(header)
-	if !strings.HasPrefix(trimmed, guidelineHeaderPrefix) || !strings.HasSuffix(trimmed, ")") {
+	if !strings.HasPrefix(trimmed, prefix) || !strings.HasSuffix(trimmed, ")") {
 		return "", false
 	}
-	if label := strings.TrimSpace(trimmed[len(guidelineHeaderPrefix) : len(trimmed)-1]); label != "" {
+	if label := strings.TrimSpace(trimmed[len(prefix) : len(trimmed)-1]); label != "" {
 		return label, true
 	}
 	return "", false
 }
 
-// guidelineSectionLabel extracts the label of a full guideline section,
-// reading only its header line.
+func guidelineLabelOf(header string) (string, bool) {
+	return parenTrailerLabel(header, guidelineHeaderPrefix)
+}
+
 func guidelineSectionLabel(section string) (string, bool) {
 	header := section
 	if i := strings.IndexByte(header, '\n'); i >= 0 {
@@ -241,9 +173,6 @@ func guidelineSectionLabel(section string) (string, bool) {
 	return guidelineLabelOf(header)
 }
 
-// removedGuidelineNotes reports guideline files that the frozen system still
-// cites but the current workspace no longer has: a deleted or moved guideline
-// must not keep steering the model silently. One short line per label.
 func removedGuidelineNotes(sections []string, frozen string) []string {
 	fresh := make(map[string]bool)
 	for _, section := range sections {
@@ -264,11 +193,6 @@ func removedGuidelineNotes(sections []string, frozen string) []string {
 	return notes
 }
 
-// approvedPrefixDelta returns a short note with only the approval grant lines
-// absent from frozen. Membership is exact per "- " line: a fresh grant that is
-// a substring of a frozen line (a broader prefix granted after a narrower one)
-// still counts as new. "" when the section is not the approvals block or no
-// line-level delta exists (the caller then falls back to the whole section).
 func approvedPrefixDelta(section, frozen string) string {
 	const header = "## Approved Command Prefixes"
 	if !strings.HasPrefix(section, header) {
@@ -296,10 +220,6 @@ func approvedPrefixDelta(section, frozen string) string {
 	return "New approved command prefixes (already approved, no prompt needed):\n" + strings.Join(fresh, "\n")
 }
 
-// responseStyleContext renders the operator-selected reply style (TUI /style) as
-// a system-prompt directive so the choice actually shapes responses. "balanced"
-// (the default) and unknown/empty values add nothing, keeping the prompt
-// byte-identical to the pre-style behavior.
 func responseStyleContext(options Options) string {
 	switch strings.ToLower(strings.TrimSpace(options.ResponseStyle)) {
 	case "concise":
@@ -334,10 +254,6 @@ func approvedCommandPrefixContext(options Options) string {
 	return "## Approved Command Prefixes\n\nThe following command prefixes have already been approved and do not need another permission prompt:\n" + strings.Join(lines, "\n")
 }
 
-// specialistDelegationContext describes when a specialist earns its extra
-// context and coordination cost. It renders only when specialists are known
-// (which is only where the Task tool is actually registered), so a run with no
-// delegatable specialists produces the previous prompt unchanged.
 func specialistDelegationContext(options Options) string {
 	if len(options.Specialists) == 0 {
 		return ""
@@ -363,30 +279,9 @@ func specialistDelegationContext(options Options) string {
 	return b.String()
 }
 
-// skillsContext lists the reusable skills the model can pull in on demand via the
-// skill tool, so it invokes the right one on the first try instead of guessing a
-// name, failing, and reading the error. It mirrors specialistDelegationContext:
-// names + one-line descriptions only (never skill bodies), and it renders nothing
-// when no skills are installed, so a skill-less run reproduces the previous prompt
-// byte-for-byte.
-//
-// Every installed skill NAME always appears: names are the model's only
-// discovery surface, so a skill squeezed out of the list effectively never
-// triggers (the previous behavior hid skills past the budget behind a count,
-// which is why ambient skills went unused). Descriptions fill the
-// skillsContextListBudget in list order; detected orchestrator skills are
-// pinned first with their full description outside the budget. Order follows
-// the input slice, which upstream keeps sorted by name, so repeated builds
-// are byte-stable.
-// skillsContextListBudget bounds the bytes spent on skill DESCRIPTIONS so a
-// workspace with an extreme number of them can't bloat every turn's prompt.
-// Names always appear regardless of budget; only descriptions stop once the
-// budget is spent. Pinned orchestrator skills carry their full description
-// outside this budget. The budget stays deliberately generous — roughly 18
-// skills with maximally long (200-rune, ASCII) descriptions, or 40+ with
-// typical terser ones; non-ASCII descriptions consume it faster since the
-// budget counts bytes.
-const skillsContextListBudget = 4096
+type skillDescriptionCharBudget int
+
+const skillsContextListBudget skillDescriptionCharBudget = 4096
 
 func skillsContext(skills []SkillInfo, detected []DetectedOrchestrator) string {
 	if len(skills) == 0 {
@@ -434,7 +329,7 @@ func skillsContext(skills []SkillInfo, detected []DetectedOrchestrator) string {
 		line := "- " + info.Name
 		if info.Description != "" {
 			desc := truncateForSkillLine(info.Description)
-			if spent+len(desc) <= skillsContextListBudget {
+			if spent+len(desc) <= int(skillsContextListBudget) {
 				line += ": " + desc
 				spent += len(desc)
 			}
@@ -446,10 +341,6 @@ func skillsContext(skills []SkillInfo, detected []DetectedOrchestrator) string {
 	return b.String()
 }
 
-// truncateForSkillLine keeps a skill's one-line description short so a single
-// verbose description can't dominate the skills-list budget. The cap is roomy on
-// purpose: the description carries the skill's trigger conditions ("use when…"),
-// and truncating those is what stops the model from ever invoking the skill.
 func truncateForSkillLine(desc string) string {
 	const maxDescRunes = 200
 	runes := []rune(desc)
@@ -478,13 +369,6 @@ func sessionRuntimeContext(options Options) string {
 	return b.String()
 }
 
-// workspaceContextParts splits the workspace block into drift-independent
-// subjects: the <environment> header (cwd, OS, branch), one section per
-// project guideline file, and the repo map. The loop freezes the whole system
-// message and reports mid-conversation changes as short suffix notes, so each
-// subject must be detectable on its own: a branch switch must not re-dump
-// kilobytes of unchanged guidelines. Joined with "\n\n" the pieces reproduce
-// workspaceContext byte-for-byte.
 func workspaceContextParts(cwd string) (env string, guides []string, repoMap string) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
@@ -507,8 +391,6 @@ func workspaceContextParts(cwd string) (env string, guides []string, repoMap str
 	return env, guides, repoMap
 }
 
-// joinWorkspaceParts renders the workspace block from parts: the environment
-// header, one section per project guideline file, and the repo map.
 func joinWorkspaceParts(env string, guides []string, repoMap string) string {
 	if env == "" && len(guides) == 0 && repoMap == "" {
 		return ""
@@ -530,10 +412,6 @@ func joinWorkspaceParts(env string, guides []string, repoMap string) string {
 	return b.String()
 }
 
-// projectGuidelineBlocks returns one section per matched project guideline
-// file, in general-to-specific order, without the leading blank lines the
-// legacy join adds. Splitting per file keeps drift notes short: editing one
-// file resends only that file's block.
 func projectGuidelineBlocks(cwd, gitRoot string) []string {
 	dirs := projectGuidelineDirs(cwd, gitRoot)
 	if len(dirs) == 0 {
@@ -557,9 +435,6 @@ func projectGuidelineBlocks(cwd, gitRoot string) []string {
 		if content == "" {
 			continue
 		}
-		// Per-file cap is the lesser of the configured per-file limit and
-		// whatever remains of the total budget, so a single file can never
-		// blow past either bound.
 		limit := maxProjectContextBytes
 		if remaining := maxProjectContextTotalBytes - totalUsed; remaining < limit {
 			limit = remaining
@@ -572,15 +447,6 @@ func projectGuidelineBlocks(cwd, gitRoot string) []string {
 	return blocks
 }
 
-// userGuidelines returns the per-user QG.md instructions block, if present.
-// The file lives in config.UserConfigDir()/qg/ next to QG's other
-// per-user config; the basename match is case-insensitive so a file saved as
-// qg.md still resolves on case-sensitive filesystems, mirroring the project
-// guideline loader. The section carries an explicit precedence note because
-// this is a global, personal preferences file: it is injected earlier in the
-// prompt than the project's AGENTS.md/QG.md (see buildSystemPrompt), and
-// the note keeps that precedence unambiguous even if a model weighs later
-// context more heavily than section order alone implies.
 func userGuidelines() string {
 	configDir, err := userConfigDirForPrompt()
 	if err != nil {
@@ -609,14 +475,8 @@ func userGuidelines() string {
 		content
 }
 
-// truncationMarker is appended to guideline content that was cut short.
 const truncationMarker = "\n… (truncated)"
 
-// truncateGuidelineContent caps content at limit bytes without splitting a
-// UTF-8 rune, appending a truncation marker when anything was cut. Space for
-// the marker is reserved before choosing the cut point. When limit is too
-// small to fit the marker itself, the marker is dropped instead, so the
-// returned string never exceeds limit for any non-negative limit.
 func truncateGuidelineContent(content string, limit int) string {
 	if len(content) <= limit {
 		return content
@@ -634,8 +494,6 @@ func truncateGuidelineContent(content string, limit int) string {
 	if truncated := content[:cut] + truncationMarker; len(truncated) <= limit {
 		return truncated
 	}
-	// limit is smaller than the marker itself: fall back to a hard,
-	// rune-safe cut at limit bytes with no marker rather than exceeding it.
 	end := limit
 	for end > 0 && !utf8.RuneStart(content[end]) {
 		end--
@@ -643,8 +501,6 @@ func truncateGuidelineContent(content string, limit int) string {
 	return content[:end]
 }
 
-// findCaseInsensitiveFile returns the on-disk path of the regular file in dir
-// whose name matches basename case-insensitively, or "" when absent.
 func findCaseInsensitiveFile(dir, basename string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -658,9 +514,6 @@ func findCaseInsensitiveFile(dir, basename string) string {
 	return ""
 }
 
-// projectGuidelineDirs returns the directory chain from gitRoot to cwd
-// (inclusive), in root-to-leaf order. If gitRoot is empty or unreachable
-// from cwd, the chain collapses to [cwd].
 func projectGuidelineDirs(cwd, gitRoot string) []string {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
@@ -689,8 +542,6 @@ func projectGuidelineDirs(cwd, gitRoot string) []string {
 	return dirs
 }
 
-// projectGuidelineLabel renders the path of match as a short label relative
-// to gitRoot. When gitRoot is empty, the basename is returned.
 func projectGuidelineLabel(match, gitRoot string) string {
 	if gitRoot == "" {
 		return filepath.Base(match)
@@ -699,23 +550,11 @@ func projectGuidelineLabel(match, gitRoot string) string {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.Base(match)
 	}
-	// Slash form on every system: the label is part of the system prompt, and
-	// "sub\QG.md" on Windows would be a different prompt for the same project.
 	return filepath.ToSlash(rel)
 }
 
-// findProjectContextFile returns the first matching project guideline file
-// in dir. Lookup is case-insensitive on the basename and on the actual
-// filename returned, so a git-tracked file like AGENTS.md still resolves to
-// its true filename on case-sensitive filesystems — the returned path is what
-// should appear in the project guidelines label.
-// Returns "" when nothing matches.
 func findProjectContextFile(dir string) string {
 	for _, name := range ProjectContextFiles {
-		// Walk to the file's parent through dir with case-insensitive segment
-		// matching, then find a regular file with the same basename. This works
-		// on both case-sensitive and case-insensitive filesystems and always
-		// returns the on-disk filename.
 		parent, ok := resolveDirCaseInsensitive(filepath.Dir(filepath.Join(dir, name)), dir)
 		if !ok {
 			continue
@@ -727,9 +566,6 @@ func findProjectContextFile(dir string) string {
 	return ""
 }
 
-// resolveDirCaseInsensitive walks from anchor to target, matching each
-// segment case-insensitively. Returns the resolved absolute path and true on
-// success, or "" and false if any segment cannot be found.
 func resolveDirCaseInsensitive(target, anchor string) (string, bool) {
 	if target == "" || target == "." {
 		return anchor, true
@@ -769,9 +605,6 @@ func resolveDirCaseInsensitive(target, anchor string) (string, bool) {
 	return cur, true
 }
 
-// FindProjectGitRoot returns the nearest ancestor of cwd that contains a
-// .git entry (file or directory). Returns "" when no git root is found, so
-// the caller can fall back to cwd-only lookup.
 func FindProjectGitRoot(cwd string) string {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
@@ -829,9 +662,6 @@ func workspaceSeedContext(cwd string) string {
 }
 
 func repoMapContext(cwd string) string {
-	// repomap.Scan is best-effort supplemental context for the prompt. If it
-	// fails, omit the repo map instead of failing the agent run; successful scans
-	// are still capped by repomap.RenderPrompt and MaxRepoMapContextBytes.
 	snapshot, err := repomap.Scan(cwd, repomap.Options{
 		MaxFiles: 300,
 		MaxDepth: 5,
@@ -842,9 +672,6 @@ func repoMapContext(cwd string) string {
 	return repomap.RenderPrompt(snapshot, MaxRepoMapContextBytes)
 }
 
-// gitBranchForPrompt reads the current branch (or short SHA when detached) for
-// cwd, handling both a regular checkout (.git dir) and a worktree (.git file).
-// Returns "" on any problem — the prompt simply omits the branch segment.
 func gitBranchForPrompt(cwd string) string {
 	gitRoot := FindProjectGitRoot(cwd)
 	if gitRoot == "" {
@@ -865,9 +692,6 @@ func gitBranchForPrompt(cwd string) string {
 		if dir == "" {
 			return ""
 		}
-		// In worktree mode the gitdir is often RELATIVE (e.g.
-		// "gitdir: ../.git/worktrees/<name>") — resolve it against the worktree root (gitRoot), not the
-		// process working directory, or HEAD lookup fails and we drop the branch.
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(gitRoot, dir)
 		}

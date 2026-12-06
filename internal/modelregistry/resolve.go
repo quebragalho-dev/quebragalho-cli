@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// Resolve maps user input to a model: exact id/api-model/alias first, then a
-// regex MatchPattern (e.g. "sonnet 4.5" -> the canonical id). It does NOT apply
-// deprecation fallbacks — use ResolveWithFallback for that.
 func (registry Registry) Resolve(input string) (ModelEntry, bool) {
 	if model, ok := registry.Get(input); ok {
 		return model, true
@@ -21,10 +18,6 @@ func (registry Registry) Resolve(input string) (ModelEntry, bool) {
 	return ModelEntry{}, false
 }
 
-// ResolveWithFallback resolves input (exact/alias/pattern) and, when the resolved
-// model is deprecated and declares a fallback, redirects to the replacement. The
-// returned notice is non-empty when a redirect happened or a soft-deprecation
-// warning applies, so callers can surface it to the user.
 func (registry Registry) ResolveWithFallback(input string) (ModelEntry, string, bool) {
 	model, ok := registry.Resolve(input)
 	if !ok {
@@ -45,11 +38,6 @@ func (registry Registry) ResolveWithFallback(input string) (ModelEntry, string, 
 	return model, "", true
 }
 
-// EffectiveReasoningEffort returns the effort to use for a model: the requested
-// value if the model supports it, otherwise the model's default (or first
-// supported, or none). It resolves the supported set through
-// effectiveReasoningEfforts so it sees the same name-based fallback the /effort
-// picker uses — the two must never disagree about which tiers a model supports.
 func EffectiveReasoningEffort(model ModelEntry, requested ReasoningEffort) ReasoningEffort {
 	efforts := effectiveReasoningEfforts(model)
 	if requested != "" {
@@ -68,11 +56,6 @@ func EffectiveReasoningEffort(model ModelEntry, requested ReasoningEffort) Reaso
 	return ReasoningEffortNone
 }
 
-// effectiveReasoningEfforts returns a model's supported reasoning efforts, falling
-// back to name-based inference (reasoningEffortsForModelName) when the catalog
-// entry enumerates none. Both the /effort picker (Registry.ReasoningEfforts) and
-// the run-time resolver (EffectiveReasoningEffort) read efforts through this
-// single helper, so the picker can never advertise a tier the resolver drops.
 func effectiveReasoningEfforts(model ModelEntry) []ReasoningEffort {
 	if len(model.ReasoningEfforts) > 0 {
 		return model.ReasoningEfforts

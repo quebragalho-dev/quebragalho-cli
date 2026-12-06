@@ -9,19 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ensureWindowsSandboxRuntimeDirs recreates any missing QG runtime directory
-// and re-grants the write-root capability allow ACE wherever it is absent.
-//
-// prepareSandboxRuntime (main process) recreates the tree on every command, but
-// the recreated directories inherit their parent's DACL — the capability grant
-// the setup (or an earlier apply) stamped is gone with the deleted directory.
-// The same gap hits the elevated tier on first use: the setup-time profile does
-// not know the per-command runtime root, so it never granted it. Without this
-// step isolated commands lose TEMP writes and never recover on their own.
-//
-// Root is healed first so the children it creates inherit a granted DACL; each
-// dir is still verified individually because inheritance alone cannot be
-// assumed (a dir revived from elsewhere may block it).
 func ensureWindowsSandboxRuntimeDirs(config WindowsSandboxCommandConfig) error {
 	grants, err := windowsSandboxRuntimeDirGrants(config)
 	if err != nil {
@@ -52,17 +39,11 @@ func ensureWindowsSandboxRuntimeDirs(config WindowsSandboxCommandConfig) error {
 		if !applied {
 			return fmt.Errorf("re-grant windows sandbox runtime dir %s did not apply — run `qg sandbox setup` from an elevated (Administrator) terminal", grant.Path)
 		}
-		// The rollback is deliberately discarded: like the unelevated tier's
-		// workspace grants, the ACE names a synthetic capability SID no other
-		// token carries, so leaving it in place cannot widen anything else.
 		_ = snapshot
 	}
 	return nil
 }
 
-// windowsDACLGrantsWriteSID reports whether path's DACL carries an allow ACE
-// for wantSID whose mask covers the write-root allow shape (explicit or
-// inherited — either one grants the write).
 func windowsDACLGrantsWriteSID(path, wantSID string) (bool, error) {
 	want, err := windows.StringToSid(wantSID)
 	if err != nil {

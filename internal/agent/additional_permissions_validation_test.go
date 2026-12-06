@@ -28,11 +28,6 @@ func (tool *normalizationRecordingShellTool) Run(_ context.Context, args map[str
 	return tools.Result{Status: tools.StatusOK}
 }
 
-// A shell call that sets sandbox_permissions: with_additional_permissions but
-// omits (or malforms) additional_permissions can never succeed: the same
-// validation runs again at grant time regardless of the user's decision. It
-// must be rejected as a plain tool error BEFORE any permission prompt, not
-// surfaced as a confusing "approved but denied" prompt outcome.
 func TestExecuteToolCallRejectsMissingAdditionalPermissionsBeforePrompt(t *testing.T) {
 	root := t.TempDir()
 	registry := tools.NewRegistry()
@@ -66,8 +61,6 @@ func TestExecuteToolCallRejectsMissingAdditionalPermissionsBeforePrompt(t *testi
 	}
 }
 
-// The mismatched-flag case (additional_permissions present without the
-// sandbox_permissions flag) must be rejected the same way.
 func TestExecuteToolCallRejectsAdditionalPermissionsWithoutFlagBeforePrompt(t *testing.T) {
 	root := t.TempDir()
 	registry := tools.NewRegistry()
@@ -101,10 +94,6 @@ func TestExecuteToolCallRejectsAdditionalPermissionsWithoutFlagBeforePrompt(t *t
 	}
 }
 
-// The rejection message must show a concrete, correctly-shaped example: a
-// model that gets this wrong once (attaching sandbox_permissions out of habit
-// from an earlier call, without a valid payload) needs enough in the error to
-// self-correct on retry instead of repeating the identical mistake.
 func TestExecuteToolCallMissingAdditionalPermissionsErrorIsActionable(t *testing.T) {
 	root := t.TempDir()
 	registry := tools.NewRegistry()
@@ -130,8 +119,6 @@ func TestExecuteToolCallMissingAdditionalPermissionsErrorIsActionable(t *testing
 	assertNamesOmitRemedy(t, "missing additional_permissions", result.Output)
 }
 
-// A well-formed additional_permissions payload must still reach the normal
-// permission prompt: this fix only rejects malformed payloads.
 func TestExecuteToolCallStillPromptsForValidAdditionalPermissions(t *testing.T) {
 	root := t.TempDir()
 	registry := tools.NewRegistry()
@@ -163,8 +150,6 @@ func TestExecuteToolCallStillPromptsForValidAdditionalPermissions(t *testing.T) 
 	}
 }
 
-// runShellCall drives one shell tool call through the real registry (and so
-// through Registry.RunWithOptions) exactly as the agent loop would.
 func runShellCall(t *testing.T, root string, arguments string) ToolResult {
 	t.Helper()
 	registry := tools.NewRegistry()
@@ -196,31 +181,24 @@ func TestAdditionalPermissionsRejectionsConverge(t *testing.T) {
 	root := t.TempDir()
 	const readOnly = `"cmd":"git --version"`
 
-	// Step 1 of the reported loop: a permission object with no flag.
 	first := runShellCall(t, root, `{`+readOnly+`,"additional_permissions":{"network":{"enabled":true}}}`)
 	if first.Status != tools.StatusError {
 		t.Fatalf("unflagged additional_permissions status = %q, want error (rejecting is correct)", first.Status)
 	}
 	assertNamesOmitRemedy(t, "unflagged additional_permissions", first.Output)
 
-	// Step 2 of the reported loop: the model keeps the flag but empties the
-	// payload. This must not be the dead end it was.
 	second := runShellCall(t, root, `{`+readOnly+`,"sandbox_permissions":"with_additional_permissions"}`)
 	if second.Status != tools.StatusError {
 		t.Fatalf("flag without payload status = %q, want error", second.Status)
 	}
 	assertNamesOmitRemedy(t, "flag without payload", second.Output)
 
-	// The call both errors point at must actually work.
 	converged := runShellCall(t, root, `{`+readOnly+`}`)
 	if converged.Status != tools.StatusOK {
 		t.Fatalf("the call both errors instruct the model to make failed: status=%q output=%q", converged.Status, converged.Output)
 	}
 }
 
-// assertNamesOmitRemedy pins the actionable half of the error text: the message
-// must spell out that BOTH fields can simply be dropped. "Set the flag" or
-// "include a permission" alone is what made the two errors chase each other.
 func assertNamesOmitRemedy(t *testing.T, label string, output string) {
 	t.Helper()
 	if !strings.Contains(output, "omit both sandbox_permissions and additional_permissions") {
@@ -231,11 +209,6 @@ func assertNamesOmitRemedy(t *testing.T, label string, output string) {
 	}
 }
 
-// The empty-payload rejection carries the same remedy. It is pinned on the
-// validator directly because normalizeNoopAdditionalPermissions absorbs the
-// empty payload before executeToolCall reaches this branch;
-// inlineAdditionalPermissionsProfile is still the shared source of truth that
-// buildPermissionEvent and the grant path re-run, so its text must converge too.
 func TestEmptyAdditionalPermissionsErrorNamesOmitRemedy(t *testing.T) {
 	args := map[string]any{
 		"cmd":                 "git --version",
@@ -255,10 +228,6 @@ func TestEmptyAdditionalPermissionsErrorNamesOmitRemedy(t *testing.T) {
 	assertNamesOmitRemedy(t, "empty payload", err.Error())
 }
 
-// A provider that materializes every optional property may send
-// "additional_permissions": null. That grants nothing and carries no flag, so it
-// is the field omitted — rejecting it stalled an ordinary command behind an
-// error the model could not act on.
 func TestExecuteToolCallTreatsNullAdditionalPermissionsAsOmitted(t *testing.T) {
 	result := runShellCall(t, t.TempDir(), `{"cmd":"git --version","additional_permissions":null}`)
 	if result.Status != tools.StatusOK {
@@ -266,8 +235,6 @@ func TestExecuteToolCallTreatsNullAdditionalPermissionsAsOmitted(t *testing.T) {
 	}
 }
 
-// A null payload alongside the flag must still be rejected, and must land on
-// the same error as an absent payload rather than being quietly downgraded.
 func TestExecuteToolCallRejectsFlaggedNullAdditionalPermissions(t *testing.T) {
 	result := runShellCall(t, t.TempDir(),
 		`{"cmd":"git --version","sandbox_permissions":"with_additional_permissions","additional_permissions":null}`)

@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// The implementation mechanism differs by OS, but these observable policy
-// semantics must remain stable across adapters.
 func TestPlatformAdaptersShareExecutionContract(t *testing.T) {
 	root := t.TempDir()
 	policy := DefaultPolicy()

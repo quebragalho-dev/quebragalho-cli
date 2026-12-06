@@ -25,9 +25,6 @@ func displayValue(value string, fallback string) string {
 	return value
 }
 
-// pickerBusyText explains that a settings picker (/model, /effort)
-// can't be opened while a run is in flight. Opening it then would silently refuse
-// the selection once the run lands, so the no-arg command no-ops into this notice.
 func pickerBusyText(name string) string {
 	label := strings.TrimPrefix(name, "/")
 	return renderCommandOutput(commandOutput{
@@ -42,18 +39,9 @@ func pickerBusyText(name string) string {
 }
 
 func helpText() string {
-	// Render /help as a styled command card (accent group headers, two-tone
-	// command rows) rather than a flat grey system note.
 	return commandCardTranscriptPrefix + formatGroupedCommandHelp()
 }
 
-// rowContext carries the cross-row knowledge renderRow needs: which tool
-// calls already have results (their call rows collapse into the result card),
-// each call's argument hints for the card head, and which calls were
-// auto-approved (by permission mode or a stored grant). All maps are keyed by
-// run-scoped ids (rcKey): some providers synthesize ToolCallIDs that repeat
-// across turns (e.g. Gemini's gemini_tool_N), so a bare id could attribute a
-// decision or a result to a different run's call.
 type rowContext struct {
 	resolved map[string]bool
 	hints    map[string]string
@@ -68,8 +56,6 @@ func rcKey(runID int, id string) string {
 
 func buildRowContext(rows []transcriptRow) rowContext {
 	if len(rows) == 0 {
-		// Nil maps are safe for all rowContext lookups. This is the steady-state
-		// frontier-at-tail path, so avoid allocating maps on every View.
 		return rowContext{}
 	}
 	rc := rowContext{
@@ -103,9 +89,6 @@ func buildRowContext(rows []transcriptRow) rowContext {
 				delete(rc.auto, key)
 			case agent.PermissionActionAllow:
 				rc.decided[key] = true
-				// "auto" means approved without asking: a mode/policy allow or a
-				// stored grant match. Any allow that followed a prompt — including a
-				// first-time "always" — was a manual decision, not auto.
 				if !prompted[key] {
 					rc.auto[key] = true
 				}
@@ -119,10 +102,6 @@ func buildRowContext(rows []transcriptRow) rowContext {
 	return rc
 }
 
-// isHiddenPlumbingTool reports whether a tool is an internal mechanism whose
-// human-facing result is rendered elsewhere. Task/TaskOutput are represented by
-// specialist cards, and tool_search only loads schemas. Their successful cards
-// are suppressed so the transcript remains a narrative of the actual work.
 func isHiddenPlumbingTool(name string) bool {
 	switch name {
 	case "Task", "TaskOutput", "tool_search":
@@ -131,30 +110,18 @@ func isHiddenPlumbingTool(name string) bool {
 	return false
 }
 
-// toolCallCardSuppressedInTranscript also hides an in-flight update_plan call.
-// Its completed result is deliberately kept: renderPlanUpdateCard turns it into
-// the durable, readable checklist in the transcript.
 func toolCallCardSuppressedInTranscript(name string) bool {
 	return isHiddenPlumbingTool(name) || name == "update_plan"
 }
 
-// skip reports whether a row renders nothing itself: a tool call whose result
-// arrived collapses into the result's card; a permission prompt that has been
-// decided collapses away; silent auto-approvals collapse, while manual approval
-// decisions remain as audit rows.
 func (rc rowContext) skip(row transcriptRow) bool {
 	switch row.kind {
 	case rowToolCall:
-		// Pure-plumbing calls do not have useful standalone content. A successful
-		// update_plan is the exception at result time, where it becomes a plan
-		// checklist rather than a generic tool card.
 		if toolCallCardSuppressedInTranscript(row.tool) {
 			return true
 		}
 		return row.id != "" && rc.resolved[rcKey(row.runID, row.id)]
 	case rowToolResult:
-		// Hide only successful plumbing results; failures must still surface their
-		// specific error even when a dedicated summary normally owns the tool.
 		return isHiddenPlumbingTool(row.tool) && row.status != tools.StatusError
 	case rowPermission:
 		event := row.permission
@@ -172,23 +139,13 @@ func (rc rowContext) skip(row transcriptRow) bool {
 	return false
 }
 
-// cardRenderOptions carries per-render knobs for tool cards: the body-line cap
-// (small for the live region, generous for the permanent scrollback flush) and
-// the workspace root used to absolutize paths for OSC 8 file hyperlinks.
 type cardRenderOptions struct {
-	bodyCap  int
-	cwd      string
-	expanded bool
-	// fileSelected marks a tool-result card whose mutation touched the file
-	// selected in the FILES sidebar; the card border tints accent so the
-	// selection reads in the transcript.
+	bodyCap      int
+	cwd          string
+	expanded     bool
 	fileSelected bool
 }
 
-// flushCardBodyMaxLines is the body cap for cards flushed to scrollback. The
-// small live cap exists only to keep the managed region tidy; history can hold
-// full output — most importantly the complete diffs of edited code, which the
-// user reviews by scrolling up.
 const flushCardBodyMaxLines = 400
 
 func (m model) renderRow(row transcriptRow, width int, rc rowContext) string {
@@ -207,9 +164,6 @@ func (m model) renderRowDetailed(row transcriptRow, width int, rc rowContext) st
 	return m.renderRowModeUncached(row, width, rc, opts)
 }
 
-// renderRowMode renders a transcript row either for the live region (flush ==
-// false: tight body caps, spinner-capable) or for its one-time scrollback
-// flush (flush == true: deep body caps so edited code stays reviewable).
 func (m model) renderRowMode(row transcriptRow, width int, rc rowContext, flush bool) string {
 	opts := cardRenderOptions{bodyCap: cardBodyMaxLines, cwd: m.cwd}
 	if flush {
@@ -226,9 +180,6 @@ func (m model) renderRowMode(row transcriptRow, width int, rc rowContext, flush 
 }
 
 func (m model) renderRowModeUncached(row transcriptRow, width int, rc rowContext, opts cardRenderOptions) string {
-	// Resolved per-row (not at the opts construction sites) so every render
-	// path — live, flush, detailed — carries the FILES selection tint; the
-	// cache key includes the same predicate (renderRowCacheKey).
 	opts.fileSelected = m.rowTouchesSelectedFile(row)
 	switch row.kind {
 	case rowUser:
@@ -301,10 +252,6 @@ func (m model) renderRowModeUncached(row transcriptRow, width int, rc rowContext
 	}
 }
 
-// renderRecapRow renders the post-turn "※ recap: …" footnote — a faint one-line
-// recap that lands below the answer's done-line (it is a separate transcript row
-// appended after the final answer). Uses the same faint metadata style as the
-// "worked for …" done-line.
 func renderRecapRow(row transcriptRow, width int) string {
 	return fitStyledLine(qgTheme.faint.Render("※ recap: "+strings.TrimSpace(row.text)), width)
 }
@@ -318,11 +265,6 @@ func isInternalToolArgumentError(row transcriptRow) bool {
 		row.tool == "ask_user" && strings.HasPrefix(detail, "Error: Invalid arguments for ask_user:")
 }
 
-// hyperlink wraps already-styled text in an OSC 8 terminal hyperlink so
-// supporting terminals (iTerm2, WezTerm, kitty, Ghostty, …) make it clickable
-// — cmd/ctrl+click on an edited file opens it. The sequences are zero-width
-// for lipgloss/x-ansi width math, and truncateStyledLine skips and re-closes
-// them via ansiSequenceEnd.
 func hyperlink(url string, text string) string {
 	if url == "" || text == "" {
 		return text
@@ -330,9 +272,6 @@ func hyperlink(url string, text string) string {
 	return "\x1b]8;;" + url + "\x1b\\" + text + "\x1b]8;;\x1b\\"
 }
 
-// fileURL builds the file:// link target for a workspace path. The path is
-// percent-encoded (spaces especially) — a raw space inside an OSC 8 URI makes
-// some terminals terminate the sequence early and print the remainder.
 func fileURL(cwd string, path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -341,11 +280,6 @@ func fileURL(cwd string, path string) string {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(cwd, path)
 	}
-	// Forward slashes on every platform: a raw backslash either truncates the
-	// sequence in some terminals or gets percent-encoded into an unusable
-	// authority-looking target (file://C:%5C...). filepath.ToSlash is a no-op
-	// on Unix, so replace explicitly. A Windows drive path gains its leading
-	// slash so the URL is canonical (file:///C:/...).
 	path = strings.ReplaceAll(path, `\`, "/")
 	if len(path) >= 2 && path[1] == ':' && (path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z') {
 		path = "/" + path
@@ -354,9 +288,6 @@ func fileURL(cwd string, path string) string {
 	return link.String()
 }
 
-// looksLikePath reports whether a tool-card target plausibly names a file —
-// the only targets worth turning into hyperlinks (bash commands and grep
-// patterns also flow through the target column).
 func looksLikePath(value string) bool {
 	if value == "" || strings.ContainsAny(value, " \t") {
 		return false
@@ -364,30 +295,13 @@ func looksLikePath(value string) bool {
 	return strings.Contains(value, "/") || filepath.Ext(value) != ""
 }
 
-// userHomeDir is overridable in tests; os.UserHomeDir in production.
 var userHomeDir = os.UserHomeDir
 
-// displayPath shortens an absolute path for the transcript so a tool card shows
-// `examples/calc/calc.go` instead of `D:\…\examples\calc\calc.go`. Built-in
-// tools already emit workspace-relative paths; this mainly tames MCP tools and
-// any tool that surfaces an absolute path. Display-only: never mutate the path
-// sent to a tool or stored in the session. The ladder mirrors the reference
-// agents — relative under the workspace, `~`-relative under home, else the
-// trailing segments with a `…/` prefix:
-//
-//	under cwd      → examples/calc/calc.go
-//	under $HOME    → ~/projects/qg/main.go
-//	elsewhere      → …/other/calc.go   (last displayPathTailSegments segments)
-//	already short  → returned unchanged (relative input, no separators, etc.)
-//
-// Output always uses forward slashes so it reads the same on every platform.
 const displayPathTailSegments = 3
 
 func displayPath(cwd string, p string) string {
 	p = strings.TrimSpace(p)
 	if p == "" || !filepath.IsAbs(p) {
-		// Relative inputs (the built-in-tool common case) are already short and
-		// workspace-anchored; just normalize separators.
 		return filepath.ToSlash(p)
 	}
 	if cwd = strings.TrimSpace(cwd); cwd != "" {
@@ -408,7 +322,6 @@ func displayPath(cwd string, p string) string {
 	return "…/" + strings.Join(segments[len(segments)-displayPathTailSegments:], "/")
 }
 
-// sayMeasure is the narrow prose wrap width for compact secondary text.
 func sayMeasure(width int) int {
 	measure := width - 4
 	if measure > 74 {
@@ -420,15 +333,8 @@ func sayMeasure(width int) int {
 	return measure
 }
 
-// assistantMeasureCap bounds assistant PROSE to a readable line length on wide
-// terminals — long measures hurt readability past the ~90-100 col sweet spot.
-// Looser than sayMeasure's 74 (this is the main answer); tables and code blocks
-// still use the full chat width (the separate tableMeasure arg).
 const assistantMeasureCap = 96
 
-// assistantMeasure is the main answer prose wrap width: the chat width, capped at
-// assistantMeasureCap, with a 16-col floor. Left-aligned (the cap just shortens
-// lines; it does not center).
 func assistantMeasure(width int) int {
 	measure := width
 	if measure > assistantMeasureCap {
@@ -440,11 +346,6 @@ func assistantMeasure(width int) int {
 	return measure
 }
 
-// wrapPlainText word-wraps unstyled text to the measure, preserving explicit
-// newlines AND each line's leading indentation (wrapped continuations keep the
-// same indent), so code blocks and aligned lists in assistant answers survive.
-// Words longer than the available measure are hard-split so no emitted line
-// can exceed it.
 func wrapPlainText(text string, measure int) []string {
 	if measure < 1 {
 		measure = 1
@@ -456,19 +357,11 @@ func wrapPlainText(text string, measure int) []string {
 			continue
 		}
 		body := strings.TrimLeft(paragraph, " \t")
-		// Tabs render unpredictably across terminals; a fixed 4-cell indent
-		// keeps the width math exact (same policy as the tool cards).
 		indent := strings.ReplaceAll(paragraph[:len(paragraph)-len(body)], "\t", "    ")
 		if len(indent) >= measure {
 			indent = strings.Repeat(" ", measure/2)
 		}
 		available := measure - len(indent)
-		// Preformatted: a body with an internal run of >=2 spaces is aligned
-		// content (columns, a table, indented code) where word-wrapping via
-		// strings.Fields would collapse the runs and destroy the alignment. Split it
-		// verbatim by display width instead, preserving every space. A line that
-		// already fits returns unchanged. Leading indent (handled above) and
-		// explicit newlines (the outer split) are unaffected.
 		if strings.Contains(body, "  ") {
 			for _, segment := range splitPreservingWidth(body, available) {
 				out = append(out, indent+segment)
@@ -503,16 +396,12 @@ func wrapPlainText(text string, measure int) []string {
 	return out
 }
 
-// splitAtWidth cuts text at the largest rune boundary whose display width
-// fits the measure. CJK and emoji runes are double-width, so slicing by rune
-// count would either panic or emit lines up to twice the measure.
 func splitAtWidth(text string, measure int) (string, string) {
 	used := 0
 	for index, glyph := range text {
 		glyphWidth := lipgloss.Width(string(glyph))
 		if used+glyphWidth > measure {
 			if index == 0 {
-				// A single glyph wider than the measure still has to go somewhere.
 				_, size := utf8.DecodeRuneInString(text)
 				return text[:size], text[size:]
 			}
@@ -523,10 +412,6 @@ func splitAtWidth(text string, measure int) (string, string) {
 	return text, ""
 }
 
-// splitPreservingWidth breaks text into segments that each fit the measure in
-// display width, preserving ALL characters (whitespace included) — the verbatim
-// counterpart to the word-wrapper, used for aligned/columnar lines so their
-// column spacing survives. A line that already fits returns a single segment.
 func splitPreservingWidth(text string, measure int) []string {
 	if measure < 1 {
 		measure = 1
@@ -535,8 +420,6 @@ func splitPreservingWidth(text string, measure int) []string {
 	for lipgloss.Width(text) > measure {
 		head, tail := splitAtWidth(text, measure)
 		if head == "" {
-			// splitAtWidth always advances by >=1 rune for measure>=1; the guard
-			// just keeps a degenerate input from spinning.
 			break
 		}
 		segments = append(segments, head)
@@ -549,9 +432,6 @@ func renderUserRow(row transcriptRow, width int) string {
 	contentWidth := userPromptContentWidth(width)
 	wrapped := wrapPlainText(row.text, maxInt(1, contentWidth))
 	lines := make([]string, 0, len(wrapped)+2)
-	// A single plain blank line delimits the turn — no full-width painted band.
-	// The ▌ accent gutter alone marks it as the user's, matching the clean
-	// reference agents instead of a heavy chat bubble.
 	lines = append(lines, "")
 	if attachment := renderUserAttachmentSummary(row.attachments); attachment != "" {
 		lines = append(lines, renderUserPromptStyledLine(qgTheme.muted.Render(attachment), contentWidth))
@@ -608,15 +488,9 @@ func renderUserPromptStyledLine(styledText string, contentWidth int) string {
 	return qgTheme.userPrompt.Render("▌") + "  " + fitted
 }
 
-// renderAssistantRow draws final answers as plain response text plus completion
-// metadata; a non-final assistant row (e.g. a rehydrated inline notice) renders
-// as interim-style prose.
 func renderAssistantRow(row transcriptRow, width int) string {
 	tableMeasure := width
 	if !row.final {
-		// Interim prose is the agent's connective narration ("Now the stylesheet.").
-		// Render it as plain prose so the transcript doesn't grow a separate
-		// activity rail beside the tool rows.
 		narr := renderAssistantMarkdownText(row.text, assistantMeasure(width), tableMeasure, true)
 		out := make([]string, 0, len(narr))
 		for _, line := range narr {
@@ -625,7 +499,6 @@ func renderAssistantRow(row transcriptRow, width int) string {
 		}
 		return strings.Join(out, "\n")
 	}
-	// Committed final answer: highlighting runs here (once, behind the render cache).
 	lines := renderAssistantMarkdownText(row.text, assistantMeasure(width), tableMeasure, true)
 	for index := range lines {
 		lines[index] = styleAssistantMarkdownLine(lines[index], qgTheme.ink)
@@ -637,15 +510,9 @@ func renderAssistantRow(row transcriptRow, width int) string {
 }
 
 func renderReasoningRow(row transcriptRow, width int) string {
-	// Committed rows live in the scrollable history, so show the whole body (no cap).
 	return renderReasoningBlock(row.text, row.expanded, width, false, row.turnElapsed, 0)
 }
 
-// renderReasoningBlock renders a reasoning ("Thinking…") block. When expanded and
-// maxBodyLines > 0, the body is capped to the LATEST maxBodyLines (with a faint
-// "… N earlier" marker), so a live thought stays ~half-screen and its clickable
-// toggle header stays on-screen instead of filling the terminal. maxBodyLines = 0
-// shows the whole body.
 func renderReasoningBlock(text string, expanded bool, width int, running bool, elapsed time.Duration, maxBodyLines int) string {
 	text = strings.TrimSpace(text)
 	if strings.TrimSpace(text) == "" {
@@ -668,15 +535,12 @@ func renderReasoningBlock(text string, expanded bool, width int, running bool, e
 	return strings.Join(lines, "\n")
 }
 
-// reasoningHiddenMarker is the faint line shown in place of capped reasoning body
-// lines; the display and selectable paths share it so they stay line-aligned.
 func reasoningHiddenMarker(hidden int) string {
 	return qgTheme.faint.Render(fmt.Sprintf("… %d linhas anteriores · Ctrl+O para tudo", hidden))
 }
 
 func renderReasoningBodyLines(text string, width int) []string {
 	measure := maxInt(16, sayMeasure(width)-2)
-	// Reasoning bodies can stream and rarely carry code: keep them plain.
 	return renderAssistantMarkdownText(strings.TrimSpace(text), measure, measure, false)
 }
 
@@ -711,22 +575,12 @@ func formatElapsedSeconds(elapsed time.Duration) string {
 	return fmt.Sprintf("%.1fs", elapsed.Seconds())
 }
 
-// longTurnBookend is the floor a turn must cross to earn a "worked for …"
-// terminator. Short turns get none — the next user prompt is the separator,
-// matching the clean reference agents — so trivial replies stay uncluttered.
 const longTurnBookend = 60 * time.Second
 
-// doneLine is the faint bookend for a long successful turn ("worked for 1m 5s").
-// It carries no tool count (the tool cards above already show that) and never
-// marks errors (the bordered error note already signals failure).
 func doneLine(row transcriptRow) string {
 	return qgTheme.faint.Render("durou " + formatElapsedSeconds(row.turnElapsed))
 }
 
-// renderSystemNote draws a system notice as plain, lightly-marked lines — not a
-// heavy box. A run cancellation reads amber ("stopped"); every other notice is
-// calm muted info. Multi-line notices keep the marker on the first line and
-// indent the continuation so the block still reads as one note.
 func renderSystemNote(text string, width int) string {
 	trimmed := strings.TrimSpace(text)
 	marker, style := qgTheme.faint.Render("·"), qgTheme.muted
@@ -738,16 +592,13 @@ func renderSystemNote(text string, width int) string {
 	for i, line := range srcLines {
 		prefix := marker + " "
 		if i > 0 {
-			prefix = "  " // continuation lines align under the first word
+			prefix = "  "
 		}
 		out = append(out, fitStyledLine(prefix+style.Render(line), width))
 	}
 	return strings.Join(out, "\n")
 }
 
-// renderPeerMessageRow keeps accepted cross-session input lightweight while
-// making its origin distinct from direct user input. The body aligns beneath
-// the dimmed source label, matching the visual rhythm of other agent messages.
 func renderPeerMessageRow(text string, width int) string {
 	header, body, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	lines := []string{fitStyledLine(qgTheme.faint.Render("› "+header), width)}
@@ -760,8 +611,6 @@ func renderPeerMessageRow(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// isCancellationNotice reports whether a system notice is the run-cancelled
-// marker (single line, written by the cancel path), so it renders amber.
 func isCancellationNotice(text string) bool {
 	t := strings.ToLower(strings.TrimSpace(text))
 	return !strings.Contains(t, "\n") && strings.HasPrefix(t, "run cancelled")
@@ -781,8 +630,6 @@ func renderCommandCardRow(text string, width int) string {
 		case trimmed == "":
 			lines = append(lines, "")
 		case isCommandCardStatusLine(trimmed):
-			// "status: info" and the like are structural noise — the card border
-			// and title already convey state; only surface a non-ok status.
 			if styled := styledCommandCardStatus(trimmed); styled != "" {
 				lines = append(lines, styled)
 			}
@@ -791,23 +638,14 @@ func renderCommandCardRow(text string, width int) string {
 		case isCommandCardHintLine(trimmed):
 			lines = append(lines, qgTheme.faint.Render(line))
 		case isIndentedCommandCardRow(line):
-			// A content row (indented): a "/cmd … - description" gets two-tone
-			// styling (bright name, muted description); a "key  value" field or a
-			// "- bullet" keeps the value readable rather than dim grey.
 			lines = append(lines, styleCommandCardContentRow(line))
 		default:
-			// A non-indented, non-empty line is a group header (Model, Session…).
 			lines = append(lines, qgTheme.accent.Bold(true).Render(line))
 		}
 	}
 	return styledBlockFillTitle(width, title, lines, qgTheme.accent, lipgloss.NewStyle())
 }
 
-// renderPlanCardRow renders the plan-step detail card with a deliberately
-// minimal look: a dim grey border (not the loud lime command-card border), a
-// calm status-tinted title, and soft group headers instead of bright accent
-// ones. The payload structure is identical to a command card, so it reuses the
-// same line classification — only the colours differ.
 func renderPlanCardRow(text string, width int) string {
 	raw := strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n")
 	if len(raw) == 0 {
@@ -822,24 +660,17 @@ func renderPlanCardRow(text string, width int) string {
 		case trimmed == "":
 			lines = append(lines, "")
 		case isCommandCardStatusLine(trimmed):
-			// The border + title already convey state; drop the structural
-			// "status: …" line entirely for the minimal card.
 		case isCommandCardHintLine(trimmed):
 			lines = append(lines, qgTheme.faint.Render(line))
 		case isIndentedCommandCardRow(line):
 			lines = append(lines, styleCommandCardContentRow(line))
 		default:
-			// A section group header (What we did / Files changed …): soft grey,
-			// not the loud lime accent the command cards use.
 			lines = append(lines, qgTheme.muted.Bold(true).Render(line))
 		}
 	}
 	return styledBlockFillTitleStyled(width, title, lines, qgTheme.faintest, lipgloss.NewStyle(), planCardTitleStyle(title))
 }
 
-// planCardTitleStyle tints the plan card's title by the step state encoded in its
-// suffix (· done / · failed / · in progress / · up next), staying calm: success
-// green, failure red, otherwise plain ink/faint — no loud lime.
 func planCardTitleStyle(title string) lipgloss.Style {
 	switch {
 	case strings.HasSuffix(title, "· done"):
@@ -848,50 +679,35 @@ func planCardTitleStyle(title string) lipgloss.Style {
 		return qgTheme.red
 	case strings.HasSuffix(title, "· in progress"):
 		return qgTheme.ink
-	default: // · up next (pending)
+	default:
 		return qgTheme.faint
 	}
 }
 
-// isIndentedCommandCardRow reports whether a line is an indented content row
-// (a command, field, or bullet) rather than a group header.
 func isIndentedCommandCardRow(line string) bool {
 	return strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")
 }
 
-// styleCommandCardContentRow two-tones an indented content row. A command row
-// ("  /name [args] - description") renders the "/name [args]" half in bright ink
-// and the description in muted; a plain field/bullet row keeps the leading
-// marker bright and the rest readable. Indentation is preserved.
 func styleCommandCardContentRow(line string) string {
 	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 	body := strings.TrimLeft(line, " \t")
 
-	// "/cmd … - description": split on the FIRST " - " so the command (and its
-	// arg/alias syntax) stays bright and the prose dims.
 	if strings.HasPrefix(body, "/") {
 		if name, desc, ok := strings.Cut(body, " - "); ok {
 			return indent + qgTheme.ink.Bold(true).Render(name) + qgTheme.muted.Render(" — "+desc)
 		}
 		return indent + qgTheme.ink.Bold(true).Render(body)
 	}
-	// "- bullet" list item: keep it readable (not dim grey).
 	if strings.HasPrefix(body, "- ") {
 		return indent + qgTheme.ink.Render(body)
 	}
-	// "key   value" field row: the value carries the information, so keep the
-	// whole row in readable ink rather than the old faint grey.
 	return indent + qgTheme.ink.Render(body)
 }
 
-// isCommandCardStatusLine reports whether trimmed is a "status: <state>" line.
 func isCommandCardStatusLine(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "status: ")
 }
 
-// styledCommandCardStatus returns a styled status line for a non-ok/non-info
-// state (warning/blocked surface in their tint), or "" to drop a neutral
-// "status: ok"/"status: info" entirely.
 func styledCommandCardStatus(trimmed string) string {
 	state := strings.TrimSpace(strings.TrimPrefix(trimmed, "status:"))
 	switch state {
@@ -899,7 +715,7 @@ func styledCommandCardStatus(trimmed string) string {
 		return qgTheme.amber.Render(trimmed)
 	case "blocked":
 		return qgTheme.red.Render(trimmed)
-	default: // ok, info — no signal worth the line
+	default:
 		return ""
 	}
 }
@@ -1071,11 +887,6 @@ func isDoctorResultHeading(value string) bool {
 
 func renderErrorRow(row transcriptRow, width int) string {
 	note := noteBox(row.text, width, qgTheme.cardErr, qgTheme.red)
-	// A recognized failure carries a next step. Render it just below the red box
-	// in the faint metadata style so it reads as guidance, not more error text
-	// (and to avoid nesting ANSI styles inside noteBox's per-line red wrap). It
-	// wraps like the note: the guidance is the actionable part, so cutting it
-	// with an ellipsis would hide the very instruction it exists to give.
 	if hint := strings.TrimSpace(row.hint); hint != "" {
 		for _, line := range wrapPlainText("→ "+hint, maxInt(1, width)) {
 			note += "\n" + qgTheme.faint.Render(line)
@@ -1084,10 +895,6 @@ func renderErrorRow(row transcriptRow, width int) string {
 	return note
 }
 
-// noteBox is the bordered one-note container behind system and error rows. The
-// text is word-wrapped to the box's inner width, so a long notice breaks over
-// several rows instead of being cut with an ellipsis and losing its tail:
-// explicit newlines are preserved and only a word wider than the box is split.
 func noteBox(text string, width int, borderStyle lipgloss.Style, textStyle lipgloss.Style) string {
 	inner := noteInnerWidth(width)
 	raw := strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n")
@@ -1100,9 +907,6 @@ func noteBox(text string, width int, borderStyle lipgloss.Style, textStyle lipgl
 	return styledBlock(width, lines, borderStyle)
 }
 
-// noteInnerWidth is the content width styledBlock gives a note: the full width
-// when the tiny tier drops the side borders, otherwise the width minus the four
-// border and padding cells. Wrapping to it keeps every row inside the box.
 func noteInnerWidth(width int) int {
 	if width < 4 {
 		width = 4
@@ -1121,10 +925,6 @@ func renderAskUserRow(row transcriptRow, width int) string {
 	return line
 }
 
-// renderPermissionRow draws the transcript record of a permission event. A
-// decided prompt and an auto-approved allow are skipped upstream, so this
-// sees: undecided prompts (one amber line + detail), manual decisions (the
-// spec's collapsed one-liner), and denials.
 func renderPermissionRow(row transcriptRow, width int) string {
 	event := row.permission
 	if event == nil {
@@ -1191,8 +991,6 @@ func renderPermissionRow(row transcriptRow, width int) string {
 			if lipgloss.Width(head+"  "+scopeText) <= width {
 				lines[0] += "  " + qgTheme.muted.Render(scopeText)
 			} else {
-				// The disclosure stays on its own line; the scope value
-				// wraps instead of being cut.
 				for _, wrapped := range wrapPlainText(scopeText, maxInt(1, width-2)) {
 					lines = append(lines, "  "+qgTheme.muted.Render(wrapped))
 				}
@@ -1209,8 +1007,6 @@ func renderPermissionRow(row transcriptRow, width int) string {
 	}
 }
 
-// wrapDetailBlock wraps a metadata detail blob to the terminal and indents it
-// two cells, so no permission/ask row can emit a line wider than the frame.
 func wrapDetailBlock(detail string, width int) string {
 	lines := wrapPlainText(detail, maxInt(16, width-2))
 	for index := range lines {
@@ -1219,21 +1015,11 @@ func wrapDetailBlock(detail string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderFocusedPermissionPrompt draws the modal permission card and reports the
-// card-relative Y offset of each option line (in permissionOptions order) so the
-// caller can register those lines as clickable.
 func renderFocusedPermissionPrompt(request agent.PermissionRequest, cursor int, typing bool, feedback string, width int) (string, []int) {
 	name := strings.TrimSpace(request.ToolName)
 	if name == "" {
 		name = "tool"
 	}
-	// The card body carries no background fill, matching every other prompt card
-	// (ask_user, spec review, plan) — see the lipgloss.NewStyle() fills below. The
-	// permission card used to tint its whole body with permBg, an amber-family
-	// wash that reads as a warm slab on cool themes (e.g. a brown-yellow box over
-	// dracula's purples) and made it the one outlier. The amber PERMISSION badge
-	// and the amber-mixed border still carry the "this is a permission gate"
-	// signal; the body no longer clashes with the surrounding theme.
 	fill := func(style lipgloss.Style) lipgloss.Style { return style }
 
 	top := qgTheme.permBadge.Render(" PERMISSÃO ")
@@ -1257,25 +1043,16 @@ func renderFocusedPermissionPrompt(request agent.PermissionRequest, cursor int, 
 			lines = append(lines, fill(qgTheme.muted).Render(line))
 		}
 	}
-	// Surface exactly what the grant covers (file/dir/host) so "always" is a
-	// clear, bounded choice rather than a blind tool-wide yes.
 	if scope := strings.TrimSpace(request.Scope); scope != "" {
 		lines = append(lines, fill(qgTheme.muted).Render(permissionScopeLine(request, scope)))
 	}
 
 	lines = append(lines, "")
 
-	// The approved prefix is shown once above the options so a narrow card
-	// never has to choose between the disclosure and the command: the short
-	// fixed labels carry the warning and the full command stays intact on
-	// its own line(s).
 	if request.PrefixApprovalEscalates && len(request.CommandPrefix) > 0 {
 		lines = append(lines, prefixCommandLines(request, prefixAvailWidth(width))...)
 	}
 
-	// Feedback mode: the option list is replaced by a free-text field, like the
-	// ask_user "type your own answer" surface. What is typed is sent to the model
-	// as the denial reason, so it reads the instruction and adjusts.
 	if typing {
 		lines = append(lines, fill(qgTheme.muted).Render("Diga ao QG como fazer:"))
 		lines = append(lines, qgTheme.userPrompt.Render("❯ ")+fill(qgTheme.ink).Render(feedback)+fill(qgTheme.accent).Render("▌"))
@@ -1284,11 +1061,6 @@ func renderFocusedPermissionPrompt(request agent.PermissionRequest, cursor int, 
 		return styledBlockFill(width, lines, qgTheme.permBorder, qgTheme.permBg), nil
 	}
 
-	// Each option is its own line so a click anywhere on that row selects it (no
-	// per-column hit-testing). The highlighted row gets a ▸ marker and a reverse
-	// label; the rest stay quiet. styledBlockFill prepends exactly one top-border
-	// line, so an option at content index i renders at card line i+1 — the offset
-	// returned for click registration.
 	options := permissionOptions(request)
 	cursor = clampPermissionCursor(cursor, request)
 	offsets := make([]int, len(options))
@@ -1297,14 +1069,6 @@ func renderFocusedPermissionPrompt(request agent.PermissionRequest, cursor int, 
 		hotkey := fill(qgTheme.faint).Render(" [" + option.hotkey + "]")
 		optionLabel := permissionOptionLabel(option, request)
 		if index == cursor {
-			// onSel, not badge. qgTheme.badge is the brand chip (" 0 ", " ASK ",
-			// " SPEC REVIEW ") — a full-brightness accent fill meant for short
-			// labels. Using it for a selected ROW painted a bright accent slab
-			// across the permission card, fighting the card's amber warning palette
-			// and ignoring the card tint every other line composes onto. selBg is
-			// the tint tuned for exactly this job ("separates from the panel while
-			// ink label contrast stays ~9.4:1"), and onSel is what every other
-			// selectable list in the TUI uses for its highlighted row.
 			marker := fill(qgTheme.accent).Render("▸ ")
 			label := qgTheme.onSel(qgTheme.ink).Bold(true).Render(" " + optionLabel + " ")
 			lines = append(lines, marker+label+hotkey)
@@ -1412,8 +1176,6 @@ func permissionOptionLabel(option permissionOption, request agent.PermissionRequ
 	}
 }
 
-// prefixAvailWidth is the cell budget each card content line is fitted to:
-// the full width on tiny cards, minus the border padding elsewhere.
 func prefixAvailWidth(width int) int {
 	if widthTier(width) == tierTiny {
 		return maxInt(1, width)
@@ -1421,10 +1183,6 @@ func prefixAvailWidth(width int) int {
 	return maxInt(1, width-4)
 }
 
-// prefixCommandLines renders the approved command once above the prefix
-// options. A single line when it fits; otherwise the label takes its own
-// line and the command wraps by word (a token longer than the line breaks by
-// cell), so the command is never truncated.
 func prefixCommandLines(request agent.PermissionRequest, avail int) []string {
 	cmd := "`" + strings.Join(request.CommandPrefix, " ") + "`"
 	if lipgloss.Width("prefixo de comando: "+cmd) <= avail {
@@ -1444,18 +1202,11 @@ func permissionEventScopeLabel(event *agent.PermissionEvent) string {
 	return "escopo"
 }
 
-// renderAskUserQuestionnaire draws the ask-user prompt that replaces the composer
-// box: a tab row (one per question + a trailing Confirm tab for multi-question
-// prompts), the active question's picker or free-text field, and a key-hint footer.
-// `input` is the live composer value, echoed in free-text mode.
 func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width int) string {
 	questions := prompt.request.Questions
 	if len(questions) == 0 {
 		return styledBlockFill(width, []string{qgTheme.badge.Render(" ASK ")}, qgTheme.lineStrong, lipgloss.NewStyle())
 	}
-	// The questionnaire replaces the composer, so it paints on the terminal canvas
-	// (black) like the composer box — not a gray card. fill is an identity wrapper
-	// so existing fill(style) call sites render bare foregrounds on that canvas.
 	fill := func(style lipgloss.Style) lipgloss.Style { return style }
 	confirm := len(questions)
 	active := prompt.active
@@ -1470,8 +1221,6 @@ func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width
 	var lines []string
 	lines = append(lines, renderAskUserWaitingState(strings.TrimSpace(prompt.request.Header), width, fill))
 
-	// Tab row (only for multi-question prompts): each question's short title + a
-	// trailing Confirm tab; the active tab is a lime badge, answered ones get a ✓.
 	if multi {
 		tabs := make([]string, 0, len(questions)+1)
 		for index, question := range questions {
@@ -1493,7 +1242,6 @@ func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width
 		lines = append(lines, strings.Join(tabs, " "))
 	}
 
-	// Confirm tab: a review of the collected answers.
 	if active == confirm {
 		lines = append(lines, "")
 		lines = append(lines, fill(qgTheme.ink).Render("Revise e envie:"))
@@ -1516,9 +1264,6 @@ func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width
 	lines = append(lines, fill(qgTheme.ink).Render(question.Question))
 
 	if len(question.Options) > 0 && !state.typing {
-		// Picker: numbered options (with optional descriptions) + a trailing "type
-		// your own" entry; the highlighted row gets a lime ▸ marker and a badge label,
-		// the recommended option is tagged inline.
 		selectable := askUserSelectableCount(question)
 		cursor := clampAskUserCursor(state.cursor, selectable)
 		for index, option := range question.Options {
@@ -1550,7 +1295,6 @@ func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width
 		return styledBlockFill(width, lines, qgTheme.lineStrong, lipgloss.NewStyle())
 	}
 
-	// Free-text mode: the typed answer is echoed here (this region IS the input now).
 	if question.MultiSelect && len(question.Options) > 0 {
 		lines = append(lines, fill(qgTheme.muted).Render("sugestões: "+strings.Join(question.Options, ", ")))
 	}
@@ -1566,10 +1310,6 @@ func renderAskUserQuestionnaire(prompt pendingAskUserPrompt, input string, width
 	return styledBlockFill(width, lines, qgTheme.lineStrong, lipgloss.NewStyle())
 }
 
-// renderAskUserWaitingState makes the paused handoff explicit inside the prompt
-// that owns the keyboard. It is intentionally steady: this is user-blocked work,
-// not background progress, so a spinner would imply QG can advance without an
-// answer. The state label wins over the optional title on narrow terminals.
 func renderAskUserWaitingState(title string, width int, fill func(lipgloss.Style) lipgloss.Style) string {
 	state := qgTheme.accent.Render("●") + " " + fill(qgTheme.faint).Render("aguardando sua resposta")
 	available := maxInt(1, width-4)
@@ -1583,16 +1323,8 @@ func renderAskUserWaitingState(title string, width int, fill func(lipgloss.Style
 	return fitStyledLine(state, available)
 }
 
-// --- Tool cards -------------------------------------------------------------
-
-// cardBodyMaxLines caps every card body; hidden lines collapse into a
-// "… N more lines" trailer.
 const cardBodyMaxLines = 16
 
-// cardBody is what a result-shape renderer hands back: body lines, an
-// optional footer embedded in the bottom border, optional extra head metadata
-// (e.g. a read's line range), and whether the rendered body exposes an
-// expand/collapse interaction.
 type cardBody struct {
 	lines     []string
 	footer    string
@@ -1600,18 +1332,12 @@ type cardBody struct {
 	canToggle bool
 }
 
-// renderRunningToolCard draws the head-only card for a tool call that has no
-// result yet: spinner glyph while ITS run is live, a static placeholder for
-// orphans (cancelled/errored turns, rehydrated history) — keying off the
-// global pending flag alone would re-animate dead cards on every later run.
 func (m model) renderRunningToolCard(row transcriptRow, width int, rc rowContext, opts cardRenderOptions) string {
 	glyph := qgTheme.faintest.Render("…")
 	active := m.pending && row.runID != 0 && row.runID == m.activeRunID
 	if active {
 		glyph = qgTheme.accent.Render("›")
 	}
-	// The call row carries its own argHints; rc.hints/args only matter for
-	// result rows, whose detail is the tool output.
 	hint := strings.TrimSpace(row.detail)
 	if hint == "" {
 		hint = rc.hints[rcKey(row.runID, row.id)]
@@ -1620,8 +1346,6 @@ func (m model) renderRunningToolCard(row transcriptRow, width int, rc rowContext
 	if arg == "" {
 		arg = rc.args[rcKey(row.runID, row.id)]
 	}
-	// Running cards keep the normal name color; the static accent marker identifies
-	// the active operation while the turn-level status owns animation.
 	head := toolCardHead(toolRowName(row), hint, arg, "", "", "", true, qgTheme.ink, rc.auto[rcKey(row.runID, row.id)], width, opts)
 	if active {
 		return renderLeftRuleCard(width, []string{glyph + " " + head}, qgTheme.cardRun)
@@ -1636,8 +1360,6 @@ func renderToolResultCard(row transcriptRow, width int, rc rowContext, opts card
 	nameStyle := qgTheme.green
 	borderStyle := qgTheme.line
 	if opts.fileSelected {
-		// The selected FILES row's edit card: accent border, same as the
-		// sidebar's ▸ marker, so click → highlight reads as one gesture.
 		borderStyle = qgTheme.accent
 	}
 	if failed {
@@ -1652,20 +1374,10 @@ func renderToolResultCard(row transcriptRow, width int, rc rowContext, opts card
 		headTarget = ""
 		headArg = ""
 	}
-	// A successful call whose only output is a one-line confirmation ("Created
-	// examples/calc.go (45 bytes).", "Successfully created directory …") restates
-	// what the head already shows (action + target + status dot), so drop the body and let
-	// the card collapse to a single line — matching the reference agents' density.
-	// Only for clean OK results: errors and anything multi-line keep their body.
 	if !failed && opts.bodyCap > 0 && !toolCardAlwaysExpands(name) && looksLikeRedundantConfirmation(row.detail) {
 		head := toolCardHead(name, headTarget, headArg, "", row.detail, row.text, false, nameStyle, rc.auto[key], width, opts)
 		return toolCard(head, glyph, nil, "", borderStyle, width)
 	}
-	// Collapse long, noisy output (web-search/MCP/read dumps) by default so the
-	// transcript stays scannable; the model still received the full output. Click
-	// the card to expand (▸ → ▾) while it is live; collapsed rows flush to
-	// scrollback clean. Skipped for: the uncapped detailed view (opts.bodyCap==0),
-	// diff tools whose body must stay reviewable, and short output.
 	collapsedFooter := ""
 	if opts.bodyCap > 0 && !toolCardAlwaysExpands(name) && (failed || (!isExploreTool(name) && !isLocalControlTool(name))) {
 		collapsedFooter = collapsedToolFooter(row.detail)
@@ -1728,17 +1440,8 @@ func compactCount(value int) string {
 	return fmt.Sprintf("%.1fk", float64(value)/1000)
 }
 
-// confirmationVerbPattern matches a single-line success confirmation that only
-// restates the action + target: a leading verb ("Created", "Overwrote",
-// "Successfully created directory", "Wrote", "Deleted", …) optionally followed
-// by a path/detail. Kept deliberately narrow — anything it doesn't recognize
-// keeps its body, so the worst case is the status quo, never lost output.
 var confirmationVerbPattern = regexp.MustCompile(`(?i)^(successfully\s+\w+|created|overwrote|wrote|updated|edited|deleted|removed|renamed|moved|copied|appended)\b`)
 
-// looksLikeRedundantConfirmation reports whether a tool's output is a single
-// short line that merely confirms a mutation (so the card body would just echo
-// the head). Multi-line output, or anything not starting with a known
-// confirmation verb, is NOT redundant and keeps its body.
 func looksLikeRedundantConfirmation(detail string) bool {
 	trimmed := strings.TrimSpace(detail)
 	if trimmed == "" || strings.Contains(trimmed, "\n") {
@@ -1747,8 +1450,6 @@ func looksLikeRedundantConfirmation(detail string) bool {
 	return confirmationVerbPattern.MatchString(trimmed)
 }
 
-// toolCardAlwaysExpands reports tools whose body is a code diff that must stay
-// visible for review (mirrors the deeper flush cap intent) rather than collapse.
 func toolCardAlwaysExpands(name string) bool {
 	switch name {
 	case "edit_file", "apply_patch", "write_file":
@@ -1757,10 +1458,6 @@ func toolCardAlwaysExpands(name string) bool {
 	return false
 }
 
-// collapsedToolFooter summarizes the hidden output for a collapsed tool card, or
-// "" when the output is short enough to render inline. Only output longer than
-// the live body cap (the noisy "… N more lines" case, e.g. a web-search dump)
-// collapses by default.
 func collapsedToolFooter(detail string) string {
 	trimmed := strings.TrimRight(detail, "\n")
 	if strings.TrimSpace(trimmed) == "" {
@@ -1773,7 +1470,6 @@ func collapsedToolFooter(detail string) string {
 	return fmt.Sprintf("▸ %d linhas — clique para expandir", n)
 }
 
-// pluralNoun renders a count with a Portuguese noun, agreeing in number.
 func pluralNoun(n int, singular, plural string) string {
 	if n == 1 {
 		return "1 " + singular
@@ -1808,9 +1504,6 @@ func isLocalControlTool(name string) bool {
 	return false
 }
 
-// toolDisplayName is the human-facing label for a tool card head. Core tools use
-// action-oriented labels, and MCP tools are cleaned from "mcp_<server>_<tool>"
-// to "<tool>" (e.g. mcp_exa_web_search_exa → "web search").
 func toolDisplayName(name string) string {
 	switch name {
 	case "write_file":
@@ -1873,7 +1566,7 @@ func toolDisplayName(name string) string {
 	} else {
 		rest = ""
 	}
-	rest = strings.TrimSuffix(rest, "_"+server) // exa: web_search_exa → web_search
+	rest = strings.TrimSuffix(rest, "_"+server)
 	if rest == "" {
 		rest = server
 	}
@@ -2038,20 +1731,12 @@ func permissionToolDisplayName(name string) string {
 	return name
 }
 
-// toolCardHead composes the card head: user-facing action label,
-// middle-truncated target (hyperlinked when it names a file), the faintest arg
-// column, optional extra tag, and the auto marker. The status glyph is added by
-// toolCard so it leads the head text.
 func toolCardHead(name string, target string, arg string, headTag string, detail string, actionDetail string, running bool, nameStyle lipgloss.Style, auto bool, width int, opts cardRenderOptions) string {
-	// Color the action label by state (accent running / green done / red failed)
-	// so the head row reads at a glance, reinforcing the leading status glyph.
 	if actionDetail == "" {
 		actionDetail = detail
 	}
 	head := nameStyle.Bold(true).Render(toolCardActionLabel(name, actionDetail, running))
 	if target = singleLineToolHeadText(toolCardHeadTarget(name, target, detail)); target != "" {
-		// Show a shortened, workspace-relative path, but keep the hyperlink
-		// pointing at the original absolute path so the file still opens.
 		shown := target
 		if looksLikePath(target) {
 			shown = displayPath(opts.cwd, target)
@@ -2062,7 +1747,6 @@ func toolCardHead(name string, target string, arg string, headTag string, detail
 		}
 		head += " " + styled
 	}
-	// The arg column is the first thing the width tiers drop (below 100 cols).
 	if arg = singleLineToolHeadText(arg); arg != "" && widthTier(width) == tierFull {
 		head += "  " + qgTheme.toolArg.Render(truncateRunes(arg, maxInt(12, width/3)))
 	}
@@ -2073,7 +1757,7 @@ func toolCardHead(name string, target string, arg string, headTag string, detail
 			head += "  " + qgTheme.faint.Render(headTag)
 		}
 	}
-	_ = auto // the permission mode is shown in the composer divider; a per-card [auto] badge is redundant noise
+	_ = auto
 	return head
 }
 
@@ -2091,21 +1775,12 @@ func singleLineToolHeadText(text string) string {
 	return strings.Join(parts, " ")
 }
 
-// toolCard draws a compact completed-or-static tool block: the status glyph
-// leads the head row, body lines follow directly below, and an optional footer
-// closes the block. The one live card is rendered separately with a breathing
-// rail, so history remains visually quiet.
 func toolCard(head string, glyph string, body []string, footer string, _ lipgloss.Style, width int) string {
 	if width < 24 {
 		width = 24
 	}
 	innerWidth := width
 
-	// Head line: LEADING status glyph + head. Leading the row with the
-	// glyph (status dot / spinner running) puts state in the first cell the
-	// eye lands on, instead of right-aligning it to the far card edge. The glyph
-	// (and the space after it) is reserved out of the head's width budget so a long
-	// head truncates cleanly; the row is right-padded to the full card width.
 	glyphWidth := lipgloss.Width(glyph)
 	leading := ""
 	leadingWidth := 0
@@ -2134,7 +1809,6 @@ func toolCard(head string, glyph string, body []string, footer string, _ lipglos
 	return strings.Join(lines, "\n")
 }
 
-// toolCardBody delegates result-shape selection to the tool body registry.
 func toolCardBody(name string, hint string, arg string, detail string, width int, opts cardRenderOptions, failed bool) cardBody {
 	return defaultToolBodyRegistry.render(toolBodyRequest{
 		name:   name,
@@ -2147,8 +1821,6 @@ func toolCardBody(name string, hint string, arg string, detail string, width int
 	})
 }
 
-// capCardLines applies the body cap, appending the hidden-count trailer when
-// lines were dropped.
 func capCardLines(lines []string, cap int) []string {
 	if cap <= 0 || len(lines) <= cap {
 		return lines
@@ -2167,9 +1839,6 @@ func genericCardBody(detail string, opts cardRenderOptions) cardBody {
 	return cardBody{lines: capCardLines(lines, opts.bodyCap)}
 }
 
-// hunkHeaderPattern extracts the old/new ranges from a unified-diff hunk
-// header so the gutter can show real line numbers and distinguish hunk content
-// that happens to resemble a file header.
 var hunkHeaderPattern = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
 type diffHunkState struct {
@@ -2208,9 +1877,6 @@ func (state diffHunkState) active() bool {
 
 func (state *diffHunkState) consume(line string) {
 	if len(line) == 0 {
-		// Some producers omit the leading space on a blank context line. Treat
-		// that non-standard but harmless form exactly like normal context so the
-		// parser stays aligned with the hunk ranges.
 		state.oldRemaining--
 		state.newRemaining--
 		return
@@ -2298,8 +1964,6 @@ func diffCardBody(detail string, width int, opts cardRenderOptions) cardBody {
 	innerWidth := width
 	lines := []string{}
 
-	// The line-number gutter drops below 80 cols (the 60–79 tier). With it,
-	// gutter(4) + sign(3) + textBudget == innerWidth; without, sign(3) + text.
 	gutter := widthTier(width) >= tierMedium
 	gutterWidth := 0
 	if gutter {
@@ -2316,27 +1980,17 @@ func diffCardBody(detail string, width int, opts cardRenderOptions) cardBody {
 			lines = append(lines, qgTheme.diffMeta.Render("… "+pluralNoun(displayLine.hiddenContext, "linha inalterada", "linhas inalteradas")))
 			hunk.consumeContext(displayLine.hiddenContext)
 		case isDiffFileHeader(line) && !hunk.active():
-			// Path and counts live in the tool head row.
 		case strings.HasPrefix(line, "diff --git ") && !hunk.active():
-			// A subsequent file section is metadata, not context from the preceding
-			// hunk. Reset so its headers remain hidden until its next hunk starts.
 			hunk = diffHunkState{}
 		case strings.HasPrefix(line, "@@"):
 			if parsed, ok := parseDiffHunkHeader(line); ok {
 				hunk = parsed
 			}
-			// The line ranges drive the gutters below but do not compete with source
-			// content in a compact tool card.
 		case !hunk.active():
-			// The card head already carries the target path and change counts. Hide
-			// Git transport metadata so the viewer opens on the first useful hunk.
-			// Preserve unusual pre-hunk output as muted context rather than losing
-			// diagnostics from nonstandard diff-producing commands.
 			if !isDiffViewerPreamble(line) {
 				lines = append(lines, qgTheme.diffMeta.Render(truncateRunes(line, innerWidth)))
 			}
 		case strings.HasPrefix(line, `\`):
-			// "\ No newline at end of file" has no source-line position.
 			lines = append(lines, qgTheme.diffMeta.Render(truncateRunes(line, innerWidth)))
 		case strings.HasPrefix(line, "+"):
 			if styled, ok := highlightedLines[displayLine.rawIndex]; ok {
@@ -2348,11 +2002,6 @@ func diffCardBody(detail string, width int, opts cardRenderOptions) cardBody {
 			hunk.newLine++
 			hunk.consume(line)
 		case strings.HasPrefix(line, "-"):
-			// Isolated 1:1 replacement (one "-" immediately followed by one "+"):
-			// highlight only the changed span on each side so a one-token edit reads
-			// instantly. When a lexer is available the syntax-highlighter carries
-			// that same word span; unknown paths retain the established plain-text
-			// word-diff fallback.
 			if styled, ok := highlightedLines[displayLine.rawIndex]; ok {
 				lines = append(lines, diffBodyStyledLine(hunk.oldLine, "−", styled, false, textBudget, gutter))
 				hunk.oldLine++
@@ -2367,7 +2016,7 @@ func diffCardBody(detail string, width int, opts cardRenderOptions) cardBody {
 					hunk.newLine++
 					hunk.consume(line)
 					hunk.consume(rawLines[displayLine.rawIndex+1])
-					i++ // consume the paired "+"
+					i++
 					continue
 				}
 			}
@@ -2426,10 +2075,6 @@ func (budget *diffHighlightBudget) reserve(lines int, bytes int) bool {
 	return true
 }
 
-// highlightedDiffLines lexes each unified-diff hunk as one source unit. This
-// preserves lexer state through multiline comments, strings, and declarations,
-// while still returning independently renderable rows. Large diffs fall back to
-// the regular viewer so expanding a tool card remains responsive.
 func highlightedDiffLines(rawLines []string, meta diffMetadata) map[int]string {
 	highlighted := make(map[int]string)
 	budget := diffHighlightBudget{}
@@ -2565,9 +2210,6 @@ func diffHunkWordSpans(rawLines []string, rawStart int, contentIndexes map[int]i
 	return spans
 }
 
-// diffBodyLine paints one changed row: optional gutter number, sign column,
-// and text padded to the full budget, all on the add/del tint so the row
-// reads as one solid band edge to edge.
 func diffBodyLine(number int, sign string, text string, added bool, textBudget int, gutter bool) string {
 	if pad := textBudget - lipgloss.Width(text); pad > 0 {
 		text += strings.Repeat(" ", pad)
@@ -2622,26 +2264,19 @@ func isDiffDelContent(s string) bool {
 	return strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--- ")
 }
 
-// isIsolatedReplacement reports whether rawLines[i] (already a deleted content
-// line) is a single delete immediately followed by a single add — a 1:1 swap
-// where an intra-line word diff is meaningful. It rejects multi-line delete or
-// add blocks (where pairing would be wrong).
 func isIsolatedReplacement(rawLines []string, i int) bool {
 	if i+1 >= len(rawLines) || !isDiffAddContent(rawLines[i+1]) {
 		return false
 	}
 	if i > 0 && isDiffDelContent(rawLines[i-1]) {
-		return false // part of a multi-line delete block
+		return false
 	}
 	if i+2 < len(rawLines) && isDiffAddContent(rawLines[i+2]) {
-		return false // part of a multi-line add block
+		return false
 	}
 	return true
 }
 
-// changedSpan returns the rune index p where a and b first diverge, plus the
-// exclusive ends in a and b after the common suffix. The changed middle is
-// a[p:aEnd] / b[p:bEnd]; equal strings yield p==aEnd==bEnd.
 func changedSpan(a, b []rune) (p, aEnd, bEnd int) {
 	n := minInt(len(a), len(b))
 	for p < n && a[p] == b[p] {
@@ -2654,10 +2289,6 @@ func changedSpan(a, b []rune) (p, aEnd, bEnd int) {
 	return p, len(a) - s, len(b) - s
 }
 
-// renderWordDiffPair renders a deleted/added pair with only the changed span
-// highlighted. ok is false (caller falls back to whole-line tinting) when the
-// change covers more than 60% of the longer line — a near-rewrite, where
-// per-word highlighting is just noise.
 func renderWordDiffPair(oldLine, newLine int, delText, addText string, textBudget int, gutter bool) (string, string, bool) {
 	del := []rune(delText)
 	add := []rune(addText)
@@ -2672,8 +2303,6 @@ func renderWordDiffPair(oldLine, newLine int, delText, addText string, textBudge
 	return delRow, addRow, true
 }
 
-// diffBodyLineSpanned is diffBodyLine with the [spanStart,spanEnd) rune range of
-// text painted on the brighter changed-span bg.
 func diffBodyLineSpanned(number int, sign string, text []rune, added bool, spanStart, spanEnd, textBudget int, gutter bool) string {
 	if spanStart < 0 {
 		spanStart = 0
@@ -2925,7 +2554,6 @@ func execCommandCardBody(command string, detail string, width int, opts cardRend
 		case strings.HasPrefix(line, "exit_code: "):
 			code := strings.TrimPrefix(line, "exit_code: ")
 			if code == "0" {
-				// Successful completion is already visible from the green status dot.
 			} else if interrupted {
 				footer = qgTheme.green.Render("interrompido")
 			} else {
@@ -2998,10 +2626,6 @@ func truncateDisplayWidth(text string, budget int) string {
 	return head + "…"
 }
 
-// renderSessionsCards draws the /resume list as stacked cards: id (accent) +
-// age (faint) on the top row, title (ink), then the meta line (faint with
-// faintest dots). Records arrive as sessionsCardFieldSep-joined fields; a
-// record without separators is a plain trailing hint.
 func renderSessionsCards(payload string, width int) string {
 	blocks := []string{}
 	for _, record := range strings.Split(payload, "\n") {
@@ -3027,7 +2651,6 @@ func renderSessionsCards(payload string, width int) string {
 	return strings.Join(blocks, "\n")
 }
 
-// grepMatchPattern matches the grep tool's "path:line: text" content rows.
 var grepMatchPattern = regexp.MustCompile(`^(.+?:\d+):\s?(.*)$`)
 
 func grepCardBody(detail string, width int, opts cardRenderOptions) cardBody {
@@ -3039,7 +2662,6 @@ func grepCardBody(detail string, width int, opts cardRenderOptions) cardBody {
 		if match := grepMatchPattern.FindStringSubmatch(line); match != nil {
 			matches++
 			location := qgTheme.grepLoc.Render(match[1])
-			// match[1] is "path:line" — link the file so a hit is one click away.
 			if path, _, ok := strings.Cut(match[1], ":"); ok && path != "" {
 				location = hyperlink(fileURL(opts.cwd, path), location)
 			}

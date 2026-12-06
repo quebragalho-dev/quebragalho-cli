@@ -5,7 +5,6 @@ import (
 	"testing"
 )
 
-// Table test: every (phase x event) fixes which turn transitions are legal.
 func TestTurnPhaseTableAllCombinations(t *testing.T) {
 	allPhases := []TurnPhase{TurnIdle, TurnRunning, TurnRetryWait, TurnDraining, TurnExiting}
 	allEvents := []TurnEvent{TurnEvBegin, TurnEvRetryWait, TurnEvRetryClear, TurnEvText, TurnEvCancel, TurnEvResponse, TurnEvLateResponse, TurnEvSendNow, TurnEvQuit}
@@ -24,7 +23,6 @@ func TestTurnPhaseTableAllCombinations(t *testing.T) {
 			}
 		}
 	}
-	// String() must name every phase/event (padrão item 1).
 	for _, p := range allPhases {
 		if p.String() == "unknown" {
 			t.Errorf("phase %d has no String", int(p))
@@ -37,10 +35,6 @@ func TestTurnPhaseTableAllCombinations(t *testing.T) {
 	}
 }
 
-// Invariant walk: begin -> retryWait -> text -> cancel -> lateResponse ->
-// sendNow -> quit. After each step the fields must map to a valid phase and
-// never to an impossible mix (retryWait without run, clear without run,
-// pending/activeRunID out of sync).
 func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 	m := newModel(context.Background(), Options{})
 	if got := m.turnPhase(); got != TurnIdle {
@@ -50,7 +44,6 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("initial state must be valid")
 	}
 
-	// begin
 	_, cancel := context.WithCancel(context.Background())
 	m = m.beginRun(cancel)
 	if got := m.turnPhase(); got != TurnRunning {
@@ -63,7 +56,6 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatalf("retryWait should be legal in running: %v", err)
 	}
 
-	// retryWait
 	m.retryWait = &retryWaitState{attempt: 1, max: 5, summary: "x"}
 	if got := m.turnPhase(); got != TurnRetryWait {
 		t.Fatalf("after retryWait phase=%s want retryWait", got)
@@ -72,7 +64,6 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("retryWait with active run must be valid")
 	}
 
-	// texto: streaming text does not clear the retry wait.
 	if err := m.checkTurnEvent(TurnEvText); err != nil {
 		t.Fatalf("text should be legal in retryWait: %v", err)
 	}
@@ -83,7 +74,6 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("after text state must stay valid")
 	}
 
-	// cancel: must zero both transient twins and enter draining.
 	m.pendingStreamClear = true
 	cancelledID := m.activeRunID
 	m.cancelRun()
@@ -103,7 +93,6 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatalf("cancel must record flushRunIDs[%d]", cancelledID)
 	}
 
-	// resposta tardia: draining the last flush entry returns to idle.
 	delete(m.flushRunIDs, cancelledID)
 	if got := m.turnPhase(); got != TurnIdle {
 		t.Fatalf("after lateResponse drain phase=%s want idle", got)
@@ -115,20 +104,17 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 		t.Fatal("sendNow must be illegal in idle")
 	}
 
-	// send-now from draining is legal (parked batch launches after drain).
 	m.flushRunIDs[cancelledID] = "sess"
 	if err := m.checkTurnEvent(TurnEvSendNow); err != nil {
 		t.Fatalf("sendNow should be legal in draining: %v", err)
 	}
 	delete(m.flushRunIDs, cancelledID)
 
-	// quit
 	m.exiting = true
 	if got := m.turnPhase(); got != TurnExiting {
 		t.Fatalf("after quit phase=%s want exiting", got)
 	}
 
-	// Impossible mixes are rejected by validTurnState.
 	bad := newModel(context.Background(), Options{})
 	bad.retryWait = &retryWaitState{}
 	if bad.validTurnState() {
@@ -141,9 +127,7 @@ func TestTurnInvariantsAcrossEventSequence(t *testing.T) {
 	}
 }
 
-// The three settle paths zero exactly the same transient set.
 func TestTurnSettlePathsZeroSameSet(t *testing.T) {
-	// begin clears inherited leaks.
 	m := newModel(context.Background(), Options{})
 	m.retryWait = &retryWaitState{}
 	m.pendingStreamClear = true
@@ -154,7 +138,6 @@ func TestTurnSettlePathsZeroSameSet(t *testing.T) {
 	}
 	cancel()
 
-	// cancel clears both (covered by repro, asserted again for the set).
 	m.retryWait = &retryWaitState{}
 	m.pendingStreamClear = true
 	m.pending = true

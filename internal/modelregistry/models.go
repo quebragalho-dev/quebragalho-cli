@@ -14,9 +14,7 @@ const (
 	ProviderAnthropic        ProviderKind = "anthropic"
 	ProviderGoogle           ProviderKind = "google"
 	ProviderOpenAICompatible ProviderKind = "openai-compatible"
-	// ProviderQG is the single-provider primary kind: models served by
-	// https://api.quebragalho.dev/v1.
-	ProviderQG ProviderKind = "qg"
+	ProviderQG               ProviderKind = "qg"
 )
 
 type ReasoningEffort string
@@ -28,13 +26,8 @@ const (
 	ReasoningEffortMedium  ReasoningEffort = "medium"
 	ReasoningEffortHigh    ReasoningEffort = "high"
 	ReasoningEffortXHigh   ReasoningEffort = "xhigh"
-	// ReasoningEffortMax is the top tier some providers expose above xhigh (e.g.
-	// newer Anthropic models). Defined so a capability catalog that lists "max"
-	// has a constant to map to; no curated model lists it yet.
-	ReasoningEffortMax ReasoningEffort = "max"
-	// ReasoningEffortUltra is advertised by models whose provider exposes an
-	// additional tier above max.
-	ReasoningEffortUltra ReasoningEffort = "ultra"
+	ReasoningEffortMax     ReasoningEffort = "max"
+	ReasoningEffortUltra   ReasoningEffort = "ultra"
 )
 
 type ModelCapability string
@@ -53,9 +46,6 @@ const (
 
 type ModelCapabilities []ModelCapability
 
-// ModelType mirrors the gateway catalog "type" for the offline snapshot.
-// The zero value ("") is a chat model; anything else never holds a
-// conversation.
 type ModelType string
 
 const (
@@ -65,15 +55,10 @@ const (
 	ModelTypeDecision ModelType = "decision"
 )
 
-// ConversationUsable reports whether the entry may appear in conversation
-// model lists and pickers: an empty or chat type. Non-chat entries still
-// resolve (cost, history) but are never offered for chat.
 func (model ModelEntry) ConversationUsable() bool {
 	return model.Type == "" || model.Type == ModelTypeChat
 }
 
-// DisplayName returns the pt-BR label for the model type, for user-facing
-// messages. Unknown values fall back to the raw type.
 func (modelType ModelType) DisplayName() string {
 	switch modelType {
 	case "", ModelTypeChat:
@@ -89,7 +74,6 @@ func (modelType ModelType) DisplayName() string {
 	}
 }
 
-// ValidModelType reports whether the offline snapshot type is known.
 func ValidModelType(modelType ModelType) bool {
 	switch modelType {
 	case "", ModelTypeChat, ModelTypeImage, ModelTypeVideo, ModelTypeDecision:
@@ -118,15 +102,11 @@ type ModelCost struct {
 	InputPerMillion       float64
 	OutputPerMillion      float64
 	CachedInputPerMillion float64
-	// CacheWritePerMillion is the cache-creation (cache-write) rate, billed at a
-	// premium over input by providers that support it (Anthropic ~1.25x input).
-	// QG means "not priced separately" — cache-write tokens fall back to the
-	// input rate, preserving prior behavior for models without the rate.
-	CacheWritePerMillion float64
-	Tiers                []ModelCostTier
-	Source               string
-	SourceLastVerified   string
-	Notes                []string
+	CacheWritePerMillion  float64
+	Tiers                 []ModelCostTier
+	Source                string
+	SourceLastVerified    string
+	Notes                 []string
 }
 
 type ModelCostTier struct {
@@ -139,46 +119,32 @@ type ModelCostTier struct {
 }
 
 type ModelEntry struct {
-	ID               string
-	DisplayName      string
-	APIModel         string
-	Provider         ProviderKind
-	APIProviders     []ProviderKind
-	ContextLimits    ContextLimits
-	ReasoningEfforts []ReasoningEffort
-	// DefaultReasoningEffort is the effort used when the caller does not specify
-	// one (must be a member of ReasoningEfforts, or empty for non-reasoning models).
+	ID                     string
+	DisplayName            string
+	APIModel               string
+	Provider               ProviderKind
+	APIProviders           []ProviderKind
+	ContextLimits          ContextLimits
+	ReasoningEfforts       []ReasoningEffort
 	DefaultReasoningEffort ReasoningEffort
 	Capabilities           ModelCapabilities
 	Cost                   ModelCost
 	Status                 ModelStatus
 	Aliases                []string
-	// MatchPatterns are regular expressions that resolve fuzzy user input to this
-	// model (e.g. `sonnet[^a-z0-9]*4[.\s]?5` -> the canonical id).
-	MatchPatterns []string
-	// Deprecation, when set, redirects this model to a replacement.
-	Deprecation *DeprecationRule
-	// UpgradeTargetID, when set, names the stronger model this one escalates to
-	// during mid-run escalation. Empty means no escalation target (e.g. top-tier
-	// models). Resolved and availability-checked by Registry.UpgradeTarget.
-	UpgradeTargetID string
-	Description     string
-	// Type mirrors the gateway catalog "type": models typed image, video or
-	// decision never hold a conversation and stay out of the conversation
-	// model lists. Empty means chat, so every existing entry keeps working.
-	Type ModelType
+	MatchPatterns          []string
+	Deprecation            *DeprecationRule
+	UpgradeTargetID        string
+	Description            string
+	Type                   ModelType
 }
 
-// DeprecationRule describes how a deprecated model is phased out and what to use
-// instead. FallbackID is required; the date/warning fields are advisory.
 type DeprecationRule struct {
-	FallbackID string // model id to redirect to
-	SoftDate   string // ISO-8601: warn but keep working from this date
-	HardDate   string // ISO-8601: treat as fully retired from this date
-	WarningMsg string // user-facing notice
+	FallbackID string
+	SoftDate   string
+	HardDate   string
+	WarningMsg string
 }
 
-// Clone returns a deep copy of the rule (or nil).
 func (rule *DeprecationRule) Clone() *DeprecationRule {
 	if rule == nil {
 		return nil
@@ -203,8 +169,6 @@ func (model ModelEntry) Validate() error {
 	if model.ContextLimits.ContextWindow <= 0 {
 		return fmt.Errorf("context window must be positive")
 	}
-	// 0 means "no cap advertised": the QG API publishes no max-output figure and
-	// the factory forwards 0 as "omit max_tokens" (see qgruntime).
 	if model.ContextLimits.MaxOutputTokens < 0 {
 		return fmt.Errorf("max output tokens cannot be negative")
 	}
@@ -228,8 +192,6 @@ func (model ModelEntry) Validate() error {
 		if !ValidReasoningEffort(model.DefaultReasoningEffort) {
 			return fmt.Errorf("unknown default reasoning effort %q", model.DefaultReasoningEffort)
 		}
-		// The default must be one the model actually supports, else
-		// EffectiveReasoningEffort would hand back an unsupported effort.
 		supported := false
 		for _, effort := range model.ReasoningEfforts {
 			if effort == model.DefaultReasoningEffort {
@@ -286,8 +248,6 @@ func (cost ModelCost) Validate() error {
 		if cost.InputPerMillion == 0 && cost.OutputPerMillion == 0 {
 			return fmt.Errorf("model cost must include base pricing or pricing tiers")
 		}
-		// Output may be zero: decision-only models (e.g. jev) charge input
-		// only. Input must stay positive so a missing rate still fails.
 		if cost.InputPerMillion == 0 {
 			return fmt.Errorf("model cost base input rate must be positive")
 		}
@@ -404,9 +364,6 @@ func NewRegistry(entries []ModelEntry) (Registry, error) {
 		}
 		registry.models = append(registry.models, clonedEntry)
 	}
-	// Cross-entry validation (needs every model registered first): a deprecation
-	// rule's FallbackID must resolve to a real model, otherwise ResolveWithFallback
-	// would silently ignore the rule at runtime instead of failing loudly here.
 	for _, entry := range registry.models {
 		if entry.Deprecation == nil {
 			continue
@@ -419,9 +376,6 @@ func NewRegistry(entries []ModelEntry) (Registry, error) {
 			return Registry{}, fmt.Errorf("model %q deprecation fallback %q does not resolve to a known model", entry.ID, fallbackID)
 		}
 	}
-	// A non-empty UpgradeTargetID must resolve to a known model. Otherwise
-	// UpgradeTarget would silently disable escalation at runtime (a catalog typo)
-	// instead of failing loudly here — mirroring the deprecation fallback check.
 	for _, entry := range registry.models {
 		targetID := strings.TrimSpace(entry.UpgradeTargetID)
 		if targetID == "" {

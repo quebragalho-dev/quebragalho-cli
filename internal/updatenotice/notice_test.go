@@ -52,7 +52,6 @@ func TestSaveIsAtomic(t *testing.T) {
 	if len(leftovers) != 0 {
 		t.Fatalf("temp files left behind: %v", leftovers)
 	}
-	// Overwriting an existing state must also leave a single intact file.
 	want.LatestVersion = "0.0.12"
 	if err := Save(path, want); err != nil {
 		t.Fatalf("second Save returned error: %v", err)
@@ -235,8 +234,6 @@ func TestRefreshNetworkErrorKeepsLatest(t *testing.T) {
 }
 
 func TestStatePathEndsInQGUpdateJSON(t *testing.T) {
-	// The per-OS roots are pinned by TestStateDirRootCoversAllPlatforms. Here
-	// we only prove StatePath appends qg/update.json on the current OS.
 	path, err := StatePath(testEnv(map[string]string{
 		"XDG_STATE_HOME": "/tmp/xdg-state",
 		"LOCALAPPDATA":   `C:\Users\tester\AppData\Local`,
@@ -282,12 +279,9 @@ func TestUpdateMergesWithoutClobbering(t *testing.T) {
 	if err := Save(path, State{LastCheck: before, LatestVersion: "0.0.11"}); err != nil {
 		t.Fatal(err)
 	}
-	// The user presses "skip": only SkippedVersion is touched.
 	if err := Update(path, func(s *State) { s.SkippedVersion = "0.0.11" }); err != nil {
 		t.Fatal(err)
 	}
-	// A background refresh that started earlier lands now: it only merges
-	// LastCheck/LatestVersion, keeping the recorded skip.
 	after := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	if err := Update(path, func(s *State) {
 		s.LastCheck = after
@@ -318,7 +312,6 @@ func TestRecordCheckMergesWithoutClobberingSkip(t *testing.T) {
 	if got := Load(path); got.SkippedVersion != "0.0.11" || !got.LastCheck.Equal(after) || got.LatestVersion != "0.0.12" {
 		t.Fatalf("RecordCheck lost a field: %#v", got)
 	}
-	// A failed check (no version) still records its time and keeps the rest.
 	later := time.Date(2026, 11, 1, 13, 0, 0, 0, time.UTC)
 	if err := RecordCheck(path, State{LastCheck: later}); err != nil {
 		t.Fatal(err)

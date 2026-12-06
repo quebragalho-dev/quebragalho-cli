@@ -1,11 +1,5 @@
 package plugins
 
-// Distribution: install a plugin from a git URL or a local path into a plugins
-// directory, with the manifest validated and a content hash recorded in a
-// lockfile (plugins.lock). Install copies the plugin tree verbatim but NEVER
-// executes any of it — installed plugins still go through normal Stage 09
-// activation with permission gating before any tool can run.
-
 import (
 	"context"
 	"crypto/sha256"
@@ -23,38 +17,21 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/installtxn"
 )
 
-// manifestFileName is the plugin manifest filename, matching the loader.
 const manifestFileName = "plugin.json"
 
-// LockFileName maps an installed plugin id to its source and content hash.
 const LockFileName = "plugins.lock"
 
-// ErrNameClash is returned when an install would overwrite a plugin already
-// installed from a DIFFERENT source, unless InstallOptions.Force is set.
 var ErrNameClash = errors.New("a different plugin with that id is already installed")
 
-// GitRunner fetches the plugin at source into destination. The default runner
-// shallow-clones with the system git (inheriting the process environment, so
-// proxy/egress settings are honored). It is injectable so tests never hit the
-// network. A runner must only fetch — it must never execute fetched content.
 type GitRunner func(ctx context.Context, destination string, source string) error
 
-// InstallOptions configures a single plugin install.
 type InstallOptions struct {
-	// Source is a git URL or a local filesystem path to a plugin directory (one
-	// that contains a plugin.json, or whose tree contains exactly one).
-	Source string
-	// Dir is the plugins directory to install into (typically the user plugins
-	// root from ResolveRoots).
-	Dir string
-	// Force allows overwriting a plugin installed from a different source.
-	Force bool
-	// GitRunner overrides the fetch implementation. When nil, a git source is
-	// shallow-cloned with the system git.
+	Source    string
+	Dir       string
+	Force     bool
 	GitRunner GitRunner
 }
 
-// InstallResult reports what an install did.
 type InstallResult struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -66,15 +43,11 @@ type InstallResult struct {
 	PreviousHash string `json:"previousHash,omitempty"`
 }
 
-// LockEntry records the source and content hash for one installed plugin.
 type LockEntry struct {
 	Source string `json:"source"`
 	Hash   string `json:"hash"`
 }
 
-// Install fetches the plugin at options.Source, validates its manifest, copies
-// the plugin tree into options.Dir/<id>/, and records a content hash (over the
-// manifest bytes) in the lockfile. Fetched content is never executed.
 func Install(ctx context.Context, options InstallOptions) (InstallResult, error) {
 	source := strings.TrimSpace(options.Source)
 	if source == "" {
@@ -84,8 +57,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 	if dir == "" {
 		return InstallResult{}, errors.New("a plugins directory is required")
 	}
-	// Canonicalize a local source so clash detection keys off the resolved path,
-	// not the spelling the user typed (relative vs absolute, symlinked vs not).
 	source = canonicalSource(source)
 
 	fetchDir, cleanup, err := fetchSource(ctx, source, options.GitRunner)
@@ -109,8 +80,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 		return InstallResult{}, fmt.Errorf("parse %s: %w", manifestFileName, err)
 	}
 
-	// Validate against the same schema the loader uses. The install target id is
-	// derived from the (validated) manifest id, so it is safe as a directory name.
 	parsed, err := ParseManifest(raw, ParseManifestOptions{
 		Source:       SourceUser,
 		Root:         dir,
@@ -122,9 +91,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 	}
 	id := parsed.ID
 
-	// Hash the SAME filtered tree that copyTree installs (not just the manifest),
-	// so a change to any installed file — a tool script, prompt, or bundled skill —
-	// is reflected in the lock hash and reported as an update.
 	hash, err := hashTree(pluginDir)
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("hash plugin: %w", err)
@@ -135,8 +101,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 		return InstallResult{}, err
 	}
 	defer cleanupStage()
-	// Copy the whole plugin tree (entry scripts, prompts, skills) into a sibling
-	// staging area. Copy DATA only — never execute it.
 	if err := copyTree(pluginDir, staged); err != nil {
 		return InstallResult{}, fmt.Errorf("stage plugin: %w", err)
 	}
@@ -153,15 +117,10 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 		return InstallResult{}, err
 	}
 	defer unlock()
-	// Put back anything an earlier run was killed mid-commit, and abort if a
-	// transaction could not be resolved: installing over a tree that is still
-	// owed a restore destroys the only copy of it. See installtxn.Recover.
 	if err := installtxn.Recover(dir, reconcileInterrupted(dir)); err != nil {
 		return InstallResult{}, err
 	}
 
-	// Re-read under the cross-process lock. Another install may have updated the
-	// lockfile while this plugin was fetched and staged.
 	lock, err := ReadLock(dir)
 	if err != nil {
 		return InstallResult{}, err
@@ -194,8 +153,6 @@ func Install(ctx context.Context, options InstallOptions) (InstallResult, error)
 	return result, nil
 }
 
-// Remove deletes an installed plugin directory and its lockfile entry. It errors
-// if the named plugin is not present in either the dir or the lockfile.
 func Remove(dir string, id string) error {
 	dir = strings.TrimSpace(dir)
 	id = strings.TrimSpace(id)
@@ -211,10 +168,6 @@ func Remove(dir string, id string) error {
 		return err
 	}
 	defer unlock()
-	// Put back anything an earlier run was killed mid-commit, and abort if a
-	// transaction could not be resolved: reporting a removal while a backup this
-	// run never saw stays on disk lets the next install publish it again. See
-	// installtxn.Recover.
 	if err := installtxn.Recover(dir, reconcileInterrupted(dir)); err != nil {
 		return err
 	}
@@ -249,34 +202,17 @@ func Remove(dir string, id string) error {
 	return nil
 }
 
-// reconcileInterrupted answers the one question installtxn.Recover cannot read
-// off the filesystem: of the two trees an interrupted commit left, which one is
-// the one the lockfile records. CommitDir swaps the trees and only then
-// publishes, so a kill between the two leaves exactly what a kill after both
-// leaves, and only the published metadata tells them apart. The recorded hash is
-// the same hashTree the install computed over the tree it copied, so matching it
-// against each tree is an exact answer rather than a guess at filesystem shape.
 func reconcileInterrupted(dir string) installtxn.Reconciler {
 	return func(id string, target string, backup string) (installtxn.Phase, error) {
 		lock, err := ReadLock(dir)
 		if err != nil {
-			// An unreadable lockfile is not an empty one. Reporting a phase from it
-			// would be reading a fact out of a file we could not read.
 			return installtxn.PhaseUnknown, err
 		}
 		entry, ok := lock[id]
 		if !ok {
-			// A missing entry is not proof that the publish never ran. The entry can
-			// also be lost after a publish that did run: a truncated or deleted
-			// lockfile reads as an empty one, and a directory with no entry is a
-			// state this package supports (Load returns it, Remove handles it). The
-			// live tree here may be nothing to do with this transaction at all, so
-			// there is no phase to report and recovery must not pick between them.
 			return installtxn.PhaseUnknown, nil
 		}
 		if entry.Hash == "" {
-			// A hand edited entry records no tree at all, so there is nothing to
-			// match either side against and no phase to report.
 			return installtxn.PhaseUnknown, nil
 		}
 		matched, err := treeMatchesHash(target, entry.Hash)
@@ -297,11 +233,6 @@ func reconcileInterrupted(dir string) installtxn.Reconciler {
 	}
 }
 
-// treeMatchesHash reports whether the tree at path hashes to want. A path that
-// is not there is a non-match rather than an error: recovery asks about two
-// trees it has just seen on disk, so one going missing under it only means that
-// tree is not the one the lockfile records. Every other hashing failure is
-// returned, because a tree we could not read may well be the recorded one.
 func treeMatchesHash(path string, want string) (bool, error) {
 	hash, err := hashTree(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -313,8 +244,6 @@ func treeMatchesHash(path string, want string) (bool, error) {
 	return hash == want, nil
 }
 
-// ReadLock loads the plugins lockfile from dir. A missing lockfile yields an
-// empty map with no error.
 func ReadLock(dir string) (map[string]LockEntry, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -351,8 +280,6 @@ func writeLock(dir string, entries map[string]LockEntry) error {
 	return nil
 }
 
-// fetchSource resolves a source into a local directory. A local path is used in
-// place; a git URL is shallow-cloned into a temp dir via the runner.
 func fetchSource(ctx context.Context, source string, runner GitRunner) (string, func(), error) {
 	if isLocalPath(source) {
 		info, err := os.Stat(source)
@@ -384,10 +311,6 @@ func fetchSource(ctx context.Context, source string, runner GitRunner) (string, 
 	return temp, cleanup, nil
 }
 
-// defaultGitRunner shallow-clones source into destination. exec.CommandContext
-// inherits the process environment, so proxy/egress settings are honored;
-// GIT_TERMINAL_PROMPT=0 prevents a credential prompt from blocking. Cloning only
-// fetches; it never executes repository content.
 func defaultGitRunner(ctx context.Context, destination string, source string) error {
 	command := exec.CommandContext(ctx, "git", "clone", "--depth", "1", "--", source, destination)
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
@@ -397,8 +320,6 @@ func defaultGitRunner(ctx context.Context, destination string, source string) er
 	return nil
 }
 
-// locatePluginDir finds the directory holding plugin.json within root: the root
-// itself, or exactly one immediate subdirectory.
 func locatePluginDir(root string) (string, error) {
 	if fileExists(filepath.Join(root, manifestFileName)) {
 		return root, nil
@@ -428,10 +349,6 @@ func locatePluginDir(root string) (string, error) {
 	}
 }
 
-// copyTree recursively copies regular files and directories from src to dst. It
-// skips the .git directory (clone metadata) and refuses symlinks so a malicious
-// source cannot smuggle a link that escapes the install dir. Copying is pure
-// I/O — it never executes anything it copies.
 func copyTree(src string, dst string) error {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -453,8 +370,6 @@ func copyTree(src string, dst string) error {
 		}
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
-			// Never recreate a symlink: it could point outside the install dir and
-			// turn a copy into a write/read primitive elsewhere.
 			continue
 		case info.IsDir():
 			if err := copyTree(srcPath, dstPath); err != nil {
@@ -465,7 +380,6 @@ func copyTree(src string, dst string) error {
 				return err
 			}
 		default:
-			// Skip FIFOs, sockets, devices.
 			continue
 		}
 	}
@@ -494,11 +408,6 @@ func fileExists(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// canonicalSource normalizes a local filesystem source to an absolute,
-// symlink-evaluated path so a re-install via a different spelling of the same
-// directory is recognized as the same source. Remote sources (git URLs) are
-// returned unchanged. On any resolution error the input is returned as-is so a
-// non-existent local path still surfaces its real error later in fetchSource.
 func canonicalSource(source string) string {
 	if !isLocalPath(source) {
 		return source
@@ -513,9 +422,6 @@ func canonicalSource(source string) string {
 	return abs
 }
 
-// isLocalPath reports whether source is a local filesystem path rather than a
-// remote URL. URLs (scheme://… or scp-style host:path) and git shorthand are
-// remote.
 func isLocalPath(source string) bool {
 	if source == "" {
 		return false
@@ -535,10 +441,10 @@ func isLocalPath(source string) bool {
 			return false
 		}
 		if len(host) == 1 {
-			return true // drive letter
+			return true
 		}
 		if strings.Contains(host, ".") {
-			return false // hostname
+			return false
 		}
 	}
 	return true
@@ -553,8 +459,6 @@ func hasURLScheme(source string) bool {
 	return false
 }
 
-// validInstallID guards a plugin id used as a directory component. Manifest ids
-// already match pluginIDPattern, but Remove takes an id directly from the user.
 func validInstallID(id string) bool {
 	if !pluginIDPattern.MatchString(id) {
 		return false
@@ -562,10 +466,6 @@ func validInstallID(id string) bool {
 	return id == filepath.Base(id) && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
 }
 
-// hashTree computes a content hash over the same filtered tree that copyTree
-// installs: regular files only, .git and symlinks skipped, walked in a stable
-// sorted order. Each file contributes its plugin-relative path, executable bit,
-// and bytes, so renames, mode flips, and content edits all change the hash.
 func hashTree(root string) (string, error) {
 	hasher := sha256.New()
 	if err := hashTreeInto(hasher, root, root); err != nil {
@@ -595,7 +495,6 @@ func hashTreeInto(hasher io.Writer, root string, dir string) error {
 		}
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
-			// Skipped by copyTree, so excluded from the hash too.
 			continue
 		case info.IsDir():
 			if err := hashTreeInto(hasher, root, path); err != nil {
@@ -610,8 +509,6 @@ func hashTreeInto(hasher io.Writer, root string, dir string) error {
 			if info.Mode().Perm()&0o111 != 0 {
 				executable = 1
 			}
-			// Null-delimited header keeps file boundaries unambiguous (paths cannot
-			// contain null bytes) so two trees cannot collide by shifting bytes.
 			header := fmt.Sprintf("%s\x00%d\x00", filepath.ToSlash(rel), executable)
 			if _, err := io.WriteString(hasher, header); err != nil {
 				return err
@@ -628,7 +525,6 @@ func hashTreeInto(hasher io.Writer, root string, dir string) error {
 				return err
 			}
 		default:
-			// FIFOs, sockets, devices: skipped by copyTree, excluded here.
 			continue
 		}
 	}

@@ -127,10 +127,6 @@ func effectiveNumThreads(cfgNum int) int {
 	return n
 }
 
-func detectModelArgs(dir string) ([]string, error) {
-	return detectModelArgsFor(dir, false)
-}
-
 func scanModelDir(dir string) (dirName string, files map[string]string, tokens string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

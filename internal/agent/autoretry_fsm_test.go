@@ -2,7 +2,6 @@ package agent
 
 import "testing"
 
-// Table test fixing all state x event combos for the retrier FSM.
 func TestRetrierPhaseTable(t *testing.T) {
 	type expectation struct {
 		next      retryPhase

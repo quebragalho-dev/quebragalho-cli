@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// Regression: a SKILL.md that is a FIFO (or other non-regular in-root file) must
-// be skipped, never read. os.ReadFile on a FIFO blocks until a writer appears, so
-// without the IsRegular guard the permission-allow skill loader would hang.
 func TestLoadSkipsNonRegularSkillFile(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "good", "---\nname: good\ndescription: ok\n---\nbody")

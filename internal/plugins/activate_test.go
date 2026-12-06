@@ -24,8 +24,6 @@ func (preparer *pluginExecutionPreparer) PrepareExecution(_ context.Context, req
 	return execution.PreparedCommand{Command: exec.Command(request.Command.Name, request.Command.Args...)}, nil
 }
 
-// fakeToolRunner records the invocation and returns a canned result so tool
-// activation can be exercised without spawning a real process.
 type fakeToolRunner struct {
 	calls []pluginCommand
 	out   commandOutput
@@ -36,8 +34,6 @@ func (runner *fakeToolRunner) run(_ context.Context, command pluginCommand) comm
 	return runner.out
 }
 
-// fakeRegisteredTool is a minimal tools.Tool used to pre-occupy a name in the
-// registry so activation's collision handling can be exercised.
 type fakeRegisteredTool struct {
 	name string
 }
@@ -93,8 +89,6 @@ func TestActivateRegistersToolThatInvokesCommand(t *testing.T) {
 		t.Fatalf("schema properties missing query: %#v", tool.Parameters().Properties)
 	}
 
-	// Running through the registry with permission granted invokes the plugin
-	// command and maps stdout/exit onto the tool Result.
 	runResult := registry.RunWithOptions(context.Background(), "lookup", map[string]any{"query": "hello"}, tools.RunOptions{PermissionGranted: true})
 	if runResult.Status != tools.StatusOK {
 		t.Fatalf("status = %q (%s)", runResult.Status, runResult.Output)
@@ -106,14 +100,12 @@ func TestActivateRegistersToolThatInvokesCommand(t *testing.T) {
 		t.Fatalf("expected exactly one command invocation, got %d", len(runner.calls))
 	}
 	call := runner.calls[0]
-	// ${AGENT_PLUGIN_ROOT} is expanded in both command and args.
 	if call.Command != filepath.Join(pluginDir, "bin", "lookup") {
 		t.Fatalf("command = %q, want expanded plugin root", call.Command)
 	}
 	if len(call.Args) != 3 || call.Args[1] != pluginDir {
 		t.Fatalf("args = %#v, want ${AGENT_PLUGIN_ROOT} expanded", call.Args)
 	}
-	// The plugin dir is also exported as an env var the command can read.
 	if !envContains(call.Env, "AGENT_PLUGIN_ROOT="+pluginDir) {
 		t.Fatalf("env missing AGENT_PLUGIN_ROOT=%s: %#v", pluginDir, call.Env)
 	}
@@ -155,8 +147,6 @@ func TestActivatePromptPermissionMapsToPromptSafety(t *testing.T) {
 	if safety.Permission != tools.PermissionPrompt {
 		t.Fatalf("permission = %q, want prompt", safety.Permission)
 	}
-	// A prompt-gated plugin tool is not auto-runnable: without granted permission
-	// the registry refuses to execute it.
 	res := registry.Run(context.Background(), "edit", map[string]any{})
 	if res.Status != tools.StatusError || !strings.Contains(res.Output, "Permission required") {
 		t.Fatalf("expected permission-required error, got %q (%s)", res.Status, res.Output)
@@ -166,9 +156,6 @@ func TestActivatePromptPermissionMapsToPromptSafety(t *testing.T) {
 func TestActivateAllowPermissionMapsToAllowSafety(t *testing.T) {
 	registry := tools.NewRegistry()
 	runner := &fakeToolRunner{out: commandOutput{Stdout: "ok"}}
-	// permission=allow only survives parsing when AllowManifestToolAutoApproval is
-	// set, so an allow-permission tool here represents an explicitly auto-approved
-	// plugin tool and must map to allow-level Safety (runnable without a prompt).
 	plugin := toolPlugin(t.TempDir(), ToolExtension{Name: "report", Command: "report", Permission: PermissionAllow})
 
 	Activate(registry, []LoadedPlugin{plugin}, ActivateOptions{runTool: runner.run})
@@ -208,8 +195,6 @@ func TestActivateDenyPermissionRegistersDenySafety(t *testing.T) {
 
 func TestActivateSkipsToolWhoseNameCollidesWithRegisteredTool(t *testing.T) {
 	registry := tools.NewRegistry()
-	// A tool already occupies the "bash" name (mimicking a core tool). The plugin
-	// tool must not silently overwrite it; the existing registration must survive.
 	existing := &fakeRegisteredTool{name: "bash"}
 	registry.Register(existing)
 
@@ -252,8 +237,6 @@ func TestActivateBuildsHookDefinitionsForMappedEvent(t *testing.T) {
 	if len(result.Hooks) != 2 {
 		t.Fatalf("expected 2 hook definitions, got %d: %#v", len(result.Hooks), result.Hooks)
 	}
-	// Plugin HookEvent maps onto the hooks package Event, and the command's
-	// ${AGENT_PLUGIN_ROOT} is expanded against the plugin dir.
 	var before hooks.Definition
 	found := false
 	for _, def := range result.Hooks {
@@ -275,8 +258,6 @@ func TestActivateBuildsHookDefinitionsForMappedEvent(t *testing.T) {
 		t.Fatalf("plugin hook should be enabled")
 	}
 
-	// The dispatcher built from these definitions selects the plugin hook for the
-	// mapped event, proving the hook is live (not merely parsed).
 	cfg := hooks.Config{Enabled: true, Hooks: result.Hooks}
 	selected := hooks.Select(cfg, hooks.SelectInput{Event: hooks.EventBeforeTool, ToolName: "bash"})
 	if len(selected) != 1 {
@@ -286,8 +267,6 @@ func TestActivateBuildsHookDefinitionsForMappedEvent(t *testing.T) {
 
 func TestActivateExposesSkillDirInLoaderRoots(t *testing.T) {
 	pluginDir := t.TempDir()
-	// A plugin skill is a directory containing SKILL.md, nested under the plugin's
-	// skills/ directory: skills/ts-review/SKILL.md.
 	skillDir := filepath.Join(pluginDir, "skills", "ts-review")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -312,8 +291,6 @@ func TestActivateExposesSkillDirInLoaderRoots(t *testing.T) {
 	if len(result.SkillRoots) != 1 {
 		t.Fatalf("expected 1 skill root, got %#v", result.SkillRoots)
 	}
-	// The root is the directory that internal/skills.Load scans (parent of the
-	// per-skill directory), so the skill becomes discoverable through the loader.
 	wantRoot := filepath.Join(pluginDir, "skills")
 	if result.SkillRoots[0] != wantRoot {
 		t.Fatalf("skill root = %q, want %q", result.SkillRoots[0], wantRoot)
@@ -328,10 +305,6 @@ func TestActivateExposesSkillDirInLoaderRoots(t *testing.T) {
 }
 
 func TestActivateResolvesManifestRelativeSkillRoot(t *testing.T) {
-	// A LoadedPlugin handed to Activate directly may carry a manifest-relative skill
-	// path (e.g. "skills/ts-review/SKILL.md") or one using the ${AGENT_PLUGIN_ROOT}
-	// placeholder. Either must resolve against the plugin dir so SkillRoots is the
-	// real <pluginDir>/skills directory, not a bare "skills".
 	cases := map[string]string{
 		"relative":    filepath.Join("skills", "ts-review", "SKILL.md"),
 		"placeholder": pluginRootPlaceholder + "/skills/ts-review/SKILL.md",
@@ -376,17 +349,14 @@ func TestNewSkillToolSurfacesPluginSkillInList(t *testing.T) {
 		t.Fatalf("skill tool must stay read-only/allow, got %#v", tool.Safety())
 	}
 
-	// Loading the plugin skill by name returns its body.
 	got := tool.Run(context.Background(), map[string]any{"name": "plugin-skill"})
 	if got.Status != tools.StatusOK || !strings.Contains(got.Output, "plugin body") {
 		t.Fatalf("expected plugin skill body, got %q (%s)", got.Status, got.Output)
 	}
-	// A core skill is still reachable through the same tool.
 	core := tool.Run(context.Background(), map[string]any{"name": "core-skill"})
 	if core.Status != tools.StatusOK || !strings.Contains(core.Output, "core body") {
 		t.Fatalf("expected core skill body, got %q (%s)", core.Status, core.Output)
 	}
-	// An unknown name lists the available skills (both core and plugin).
 	unknown := tool.Run(context.Background(), map[string]any{"name": "nope"})
 	if unknown.Status != tools.StatusError {
 		t.Fatalf("unknown skill must error, got %q", unknown.Status)
@@ -418,7 +388,6 @@ func TestMergeSkillRootsListsPluginSkillInAgentList(t *testing.T) {
 }
 
 func TestMergedSkillsRecordsDuplicatesWithoutCrashing(t *testing.T) {
-	// Isolate AgentsDir so a host ~/.agents/skills cannot add extra collisions.
 	isolateAgentsHome(t)
 
 	defaultDir := t.TempDir()
@@ -428,7 +397,6 @@ func TestMergedSkillsRecordsDuplicatesWithoutCrashing(t *testing.T) {
 	writeTestSkill(t, pluginRoot, "shared", "plugin copy")
 
 	listed, dups := MergedSkills(defaultDir, []string{pluginRoot})
-	// Name clash must be recorded, not crash; exactly one survivor named "shared".
 	count := 0
 	for _, skill := range listed {
 		if skill.Name == "shared" {
@@ -443,8 +411,6 @@ func TestMergedSkillsRecordsDuplicatesWithoutCrashing(t *testing.T) {
 	}
 }
 
-// isolateAgentsHome points HOME/USERPROFILE at an empty temp home so AgentsDir
-// does not pick up the developer's real ~/.agents/skills during unit tests.
 func isolateAgentsHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
@@ -493,7 +459,6 @@ func TestMergedSkillsPriorityPrimaryAgentsPlugins(t *testing.T) {
 	listed, dups := MergedSkills(primary, []string{pluginRoot})
 	byName := map[string]string{}
 	for _, skill := range listed {
-		// Content is stripped by MergedSkills; use path origin instead.
 		byName[skill.Name] = skill.Path
 	}
 	if !strings.Contains(byName["shared"], primary) {
@@ -530,8 +495,6 @@ func TestNewSkillToolLoadsAgentsSkillWithoutPluginRoots(t *testing.T) {
 func TestActivateSkipsMalformedPluginAndContinues(t *testing.T) {
 	registry := tools.NewRegistry()
 	good := toolPlugin(t.TempDir(), ToolExtension{Name: "good", Command: "good", Permission: PermissionPrompt})
-	// A tool extension with an empty command is malformed: it can never be invoked,
-	// so activation must skip it with a warning rather than register a broken tool.
 	bad := toolPlugin(t.TempDir(), ToolExtension{Name: "bad", Command: "   ", Permission: PermissionPrompt})
 	bad.ID = "qg.bad"
 
@@ -599,7 +562,6 @@ func TestActivateIsDeterministic(t *testing.T) {
 			t.Fatalf("hook order not deterministic at %d: %q vs %q", i, first.Hooks[i].ID, second.Hooks[i].ID)
 		}
 	}
-	// Deterministic order is by plugin ID then extension name: qg.a before qg.b.
 	if first.Hooks[0].ID != "qg.a.ha" {
 		t.Fatalf("first hook id = %q, want qg.a.ha (deterministic by plugin then name)", first.Hooks[0].ID)
 	}
@@ -664,9 +626,9 @@ func TestExpandPluginRootPathRelative(t *testing.T) {
 	}{
 		{"./bin/tool.sh", filepath.Join(pluginDir, "./bin/tool.sh")},
 		{"../outside/tool", filepath.Join(pluginDir, "../outside/tool")},
-		{"tool.sh", "tool.sh"},             // bare binary name
-		{"/usr/bin/tool", "/usr/bin/tool"}, // absolute Unix
-		{`C:\bin\tool`, `C:\bin\tool`},     // absolute Windows
+		{"tool.sh", "tool.sh"},
+		{"/usr/bin/tool", "/usr/bin/tool"},
+		{`C:\bin\tool`, `C:\bin\tool`},
 		{"${AGENT_PLUGIN_ROOT}/bin/tool.sh", filepath.FromSlash(pluginDir + "/bin/tool.sh")},
 	}
 	for _, tc := range cases {

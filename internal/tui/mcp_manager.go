@@ -239,9 +239,6 @@ func (m model) runMCPManagerCommand(args []string) (model, tea.Cmd) {
 	return m.startMCPCommand(request)
 }
 
-// runMCPReconnect reconnects one server on the live session runtime and
-// refreshes the manager. When no session runtime is wired it falls back to
-// the `mcp check` command, which connects a throwaway client instead.
 func (m model) runMCPReconnect(name string) (model, tea.Cmd) {
 	reconnect := m.mcpReconnect
 	if reconnect == nil {
@@ -312,7 +309,7 @@ func (m model) mcpManagerItems() []mcpManagerItem {
 }
 
 func mcpManagerFirstItemRow(state MCPViewState) int {
-	baseRow := 4 // top border + server count + search + "User MCPs"
+	baseRow := 4
 	if len(state.Servers) == 0 {
 		baseRow++
 	}
@@ -358,8 +355,6 @@ func mcpManagerServerMeta(server MCPServerView) string {
 	return strings.Join(parts, " · ")
 }
 
-// mcpManagerServerGlyph renders the panel state glyph: connected, needs
-// auth, failed with reason, or disabled.
 func mcpManagerServerGlyph(server MCPServerView) string {
 	if strings.EqualFold(strings.TrimSpace(server.State), "disabled") || server.Status == "disabled" {
 		return "○"
@@ -522,8 +517,6 @@ func (m model) mcpManagerSelectionDetail(width int) []string {
 	}
 }
 
-// mcpManagerServerToolNames lists up to max short tool names registered for
-// one server, so the panel shows what the server provides inline.
 func mcpManagerServerToolNames(views []MCPToolView, serverName string, max int) []string {
 	names := []string{}
 	for _, view := range views {

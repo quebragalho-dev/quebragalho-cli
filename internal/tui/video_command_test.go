@@ -12,8 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/mediajobs"
 )
 
-// videoFakeGateway is a scriptable mediajobs.Gateway for /video tests.
-// waitDownload, when non-nil, holds DownloadVideo open until closed.
 type videoFakeGateway struct {
 	mu           sync.Mutex
 	cancelled    []string
@@ -65,12 +63,6 @@ func (g *videoFakeGateway) cancelledIDs() []string {
 	defer g.mu.Unlock()
 	return append([]string(nil), g.cancelled...)
 }
-
-// video_command_test.go cobre o /video (Etapa 2, PR 3): parse, lista de
-// modelos de vídeo com preço por segundo + jobs ativos, modelo desconhecido,
-// falta de descrição, turno humano com o modelo nomeado, cancelar (nenhum,
-// um, vários), catálogo vazio e run em andamento. O gateway é falso
-// (mediajobs com Gateway de teste); nada toca a rede.
 
 func videoTestCatalog() *agent.MediaCatalog {
 	catalog := agent.NewMediaCatalog()
@@ -319,8 +311,6 @@ func TestVideoCancelUnknownID(t *testing.T) {
 }
 
 func TestVideoCancelTudoMixedReport(t *testing.T) {
-	// B1: o texto reflete o que aconteceu com cada job — cancelado,
-	// baixando (cobrado) e falha — nunca um total mudo.
 	gateway := newVideoFakeGateway()
 	gateway.waitDownload = make(chan struct{})
 	gateway.statusByID = map[string]string{"b": "completed"}

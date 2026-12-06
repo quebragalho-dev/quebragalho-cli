@@ -14,13 +14,10 @@ import (
 	"time"
 )
 
-// A stalled-but-open upstream must not block forever: the helper aborts after
-// the idle timeout, cancels the request context, and returns ErrStreamIdle.
 func TestScanSSEDataWithContextAbortsOnIdle(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	// Send one event, then never send anything else and never close.
 	go func() {
 		_, _ = io.WriteString(pw, "data: first\n\n")
 	}()
@@ -54,7 +51,6 @@ func TestScanSSEDataWithContextAbortsOnIdle(t *testing.T) {
 	}
 }
 
-// ctx cancellation must unblock a hung read and surface ctx.Err().
 func TestScanSSEDataWithContextHonorsContextCancel(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
@@ -77,10 +73,6 @@ func TestScanSSEDataWithContextHonorsContextCancel(t *testing.T) {
 	}
 }
 
-// ctx cancellation must unblock a hung read EVEN WHEN the idle watchdog is
-// disabled (idleTimeout <= 0). Regression: the helper used to skip the
-// goroutine + select loop when idle was off, so a context cancel could not
-// interrupt a parked read and the call hung forever.
 func TestScanSSEDataWithContextHonorsCancelWhenIdleDisabled(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
@@ -88,11 +80,9 @@ func TestScanSSEDataWithContextHonorsCancelWhenIdleDisabled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		// idleTimeout == 0 disables the watchdog; only ctx cancel can return.
 		done <- ScanSSEDataWithContext(ctx, cancel, pr, 0, func(string) bool { return true })
 	}()
 
-	// Cancel shortly after the call has parked in a blocking read with no data.
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		cancel()
@@ -108,8 +98,6 @@ func TestScanSSEDataWithContextHonorsCancelWhenIdleDisabled(t *testing.T) {
 	}
 }
 
-// Normal completion (EOF) must return nil after delivering all data payloads,
-// matching ScanSSEData's multi-line accumulation semantics.
 func TestScanSSEDataWithContextDeliversThenEOF(t *testing.T) {
 	body := "data: line-a\ndata: line-b\n\ndata: [DONE]\n\n"
 	var got []string
@@ -125,9 +113,6 @@ func TestScanSSEDataWithContextDeliversThenEOF(t *testing.T) {
 	}
 }
 
-// UpstreamUnreachable rewrites a transport/gateway connectivity failure into a
-// clear message naming the host, and leaves genuine model errors (and bare
-// markers with no host) untouched.
 func TestUpstreamUnreachable(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -207,10 +192,6 @@ func TestUpstreamUnreachable(t *testing.T) {
 	}
 }
 
-// ContentStallTimeout is 1.2× the idle timeout, disabled (0) when idle is
-// disabled, and must never overflow to a negative duration for an absurdly
-// large idle timeout (which would arm the content timer to fire immediately
-// and abort every stream).
 func TestContentStallTimeout(t *testing.T) {
 	cases := []struct {
 		idle time.Duration
@@ -227,16 +208,11 @@ func TestContentStallTimeout(t *testing.T) {
 			t.Fatalf("ContentStallTimeout(%v) = %v, want %v", c.idle, got, c.want)
 		}
 	}
-	// Overflow guard: idle*6 would wrap negative; the clamp keeps it positive.
 	if got := ContentStallTimeout(math.MaxInt64); got <= 0 {
 		t.Fatalf("ContentStallTimeout(MaxInt64) = %v, must stay positive (no overflow wrap)", got)
 	}
 }
 
-// A heartbeating-but-output-less upstream must not hang forever: SSE keep-alives
-// feed the idle watchdog (so it never fires), but the content watchdog
-// (ContentStallTimeout(idle)) aborts with ErrStreamStalled when no real data
-// line arrives. This is the gpt-5.x / ollama "still generating forever" hang.
 func TestScanSSEDataWithContextAbortsOnContentStall(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
@@ -244,10 +220,6 @@ func TestScanSSEDataWithContextAbortsOnContentStall(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
-		// Heartbeat every 2ms — ~50x under the 100ms idle timeout, so idle
-		// never fires even when one sleep overshoots on a loaded runner —
-		// but never send a data line, so the content watchdog still trips
-		// at 120ms.
 		for {
 			select {
 			case <-stop:
@@ -266,8 +238,6 @@ func TestScanSSEDataWithContextAbortsOnContentStall(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		// idle 100ms → content stall at 120ms (ContentStallTimeout = idle*1.2).
-		// Keep-alives reset idle but not content.
 		done <- ScanSSEDataWithContext(context.Background(), cancel, pr, 100*time.Millisecond, func(string) bool { return true })
 	}()
 
@@ -284,19 +254,10 @@ func TestScanSSEDataWithContextAbortsOnContentStall(t *testing.T) {
 	}
 }
 
-// Real data lines reset the content watchdog, so a slow-but-producing stream that
-// runs longer than the content window is never aborted: every payload is still
-// delivered. But a clean close without [DONE] is a truncated stream, so the
-// terminal status is a wrapped io.ErrUnexpectedEOF rather than nil.
 func TestScanSSEDataWithContextContentResetsOnData(t *testing.T) {
 	pr, pw := io.Pipe()
 
 	go func() {
-		// One data line every 2ms for ~200ms (past the 120ms content window,
-		// with ~50x slack under the 100ms idle timeout), so the content
-		// watchdog keeps resetting, then close cleanly. The wide gap margin
-		// matters: a 30ms cadence flakes on loaded runners when one sleep
-		// overshoots past the idle timeout; 2ms needs a 50x stall to trip it.
 		for i := 0; i < 100; i++ {
 			if _, err := io.WriteString(pw, "data: chunk\n\n"); err != nil {
 				return
@@ -325,9 +286,6 @@ func TestScanSSEDataWithContextContentResetsOnData(t *testing.T) {
 	}
 }
 
-// A [DONE] glued as the continuation line of a data block (instead of its own
-// data: [DONE] event) still terminates the stream: the pending payload is
-// delivered first and the scan ends clean, not truncated.
 func TestScanSSEDataWithContextDoneGluedToDataBlock(t *testing.T) {
 	body := "data: {\"a\":1}\ndata: [DONE]\n"
 	var got []string
@@ -343,9 +301,6 @@ func TestScanSSEDataWithContextDoneGluedToDataBlock(t *testing.T) {
 	}
 }
 
-// StreamTimeoutMessage must give a stalled stream a distinct, accurate detail —
-// it reports the content window (ContentStallTimeout) and must NOT claim the
-// upstream "stopped sending data" (keep-alives were still arriving).
 func TestStreamTimeoutMessage(t *testing.T) {
 	idle := 5 * time.Minute
 	if msg := StreamTimeoutMessage(ErrStreamIdle, idle); !strings.Contains(msg, "idle timeout after 5m") {
@@ -360,9 +315,6 @@ func TestStreamTimeoutMessage(t *testing.T) {
 	}
 }
 
-// HTTPClient(nil) must return the shared, stall-hardened transport (bounded
-// response-header wait + shorter idle-conn reuse) that defeats the macOS stale-
-// pooled-connection hang; an explicit client is returned untouched.
 func TestHTTPClientReturnsStallHardenedSharedClient(t *testing.T) {
 	got := HTTPClient(nil)
 	if got == nil {
@@ -378,13 +330,6 @@ func TestHTTPClientReturnsStallHardenedSharedClient(t *testing.T) {
 	if tr.IdleConnTimeout != 30*time.Second {
 		t.Fatalf("IdleConnTimeout = %v, want 30s", tr.IdleConnTimeout)
 	}
-	// DisableKeepAlives is the stronger mitigation scoped to darwin only: the
-	// two timeouts above catch a reused connection that's fully dead or idle
-	// too long, but not one that's alive-and-degraded (still delivers real
-	// bytes, just at a crippled rate) — which resets QG's stream watchdogs
-	// without ever recovering. Removing pooling from the equation entirely is
-	// only worth its reconnect cost on the platform this class of bug has
-	// actually reproduced on.
 	wantDisableKeepAlives := runtime.GOOS == "darwin"
 	if tr.DisableKeepAlives != wantDisableKeepAlives {
 		t.Fatalf("DisableKeepAlives = %v, want %v (GOOS=%s)", tr.DisableKeepAlives, wantDisableKeepAlives, runtime.GOOS)
@@ -398,8 +343,6 @@ func TestHTTPClientReturnsStallHardenedSharedClient(t *testing.T) {
 	}
 }
 
-// startIdleConnCloser periodically closes idle pooled connections so stale HTTP/2
-// connections are not reused across long idle periods.
 func TestStartIdleConnCloserClosesIdleConnections(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -412,7 +355,6 @@ func TestStartIdleConnCloserClosesIdleConnections(t *testing.T) {
 
 	client := &http.Client{Transport: tr}
 
-	// First request creates a connection in the pool.
 	resp1, err := client.Get(server.URL)
 	if err != nil {
 		t.Fatalf("first request failed: %v", err)
@@ -420,7 +362,6 @@ func TestStartIdleConnCloserClosesIdleConnections(t *testing.T) {
 	_, _ = io.Copy(io.Discard, resp1.Body)
 	_ = resp1.Body.Close()
 
-	// Immediate second request reuses the pooled connection.
 	var reusedFirst bool
 	trace1 := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -442,11 +383,9 @@ func TestStartIdleConnCloserClosesIdleConnections(t *testing.T) {
 		t.Fatal("expected immediate second request to reuse keep-alive connection")
 	}
 
-	// Start closer with a short interval and wait for it to fire.
 	stop := startIdleConnCloser(tr, 20*time.Millisecond)
 	defer stop()
 
-	// Poll until the idle closer evicts the connection and a fresh dial occurs.
 	deadline := time.Now().Add(2 * time.Second)
 	var closed bool
 	for time.Now().Before(deadline) {
@@ -478,7 +417,6 @@ func TestStartIdleConnCloserClosesIdleConnections(t *testing.T) {
 }
 
 func TestStartIdleConnCloserEdgeCases(t *testing.T) {
-	// QG or negative interval returns a no-op stop func without starting goroutine.
 	stopZero := startIdleConnCloser(nil, 0)
 	stopZero()
 
@@ -486,7 +424,6 @@ func TestStartIdleConnCloserEdgeCases(t *testing.T) {
 	stopNil := startIdleConnCloser(tr, -1*time.Second)
 	stopNil()
 
-	// Calling stop multiple times is idempotent.
 	stop := startIdleConnCloser(tr, 100*time.Millisecond)
 	stop()
 	stop()

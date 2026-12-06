@@ -25,27 +25,11 @@ type PermissionAction string
 type PermissionDecisionAction string
 
 const (
-	PermissionModeAuto      PermissionMode = "auto"
-	PermissionModeAsk       PermissionMode = "ask"
-	PermissionModeUnsafe    PermissionMode = "unsafe"
-	PermissionModeSpecDraft PermissionMode = "spec-draft"
-	// PermissionModePlan is an interactive, read-only planning mode. It applies
-	// to the CURRENT session (unlike spec-draft, which drafts in a separate
-	// session): the agent may inspect the workspace and shape the plan with
-	// update_plan/ask_user, but no mutating tool is advertised, so it cannot
-	// write files, run shell, or implement while planning. Entry points:
-	// the TUI's /plan on (exit with /plan off, which restores whatever mode
-	// was active before), `qg exec --plan`, and the ACP session mode
-	// selector ("plan").
-	PermissionModePlan PermissionMode = "plan"
-	// PermissionModeMemberAuto is a headless mode for swarm/specialist MEMBERS: it
-	// advertises the in-workspace mutators a member needs to build (write/edit +
-	// shell) on top of the Auto set, while the sandbox engine still gates them at
-	// call time — in-workspace writes and sandbox-backed shell auto-allow, but
-	// out-of-workspace writes, network, and destructive commands still prompt (and
-	// a headless member has no approver, so they are denied). It normalizes to Auto
-	// everywhere except ToolAdvertised, so authority is never widened beyond what an
-	// interactive auto agent already has inside the sandbox.
+	PermissionModeAuto       PermissionMode = "auto"
+	PermissionModeAsk        PermissionMode = "ask"
+	PermissionModeUnsafe     PermissionMode = "unsafe"
+	PermissionModeSpecDraft  PermissionMode = "spec-draft"
+	PermissionModePlan       PermissionMode = "plan"
 	PermissionModeMemberAuto PermissionMode = "member-auto"
 )
 
@@ -73,15 +57,8 @@ const (
 	PermissionDecisionCancel            PermissionDecisionAction = "cancel"
 )
 
-// ReasonShellNeedsUnsandboxed is the canonical reason for an escalated shell
-// approval: the command must run outside the sandbox. It stays English for
-// the model, the JSON output and the decision log; human surfaces render it
-// through DisplayPermissionReason.
 const ReasonShellNeedsUnsandboxed = "This command needs to run outside the sandbox."
 
-// DisplayPermissionReason maps a canonical permission reason to its
-// Portuguese text for human surfaces (TUI cards, CLI text output). Unknown
-// reasons pass through unchanged. Machine output keeps the canonical string.
 func DisplayPermissionReason(reason string) string {
 	reason = strings.TrimSpace(reason)
 	if path, ok := strings.CutPrefix(reason, "Reading "); ok {
@@ -125,84 +102,39 @@ func DisplayPermissionReason(reason string) string {
 }
 
 type ToolResult struct {
-	ToolCallID string
-	Name       string
-	Status     tools.Status
-	Output     string
-	// Truncated reports that the tool's model-visible output omitted content.
-	// The full result may be recoverable through Meta["spill_path"].
-	Truncated bool
-	Meta      map[string]string
-	// Images the tool produced, delivered to the model as a following user
-	// message rather than on this result. See tools.Result.Images.
-	Images       []qgruntime.ImageBlock
-	Redacted     bool
-	ChangedFiles []string
-	FileDiffs    []tools.FileDiff
-	// ChangeSummaries are non-selectable generated-tree summaries emitted by
-	// command execution; callers must not schedule per-file work from them.
+	ToolCallID      string
+	Name            string
+	Status          tools.Status
+	Output          string
+	Truncated       bool
+	Meta            map[string]string
+	Images          []qgruntime.ImageBlock
+	Redacted        bool
+	ChangedFiles    []string
+	FileDiffs       []tools.FileDiff
 	ChangeSummaries []execution.Change
 	Display         tools.Display
 	Outcome         tools.ToolOutcome
-	// DenialReason categorizes why a tool call was blocked (empty when it ran).
-	// It lets a surface distinguish the cause precisely instead of parsing Output.
-	DenialReason DenialCategory
-	// Risk is the sandbox risk classification of this call, stamped for EXECUTED
-	// results so run-policy observers (the execution-profile controller) can see
-	// the risk level of an allowed mutation. It mirrors the classification the
-	// permission path already computes; denied or canceled results keep the qg
-	// value. Pure observation: nothing about permissions or sandboxing changes.
-	Risk sandbox.Risk
-	// LoadedTools carries the deferred-tool names a tool_search call asked the
-	// loop to expose next turn (lifted from Meta["load_tools"]). nil for every
-	// ordinary tool result; only tool_search populates it.
-	LoadedTools []string
-	// RequestedModel is the model id a tool asked the loop to switch to for the
-	// rest of the run (lifted from the tool's Meta["escalate_to_model"]). Empty
-	// for every normal tool result; the Run loop performs the switch when it is
-	// set and Options.ModelSwitcher is wired.
-	RequestedModel string
-	// HumanAnswer carries verbatim human text produced by this tool call for
-	// the turn's gate input: today, the answers a person typed or picked in
-	// ask_user (AskUserResponse.Human). The loop folds it into
-	// Options.HumanPrompt, so a model the user named unlocks the
-	// explicit-model gate; automatic, dismissed, or fallback answers leave
-	// it empty and change nothing. Never rendered; gate input only.
-	HumanAnswer string
+	DenialReason    DenialCategory
+	Risk            sandbox.Risk
+	LoadedTools     []string
+	RequestedModel  string
+	HumanAnswer     string
 }
 
-// MediaKind identifies which catalog a MediaModel entry belongs to: image
-// generation or video generation. Commands filter on it (/imagem only lists
-// image entries, /video only video ones), and so does the explicit-model
-// gate for tools that declare tools.MediaKindTool: a video model named for
-// the image tool (or vice versa) fails closed before any cost.
 const (
 	MediaKindImage = "image"
 	MediaKindVideo = "video"
 )
 
-// MediaModel is one media catalog entry the human may name to unlock a
-// media-spending tool: the model id plus its display names. The loop matches
-// the tool's model argument against the id or one display name, and requires
-// that spelling to appear in this turn's human text (see Options.HumanPrompt).
 type MediaModel struct {
-	ID           string
-	DisplayNames []string
-	// Kind is MediaKindImage or MediaKindVideo.
-	Kind string
-	// Price1KBRL is the catalog's raw decimal price for image operation
-	// "generate" at resolution "1K", in reais. Only set on image entries;
-	// empty means unpublished.
-	Price1KBRL string
-	// PricePerSecondBRL is the catalog's raw decimal price per second of video
-	// in reais, at the smallest published resolution. Only set on video
-	// entries; empty means unpublished, and /video refuses before spending.
+	ID                string
+	DisplayNames      []string
+	Kind              string
+	Price1KBRL        string
 	PricePerSecondBRL string
 }
 
-// ModelOutput returns the bounded provider-facing result while preserving
-// compatibility with synthetic and restored results created before outcomes
-// were finalized.
 func (result ToolResult) ModelOutput() string {
 	if result.Outcome.Finalized() {
 		return result.Outcome.ModelView
@@ -210,7 +142,6 @@ func (result ToolResult) ModelOutput() string {
 	return result.Output
 }
 
-// HumanDisplay returns the presentation intended for interactive surfaces.
 func (result ToolResult) HumanDisplay() tools.Display {
 	if result.Outcome.Finalized() {
 		return result.Outcome.HumanView
@@ -218,7 +149,6 @@ func (result ToolResult) HumanDisplay() tools.Display {
 	return result.Display
 }
 
-// DenialCategory classifies why a tool call was blocked before it executed.
 type DenialCategory string
 
 const (
@@ -231,38 +161,23 @@ const (
 )
 
 type PermissionRequest struct {
-	ToolCallID         string                     `json:"toolCallId"`
-	ToolName           string                     `json:"name"`
-	Action             PermissionAction           `json:"action"`
-	Permission         string                     `json:"permission"`
-	PermissionMode     PermissionMode             `json:"permissionMode"`
-	Autonomy           string                     `json:"autonomy,omitempty"`
-	SideEffect         string                     `json:"sideEffect"`
-	Reason             string                     `json:"reason,omitempty"`
-	Scope              string                     `json:"scope,omitempty"`
-	Risk               sandbox.Risk               `json:"risk"`
-	Args               map[string]any             `json:"args,omitempty"`
-	Block              *sandbox.Block             `json:"block,omitempty"`
-	GrantMatched       bool                       `json:"grantMatched,omitempty"`
-	Grant              *sandbox.Grant             `json:"grant,omitempty"`
-	CommandPrefix      []string                   `json:"commandPrefix,omitempty"`
-	AvailableDecisions []PermissionDecisionAction `json:"availableDecisions,omitempty"`
-	// PrefixApprovalEscalates reports that approving a command prefix will also
-	// run the command OUTSIDE the sandbox, not merely stop asking about it.
-	//
-	// It exists because that consequence was real but invisible. Approving a
-	// prefix rewrites the call to sandbox_permissions: require_escalated, which
-	// resolves to a nil engine and genuinely unsandboxed execution, and the
-	// engine's own escalation prompt is then satisfied by the approval just
-	// given for the sandboxed form. So the operator authorized one thing and got
-	// a wider one, having been shown only "allow command prefix for session".
-	//
-	// The escalation itself is deliberate and guarded: proposedCommandPrefix
-	// refuses to offer a prefix while any other segment of the command is not
-	// known-safe, precisely so an unreviewed segment cannot ride out of the
-	// sandbox on it. What was missing was telling the person deciding, so this
-	// surfaces it rather than removing it.
-	PrefixApprovalEscalates bool `json:"prefixApprovalEscalates,omitempty"`
+	ToolCallID              string                     `json:"toolCallId"`
+	ToolName                string                     `json:"name"`
+	Action                  PermissionAction           `json:"action"`
+	Permission              string                     `json:"permission"`
+	PermissionMode          PermissionMode             `json:"permissionMode"`
+	Autonomy                string                     `json:"autonomy,omitempty"`
+	SideEffect              string                     `json:"sideEffect"`
+	Reason                  string                     `json:"reason,omitempty"`
+	Scope                   string                     `json:"scope,omitempty"`
+	Risk                    sandbox.Risk               `json:"risk"`
+	Args                    map[string]any             `json:"args,omitempty"`
+	Block                   *sandbox.Block             `json:"block,omitempty"`
+	GrantMatched            bool                       `json:"grantMatched,omitempty"`
+	Grant                   *sandbox.Grant             `json:"grant,omitempty"`
+	CommandPrefix           []string                   `json:"commandPrefix,omitempty"`
+	AvailableDecisions      []PermissionDecisionAction `json:"availableDecisions,omitempty"`
+	PrefixApprovalEscalates bool                       `json:"prefixApprovalEscalates,omitempty"`
 }
 
 type PermissionDecision struct {
@@ -290,12 +205,6 @@ type PermissionEvent struct {
 	CommandPrefix     []string                 `json:"commandPrefix,omitempty"`
 }
 
-// AskUserQuestion is one clarifying question the agent wants answered. Options are
-// optional suggested answers an interactive front-end can render as a picker;
-// Recommended (when set) is the suggested default — it should match one of Options.
-// Header is an optional short tab title for a multi-question prompt (falls back to
-// the question text). OptionDescriptions, when present, holds a one-line description
-// per option aligned by index to Options (empty string = no description).
 type AskUserQuestion struct {
 	Question           string   `json:"question"`
 	Header             string   `json:"header,omitempty"`
@@ -305,41 +214,22 @@ type AskUserQuestion struct {
 	MultiSelect        bool     `json:"multiSelect,omitempty"`
 }
 
-// AskUserRequest is handed to OnAskUser when the model invokes the ask_user tool.
 type AskUserRequest struct {
 	ToolCallID string            `json:"toolCallId"`
 	Header     string            `json:"header,omitempty"`
 	Questions  []AskUserQuestion `json:"questions"`
 }
 
-// AskUserResponse carries the user's answers back to the loop, one per question.
 type AskUserResponse struct {
 	Answers []string `json:"answers"`
-	// Human attests that a person typed or picked the answers in an
-	// interactive prompt. It is true ONLY for a human action: automatic
-	// answers, timeout defaults, headless fallbacks, dismissals, and any
-	// response that did not come from a person's own hand leave it false,
-	// and the loop folds nothing into the turn's human text on doubt.
-	// Only the interactive front-end that witnessed the person sets it.
-	Human bool `json:"human,omitempty"`
+	Human   bool     `json:"human,omitempty"`
 }
 
-// SpecialistInfo is a one-line summary of a delegatable sub-agent (its name and
-// when-to-use description) surfaced to the orchestrator's system prompt so it can
-// route work to the right specialist. It is plain data so the agent package needs
-// no dependency on internal/specialist.
 type SpecialistInfo struct {
 	Name      string
 	WhenToUse string
 }
 
-// SkillInfo is a one-line summary of a reusable, on-demand skill (its name and
-// frontmatter description) surfaced to the system prompt so the model can invoke
-// the right skill with the skill tool on the first try instead of guessing a name
-// and reading the failure. Like SpecialistInfo it is plain data, so the agent
-// package needs no dependency on internal/skills. Environments carries the
-// skill's declared ambient markers (frontmatter `environment:`) for
-// orchestrator detection.
 type SkillInfo struct {
 	Name         string
 	Description  string
@@ -347,306 +237,87 @@ type SkillInfo struct {
 }
 
 type Options struct {
-	MaxTurns int
-	// DeferThreshold activates deferred MCP-tool loading: when the number of
-	// deferred-eligible visible tools is >= this value (and it is > 0), their
-	// full schemas are withheld and advertised as compact lines via tool_search.
-	// 0 (or below the eligible count) keeps every tool eager — byte-identical to
-	// the pre-deferral behavior.
-	DeferThreshold int
-	// Specialists lists the sub-agents the orchestrator may delegate to via the
-	// Task tool; when non-empty the system prompt gains a delegation section that
-	// names them and nudges the model to offload read-heavy work (search,
-	// exploration) so verbose tool output stays out of the main context. It is
-	// populated only where the Task tool is actually registered, so an empty slice
-	// (the default) reproduces the previous prompt byte-for-byte.
-	Specialists []SpecialistInfo
-	// Skills lists the reusable skills installed for this run (the default skills
-	// dir merged with any plugin skill roots). When non-empty the system prompt
-	// gains an <available_skills> block naming them so the model loads the right one
-	// via the skill tool on the first try. Empty (the default) reproduces the
-	// previous prompt byte-for-byte.
-	Skills []SkillInfo
-	// Specialist/sub-agent metadata is carried through exec now and consumed by
-	// the specialist runtime in later slices.
-	SessionID        string
-	CallingSessionID string
-	CallingToolUseID string
-	Tag              string
-	Depth            int
-	SessionTitle     string
-	ProviderName     string
-	Model            string
-	ReasoningEffort  string
-	Cwd              string
-	SystemPrompt     string
-	// TransientSystemPrompt adds trusted runtime guidance for this run only.
-	// Empty preserves the ordinary system prompt byte-for-byte.
-	TransientSystemPrompt string
-	// ResponseStyle is the operator-selected reply style from the TUI /style
-	// command (e.g. "concise", "explanatory", "review"). It is rendered into the
-	// system prompt as a short directive. Empty or "balanced" adds nothing — the
-	// prompt is then byte-identical to the pre-style behavior.
-	ResponseStyle string
-	// Images are optional image attachments to seed onto the initial user turn.
-	// nil for text-only runs (the seeded message then carries no images, exactly
-	// as before).
-	Images []qgruntime.ImageBlock
-	// Continuation carries the previous turn's complete messages, with the
-	// frozen system message at [0]. When non-empty the loop seeds
-	// [...continuation, user] instead of [system, user]; empty preserves the
-	// current behavior byte-for-byte. The TUI owns this per session+model and
-	// drops it on anything that is not a normal turn.
-	Continuation []Message
-	// LoadedDeferredTools seeds the per-run loaded-tool map, so a tool the
-	// model pulled via tool_search in the previous turn is already exposed
-	// with its full schema on this run's first request. Only honored with a
-	// non-empty Continuation; the TUI passes both together.
-	LoadedDeferredTools []string
-	// ExtraUserMessages seeds additional user messages right after the seeded
-	// prompt (and after any Continuation replay + bare prompt), as separate
-	// consecutive user messages, in order. Used to launch a turn that carries
-	// the leftover queue as individual messages rather than one concatenated
-	// text. Entries that are not user-role or whose content trims to empty are
-	// dropped. nil preserves the current behavior byte-for-byte.
-	ExtraUserMessages []Message
-	// HumanPrompt is the verbatim human text of this turn, before any skill
-	// expansion, mention expansion, or document preamble the surface applies:
-	// the Run prompt plus any operator-queued extra messages. The loop
-	// appends operator mid-turn interleaves to it as they drain. It is the
-	// ONLY user-side text the explicit-model media gate reads, so
-	// loop-injected notes, tool results, files the model read, expanded
-	// skills, continuations, and previous turns can never unlock media
-	// spending. Empty disables the gate's text side (no model can match).
-	HumanPrompt string
-	// MediaModels is the media catalog the explicit-model gate matches
-	// against: model id plus display names per entry. The tool's model
-	// argument must token-match the id or one display name of an entry whose
-	// token sequence appears contiguously and in order in HumanPrompt.
-	// Empty unlocks nothing — and it stays empty in production until PR E
-	// wires the real catalog (with an integration test), so until then the
-	// gate fails closed by design: no media tool runs.
-	MediaModels []MediaModel
-	// InterleaveMessages, when non-nil, is called by the loop after every
-	// tool batch completes (all tool results recorded, before the next
-	// provider request is built). Each call drains the operator's pending
-	// interleaves — messages the UI took with Cmd+Enter / Ctrl+Enter mid-turn —
-	// and returns user messages to append to the ongoing run's wire as-is,
-	// so they reach the model on the very next request without the turn
-	// being interrupted. nil disables interleaving.
-	InterleaveMessages func() []Message
-	// SystemInterleave, when non-nil, is drained by the loop after every
-	// tool batch like InterleaveMessages, but its messages are never human
-	// text: the loop delivers them to the model WITHOUT appending to
-	// HumanPrompt, so background completions (video jobs, whose saved-file
-	// slug may itself contain a model name) can never unlock the
-	// explicit-model gate. The producer (TUI tracker events) owns transcript
-	// and session persistence; the loop only wires. nil disables it.
-	SystemInterleave func() []Message
-	// BetweenTurns, when non-nil, is called by the loop at the top of every
-	// turn iteration, before the per-turn tool partition is computed. It is
-	// the integration point for turn-boundary maintenance the loop itself
-	// must not know about — e.g. applying pending MCP tools/list_changed
-	// catalog refreshes so the new catalog is visible on the next turn,
-	// never mid-request. nil runs every turn exactly as before.
-	BetweenTurns func(ctx context.Context)
-	// YieldNow carries the TUI's per-run send-now Signal: while a
-	// backgroundable tool wait (exec_command's yield wait, write_stdin
-	// polling) is parked, Request wakes it at once. nil runs every wait out
-	// exactly as before.
-	YieldNow *yieldnow.Signal
-	// ContextWindow is the model's maximum input token budget. When > 0 the agent
-	// loop compacts long conversations once the estimated size crosses a fraction
-	// of this window. 0 DISABLES compaction entirely (every existing caller/test
-	// behaves identically).
-	ContextWindow int
-	// AutoCompactLimit is the user's auto-compact limit in tokens (the
-	// /autocompact setting). 0 = automatic: proactive compaction triggers at
-	// the threshold derived from ContextWindow. > 0 = trigger at that many
-	// tokens, never above the automatic threshold of the current window.
-	// < 0 = proactive compaction off; reactive recovery after a
-	// context-limit error still runs.
-	AutoCompactLimit int
-	// CompactionPreserveLast is how many trailing messages compaction keeps
-	// verbatim. <= 0 falls back to defaultCompactionPreserveLast.
+	MaxTurns               int
+	DeferThreshold         int
+	Specialists            []SpecialistInfo
+	Skills                 []SkillInfo
+	SessionID              string
+	CallingSessionID       string
+	CallingToolUseID       string
+	Tag                    string
+	Depth                  int
+	SessionTitle           string
+	ProviderName           string
+	Model                  string
+	ReasoningEffort        string
+	Cwd                    string
+	SystemPrompt           string
+	TransientSystemPrompt  string
+	ResponseStyle          string
+	Images                 []qgruntime.ImageBlock
+	Continuation           []Message
+	LoadedDeferredTools    []string
+	ExtraUserMessages      []Message
+	HumanPrompt            string
+	MediaModels            []MediaModel
+	InterleaveMessages     func() []Message
+	SystemInterleave       func() []Message
+	BetweenTurns           func(ctx context.Context)
+	YieldNow               *yieldnow.Signal
+	ContextWindow          int
+	AutoCompactLimit       int
 	CompactionPreserveLast int
-	// Summarizer, when set, lazily builds the provider used for compaction
-	// summarization calls — typically a cheap/fast model, since summaries at
-	// main-model prices are the single most expensive recurring event in a
-	// long run. It receives the main model currently in force and may return
-	// (nil, nil) when no dedicated summarizer applies to it (the main model is
-	// already the cheap one). Built on the first paid compaction and again
-	// after a mid-run model switch. Any failure (build or call) falls back to
-	// the run's main provider until the next switch, so a misconfigured
-	// summarizer can never break compaction. nil keeps today's behavior.
-	Summarizer func(ctx context.Context, mainModelID string) (Provider, error)
-	// ContextWindowFor, when set, resolves a model ID to its context window so
-	// the compactor can re-derive its threshold after a mid-run model switch
-	// (escalate_model). Without it a switch keeps compacting against the
-	// original model's window — overflowing a smaller target or over-compacting
-	// a larger one. Return <= 0 when the model is unknown (window unchanged).
-	ContextWindowFor func(modelID string) int
-	Registry         *tools.Registry
-	PermissionMode   PermissionMode
-	Autonomy         string
-	Sandbox          *sandbox.Engine
-	// FileTracker records per-session file read/write versions so the write tools
-	// can detect a file changed on disk outside QG since it was last read. nil
-	// disables the check. Created once per session and threaded into every tool run.
-	FileTracker *tools.FileTracker
-	// Hooks, when set, runs configured beforeTool (blocking) and afterTool
-	// (advisory) commands around each tool call. nil disables hooks entirely; a
-	// dispatcher built from an empty config is also a safe no-op.
-	Hooks         *hooks.Dispatcher
-	EnabledTools  []string
-	DisabledTools []string
-	OnText        func(string)
-	OnReasoning   func(string)
-	OnToolCall    func(ToolCall)
-	// OnToolCallStart / OnToolCallDelta stream a tool call's arguments LIVE as the
-	// model generates them — OnToolCallStart on open (id, tool name), then
-	// OnToolCallDelta for each argument fragment. A surface can render the
-	// in-progress call (e.g. a file being written) instead of waiting for
-	// OnToolCall, which only fires once the whole call has accumulated. nil no-ops.
-	OnToolCallStart     func(id, name string)
-	OnToolCallDelta     func(id, fragment string)
-	OnPermissionRequest func(context.Context, PermissionRequest) (PermissionDecision, error)
-	OnPermission        func(PermissionEvent)
-	// OnAskUser routes an ask_user call to the interactive front-end. The
-	// handler sets AskUserResponse.Human only when a person typed or picked
-	// the answers; the loop folds human answers into the turn's human text
-	// (explicit-model gate input), so a model name the user chose unlocks
-	// media generation while automatic or fallback answers never do.
-	OnAskUser       func(context.Context, AskUserRequest) (AskUserResponse, error)
-	OnToolResult    func(ToolResult)
-	OnUsage         func(Usage)
-	OnUsageProgress func(Usage)
-	// OnStepMessages, when set, receives a copy of the full message wire
-	// after each completed step (after the model's reply plus that step's
-	// tool results and image messages, before the next request) and on the
-	// final answer. The TUI persists it as the exact-resume snapshot off
-	// the UI goroutine. Nil disables it; the loop is byte-identical otherwise.
-	OnStepMessages func(messages []qgruntime.Message, loaded []string)
-	// OnToolProgress, when set, is called with each stream-json event a
-	// specialist child process emits while running. The toolCallID identifies
-	// which Task tool call the progress belongs to. nil is a no-op.
-	OnToolProgress func(toolCallID string, event streamjson.Event)
-	// OnContext, when set, is called for each main agent request with its
-	// per-category context budget, including a replacement request after
-	// compaction or a stall retry. Internal summarizer requests are excluded so
-	// surfaces keep showing the active conversation budget. Opt-in like the other
-	// callbacks; nil is a no-op.
-	OnContext func(ContextBreakdown)
-	// OnCompaction, when set, fires after the compactor actually rewrote the
-	// history (paid summarization or a free prune stage that shrank it), on
-	// either the proactive or the reactive path. Surfaces use it to explain a
-	// cache miss on the next call. Nil is a no-op.
-	OnCompaction func()
-	// ModelSwitcher, when set, lets a tool escalate the run to a stronger model
-	// mid-run: the loop calls it with the requested model id and, on success,
-	// swaps the active provider and updates Options.Model for the rest of the
-	// run. nil DISABLES escalation entirely (the loop ignores any switch
-	// request), so every existing caller is unaffected. A returned error is
-	// non-fatal: the run continues on the current model.
-	ModelSwitcher func(ctx context.Context, modelID string) (Provider, error)
-	// TurnSessionProvider, when set, supplies the turn session the run streams
-	// through — the seam an optimized provider session (connection reuse,
-	// prewarm, native compaction) plugs into without touching the loop. nil
-	// keeps the default: the loop wraps the passed provider in a no-op session
-	// whose Stream IS provider.StreamCompletion, so behavior is byte-identical
-	// and every existing caller is unaffected.
-	TurnSessionProvider qgruntime.TurnSessionProvider
-	// ModelSessionSwitcher, when set, is the target-aware escalation hook: the
-	// loop prefers it over ModelSwitcher, and its TurnSessionProvider keeps an
-	// optimized session (and its capabilities) across a mid-run model switch.
-	// nil falls back to ModelSwitcher, whose bare Provider is wrapped in the
-	// default no-op session — today's behavior, unchanged. Same non-fatal error
-	// contract as ModelSwitcher: a returned error records a note and the run
-	// continues on the current model and session.
-	ModelSessionSwitcher func(ctx context.Context, modelID string) (qgruntime.TurnSessionProvider, error)
-	// Trace, when set, records per-turn timing for the run: the loop stamps
-	// spans (prompt build, generation, tool execution, permission wait,
-	// compaction, provider connect) and counters (model requests, tool calls,
-	// retries, tokens) into it. nil DISABLES tracing entirely — every stamp is
-	// nil-safe and the loop is byte-identical to an untraced run. The caller
-	// owns the recorder: Run stamps into it but does not Finish or emit it.
-	// A fresh Recorder is required per Run — reusing one across runs merges
-	// their spans, counters, and first-event timestamps, and Finish freezes a
-	// recorder so no further stamps take.
-	Trace *trace.Recorder
-	// SelfCorrect, when set, runs a post-edit verify-and-correct cycle after a
-	// mutating tool call: it verifies the changed files (LSP diagnostics + project
-	// tests) and feeds failures back to the model to fix, bounded by an attempt
-	// ceiling and the autonomy gate. nil disables it entirely (the loop is
-	// byte-identical to before). One instance per run — it holds attempt state.
-	SelfCorrect *SelfCorrector
-	// FileDiagnostics, when set, checks files changed by mutating tools for
-	// error-severity language diagnostics IN THE BACKGROUND and appends any
-	// errors as a nudge before the model's next request — the model still sees
-	// an error it introduced at its next decision point, but no tool call ever
-	// blocks on the language server (the old inline path stalled every edit on
-	// a ≥300ms debounce, 10s cap). Build one with NewFileDiagnostics. nil
-	// disables post-edit diagnostics.
-	FileDiagnostics func(ctx context.Context, absPath string) string
+	Summarizer             func(ctx context.Context, mainModelID string) (Provider, error)
+	ContextWindowFor       func(modelID string) int
+	Registry               *tools.Registry
+	PermissionMode         PermissionMode
+	Autonomy               string
+	Sandbox                *sandbox.Engine
+	FileTracker            *tools.FileTracker
+	Hooks                  *hooks.Dispatcher
+	EnabledTools           []string
+	DisabledTools          []string
+	OnText                 func(string)
+	OnReasoning            func(string)
+	OnToolCall             func(ToolCall)
+	OnToolCallStart        func(id, name string)
+	OnToolCallDelta        func(id, fragment string)
+	OnPermissionRequest    func(context.Context, PermissionRequest) (PermissionDecision, error)
+	OnPermission           func(PermissionEvent)
+	OnAskUser              func(context.Context, AskUserRequest) (AskUserResponse, error)
+	OnToolResult           func(ToolResult)
+	OnUsage                func(Usage)
+	OnUsageProgress        func(Usage)
+	OnStepMessages         func(messages []qgruntime.Message, loaded []string)
+	OnToolProgress         func(toolCallID string, event streamjson.Event)
+	OnContext              func(ContextBreakdown)
+	OnCompaction           func()
+	ModelSwitcher          func(ctx context.Context, modelID string) (Provider, error)
+	TurnSessionProvider    qgruntime.TurnSessionProvider
+	ModelSessionSwitcher   func(ctx context.Context, modelID string) (qgruntime.TurnSessionProvider, error)
+	Trace                  *trace.Recorder
+	SelfCorrect            *SelfCorrector
+	FileDiagnostics        func(ctx context.Context, absPath string) string
 
-	// RequireCompletionSignal gates run completion for HEADLESS exec. Without it,
-	// any assistant turn that produces text but no tool call is accepted as the
-	// final answer. With it, a no-tool-call turn is NOT treated as "done" while
-	// work clearly remains — pending update_plan items, or a message that ends on a
-	// continuation cue ("…Let me check the config:"). The loop then nudges the
-	// model to continue instead, bounded by maxContinueNudges (and still by
-	// MaxTurns and the run deadline); if the model keeps stalling, the run
-	// finalizes as INCOMPLETE (Result.Incomplete) rather than success. When the
-	// run's profile also enables SelfCorrect, an otherwise-complete turn gets one
-	// task-grounded semantic check before success; profiles without SelfCorrect
-	// add no model call. Default false leaves the loop byte-identical, so the
-	// interactive TUI is unaffected.
 	RequireCompletionSignal bool
 
-	// RetrySleep waits before a model-call auto-retry. Nil uses a context-aware
-	// wall-clock sleep; tests inject an instant stub so no test ever waits out
-	// the real backoff schedule.
-	RetrySleep func(ctx context.Context, d time.Duration) error
-	// OnRetryWait, when set, receives every scheduled model-call retry (and a
-	// settling report when the wait ends). The TUI renders the live countdown
-	// from it; headless surfaces already warn through OnReasoning. Nil disables
-	// it with no behavior change.
+	RetrySleep  func(ctx context.Context, d time.Duration) error
 	OnRetryWait func(RetryWaitInfo)
 
 	runPermissions *permissionRunState
 }
 
 type Result struct {
-	FinalAnswer string
-	Turns       int
-	Messages    []Message
-	// LoadedDeferredTools lists the deferred tools the model loaded via
-	// tool_search by the end of the run, sorted. The next turn seeds its
-	// loaded-tool map from it so the same schemas stay exposed. Nil when
-	// nothing was loaded.
+	FinalAnswer         string
+	Turns               int
+	Messages            []Message
 	LoadedDeferredTools []string
 	StopReason          StopReason
-	// FinishReason is the provider's normalized terminal stop reason for the turn
-	// that produced FinalAnswer: qgruntime.FinishReasonLength when the output
-	// hit the token cap, FinishReasonContentFilter when it was filtered. Empty for
-	// a normal completion.
-	FinishReason string
-	// Incomplete reports that a headless run (RequireCompletionSignal) stopped with
-	// work clearly unfinished: the model ended a turn with no tool call while plan
-	// items were pending or the message ended mid-step, the model admitted it
-	// guessed / could not meet the objective, and/or it failed a task-grounded
-	// acceptance check. Callers map it to a non-success terminal status / exit
-	// code. False for every normal completion.
-	Incomplete bool
-	// IncompleteReason is a short, model-derived explanation of why the run was
-	// marked Incomplete (e.g. "pending plan items remain"). Empty when Incomplete
-	// is false. Surfaced in logs / run_end so an abandoned run is debuggable.
-	IncompleteReason string
+	FinishReason        string
+	Incomplete          bool
+	IncompleteReason    string
 }
 
-// TruncationNotice returns a user-facing warning when the final response was
-// truncated, or "" for a normal completion. Shared by the CLI and TUI so the
-// wording stays consistent.
 func (result Result) TruncationNotice() string {
 	switch result.FinishReason {
 	case qgruntime.FinishReasonLength:

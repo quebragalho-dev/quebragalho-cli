@@ -10,9 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/testutil"
 )
 
-// resolvedTempDir returns a symlink-resolved temp dir so paths built under it
-// compare equal to the EvalSymlinks-normalized forms the path lists produce
-// (macOS /var -> /private/var would otherwise diverge).
 func resolvedTempDir(t *testing.T) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(t.TempDir())
@@ -141,7 +138,6 @@ func TestWritePrecedenceMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// This matrix exercises the workspace-enforced write precedence.
 			block := validateWritePath(scope, tc.policy, true, ws, tc.path)
 			gotAllow := block == nil
 			if gotAllow != tc.wantAllow {
@@ -159,28 +155,22 @@ func TestReadExclusionGlobs(t *testing.T) {
 		t.Fatalf("NewScope: %v", err)
 	}
 
-	// Empty DenyRead → no globs (default behavior unchanged).
 	if globs := ReadExclusionGlobs(Policy{}, scope); globs != nil {
 		t.Fatalf("empty DenyRead must yield no globs, got %v", globs)
 	}
 
-	// DenyRead inside the workspace → ripgrep exclusion globs for the rel path.
 	got := strings.Join(ReadExclusionGlobs(Policy{DenyRead: []string{secret}}, scope), " ")
 	want := "--glob !secret --glob !secret/**"
 	if got != want {
 		t.Fatalf("ReadExclusionGlobs = %q, want %q", got, want)
 	}
 
-	// DenyRead OUTSIDE the workspace → skipped (a rooted search never reaches it).
 	outside := resolvedTempDir(t)
 	if globs := ReadExclusionGlobs(Policy{DenyRead: []string{outside}}, scope); globs != nil {
 		t.Fatalf("out-of-workspace DenyRead must yield no globs, got %v", globs)
 	}
 }
 
-// TestReadDirExcludedDescendsForNestedAllow verifies a read-denied dir is NOT
-// skipped wholesale when it contains a nested AllowRead root, so the walk can
-// still reach the re-included subtree.
 func TestReadDirExcludedDescendsForNestedAllow(t *testing.T) {
 	ws := resolvedTempDir(t)
 	secret := mkdir(t, filepath.Join(ws, "secret"))
@@ -190,8 +180,6 @@ func TestReadDirExcludedDescendsForNestedAllow(t *testing.T) {
 		WorkspaceRoot: ws,
 		Policy:        Policy{Mode: ModeEnforce, EnforceWorkspace: true, DenyRead: []string{secret}, AllowRead: []string{public}},
 	})
-	// The denied dir must be descended (nested allow), but the denied dir's own
-	// files are still excluded per-file.
 	rx := engine.ReadExclusions()
 	if rx.DirExcluded(secret) {
 		t.Fatalf("a denied dir with a nested AllowRead must not be skipped wholesale")
@@ -204,10 +192,6 @@ func TestReadDirExcludedDescendsForNestedAllow(t *testing.T) {
 	}
 }
 
-// TestDirExcludedResolvesSymlinkPrefix verifies DirExcluded resolves a symlink
-// in the path prefix before checking for a nested AllowRead root, so a denied dir
-// reached through a symlink is NOT skipped wholesale when it contains a
-// re-included subtree (the resolved allowRoots would otherwise never match).
 func TestDirExcludedResolvesSymlinkPrefix(t *testing.T) {
 	ws := resolvedTempDir(t)
 	real := mkdir(t, filepath.Join(ws, "real"))
@@ -223,16 +207,11 @@ func TestDirExcludedResolvesSymlinkPrefix(t *testing.T) {
 		Policy:        Policy{Mode: ModeEnforce, EnforceWorkspace: true, DenyRead: []string{secret}, AllowRead: []string{public}},
 	})
 	rx := engine.ReadExclusions()
-	// secret reached THROUGH the symlink still contains the re-included AllowRead
-	// subtree once the prefix is resolved, so it must not be skipped wholesale.
 	if rx.DirExcluded(filepath.Join(link, "secret")) {
 		t.Fatalf("DirExcluded must resolve the symlink prefix and detect the nested AllowRead (must not skip)")
 	}
 }
 
-// TestPathListsApplyWithoutWorkspaceEnforcement verifies the explicit path lists
-// (DenyWrite/DenyRead) are honored even when EnforceWorkspace is off, while the
-// workspace boundary itself is not enforced in that mode.
 func TestPathListsApplyWithoutWorkspaceEnforcement(t *testing.T) {
 	ws := resolvedTempDir(t)
 	secret := mkdir(t, filepath.Join(ws, "secret"))
@@ -242,25 +221,18 @@ func TestPathListsApplyWithoutWorkspaceEnforcement(t *testing.T) {
 		t.Fatalf("NewScope: %v", err)
 	}
 
-	// DenyWrite still blocks even with workspace enforcement off.
 	denyPolicy := Policy{DenyWrite: []string{secret}}
 	if v := validateWritePath(scope, denyPolicy, false, ws, filepath.Join(secret, "creds")); v == nil {
 		t.Fatal("DenyWrite must block even when EnforceWorkspace is off")
 	}
-	// With enforcement off and no DenyWrite match, an out-of-workspace write is
-	// NOT blocked (the workspace boundary is intentionally not applied).
 	if v := validateWritePath(scope, denyPolicy, false, ws, filepath.Join(outside, "x")); v != nil {
 		t.Fatalf("with EnforceWorkspace off, a non-denied path must be allowed, got %v", v)
 	}
-	// DenyRead still blocks reads even with workspace enforcement off.
 	if v := validatePathWithPolicy(scope, Policy{DenyRead: []string{secret}}, SideEffectRead, false, ws, filepath.Join(secret, "x")); v == nil {
 		t.Fatal("DenyRead must block reads even when EnforceWorkspace is off")
 	}
 }
 
-// TestEvaluatePathListsWithoutWorkspaceRoot verifies the path lists are enforced
-// even on an engine built WITHOUT a workspace root: absolute paths are matched
-// against DenyWrite, and an unanchorable relative path fails closed.
 func TestEvaluatePathListsWithoutWorkspaceRoot(t *testing.T) {
 	secret := resolvedTempDir(t)
 	other := resolvedTempDir(t)
@@ -293,9 +265,6 @@ func TestEvaluatePathListsWithoutWorkspaceRoot(t *testing.T) {
 	}
 }
 
-// TestReadExclusionsInactiveWhenDisabled verifies a disabled policy filters
-// nothing — ReadExclusions/ReadExclusionGlobs are inert under ModeDisabled even
-// when DenyRead is configured.
 func TestReadExclusionsInactiveWhenDisabled(t *testing.T) {
 	ws := resolvedTempDir(t)
 	secret := mkdir(t, filepath.Join(ws, "secret"))
@@ -311,8 +280,6 @@ func TestReadExclusionsInactiveWhenDisabled(t *testing.T) {
 	}
 }
 
-// TestEvaluateAppliesReadDeny verifies the lists are wired into Evaluate: a read
-// under DenyRead is denied, while a sibling read is not.
 func TestEvaluateAppliesReadDeny(t *testing.T) {
 	ws := resolvedTempDir(t)
 	mkdir(t, filepath.Join(ws, "src"))
@@ -346,8 +313,6 @@ func TestEvaluateAppliesReadDeny(t *testing.T) {
 	}
 }
 
-// TestEvaluateAppliesWriteAllow verifies an external write is denied by default
-// but permitted once the path is on AllowWrite.
 func TestEvaluateAppliesWriteAllow(t *testing.T) {
 	ws := resolvedTempDir(t)
 	ext := testutil.TempDirOutsideDefaultTemp(t)
@@ -379,8 +344,6 @@ func TestEvaluateAppliesWriteAllow(t *testing.T) {
 	}
 }
 
-// TestWriteRootsReflectAllowWrite verifies AllowWrite roots flow into the OS
-// backend write binds (so a sandboxed shell can write there).
 func TestWriteRootsReflectAllowWrite(t *testing.T) {
 	ws := resolvedTempDir(t)
 	ext := testutil.TempDirOutsideDefaultTemp(t)
@@ -402,8 +365,6 @@ func TestWriteRootsReflectAllowWrite(t *testing.T) {
 	}
 }
 
-// TestSandboxExecProfileEmitsDenyWriteRule verifies a DenyWrite directory becomes
-// an explicit seatbelt deny clause AFTER the write-allow (last-match-wins).
 func TestSandboxExecProfileEmitsDenyWriteRule(t *testing.T) {
 	ws := resolvedTempDir(t)
 	secret := mkdir(t, filepath.Join(ws, "secret"))
@@ -411,14 +372,10 @@ func TestSandboxExecProfileEmitsDenyWriteRule(t *testing.T) {
 	policy := Policy{Mode: ModeEnforce, EnforceWorkspace: true, DenyWrite: []string{secret}}
 	profile := sandboxExecProfile([]string{ws}, policy, "")
 
-	// The path is escaped the same way the profile escapes it (e.g. Windows
-	// backslashes are doubled), so the assertion holds on every platform.
 	wantDeny := `(deny file-write* (subpath "` + sandboxProfileString(secret) + `"))`
 	if !strings.Contains(profile, wantDeny) {
 		t.Fatalf("profile missing DenyWrite rule %q:\n%s", wantDeny, profile)
 	}
-	// The deny clause must appear AFTER the write-allow so seatbelt's
-	// last-match-wins lets it override the bind.
 	allowIdx := strings.Index(profile, "(allow file-write*")
 	denyIdx := strings.Index(profile, wantDeny)
 	if allowIdx < 0 || denyIdx < 0 || denyIdx < allowIdx {

@@ -33,9 +33,6 @@ func testOpenAIProvider(t *testing.T, server *httptest.Server) *openai.Provider 
 	return provider
 }
 
-// A clean EOF after partial text is a truncated transport, not an answer:
-// the call retries on a fresh stream and the partial never reaches the
-// history or the store.
 func TestRunCleanEOFPartialRetriesAndDiscards(t *testing.T) {
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -74,10 +71,6 @@ func TestRunCleanEOFPartialRetriesAndDiscards(t *testing.T) {
 	}
 }
 
-// A tool_call whose arguments are cut mid-stream by a clean EOF (no
-// finish_reason, no [DONE]) must NEVER execute the half-written call and must
-// NEVER double-execute: the turn retries wholesale and the tool runs exactly
-// once, from the complete retried stream.
 func TestRunToolCallTruncatedByCleanEOFExecutesOnce(t *testing.T) {
 	tool := &countingPingTool{}
 	registry := tools.NewRegistry()
@@ -88,16 +81,12 @@ func TestRunToolCallTruncatedByCleanEOFExecutesOnce(t *testing.T) {
 		n := atomic.AddInt32(&hits, 1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		if n == 1 {
-			// Truncated: tool call opens, arguments cut mid-JSON, clean close
-			// with no finish_reason and no [DONE].
 			fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"ping","arguments":"{\"arg"}}]}}]}`)
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 			return
 		}
-		// Distinguish the retried turn (no tool result yet) from the follow-up
-		// request carrying the tool result, which must get the final answer.
 		body, _ := io.ReadAll(r.Body)
 		isFollowUp := strings.Contains(string(body), `"role":"tool"`)
 		if !isFollowUp {
@@ -127,7 +116,6 @@ func TestRunToolCallTruncatedByCleanEOFExecutesOnce(t *testing.T) {
 	if result.FinalAnswer != "done after tool" {
 		t.Fatalf("final answer = %q, want %q", result.FinalAnswer, "done after tool")
 	}
-	// 1 truncated + 1 retried tool call + 1 follow-up with the tool result.
 	if got := atomic.LoadInt32(&hits); got != 3 {
 		t.Fatalf("want 3 requests (truncated + retried call + final answer), got %d", got)
 	}
@@ -138,8 +126,6 @@ func TestRunToolCallTruncatedByCleanEOFExecutesOnce(t *testing.T) {
 	}
 }
 
-// A persistent clean-EOF truncation is bounded by the SAME single retry
-// policy as every other failure: 10 requests total, then the error surfaces.
 func TestRunPersistentCleanEOFMakesExactlyTenRequests(t *testing.T) {
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -149,7 +135,6 @@ func TestRunPersistentCleanEOFMakesExactlyTenRequests(t *testing.T) {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
-		// clean close, no [DONE], no finish_reason — always truncated
 	}))
 	defer server.Close()
 
@@ -169,8 +154,6 @@ func TestRunPersistentCleanEOFMakesExactlyTenRequests(t *testing.T) {
 	}
 }
 
-// A persistent 503 through a real provider and real HTTP: the loop budget is
-// the ONLY budget — exactly 10 requests in total, never 10 x hidden retries.
 func TestRunPersistent503MakesExactlyTenHTTPRequests(t *testing.T) {
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -203,8 +186,6 @@ func TestRunPersistent503MakesExactlyTenHTTPRequests(t *testing.T) {
 	}
 }
 
-// A 429 with Retry-After: 12 travels structured from the response header to
-// the wait — 12s, not the 7.5s schedule.
 func TestRun429RetryAfterHeaderDrivesWait(t *testing.T) {
 	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -229,18 +210,12 @@ func TestRun429RetryAfterHeaderDrivesWait(t *testing.T) {
 		t.Fatalf("want 9 waits, got %d", len(waits))
 	}
 	for i, wait := range waits {
-		// Structured 12s base with the production ±10% jitter: every wait
-		// must sit in [10.8s, 13.2s]. The 7.5s schedule (max 8.25s with
-		// jitter) can never land here, so the band proves the structured
-		// Retry-After drove the wait.
 		if wait < 10800*time.Millisecond || wait > 13200*time.Millisecond {
 			t.Fatalf("wait %d = %v, want the structured Retry-After 12s ±10%%", i, wait)
 		}
 	}
 }
 
-// The structured Retry-After wins over any text hint; errors.As recovers it
-// through the wrap chain.
 func TestWaitAfterErrorPrefersStructuredRetryAfter(t *testing.T) {
 	var waits []time.Duration
 	retrier := newModelCallRetrier(Options{RetrySleep: instantRetrySleep(&waits)})
@@ -259,7 +234,6 @@ func TestWaitAfterErrorPrefersStructuredRetryAfter(t *testing.T) {
 	}
 }
 
-// Without a structured value the text hint still applies (fallback).
 func TestWaitAfterErrorFallsBackToTextHint(t *testing.T) {
 	var waits []time.Duration
 	retrier := newModelCallRetrier(Options{RetrySleep: instantRetrySleep(&waits)})
@@ -273,8 +247,6 @@ func TestWaitAfterErrorFallsBackToTextHint(t *testing.T) {
 	}
 }
 
-// Every model-call attempt stamps model_requests and every scheduled retry
-// stamps reconnect_count, so traces and the turn bench keep reporting them.
 func TestAutoRetryStampsTraceCounters(t *testing.T) {
 	exhausted := &countingFailProvider{err: errors.New("503 Service Unavailable")}
 	rec := trace.NewRecorder("s", "r", "t")
@@ -318,8 +290,6 @@ func TestAutoRetryStampsTraceCounters(t *testing.T) {
 	}
 }
 
-// collected.Err carries the provider's typed error: classification and the
-// wait both key off the status code, not re-parsed text.
 func TestCollectedTypedErrorClassifiesByStatus(t *testing.T) {
 	ctx := context.Background()
 	if !isRetryableModelError(ctx, &providerio.StatusError{StatusCode: 503, Message: "Service Unavailable"}) {
@@ -340,8 +310,6 @@ func TestCollectedTypedErrorClassifiesByStatus(t *testing.T) {
 	if isRetryableModelError(ctx, &providerio.StatusError{StatusCode: 402, Message: "payment required"}) {
 		t.Error("typed 402 must not retry")
 	}
-	// A typed code outranks the body text: gateways forward upstream
-	// failures whose bodies cite the origin error, and those must retry.
 	if !isRetryableModelError(ctx, &providerio.StatusError{StatusCode: 502, Message: "bad gateway: upstream returned 401"}) {
 		t.Error("typed 502 citing a 401 in the body must retry")
 	}

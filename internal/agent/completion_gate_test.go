@@ -9,8 +9,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// someRequestContains reports whether any message sent to the provider across all
-// turns contains substr — used to assert a continue nudge was actually injected.
 func someRequestContains(requests []qgruntime.CompletionRequest, substr string) bool {
 	for _, req := range requests {
 		for _, msg := range req.Messages {
@@ -22,8 +20,6 @@ func someRequestContains(requests []qgruntime.CompletionRequest, substr string) 
 	return false
 }
 
-// planTurn is a turn that calls update_plan with the given item statuses (reusing
-// the package's shared toolTurn helper).
 func planTurn(statuses ...string) []qgruntime.StreamEvent {
 	items := make([]string, len(statuses))
 	for i, s := range statuses {
@@ -32,12 +28,7 @@ func planTurn(statuses ...string) []qgruntime.StreamEvent {
 	return toolTurn("plan", "update_plan", `{"plan":[`+strings.Join(items, ",")+`]}`)
 }
 
-// BUG #1 regression: a no-tool-call turn that ends mid-step while plan items are
-// still pending must NOT be accepted as success. The loop must re-prompt (bounded)
-// and, if the model keeps stalling, finalize as INCOMPLETE — never success.
 func TestCompletionGatePendingPlanContinuesThenIncomplete(t *testing.T) {
-	// Mirrors the git-multibranch failure: plan with pending steps, then the model
-	// keeps emitting "…Let me check the SSH configuration:" without acting.
 	cue := "Now I need to configure the SSH server. Let me check the current SSH configuration:"
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewUpdatePlanTool())
@@ -58,8 +49,6 @@ func TestCompletionGatePendingPlanContinuesThenIncomplete(t *testing.T) {
 	if !result.Incomplete {
 		t.Fatalf("expected Incomplete=true (model stalled with pending plan), got false; final=%q turns=%d", result.FinalAnswer, result.Turns)
 	}
-	// 1 plan turn + maxContinueNudges(3) nudged turns + 1 final stalling turn = 5.
-	// Critically it did NOT stop at the first text turn (request 2) as success.
 	if len(provider.requests) != 1+maxContinueNudges+1 {
 		t.Fatalf("expected %d provider turns (1 plan + %d nudges + 1 final), got %d",
 			1+maxContinueNudges+1, maxContinueNudges, len(provider.requests))
@@ -69,8 +58,6 @@ func TestCompletionGatePendingPlanContinuesThenIncomplete(t *testing.T) {
 	}
 }
 
-// A genuinely-complete single-turn answer (no plan, no continuation cue) must
-// still finalize as success — the gate must not break short/read-only tasks.
 func TestCompletionGateAcceptsGenuineCompletion(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
 		textTurn("The file contains 42 lines."),
@@ -95,9 +82,6 @@ func TestCompletionGateAcceptsGenuineCompletion(t *testing.T) {
 	}
 }
 
-// A continuation-cue turn triggers a re-prompt, but once the model actually
-// finishes (clean answer, no cue, no pending plan) the run exits as success — the
-// nudge gives the model a path to a legitimate completion.
 func TestCompletionGateContinuesOnCueThenSucceeds(t *testing.T) {
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
 		textTurn("Let me read the file:"),
@@ -126,9 +110,6 @@ func TestCompletionGateContinuesOnCueThenSucceeds(t *testing.T) {
 	}
 }
 
-// With the gate OFF (the interactive/TUI default), a continuation-cue turn is
-// accepted as the final answer exactly as before — guaranteeing no behavior
-// change for non-headless callers.
 func TestCompletionGateOffPreservesLegacyBehavior(t *testing.T) {
 	cue := "Let me check the config:"
 	provider := &mockProvider{turns: [][]qgruntime.StreamEvent{
@@ -138,7 +119,6 @@ func TestCompletionGateOffPreservesLegacyBehavior(t *testing.T) {
 	result, err := Run(context.Background(), "do a thing", provider, Options{
 		Registry: tools.NewRegistry(),
 		MaxTurns: 10,
-		// RequireCompletionSignal deliberately left false.
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -154,9 +134,6 @@ func TestCompletionGateOffPreservesLegacyBehavior(t *testing.T) {
 	}
 }
 
-// review #6: the continuation-cue detector must catch a mid-line action announcement
-// that stops on a colon (the git-multibranch case), without flagging genuine closers
-// — a recommendation, a plain summary colon, or a sign-off.
 func TestContinuationCueMatching(t *testing.T) {
 	cases := []struct {
 		text string
@@ -177,9 +154,6 @@ func TestContinuationCueMatching(t *testing.T) {
 	}
 }
 
-// review #4: a run that loops to the MaxTurns ceiling (always calling a tool, so it
-// never reaches the no-tool-call gate) was reported as success. Under the headless
-// gate, a max-turns cutoff is INCOMPLETE — the agent was stopped mid-run, not done.
 func TestMaxTurnsCutoffIsIncompleteUnderGate(t *testing.T) {
 	registry := tools.NewRegistry()
 	registry.Register(tools.NewUpdatePlanTool())

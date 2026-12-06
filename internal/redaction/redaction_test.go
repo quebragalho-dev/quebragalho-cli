@@ -85,8 +85,6 @@ func (err withFieldsError) Error() string {
 }
 
 func TestRedactValueSharedPointerIsNotMistakenForCycle(t *testing.T) {
-	// Two sibling fields referencing the SAME object form a DAG, not a cycle.
-	// Both must redact normally; the second must not collapse to CircularReference.
 	type leaf struct{ Name string }
 	type root struct {
 		A *leaf
@@ -115,7 +113,7 @@ func TestRedactValueTrueCycleStillDetected(t *testing.T) {
 		Next *node
 	}
 	a := &node{Name: "a"}
-	a.Next = a // genuine self-cycle
+	a.Next = a
 	out := RedactValue(a, Options{})
 	if !containsCircular(out) {
 		t.Fatalf("expected a CircularReference marker somewhere in %#v", out)

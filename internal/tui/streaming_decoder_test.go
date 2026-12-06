@@ -14,7 +14,6 @@ func feedChunks(d *streamingDecoder, chunks ...string) {
 
 func TestStreamingDecoderPathTailAndCount(t *testing.T) {
 	d := newStreamingDecoder()
-	// kimi-style spacing; content fed in awkward chunks.
 	feedChunks(d, `{"path": "a/b.go",`, ` "content": "package main\n`, `\nfunc main() {`, `\n\t}`, `"}`)
 	if d.path != "a/b.go" {
 		t.Errorf("path = %q, want a/b.go", d.path)
@@ -54,7 +53,6 @@ func TestStreamingDecoderFindsPathAfterContent(t *testing.T) {
 
 func TestStreamingDecoderSplitEscape(t *testing.T) {
 	d := newStreamingDecoder()
-	// The \n and \t escapes are split across feed boundaries (backslash, then n/t).
 	feedChunks(d, `{"path":"x","content":"line1\`, `nline2\`, `tend"}`)
 	want := []string{"line1", "line2\tend"}
 	if got := d.tailLines(); !reflect.DeepEqual(got, want) {
@@ -63,7 +61,6 @@ func TestStreamingDecoderSplitEscape(t *testing.T) {
 }
 
 func TestStreamingDecoderEditFileNewString(t *testing.T) {
-	// edit_file's canonical content key is new_string (M13 preserved in the decoder).
 	d := newStreamingDecoder()
 	d.feed(`{"path":"a.go","old_string":"x","new_string":"replaced\nbody"}`)
 	if !d.hasContent() {
@@ -93,7 +90,7 @@ func TestStreamingDecoderTailIsBounded(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`{"path":"x","content":"`)
 	for i := 0; i < 100; i++ {
-		b.WriteString("line\\n") // 100 escaped newlines
+		b.WriteString("line\\n")
 	}
 	b.WriteString(`"}`)
 	d.feed(b.String())

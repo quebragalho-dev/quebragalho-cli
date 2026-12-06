@@ -1,12 +1,3 @@
-// Package errhint classifies provider/model failures into a few user-actionable
-// categories and turns them into a one-line "next step" hint.
-//
-// Provider errors already arrive with a classified string prefix from
-// providerio.ClassifiedError ("auth error:", "rate limit error:", …); lower-level
-// failures (DNS, TLS, timeouts, context-length) arrive as raw driver or library
-// messages. Classify matches both so the interactive error row (TUI) and the
-// `qg exec` provider-error path (CLI) can append one concrete next step instead
-// of dumping an identical red blob for every failure mode.
 package errhint
 
 import (
@@ -15,13 +6,9 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 )
 
-// Category buckets a provider/model failure into a small set of classes that each
-// map to a distinct recovery action.
 type Category int
 
 const (
-	// Unknown means the error didn't match any known signature; callers should
-	// emit no hint rather than guess.
 	Unknown Category = iota
 	Auth
 	RateLimit
@@ -30,15 +17,6 @@ const (
 	ContextOverflow
 )
 
-// providerMarkers are the prefixes the provider layer attaches to every
-// provider-originated failure: providerio.ClassifiedError emits "auth error:",
-// "rate limit error:", "provider error:", and "provider request error:", and the
-// streaming paths wrap transport/decoding failures as "provider stream error:".
-// A UI surface's error can also be a *local* failure (a tool's "permission
-// denied", a "file does not exist", a config error), so Classify only proceeds
-// past this gate for messages that are recognizably from the provider — otherwise
-// a broad substring like "does not exist" would attach a bogus /model hint to an
-// unrelated local error.
 var providerMarkers = []string{
 	"auth error:",
 	"rate limit error:",
@@ -47,13 +25,6 @@ var providerMarkers = []string{
 	"provider stream error:",
 }
 
-// Classify buckets err by scanning its message for known signatures. It is a
-// deliberately conservative string heuristic — the provider layer has already
-// discarded the numeric HTTP status by the time the error reaches a UI surface,
-// so the message is all we have. It first gates on a provider-origin marker (see
-// providerMarkers) so local failures never draw a provider hint, then sub-classifies.
-// Order matters: more specific signatures are tested before broader ones (e.g.
-// "context length" as overflow before the generic "timeout" as connectivity).
 func Classify(err error) Category {
 	if err == nil {
 		return Unknown
@@ -84,9 +55,6 @@ func Classify(err error) Category {
 	}
 }
 
-// TUIHint returns a one-line hint referencing interactive slash commands, or ""
-// when the category is Unknown. Meant to sit under the raw error in the live
-// error row.
 func TUIHint(err error) string {
 	switch Classify(err) {
 	case Auth:
@@ -104,15 +72,10 @@ func TUIHint(err error) string {
 	}
 }
 
-// keyEnvHintHuman renders KeyEnvHint with the conjunction translated for
-// Portuguese human text. Machine output keeps the canonical constant.
 func keyEnvHintHuman() string {
 	return strings.Replace(providercatalog.KeyEnvHint, "(or ", "(ou ", 1)
 }
 
-// CLIHint returns a one-line hint referencing `qg …` subcommands, or "" when the
-// category is Unknown. Meant for the non-interactive `qg exec` error path, where
-// slash commands don't apply.
 func CLIHint(err error) string {
 	switch Classify(err) {
 	case Auth:
@@ -139,19 +102,10 @@ func containsAny(haystack string, needles ...string) bool {
 	return false
 }
 
-// containsStatusCode reports whether haystack contains any of the given HTTP
-// status codes as a standalone number — not embedded in a longer digit run like
-// "completed in 4290ms" or "request id 14015" — so an incidental number can't be
-// mis-bucketed as an auth/rate-limit failure.
 func containsStatusCode(haystack string, codes ...string) bool {
 	return HasStatusCode(haystack, codes...)
 }
 
-// HasStatusCode reports whether haystack contains any of the given HTTP status
-// codes as a standalone number — not embedded in a longer digit run like
-// "completed in 4290ms" or "request id 14015". Exported so other packages (e.g.
-// the reconnect classifier) can gate on a status code without re-implementing
-// the digit-boundary check.
 func HasStatusCode(haystack string, codes ...string) bool {
 	for _, code := range codes {
 		for from := 0; ; {

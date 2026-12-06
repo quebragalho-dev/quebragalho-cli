@@ -2,8 +2,6 @@ package secrets
 
 import "testing"
 
-// Kebab-case words must NOT be redacted: "sk-" inside "task"/"ask"/"risk"/etc.
-// is not an openai_key. This is the over-redaction the \b anchors fix.
 func TestScan_NoOverRedactionOnKebabWords(t *testing.T) {
 	clean := []string{
 		"see task-management-and-coordination-plan for the roadmap",
@@ -20,8 +18,6 @@ func TestScan_NoOverRedactionOnKebabWords(t *testing.T) {
 	}
 }
 
-// Real secrets preceded by a delimiter (space, =, :, quote, start) still match —
-// the \b is satisfied by all of those, so the fix loses no real coverage.
 func TestScan_RealSecretsStillCaught(t *testing.T) {
 	cases := []string{
 		"export OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwx",

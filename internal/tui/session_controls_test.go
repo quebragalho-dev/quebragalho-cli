@@ -26,10 +26,6 @@ func TestEffortCommandListsAndSetsSupportedEffort(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("expected /effort list to be handled without starting an agent run")
 	}
-	// The output is now a command card payload, so the effort list and the
-	// active effort appear inside the same row's text rather than as separate
-	// transcript rows. Strip the card prefix and assert against the rendered
-	// payload.
 	var cardPayload string
 	for _, row := range next.transcript {
 		if strings.HasPrefix(row.text, "\x00command-card\x00") {
@@ -142,12 +138,6 @@ func TestEffortCommandRejectsUnsupportedActiveModel(t *testing.T) {
 	}
 }
 
-// The Ctrl+T cycle walks the active model's supported ring:
-// auto ("") -> first supported -> ... -> last supported -> auto. These cover
-// every branch of cycleReasoningEffort: empty/auto start, mid-ring advance,
-// last-slot wrap, an effort the model doesn't support, and a model with no
-// effort controls at all.
-
 func TestCycleReasoningEffortAutoToFirst(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-5.6-luna"})
 	if m.reasoningEffort != "" {
@@ -182,8 +172,6 @@ func TestCycleReasoningEffortWrapsToAuto(t *testing.T) {
 
 func TestCycleReasoningEffortUnknownResetsToAuto(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "gpt-5.6-luna"})
-	// Use a sentinel that is guaranteed to be unplaceable in any supported ring,
-	// so this test stays correct even if Minimal gets supported later.
 	m.reasoningEffort = modelregistry.ReasoningEffort("__unknown_effort__")
 	next, _ := m.cycleReasoningEffort()
 	if next.reasoningEffort != "" {
@@ -193,8 +181,6 @@ func TestCycleReasoningEffortUnknownResetsToAuto(t *testing.T) {
 
 func TestCycleReasoningEffortNoOpOnUnsupportedModel(t *testing.T) {
 	m := newModel(context.Background(), Options{ModelName: "qwen3.8-max"})
-	// qwen3.8-max exposes no effort controls; set a value directly (the /effort command
-	// would reject this) to prove the cycle is a true no-op and leaves it untouched.
 	m.reasoningEffort = modelregistry.ReasoningEffortHigh
 	next, cmd := m.cycleReasoningEffort()
 	if cmd != nil {
@@ -229,7 +215,6 @@ func TestStyleCommandListsAndSetsSessionPreference(t *testing.T) {
 	if next.responseStyle != "explanatory" {
 		t.Fatalf("expected explanatory style, got %q", next.responseStyle)
 	}
-	// No config path in this model, so the notice reports session-only scope.
 	if next.transientNotice.text != "Estilo: explicativo · só nesta sessão" {
 		t.Fatalf("style switch notice = %q", next.transientNotice.text)
 	}
@@ -367,8 +352,6 @@ func TestCompactSpinnerTickRefreshesProgressFrame(t *testing.T) {
 		}),
 	})
 	m.transcript = appendTranscriptRow(m.transcript, transcriptRow{kind: rowUser, text: strings.Repeat("context ", 90)})
-	// The compact ring animates on tick, which reduced motion freezes; CI is
-	// no-TTY (reducedMotion auto-on), so force it off to test the animation.
 	m.reducedMotion = false
 	m.input.SetValue("/compact")
 
@@ -463,9 +446,6 @@ func TestCompactCompleteRowRendersAsSuccessCard(t *testing.T) {
 
 func TestCompactCommandRecordsSessionCompactionAndShrinksReplayContext(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
-	// ensureActiveSession below takes a presence lease that outlives the
-	// test body; drop it before TempDir removal (an open locked
-	// presence.lock cannot be unlinked on Windows).
 	releaseSessionLocksUnder(t, store.RootDir)
 	m := newModel(context.Background(), Options{
 		ModelName:    "gpt-4.1",
@@ -539,9 +519,6 @@ func TestCompactCommandRecordsSessionCompactionAndShrinksReplayContext(t *testin
 
 func TestCompactCommandUsesProviderSummaryWhenAvailable(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
-	// ensureActiveSession below takes a presence lease that outlives the
-	// test body; drop it before TempDir removal (an open locked
-	// presence.lock cannot be unlinked on Windows).
 	releaseSessionLocksUnder(t, store.RootDir)
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "Provider summary keeps the actual old decisions."},
@@ -629,9 +606,6 @@ func TestCompactCommandUsesProviderSummaryWhenAvailable(t *testing.T) {
 
 func TestManualCompactionPersistsStructuralTruncationMetadata(t *testing.T) {
 	store := sessions.NewStore(sessions.StoreOptions{RootDir: t.TempDir()})
-	// ensureActiveSession below takes a presence lease that outlives the
-	// test body; drop it before TempDir removal (an open locked
-	// presence.lock cannot be unlinked on Windows).
 	releaseSessionLocksUnder(t, store.RootDir)
 	provider := &fakeProvider{events: []qgruntime.StreamEvent{
 		{Type: qgruntime.StreamEventText, Content: "Bounded summary."},
@@ -932,11 +906,9 @@ func TestUnpricedUsageStatusUsesLatestEventNotCumulative(t *testing.T) {
 func TestStatusLineShowsUnknownAPIContextWithoutPersistentRail(t *testing.T) {
 	m := sidebarTestModel()
 	m, _ = m.recordUsageEvent("test-model", qgruntime.Usage{InputTokens: 100, OutputTokens: 20}, transcriptRow{})
-	// Run details retains the full token count on demand.
 	if got := m.sidebarTokenText(); !strings.Contains(got, "120 tokens") {
 		t.Fatalf("sidebar token text = %q, want it to carry the 120-token figure", got)
 	}
-	// No live API context was supplied, but the recorded call still shows.
 	status := plainRender(t, m.statusLine(m.width))
 	if !strings.Contains(status, "100") {
 		t.Fatalf("status line = %q, want the recorded 100 input-token figure", status)
@@ -992,8 +964,6 @@ func TestStaleAgentUsageResponseIsIgnored(t *testing.T) {
 }
 
 func TestModelSwitchClearsUnsupportedEffortPreference(t *testing.T) {
-	// Switching provider exports QG_PROVIDER through the real process env:
-	// pin it so the export cannot leak into later tests' Resolve fallback.
 	t.Setenv(config.ActiveProviderEnv, "")
 	nextProvider := &fakeProvider{}
 	m := newModel(context.Background(), Options{
@@ -1059,9 +1029,6 @@ func openAITestProfile(modelID string) config.ProviderProfile {
 	}
 }
 
-// TestEffortCommandUnsupportedShowsCurrentLevel pins the unsupported card:
-// the requested level is named translated in the message, but the active
-// level shown stays the current one, never the rejected request.
 func TestEffortCommandUnsupportedShowsCurrentLevel(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	live := m.modelPickerLiveByProvider["qg"]

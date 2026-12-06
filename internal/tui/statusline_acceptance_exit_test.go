@@ -21,17 +21,12 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// The exit tests run qg in a child process (this test binary, re-run as
-// TestStatusLineAcceptance_ExitHelper) so that leaving qg is a real process
-// exit: a statusline script the exit did not kill outlives it.
 const (
 	slExitModeEnv = "QG_TEST_STATUSLINE_EXIT_MODE"
 	slExitDirEnv  = "QG_TEST_STATUSLINE_EXIT_DIR"
 	slExitWarning = "a última linha de campos cede quando o script imprimir"
 )
 
-// slExitScript parks a statusline run until something kills it, recording its
-// pid and the pid of the sleep it waits on.
 func slExitScript(dir string) string {
 	return `cat >/dev/null
 d='` + dir + `'
@@ -61,7 +56,6 @@ func slExitWaitPID(dir, name string, timeout time.Duration) int {
 	return 0
 }
 
-// slExitWaitFile polls for a handshake file written by the helper.
 func slExitWaitFile(dir, name string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -73,8 +67,6 @@ func slExitWaitFile(dir, name string, timeout time.Duration) bool {
 	return false
 }
 
-// slExitOptions resolves the hermetic config the way the CLI launch does
-// (same steps as newSLModel) and returns the launch options.
 func slExitOptions(t *testing.T, env slEnv, setup SetupOptions) Options {
 	t.Helper()
 	opts, err := config.DefaultResolveOptions(env.workspace)
@@ -111,10 +103,6 @@ func slExitOptions(t *testing.T, env slEnv, setup SetupOptions) Options {
 	}
 }
 
-// TestStatusLineAcceptance_ExitHelper is the qg process of the exit tests.
-// "chat" and "setup" press Ctrl+C on that screen and exit the instant the
-// model hands back tea.Quit, so the exit owes nothing to Bubble Tea's
-// shutdown; "tty" runs the real shell (Run) on a terminal until a signal.
 func TestStatusLineAcceptance_ExitHelper(t *testing.T) {
 	mode := os.Getenv(slExitModeEnv)
 	if mode == "" {
@@ -135,17 +123,6 @@ func TestStatusLineAcceptance_ExitHelper(t *testing.T) {
 	}
 	options := slExitOptions(t, env, setup)
 	if mode == "tty" {
-		// Hermetic SIGHUP: the helper must not inherit an ignored SIGHUP
-		// (nohup, a parent that traps "" HUP, a VPS runner). An ignored
-		// SIGHUP survives exec, sighupShouldWatch stays out by design, and
-		// the SIGHUP below would be ignored instead of ending qg — a
-		// 10s timeout that says nothing about the product. A dummy
-		// Notify+Stop clears the inherited ignore (signal.Reset does not:
-		// it only undoes prior Go Notify/Ignore calls). Stop hands the OS
-		// disposition back to ignored, but the runtime stops reporting
-		// signal.Ignored(SIGHUP), so sighupShouldWatch installs the
-		// handler again and SIGHUP is delivered; then the ready file tells
-		// the test the handler path is armed before it signals.
 		hupCh := make(chan os.Signal, 1)
 		signal.Notify(hupCh, syscall.SIGHUP)
 		signal.Stop(hupCh)
@@ -166,7 +143,7 @@ func TestStatusLineAcceptance_ExitHelper(t *testing.T) {
 	}
 	ctrlC := tea.KeyPressMsg(tea.Key{Code: 'c', Mod: tea.ModCtrl})
 	if mode == "chat" {
-		p.deliver(ctrlC) // the first Ctrl+C only arms the exit confirmation
+		p.deliver(ctrlC)
 	}
 	_, cmd := p.m.Update(ctrlC)
 	if cmd == nil {
@@ -178,8 +155,6 @@ func TestStatusLineAcceptance_ExitHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-// slExitHelper prepares the qg process in mode, on a terminal when tty is
-// set. Its cleanup kills qg, the script and its sleep, even on a red run.
 func slExitHelper(t *testing.T, mode, dir string) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
 	tmp := filepath.Join(dir, "tmp")
@@ -206,13 +181,9 @@ func slExitHelper(t *testing.T, mode, dir string) (*exec.Cmd, *bytes.Buffer) {
 		}
 	}
 	cmd := exec.Command(args[0], args[1:]...)
-	// The race runtime holds an exiting process for a second, long enough
-	// for a late kill to land; the exit must not get that grace.
 	cmd.Env = append(os.Environ(), slExitModeEnv+"="+mode, slExitDirEnv+"="+dir, "TMPDIR="+tmp,
 		"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	if mode != "tty" {
-		// One P: a kill left to another goroutine never runs between
-		// tea.Quit and the exit, so only a kill done by then counts.
 		cmd.Env = append(cmd.Env, "GOMAXPROCS=1")
 	}
 	out := &bytes.Buffer{}
@@ -239,18 +210,11 @@ func slExitHelper(t *testing.T, mode, dir string) (*exec.Cmd, *bytes.Buffer) {
 	return cmd, out
 }
 
-// slExitTimeoutDump asks a stuck qg for its goroutine dump (SIGQUIT) before
-// killing it, so a 10s-exit timeout shows WHERE qg was parked instead of just
-// that it was slow. It returns the helper output after the dump (stable: only
-// read after Wait unblocked). SIGQUIT itself ends the Go process after dumping,
-// so this doubles as the kill; the caller Fatalfs right after.
 func slExitTimeoutDump(t *testing.T, cmd *exec.Cmd, exited chan struct{}, qg int, out *bytes.Buffer) string {
 	t.Helper()
 	if proc, err := os.FindProcess(qg); err == nil {
 		_ = proc.Signal(syscall.SIGQUIT)
 	}
-	// The runtime writes the dump to stderr (through the pty into out);
-	// give it time to flush before the kill below.
 	time.Sleep(2 * time.Second)
 	if cmd.Process != nil {
 		_ = cmd.Process.Kill()
@@ -265,8 +229,6 @@ func slExitTimeoutDump(t *testing.T, cmd *exec.Cmd, exited chan struct{}, qg int
 	return out.String()
 }
 
-// slExitRequireDead fails when the script or its sleep is still alive two
-// seconds after qg exited: nothing kills them later.
 func slExitRequireDead(t *testing.T, dir, what string) {
 	t.Helper()
 	script, child := slExitPID(dir, "pid"), slExitPID(dir, "child")
@@ -284,9 +246,6 @@ func slExitRequireDead(t *testing.T, dir, what string) {
 	}
 }
 
-// Leaving qg (Ctrl+C twice in the chat, Ctrl+C on the setup screen) with a
-// statusline run in flight kills the script before the exit returns: qg
-// exits the instant the model hands back tea.Quit, and the script is dead.
 func TestStatusLineAcceptance_ExitKillsInFlightScript(t *testing.T) {
 	requireSh(t)
 	for _, mode := range []string{"chat", "setup"} {
@@ -303,8 +262,6 @@ func TestStatusLineAcceptance_ExitKillsInFlightScript(t *testing.T) {
 	}
 }
 
-// SIGTERM and SIGHUP (the terminal closing) end qg with a statusline run in
-// flight; the script dies with it instead of staying behind as an orphan.
 func TestStatusLineAcceptance_SignalsKillInFlightScript(t *testing.T) {
 	requireSh(t)
 	for _, tc := range []struct {
@@ -329,11 +286,6 @@ func TestStatusLineAcceptance_SignalsKillInFlightScript(t *testing.T) {
 			if qg <= 1 || slExitWaitPID(dir, "child", 15*time.Second) <= 1 {
 				t.Fatalf("precondition: qg (pid %d) never had a statusline run in flight:\n%s", qg, out)
 			}
-			// Handshake: the helper resets an inherited ignored SIGHUP and
-			// reports hup-ready before Run, so the signal below is delivered
-			// instead of ignored. Without this a parent that ignores SIGHUP
-			// (nohup, a wrapping suite) makes SIGHUP a no-op and the 10s
-			// wait below times out for a product that behaved correctly.
 			if !slExitWaitFile(dir, "hup-ready", 15*time.Second) {
 				t.Fatalf("precondition: qg (pid %d) never armed its SIGHUP path:\n%s", qg, out)
 			}
@@ -355,9 +307,6 @@ func TestStatusLineAcceptance_SignalsKillInFlightScript(t *testing.T) {
 	}
 }
 
-// A fields-only proposal that keeps a live command which has printed
-// nothing warns that the last field line gives way only when the fields fill
-// all three lines; with two field lines the script line fits below them.
 func TestStatusLineAcceptance_PreviewWarnsOnlyWhenFieldsFillThreeLines(t *testing.T) {
 	requireSh(t)
 	for _, tc := range []struct {

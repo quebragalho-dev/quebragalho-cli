@@ -10,8 +10,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
 
-// TestWorkingStatusDoesNotDuplicatePlan keeps the activity cue focused on the
-// current model/tool phase. Full plan state belongs to its transcript update.
 func TestWorkingStatusDoesNotDuplicatePlan(t *testing.T) {
 	m := model{now: time.Now}
 	m.plan.steps = []planStep{{content: "Add product catalog", status: "in_progress"}}
@@ -128,9 +126,6 @@ func TestModelUsesSmoothActiveAnimationCadence(t *testing.T) {
 	}
 }
 
-// TestHiddenPlumbingToolsSkippedFromTranscript: tool-search and specialist
-// plumbing render nothing on success. update_plan hides only its call; the
-// completed result is the user-facing plan checklist in the transcript.
 func TestHiddenPlumbingToolsSkippedFromTranscript(t *testing.T) {
 	rows := []transcriptRow{
 		{kind: rowToolCall, tool: "update_plan", id: "c1", runID: 1},
@@ -154,7 +149,6 @@ func TestHiddenPlumbingToolsSkippedFromTranscript(t *testing.T) {
 		t.Error("a normal tool result (bash) must not be skipped")
 	}
 
-	// A FAILED plumbing result must still render — its error has to surface.
 	for _, failed := range []transcriptRow{
 		{kind: rowToolResult, tool: "update_plan", id: "c9", runID: 1, status: tools.StatusError, text: "tool result: update_plan error boom"},
 		{kind: rowToolResult, tool: "TaskOutput", id: "c10", runID: 1, status: tools.StatusError, text: "tool result: TaskOutput error boom"},
@@ -175,24 +169,18 @@ func TestHiddenPlumbingToolsSkippedFromTranscript(t *testing.T) {
 	}
 }
 
-// TestQuietGenerationHint: after a silent stretch during an active run, the
-// working line shows an "ainda gerando…" cue with an advancing timer; while
-// output is flowing (recent activity) or when idle, it stays empty.
 func TestQuietGenerationHint(t *testing.T) {
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return base.Add(30 * time.Second) }}
 	m.activeRunID = 7
 	m.turnStartedAt = base
 
-	// Recently active -> no hint.
 	m.lastStreamActivity = base.Add(28 * time.Second)
 	if got := m.quietGenerationHint(); got != "" {
 		t.Errorf("recent activity: want no hint, got %q", got)
 	}
 
-	// Quiet for >= the threshold -> an "ainda gerando…" cue appears, and shows
-	// up on the rendered working line.
-	m.lastStreamActivity = base.Add(5 * time.Second) // 25s quiet at now
+	m.lastStreamActivity = base.Add(5 * time.Second)
 	if got := m.quietGenerationHint(); !strings.Contains(got, "ainda gerando") {
 		t.Errorf("quiet stretch: want an ainda-gerando hint, got %q", got)
 	}
@@ -200,7 +188,6 @@ func TestQuietGenerationHint(t *testing.T) {
 		t.Errorf("working line should carry the quiet hint, got %q", line)
 	}
 
-	// No active run -> never a hint.
 	idle := m
 	idle.activeRunID = 0
 	if got := idle.quietGenerationHint(); got != "" {
@@ -222,25 +209,13 @@ func TestBeginRunResetsQuietGenerationClock(t *testing.T) {
 	}
 }
 
-// TestQuietGenerationHintEscalatesPastHalfIdleTimeout: a heartbeating-but-
-// silent stream (chatgpt/gpt-5.x, ollama reasoning models — see
-// providerio.ErrStreamStalled) and a genuinely healthy-but-slow one look
-// identical under the plain "ainda gerando… Xs" cue — the ticking number
-// is the only signal, whether real content is still coming or nothing ever
-// will. Past half the provider's idle timeout the cue must say so explicitly
-// and name when QG's own content-stall watchdog will act, rather than
-// leaving the user to guess whether this is a hang.
 func TestQuietGenerationHintEscalatesPastHalfIdleTimeout(t *testing.T) {
-	// 30s idle timeout: half (15s) sits comfortably above quietWorkingHint (8s),
-	// leaving a clean window to observe the plain cue before it escalates.
 	t.Setenv("QG_STREAM_IDLE_TIMEOUT", "30s")
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	m := model{now: func() time.Time { return base }}
 	m.activeRunID = 7
 	m.turnStartedAt = base
 
-	// Quiet past quietWorkingHint but under half the (30s) idle timeout -> the
-	// plain cue, same as TestQuietGenerationHint's normal case.
 	m.lastStreamActivity = base.Add(-10 * time.Second)
 	got := m.quietGenerationHint()
 	if !strings.Contains(got, "ainda gerando") {
@@ -250,8 +225,6 @@ func TestQuietGenerationHintEscalatesPastHalfIdleTimeout(t *testing.T) {
 		t.Fatalf("under half the idle timeout: should not have escalated yet, got %q", got)
 	}
 
-	// Quiet for >= half the idle timeout -> escalates to name the watchdog and
-	// its ceiling (providerio.ContentStallTimeout(30s) = 30s*1.2 = 36s here).
 	m.lastStreamActivity = base.Add(-15 * time.Second)
 	got = m.quietGenerationHint()
 	if !strings.Contains(got, "quieto demais") || !strings.Contains(got, "se recupera") {
@@ -262,15 +235,13 @@ func TestQuietGenerationHintEscalatesPastHalfIdleTimeout(t *testing.T) {
 	}
 }
 
-// TestQuietHintShownWithRunDetails verifies a silent generation remains visible
-// in the working line, including while run details are available on demand.
 func TestQuietHintShownWithRunDetails(t *testing.T) {
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
-	m := sidebarTestModel() // alt-screen + a plan -> sidebar active
+	m := sidebarTestModel()
 	m.now = func() time.Time { return base.Add(30 * time.Second) }
 	m.activeRunID = 7
 	m.turnStartedAt = base
-	m.lastStreamActivity = base.Add(2 * time.Second) // 28s quiet
+	m.lastStreamActivity = base.Add(2 * time.Second)
 	if line := plainRender(t, m.workingStatusLine()); !strings.Contains(line, "ainda gerando") {
 		t.Errorf("working line should carry the quiet hint:\n%s", line)
 	}
@@ -295,8 +266,6 @@ func TestFormatWorkingElapsed(t *testing.T) {
 	}
 }
 
-// The key fix: the live working line (spinner + verb + elapsed) is shown even
-// AFTER partial text has streamed, so an upstream stall never looks frozen.
 func TestInterimBlockShowsWorkingLineWithStreamedText(t *testing.T) {
 	m := newModel(t.Context(), Options{ModelName: "gpt-4.1"})
 	m.width = 100
@@ -325,7 +294,7 @@ func TestPreviewTail(t *testing.T) {
 	}{
 		{"short", 20, "short"},
 		{"exactlyten", 10, "exactlyten"},
-		{"abcdefghijklmnop", 6, "…lmnop"}, // tail with leading ellipsis
+		{"abcdefghijklmnop", 6, "…lmnop"},
 		{"", 8, ""},
 	}
 	for _, c := range cases {
@@ -335,8 +304,6 @@ func TestPreviewTail(t *testing.T) {
 	}
 }
 
-// The fix: during a think (no answer text yet) the streaming reasoning TAIL is
-// shown beneath the working line, so the screen shows live, changing content.
 func TestInterimBlockShowsReasoningPreviewWhileThinking(t *testing.T) {
 	m := newModel(t.Context(), Options{ModelName: "gpt-4.1"})
 	m.width = 100
@@ -344,7 +311,7 @@ func TestInterimBlockShowsReasoningPreviewWhileThinking(t *testing.T) {
 	m.now = func() time.Time { return base.Add(90 * time.Second) }
 	m.turnStartedAt = base
 	m.streamingReasoning = "analyzing the layout\nthe patch was corrupt so re-planning the css edits"
-	m.streamingText = nil // thinking phase: no answer yet
+	m.streamingText = nil
 
 	got := plainRender(t, m.interimBlock(96))
 	if !strings.Contains(got, "re-planning the css edits") {
@@ -355,8 +322,6 @@ func TestInterimBlockShowsReasoningPreviewWhileThinking(t *testing.T) {
 	}
 }
 
-// When the reasoning block is EXPANDED, the full body already shows — the
-// collapsed tail preview must NOT be duplicated.
 func TestInterimBlockNoPreviewWhenReasoningExpanded(t *testing.T) {
 	m := newModel(t.Context(), Options{ModelName: "gpt-4.1"})
 	m.width = 100
@@ -370,12 +335,6 @@ func TestInterimBlockNoPreviewWhenReasoningExpanded(t *testing.T) {
 	}
 }
 
-// TestQuietGenerationHintNamesRunningTool: while a tool call is outstanding,
-// the model is not generating — the provider stream is closed, so no watchdog
-// will fire. The cue must name the waited-on tool instead of claiming
-// generation, and must never promise auto-recovery in that state. The 200s
-// quiet stretches past half the default 5m idle timeout, so each case also
-// proves the escalated cue stays off while a tool runs.
 func TestQuietGenerationHintNamesRunningTool(t *testing.T) {
 	base := time.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct{ tool, wantAction string }{
@@ -387,7 +346,7 @@ func TestQuietGenerationHintNamesRunningTool(t *testing.T) {
 			m.activeRunID = 7
 			m.pending = true
 			m.turnStartedAt = base
-			m.lastStreamActivity = base // 200s quiet at now
+			m.lastStreamActivity = base
 			m.transcript = []transcriptRow{
 				{kind: rowToolCall, tool: tc.tool, runID: 7, id: "call-1"},
 			}

@@ -59,7 +59,6 @@ func TestBuildWindowsUnelevatedAppliedPlanFingerprint(t *testing.T) {
 	if applied.ACLPlanHash == "" || applied.ACLPlanEntries == 0 || applied.ACLPlanEntries != len(plan.Entries) {
 		t.Fatalf("applied plan = %+v with %d plan entries, want a non-empty consistent fingerprint", applied, len(plan.Entries))
 	}
-	// Same config -> same fingerprint (the marker's dedupe key).
 	again, _, err := buildWindowsUnelevatedAppliedPlan(config)
 	if err != nil {
 		t.Fatalf("rebuild: %v", err)
@@ -67,7 +66,6 @@ func TestBuildWindowsUnelevatedAppliedPlanFingerprint(t *testing.T) {
 	if again != applied {
 		t.Fatalf("fingerprint not stable: %+v then %+v", applied, again)
 	}
-	// An unrestricted profile has no ACL plan to apply and must error.
 	config.PermissionProfile.FileSystem.Kind = FileSystemUnrestricted
 	if _, _, err := buildWindowsUnelevatedAppliedPlan(config); err == nil {
 		t.Fatal("expected an error for an unrestricted filesystem profile")
@@ -81,7 +79,6 @@ func TestWindowsUnelevatedSetupMarkerRecordAndLoad(t *testing.T) {
 		t.Fatalf("buildWindowsUnelevatedAppliedPlan: %v", err)
 	}
 
-	// Missing marker file is the fresh-install state: empty, no error, no match.
 	marker, err := loadWindowsUnelevatedSetupMarker(config.SandboxHome)
 	if err != nil {
 		t.Fatalf("load missing marker: %v", err)
@@ -101,7 +98,6 @@ func TestWindowsUnelevatedSetupMarkerRecordAndLoad(t *testing.T) {
 		t.Fatalf("marker = %+v, want exactly the recorded plan", marker)
 	}
 
-	// Recording the same plan again must not duplicate it.
 	if err := recordWindowsUnelevatedAppliedPlan(config.SandboxHome, applied); err != nil {
 		t.Fatalf("re-record: %v", err)
 	}
@@ -144,8 +140,6 @@ func TestLoadWindowsUnelevatedSetupMarkerSelfHealsCorruptFile(t *testing.T) {
 		t.Fatalf("mkdir sandbox home: %v", err)
 	}
 	path := WindowsUnelevatedSetupMarkerPath(home)
-	// A truncated body must reset like an unknown schema, not brick every
-	// unelevated command until the file is hand-deleted.
 	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"appliedPlans":[{"aclPlanHash":"h`), 0o600); err != nil {
 		t.Fatalf("write corrupt marker: %v", err)
 	}
@@ -156,7 +150,6 @@ func TestLoadWindowsUnelevatedSetupMarkerSelfHealsCorruptFile(t *testing.T) {
 	if len(marker.AppliedPlans) != 0 || marker.SchemaVersion != windowsUnelevatedSetupMarkerSchemaVersion {
 		t.Fatalf("corrupt marker must reset to empty current-schema marker, got %+v", marker)
 	}
-	// The healed marker must accept new recordings over the corrupt file.
 	applied := WindowsUnelevatedAppliedPlan{ACLPlanHash: "hash-heal", ACLPlanEntries: 2}
 	if err := recordWindowsUnelevatedAppliedPlan(home, applied); err != nil {
 		t.Fatalf("record over corrupt marker: %v", err)

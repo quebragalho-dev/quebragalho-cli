@@ -20,9 +20,6 @@ func escalationRequest(escalates bool) agent.PermissionRequest {
 	}
 }
 
-// An ACP client renders only Name, so if the escalation is not in the label the
-// editor user approves it blind. They face exactly the outcome a terminal user
-// faces, so the disclosure has to reach both clients or it is not a fix.
 func TestACPPrefixOptionsDiscloseLeavingTheSandbox(t *testing.T) {
 	found := 0
 	for _, option := range buildPermissionOptions(escalationRequest(true)) {
@@ -51,9 +48,6 @@ func TestACPPrefixOptionsStaySilentWithoutEscalation(t *testing.T) {
 	}
 }
 
-// The disclosure must live in the label only. The option id is the decision
-// action round-tripped verbatim, and decisionFromOutcome matches it against
-// what was offered, so decorating it would fail every prefix approval closed.
 func TestACPDisclosureDoesNotDisturbTheOptionIDRoundTrip(t *testing.T) {
 	request := escalationRequest(true)
 	options := buildPermissionOptions(request)
