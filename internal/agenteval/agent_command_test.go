@@ -237,6 +237,73 @@ func TestAgentRunnerFuncRunCallsFunction(t *testing.T) {
 	}
 }
 
+func TestCommandAgentRunnerKillsProcessTreeOnCancel(t *testing.T) {
+	workspace := t.TempDir()
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	markerFile := filepath.Join(t.TempDir(), "marker")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runner := CommandAgentRunner{Command: helperCommand("spawn-grandchild", readyFile, markerFile)}
+	resultCh := make(chan AgentRunResult, 1)
+	go func() {
+		resultCh <- runner.Run(ctx, AgentRunInput{WorkspacePath: workspace})
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("grandchild did not become ready")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	cancelAt := time.Now()
+	var result AgentRunResult
+	select {
+	case result = <-resultCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner did not return after cancellation")
+	}
+
+	if elapsed := time.Since(cancelAt); elapsed >= 1500*time.Millisecond {
+		t.Fatalf("cancellation took %v", elapsed)
+	}
+	if result.ExitCode != -1 {
+		t.Fatalf("ExitCode = %d, want -1; result=%#v", result.ExitCode, result)
+	}
+	if result.Error == "" {
+		t.Fatalf("expected cancellation error; result=%#v", result)
+	}
+	for time.Since(cancelAt) < 500*time.Millisecond {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("grandchild survived process-tree kill, stat err=%v", err)
+	}
+}
+
+func TestUsageStreamWriterCallsOnUsageOnlyForUsageOrLoss(t *testing.T) {
+	callbacks := 0
+	writer := newUsageStreamWriter(&capWriter{limit: defaultAgentOutputLimit}, func(RoundMetrics) {
+		callbacks++
+	})
+
+	_, _ = writer.Write([]byte("plain text\n"))
+	_, _ = writer.Write([]byte("{\"type\":\"tool_call\",\"args\":{\"type\":\"usage\"}}\n"))
+	_, _ = writer.Write([]byte("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":2}\n"))
+	_, _ = writer.Write([]byte(strings.Repeat("x", defaultAgentOutputLimit+10)))
+
+	if callbacks != 2 {
+		t.Fatalf("callbacks = %d, want 2", callbacks)
+	}
+	if !writer.metrics.MetricsLost {
+		t.Fatal("oversized line did not mark metrics as lost")
+	}
+}
+
 func TestCommandAgentRunnerHelperProcess(t *testing.T) {
 	args := os.Args
 	for len(args) > 0 && args[0] != "--" {
@@ -286,6 +353,135 @@ func TestCommandAgentRunnerHelperProcess(t *testing.T) {
 		}
 		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"run_end\",\"runId\":\"test\",\"status\":\"incomplete\",\"exitCode\":4}\n")
 		os.Exit(streamjson.IncompleteExitCode)
+	case "noop":
+	case "hidden-agent":
+		data, err := os.ReadFile("target.txt")
+		if err != nil || string(data) != "public" {
+			os.Exit(2)
+		}
+		if _, err := os.Stat("hidden-only.txt"); !os.IsNotExist(err) {
+			os.Exit(2)
+		}
+		if err := os.WriteFile("target.txt", []byte("agent"), 0o600); err != nil {
+			os.Exit(2)
+		}
+		if err := os.WriteFile("agent-visible.txt", []byte("seen"), 0o600); err != nil {
+			os.Exit(2)
+		}
+	case "repeat-agent":
+		data, err := os.ReadFile("target.txt")
+		if err != nil || string(data) != "base" {
+			os.Exit(2)
+		}
+		if err := os.WriteFile("target.txt", []byte("changed"), 0o600); err != nil {
+			os.Exit(2)
+		}
+	case "usage-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":100,\"completionTokens\":20,\"cachedInputTokens\":30,\"cacheWriteTokens\":10,\"costBrl\":1.5}\n")
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":50,\"completionTokens\":5,\"cachedInputTokens\":5,\"cacheWriteTokens\":2,\"costBrl\":0.5,\"costUsd\":0.25}\n")
+	case "cost-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"completionTokens\":2,\"costBrl\":30}\n")
+	case "usage-nocost-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10}\n")
+	case "usage-usd-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costUsd\":1}\n")
+	case "big-usage-agent":
+		_, _ = os.Stdout.WriteString(strings.Repeat("x", 1<<20+10))
+		_, _ = os.Stdout.WriteString("\n{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":2}\n")
+	case "live-cost-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":65}\n")
+		time.Sleep(3 * time.Second)
+	case "spawn-grandchild":
+		if len(args) < 4 {
+			os.Exit(2)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=TestCommandAgentRunnerHelperProcess", "--", "grandchild-worker", args[2], args[3])
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(30 * time.Second)
+	case "grandchild-worker":
+		if len(args) < 4 {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(args[2]+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(2)
+		}
+		if err := os.Rename(args[2]+".tmp", args[2]); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(350 * time.Millisecond)
+		if err := os.WriteFile(args[3], []byte("alive"), 0o600); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(5 * time.Second)
+	case "many-lines-usage-agent":
+		var output strings.Builder
+		for range 15000 {
+			output.WriteString(strings.Repeat("x", 80) + "\n")
+		}
+		output.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":2}\n")
+		_, _ = os.Stdout.WriteString(output.String())
+	case "live-cost-round2-agent":
+		if len(args) < 3 {
+			os.Exit(2)
+		}
+		if _, err := os.Stat(args[2]); os.IsNotExist(err) {
+			if err := os.WriteFile(args[2], []byte("seen"), 0o600); err != nil {
+				os.Exit(2)
+			}
+			_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":40}\n")
+		} else {
+			_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":25}\n")
+			time.Sleep(5 * time.Second)
+		}
+	case "live-nocost-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10}\n")
+		time.Sleep(5 * time.Second)
+	case "live-oversized-line-agent":
+		_, _ = os.Stdout.WriteString(strings.Repeat("x", 1<<20+10))
+		time.Sleep(5 * time.Second)
+	case "live-cost-sliced-tail-agent":
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":65}\n{\"type\":\"usage\",\"costBrl\":1")
+		time.Sleep(5 * time.Second)
+	case "p4-orphan-agent":
+		if len(args) < 4 {
+			os.Exit(2)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=TestCommandAgentRunnerHelperProcess", "--", "p4-grandchild", args[2], args[3])
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			os.Exit(2)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err := os.Stat(args[2]); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				os.Exit(2)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		_, _ = os.Stdout.WriteString("{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":1}\n")
+	case "p4-grandchild":
+		if len(args) < 4 {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(args[2]+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(2)
+		}
+		if err := os.Rename(args[2]+".tmp", args[2]); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(3600 * time.Millisecond)
+		if err := os.WriteFile(args[3], []byte("alive"), 0o600); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(5 * time.Second)
 	case "sleep":
 		time.Sleep(30 * time.Second)
 	default:

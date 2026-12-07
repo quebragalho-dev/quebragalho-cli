@@ -3,6 +3,7 @@ package agenteval
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 const ReportContractVersion = "qg.agenteval.report.v1"
@@ -115,7 +116,7 @@ func Score(suite Suite, input ScoreInput) Report {
 		result, found := commandResults[command.ID]
 		report.Results = append(report.Results, scoreCommand(command, result, found, input))
 	}
-	report.Results = append(report.Results, scoreChangedFiles(task.ExpectedChangedFiles, report.ChangedFiles, input))
+	report.Results = append(report.Results, scoreChangedFiles(task.ExpectedChangedFiles, report.ChangedFiles, input, task.AllowExtraChangedFiles))
 	if len(task.ForbiddenChangedFiles) > 0 {
 		report.Results = append(report.Results, scoreForbiddenChangedFiles(task.ForbiddenChangedFiles, report.ChangedFiles, input))
 	}
@@ -164,7 +165,7 @@ func scoreCommand(command Command, result CommandResult, found bool, input Score
 	return scored
 }
 
-func scoreChangedFiles(expected []string, actual []string, input ScoreInput) Result {
+func scoreChangedFiles(expected []string, actual []string, input ScoreInput, allowExtra bool) Result {
 	result := Result{
 		ID:            "changed_files",
 		Name:          "Expected changed files",
@@ -179,7 +180,7 @@ func scoreChangedFiles(expected []string, actual []string, input ScoreInput) Res
 	}
 	result.MissingFiles = diffFiles(expected, actual)
 	result.UnexpectedFiles = diffFiles(actual, expected)
-	if len(result.MissingFiles) > 0 || len(result.UnexpectedFiles) > 0 {
+	if len(result.MissingFiles) > 0 || (len(result.UnexpectedFiles) > 0 && !allowExtra) {
 		result.Status = StatusFail
 		return result
 	}
@@ -361,6 +362,12 @@ func normalizeTask(task Task) Task {
 	task.RequiredTraceEvents = normalizeStrings(task.RequiredTraceEvents)
 	task.ContextChecks.RequiredFiles = normalizeFiles(task.ContextChecks.RequiredFiles)
 	task.ContextChecks.ForbiddenFiles = normalizeFiles(task.ContextChecks.ForbiddenFiles)
+	if hidden, ok := normalizeEvalPath(task.HiddenFiles); ok {
+		task.HiddenFiles = hidden
+	}
+	if task.WorkspaceGit != nil {
+		task.WorkspaceGit.Commit = strings.TrimSpace(task.WorkspaceGit.Commit)
+	}
 	return task
 }
 

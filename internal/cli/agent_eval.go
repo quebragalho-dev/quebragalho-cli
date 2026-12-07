@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,17 +16,20 @@ import (
 )
 
 type agentEvalOptions struct {
-	Mode           string        `json:"mode"`
-	SuitePath      string        `json:"suite_path"`
-	TaskID         string        `json:"task_id,omitempty"`
-	WorkspacePath  string        `json:"workspace_path,omitempty"`
-	WorkRoot       string        `json:"work_root,omitempty"`
-	AgentCommand   []string      `json:"agent_command,omitempty"`
-	Models         []string      `json:"models,omitempty"`
-	KeepWorkspaces bool          `json:"keep_workspaces,omitempty"`
-	Timeout        time.Duration `json:"timeout,omitempty"`
-	ReportDir      string        `json:"report_dir,omitempty"`
-	JSON           bool          `json:"json"`
+	Mode           string                `json:"mode"`
+	SuitePath      string                `json:"suite_path"`
+	TaskID         string                `json:"task_id,omitempty"`
+	WorkspacePath  string                `json:"workspace_path,omitempty"`
+	WorkRoot       string                `json:"work_root,omitempty"`
+	RepoPath       string                `json:"repo_path,omitempty"`
+	AgentCommand   []string              `json:"agent_command,omitempty"`
+	Models         []string              `json:"models,omitempty"`
+	KeepWorkspaces bool                  `json:"keep_workspaces,omitempty"`
+	Timeout        time.Duration         `json:"timeout,omitempty"`
+	Repeat         int                   `json:"repeat,omitempty"`
+	MaxCost        *agenteval.CostAmount `json:"max_cost,omitempty"`
+	ReportDir      string                `json:"report_dir,omitempty"`
+	JSON           bool                  `json:"json"`
 }
 
 type agentEvalRuntimeError struct{ err error }
@@ -181,6 +185,25 @@ func parseAgentEvalArgs(args []string) (agentEvalOptions, bool, error) {
 				return options, false, err
 			}
 			options.WorkRoot = strings.TrimSpace(value)
+		case arg == "--repo":
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--repo is only valid for eval bench"}
+			}
+			value, next, err := nextFlagValue(args, index, arg)
+			if err != nil {
+				return options, false, err
+			}
+			options.RepoPath = strings.TrimSpace(value)
+			index = next
+		case strings.HasPrefix(arg, "--repo="):
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--repo is only valid for eval bench"}
+			}
+			value, err := requiredInlineFlagValue(arg, "--repo")
+			if err != nil {
+				return options, false, err
+			}
+			options.RepoPath = strings.TrimSpace(value)
 		case arg == "--model":
 			if options.Mode != "bench" {
 				return options, false, execUsageError{"--model is only valid for eval bench"}
@@ -246,6 +269,60 @@ func parseAgentEvalArgs(args []string) (agentEvalOptions, bool, error) {
 				return options, false, err
 			}
 			options.Timeout = duration
+		case arg == "--repeat":
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--repeat is only valid for eval bench"}
+			}
+			value, next, err := nextFlagValue(args, index, arg)
+			if err != nil {
+				return options, false, err
+			}
+			repeat, err := parseEvalRepeat(value)
+			if err != nil {
+				return options, false, err
+			}
+			options.Repeat = repeat
+			index = next
+		case strings.HasPrefix(arg, "--repeat="):
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--repeat is only valid for eval bench"}
+			}
+			value, err := requiredInlineFlagValue(arg, "--repeat")
+			if err != nil {
+				return options, false, err
+			}
+			repeat, err := parseEvalRepeat(value)
+			if err != nil {
+				return options, false, err
+			}
+			options.Repeat = repeat
+		case arg == "--max-cost":
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--max-cost is only valid for eval bench"}
+			}
+			value, next, err := nextFlagValue(args, index, arg)
+			if err != nil {
+				return options, false, err
+			}
+			maxCost, err := parseEvalMaxCost(value)
+			if err != nil {
+				return options, false, err
+			}
+			options.MaxCost = &maxCost
+			index = next
+		case strings.HasPrefix(arg, "--max-cost="):
+			if options.Mode != "bench" {
+				return options, false, execUsageError{"--max-cost is only valid for eval bench"}
+			}
+			value, err := requiredInlineFlagValue(arg, "--max-cost")
+			if err != nil {
+				return options, false, err
+			}
+			maxCost, err := parseEvalMaxCost(value)
+			if err != nil {
+				return options, false, err
+			}
+			options.MaxCost = &maxCost
 		case arg == "--agent-command":
 			if options.Mode != "bench" {
 				return options, false, execUsageError{"--agent-command is only valid for eval bench"}
@@ -335,6 +412,25 @@ func parseEvalTimeout(value string) (time.Duration, error) {
 	return duration, nil
 }
 
+func parseEvalRepeat(value string) (int, error) {
+	repeat, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil {
+		return 0, execUsageError{"--repeat must be a positive integer"}
+	}
+	if repeat < 1 {
+		return 0, execUsageError{"--repeat must be a positive integer"}
+	}
+	return repeat, nil
+}
+
+func parseEvalMaxCost(value string) (agenteval.CostAmount, error) {
+	cost, err := agenteval.ParseCostAmount(value)
+	if err != nil {
+		return agenteval.CostAmount{}, execUsageError{"--max-cost must be an amount followed by a three-letter currency, such as 65BRL"}
+	}
+	return cost, nil
+}
+
 func formatAgentEvalReport(report agentEvalReport) string {
 	lines := []string{
 		"QG agent eval",
@@ -360,6 +456,15 @@ func formatAgentEvalReport(report agentEvalReport) string {
 		}
 	}
 	lines = append(lines, "status: "+status)
+	if report.Benchmark != nil {
+		lines = append(lines, fmt.Sprintf("hit-rate: %.1f%%", report.Benchmark.Summary.HitRate*100))
+		if report.Benchmark.Partial {
+			lines = append(lines, "partial: "+report.Benchmark.PartialReason)
+		}
+		for _, cost := range report.Benchmark.Metrics.Costs {
+			lines = append(lines, fmt.Sprintf("cost: %.4f %s", cost.Amount, cost.Currency))
+		}
+	}
 	if report.WorkRoot != "" {
 		lines = append(lines, "work-root: "+report.WorkRoot)
 	}
@@ -403,9 +508,14 @@ Opções:
                               run, obrigatório)
       --work-root <path>      Raiz para pastas de benchmark materializadas
                               (só eval bench)
+      --repo <path>           Repositório git local para tarefas workspaceGit
+                              (só eval bench)
       --model <id>            Modelo para matriz do eval bench; repetível
       --models <ids>          Modelos separados por vírgula (bench)
-      --timeout <duration>    Timeout por tarefa (ex. 90s, 5m)
+      --timeout <duration>    Timeout por rodada (ex. 90s, 5m)
+      --repeat <n>            Repete cada tarefa n vezes em workspaces limpos
+      --max-cost <valor>      Interrompe novas rodadas ao atingir o custo;
+                              moeda explícita, ex. 65BRL ou 10USD
       --keep-workspaces       Mantém pastas do benchmark (só bench)
       --report-dir <path>     Grava agent-eval-report.json (eval run
                               ou eval bench)
@@ -445,9 +555,12 @@ func defaultRunAgentEval(ctx context.Context, options agentEvalOptions) (agentEv
 		report := harness.Run(ctx, options.SuitePath, suite, agenteval.BenchmarkInput{
 			TaskID:         options.TaskID,
 			WorkRoot:       workRoot,
+			RepoPath:       options.RepoPath,
 			Models:         options.Models,
 			KeepWorkspaces: options.KeepWorkspaces,
 			Timeout:        options.Timeout,
+			Repeat:         options.Repeat,
+			MaxCost:        options.MaxCost,
 		})
 		converted := agentEvalReportFromBenchmark(suite, report)
 		if options.KeepWorkspaces {
@@ -508,12 +621,15 @@ func agentEvalReportFromBenchmark(suite agenteval.Suite, report agenteval.Benchm
 		if task.Agent.Truncated {
 			converted.Truncated = true
 		}
-		converted.Failures = append(converted.Failures, agentEvalFailuresFromTaskReport(task)...)
+		converted.Failures = append(converted.Failures, agentEvalFailuresFromTaskReport(task, report.Repeat > 1)...)
 	}
 	return converted
 }
 
 func benchmarkStatus(report agenteval.BenchmarkReport) string {
+	if report.Partial {
+		return "partial"
+	}
 	switch {
 	case report.Summary.BlockedTasks > 0:
 		return string(agenteval.StatusBlocked)
@@ -526,7 +642,7 @@ func benchmarkStatus(report agenteval.BenchmarkReport) string {
 	}
 }
 
-func agentEvalFailuresFromTaskReport(task agenteval.BenchmarkTaskReport) []agentEvalFailure {
+func agentEvalFailuresFromTaskReport(task agenteval.BenchmarkTaskReport, includeRound bool) []agentEvalFailure {
 	failures := []agentEvalFailure{}
 	seen := map[string]struct{}{}
 	appendUnique := func(id string, message string) {
@@ -537,7 +653,7 @@ func agentEvalFailuresFromTaskReport(task agenteval.BenchmarkTaskReport) []agent
 		seen[key] = struct{}{}
 		failures = append(failures, agentEvalFailure{ID: id, Message: message})
 	}
-	taskID := benchmarkFailureTaskID(task)
+	taskID := benchmarkFailureTaskID(task, includeRound)
 	if task.Agent.Error != "" {
 		appendUnique(taskID, task.Agent.Error)
 	}
@@ -557,11 +673,15 @@ func agentEvalFailuresFromTaskReport(task agenteval.BenchmarkTaskReport) []agent
 	return failures
 }
 
-func benchmarkFailureTaskID(task agenteval.BenchmarkTaskReport) string {
-	if task.Model == "" {
-		return task.TaskID
+func benchmarkFailureTaskID(task agenteval.BenchmarkTaskReport, includeRound bool) string {
+	id := task.TaskID
+	if task.Model != "" {
+		id = task.Model + "." + id
 	}
-	return task.Model + "." + task.TaskID
+	if includeRound && task.Round > 0 {
+		id += fmt.Sprintf(".round%d", task.Round)
+	}
+	return id
 }
 
 func agentEvalReportFromRunner(suite agenteval.Suite, report agenteval.Report) agentEvalReport {

@@ -15,19 +15,7 @@ import (
 var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func parseToolList(value string) []string {
-	seen := map[string]bool{}
-	tools := []string{}
-	for _, name := range strings.FieldsFunc(value, func(char rune) bool {
-		return char == ',' || char == ' ' || char == '\t' || char == '\n' || char == '\r'
-	}) {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		tools = append(tools, name)
-	}
-	return tools
+	return tools.ParseToolList(value)
 }
 
 func validateExecToolFilters(options execOptions, registry *tools.Registry) error {

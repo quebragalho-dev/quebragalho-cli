@@ -33,6 +33,29 @@ compares changed files against `expectedChangedFiles`, rejects any
 and can require agent trace events during benchmark runs. The loader rejects
 unknown JSON fields so suite changes fail fast.
 
+A task needs exactly one workspace source:
+
+- `workspaceFixture`: a fixture directory relative to the suite file, copied
+  into a fresh workspace.
+- `workspaceGit`: an object such as `{"commit": "<sha>"}`. Bench mode extracts
+  that commit from the local repository passed with `--repo` using
+  `git archive --format=tar`; no network access or clone is needed. The
+  extraction supports regular files and directories, then initializes a fresh
+  Git baseline for changed-file scoring.
+
+Two optional task fields support real-repository evaluations:
+
+- `hiddenFiles`: a directory relative to the suite file. It is resolved before
+  the run but copied over the workspace only after the agent exits and before
+  `verificationCommands` run, overwriting files with the same paths. Changed-file
+  scoring is collected immediately after the agent exits and before this overlay,
+  so hidden test files never appear as agent changes. The agent never sees these
+  files in its workspace.
+- `allowExtraChangedFiles`: when true, files changed beyond
+  `expectedChangedFiles` are reported but do not fail the changed-file check.
+  `expectedChangedFiles` may be empty so verification commands decide the
+  result. Files in `forbiddenChangedFiles` still fail the run.
+
 Example richer task rubric:
 
 ```json
@@ -182,9 +205,62 @@ go run ./cmd/qg eval bench \
   --agent-command ./my-agent-stub --workspace {workspace} --task {task_id} --prompt {prompt}
 ```
 
+For tasks using `workspaceGit`, pass the local repository once with
+`--repo`. The same repository is used as the archive source for every round:
+
+```bash
+go run ./cmd/qg eval bench \
+  --suite evals/real-suite.json \
+  --repo /path/to/quebragalho-cli \
+  --work-root /tmp/qg-evals \
+  --agent-command qg exec --cwd {workspace} --output-format stream-json {prompt}
+```
+
+Use `--repeat N` to run every selected task/model combination N times. Rounds
+are scheduled round-first (`round -> task -> model`), so every task gets round 1
+before any task starts round 2. Each
+round gets a newly materialized clean workspace. Every nested task entry in the
+benchmark report is one round and has a 1-based `round` value. The report also
+contains `summary.hitRate` and `taskAggregates[]` with rounds, passing rounds,
+and hit rate per task.
+
+Each round records `metrics.wallTimeMs`. When the agent emits stream-json
+`usage` events (as `qg exec --output-format stream-json` does), the harness sums
+`promptTokens`, `cachedInputTokens`, `cacheWriteTokens`, `completionTokens`, and
+any `costBrl`/`costUsd` values across the events. Round metrics keep the cost
+currency explicit in `costs[]`; benchmark-level `metrics` contains the total,
+`costPerRound`, and `costPerSolvedTask` for each currency. `costPerSolvedTask`
+is total cost divided by the number of passing rounds. `taskAggregates[]` is
+grouped by `(taskId, model)` and also shows costs plus cost per passing round
+for that group.
+
+Use `--max-cost` with an explicit three-letter currency, for example
+`--max-cost 65BRL` or `--max-cost 10USD`, to enforce a fail-closed cost guard.
+Usage events are read streaming while the agent writes stdout, outside the 1 MiB
+output capture cap. Accumulated cost is checked live and the running round is
+cancelled when the limit is reached. A missing or invalid cost in the limit
+currency, or lost, truncated, or malformed usage metrics, also cancels the
+running round live rather than waiting for the agent to finish. The harness
+refuses to start when the agent is recognizable as `qg exec` without
+`--output-format stream-json`. After any round it marks the report partial and
+starts no more rounds if a usage event lacks a finite non-negative cost in the
+limit currency, if no usage cost in that currency was observed, or if usage
+metrics were truncated or malformed. Negative, NaN, and infinite costs are
+invalid. Partial reports are not `ok`; their CLI status is `partial`. Costs in
+other currencies do not count toward the limit.
+
+When the agent is `qg exec`, `--max-cost` also requires an explicit
+`--enabled-tools` allowlist. The subagent tools `Task`, `swarm_spawn`,
+`swarm_handoff`, and `swarm_schedule` start child `qg exec` processes whose
+usage is not emitted on the parent's stream-json stdout, while `generate_image`
+and `generate_video` bill outside usage events. The harness therefore rejects a
+cost-limited `qg exec` command without an explicit non-empty `--enabled-tools`
+list, and rejects any list containing those out-of-stream cost tools, so future
+tools with out-of-stream costs remain disabled by default.
+
 Bound a benchmark run with `--timeout` (a Go duration) so a wedged or
 interactive agent cannot block the harness forever. The timeout applies per
-task and cancels materialization, the agent process, and scoring:
+round and cancels materialization, the agent process, and scoring:
 
 ```bash
 go run ./cmd/qg eval bench \
