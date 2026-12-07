@@ -15,10 +15,12 @@ import (
 const defaultCommandTimeout = 10 * time.Minute
 
 type RunInput struct {
-	TaskID         string
-	WorkspacePath  string
-	TraceStdout    string
-	CommandTimeout time.Duration
+	TaskID            string
+	ChangedFiles      []string
+	ChangedFilesReady bool
+	WorkspacePath     string
+	TraceStdout       string
+	CommandTimeout    time.Duration
 }
 
 type CommandRunner func(context.Context, string, Command) CommandResult
@@ -74,10 +76,14 @@ func (runner Runner) Run(ctx context.Context, suite Suite, input RunInput) Repor
 		results = append(results, result)
 	}
 
-	files, err := runner.changedFiles(ctx, workspace)
-	if err != nil {
-		reason := fmt.Sprintf("changed files collection failed: %v", err)
-		return runner.blocked(suite, task.ID, reason, results)
+	files := input.ChangedFiles
+	if !input.ChangedFilesReady {
+		var err error
+		files, err = runner.changedFiles(ctx, workspace)
+		if err != nil {
+			reason := fmt.Sprintf("changed files collection failed: %v", err)
+			return runner.blocked(suite, task.ID, reason, results)
+		}
 	}
 
 	return Score(suite, ScoreInput{

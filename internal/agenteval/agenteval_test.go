@@ -272,12 +272,147 @@ func TestValidateReportsUsefulErrors(t *testing.T) {
 		"tasks[0] verificationCommands must not be empty",
 		"tasks[1] id duplicates tasks[0]",
 		"tasks[1] prompt is required",
-		"tasks[1] workspaceFixture is required",
+		"tasks[1] one of workspaceFixture or workspaceGit is required",
 		"tasks[1] verificationCommands[0] command must not be empty",
 	} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("expected validation error %q in:\n%s", want, message)
 		}
+	}
+}
+
+func TestLoadSuiteAcceptsWorkspaceGitHiddenFilesAndAllowExtraChangedFiles(t *testing.T) {
+	path := writeSuite(t, `{
+		"id": "real-suite",
+		"name": "Real suite",
+		"tasks": [{
+			"id": "real-task",
+			"name": "Real task",
+			"prompt": "Fix the repo.",
+			"workspaceGit": {"commit": "0123456789abcdef0123456789abcdef01234567"},
+			"hiddenFiles": "hidden/tests",
+			"allowExtraChangedFiles": true,
+			"verificationCommands": [
+				{"id": "test", "name": "Tests", "command": ["go", "test", "./..."]}
+			]
+		}]
+	}`)
+
+	suite, err := LoadSuite(path)
+	if err != nil {
+		t.Fatalf("LoadSuite returned error: %v", err)
+	}
+	task := suite.Tasks[0]
+	if task.WorkspaceGit == nil || task.WorkspaceGit.Commit != "0123456789abcdef0123456789abcdef01234567" {
+		t.Fatalf("workspaceGit = %#v", task.WorkspaceGit)
+	}
+	if task.HiddenFiles != "hidden/tests" || !task.AllowExtraChangedFiles || len(task.ExpectedChangedFiles) != 0 {
+		t.Fatalf("unexpected task fields: %#v", task)
+	}
+}
+
+func TestValidateWorkspaceGitSourceCombinations(t *testing.T) {
+	validCommand := []Command{{ID: "test", Name: "Tests", Command: []string{"go", "test"}}}
+	tests := []struct {
+		name string
+		task Task
+		want string
+	}{
+		{
+			name: "missing source",
+			task: Task{ID: "task", Name: "Task", Prompt: "Do", VerificationCommands: validCommand, AllowExtraChangedFiles: true},
+			want: "one of workspaceFixture or workspaceGit is required",
+		},
+		{
+			name: "both sources",
+			task: Task{ID: "task", Name: "Task", Prompt: "Do", WorkspaceFixture: "fixture", WorkspaceGit: &WorkspaceGit{Commit: "abcdef0"}, VerificationCommands: validCommand, AllowExtraChangedFiles: true},
+			want: "only one of workspaceFixture or workspaceGit is allowed",
+		},
+		{
+			name: "empty commit",
+			task: Task{ID: "task", Name: "Task", Prompt: "Do", WorkspaceGit: &WorkspaceGit{}, VerificationCommands: validCommand, AllowExtraChangedFiles: true},
+			want: "workspaceGit.commit is required",
+		},
+		{
+			name: "non sha commit",
+			task: Task{ID: "task", Name: "Task", Prompt: "Do", WorkspaceGit: &WorkspaceGit{Commit: "--upload-pack=echo"}, VerificationCommands: validCommand, AllowExtraChangedFiles: true},
+			want: "workspaceGit.commit must be a hexadecimal commit SHA",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (Suite{ID: "suite", Name: "Suite", Tasks: []Task{tt.task}}).Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidHiddenFilesPath(t *testing.T) {
+	err := (Suite{
+		ID:   "suite",
+		Name: "Suite",
+		Tasks: []Task{{
+			ID:                     "task",
+			Name:                   "Task",
+			Prompt:                 "Do",
+			WorkspaceFixture:       "fixture",
+			HiddenFiles:            "../hidden",
+			AllowExtraChangedFiles: true,
+			VerificationCommands:   []Command{{ID: "test", Name: "Tests", Command: []string{"go", "test"}}},
+		}},
+	}).Validate()
+	if err == nil || !strings.Contains(err.Error(), "hiddenFiles must be a relative suite directory path") {
+		t.Fatalf("Validate error = %v, want hiddenFiles path error", err)
+	}
+}
+
+func TestScoreAllowsExtraChangedFilesWhenEnabled(t *testing.T) {
+	suite := sampleSuite()
+	suite.Tasks[0].ExpectedChangedFiles = nil
+	suite.Tasks[0].AllowExtraChangedFiles = true
+
+	report := Score(suite, ScoreInput{
+		TaskID:         "edit-reader",
+		CommandResults: []CommandResult{{ID: "test", ExitCode: 0}},
+		ChangedFiles:   []string{"extra/generated_test.go"},
+	})
+
+	if !report.OK || report.Status != StatusPass {
+		t.Fatalf("expected extra changed file to be allowed, got %#v", report)
+	}
+	changed := findResultByID(t, report.Results, "changed_files")
+	if changed.Status != StatusPass || !reflect.DeepEqual(changed.UnexpectedFiles, []string{"extra/generated_test.go"}) {
+		t.Fatalf("changed files result = %#v", changed)
+	}
+}
+
+func TestScoreAllowExtraStillFailsMissingExpectedAndForbiddenFiles(t *testing.T) {
+	suite := sampleSuite()
+	suite.Tasks[0].AllowExtraChangedFiles = true
+	suite.Tasks[0].ForbiddenChangedFiles = []string{"internal/reader/private.go"}
+
+	missing := Score(suite, ScoreInput{
+		TaskID:         "edit-reader",
+		CommandResults: []CommandResult{{ID: "test", ExitCode: 0}},
+		ChangedFiles:   []string{"internal/reader/a.go", "extra.go"},
+	})
+	if missing.OK || missing.Status != StatusFail {
+		t.Fatalf("missing expected file should still fail, got %#v", missing)
+	}
+
+	forbidden := Score(suite, ScoreInput{
+		TaskID:         "edit-reader",
+		CommandResults: []CommandResult{{ID: "test", ExitCode: 0}},
+		ChangedFiles:   []string{"internal/reader/a.go", "internal/reader/b.go", "internal/reader/private.go"},
+	})
+	if forbidden.OK || forbidden.Status != StatusFail {
+		t.Fatalf("forbidden file should still fail, got %#v", forbidden)
+	}
+	result := findResultByID(t, forbidden.Results, "forbidden_changed_files")
+	if result.Status != StatusFail {
+		t.Fatalf("forbidden result = %#v", result)
 	}
 }
 

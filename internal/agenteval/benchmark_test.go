@@ -2,9 +2,12 @@ package agenteval
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +57,7 @@ func TestHarnessRunsSelectedTaskFromFixtureAndScoresResult(t *testing.T) {
 	if report.SuiteID != suite.ID {
 		t.Fatalf("SuiteID = %q", report.SuiteID)
 	}
-	if report.Summary != (BenchmarkSummary{TotalTasks: 1, PassedTasks: 1}) {
+	if report.Summary != (BenchmarkSummary{TotalTasks: 1, PassedTasks: 1, HitRate: 1}) {
 		t.Fatalf("Summary = %#v", report.Summary)
 	}
 	if len(report.Tasks) != 1 {
@@ -131,7 +134,7 @@ func TestHarnessRunsAllTasksWhenTaskIDIsEmpty(t *testing.T) {
 	if !report.OK {
 		t.Fatalf("OK = false; report=%#v", report)
 	}
-	if report.Summary != (BenchmarkSummary{TotalTasks: 2, PassedTasks: 2}) {
+	if report.Summary != (BenchmarkSummary{TotalTasks: 2, PassedTasks: 2, HitRate: 1}) {
 		t.Fatalf("Summary = %#v", report.Summary)
 	}
 	if strings.Join(calls, ",") != "task-a,task-b" {
@@ -181,7 +184,7 @@ func TestHarnessRunsEachSelectedTaskForEachModel(t *testing.T) {
 	if !report.OK {
 		t.Fatalf("OK = false; report=%#v", report)
 	}
-	if report.Summary != (BenchmarkSummary{TotalTasks: 2, PassedTasks: 2}) {
+	if report.Summary != (BenchmarkSummary{TotalTasks: 2, PassedTasks: 2, HitRate: 1}) {
 		t.Fatalf("Summary = %#v", report.Summary)
 	}
 	if strings.Join(calls, ",") != "model-a,model-b" {
@@ -504,6 +507,637 @@ func TestHarnessTimeoutCancelsBlockedAgent(t *testing.T) {
 	}
 }
 
+func TestHarnessAppliesHiddenFilesAfterAgentAndOverwrites(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{
+		"target.txt": "public",
+	}, map[string]string{
+		"target.txt":      "hidden",
+		"hidden-only.txt": "hidden",
+	})
+	suite := Suite{
+		ID:   "hidden-suite",
+		Name: "Hidden suite",
+		Tasks: []Task{{
+			ID:                     "hidden-task",
+			Name:                   "Hidden task",
+			Prompt:                 "change the workspace",
+			WorkspaceFixture:       "fixtures/source",
+			HiddenFiles:            "hidden",
+			AllowExtraChangedFiles: true,
+			VerificationCommands:   []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+		}},
+	}
+	harness := Harness{
+		Materializer: Materializer{},
+		Agent:        CommandAgentRunner{Command: helperCommand("hidden-agent")},
+		Runner: Runner{RunCommand: func(_ context.Context, workspace string, command Command) CommandResult {
+			target, targetErr := os.ReadFile(filepath.Join(workspace, "target.txt"))
+			hidden, hiddenErr := os.ReadFile(filepath.Join(workspace, "hidden-only.txt"))
+			if targetErr != nil || hiddenErr != nil || string(target) != "hidden" || string(hidden) != "hidden" {
+				return CommandResult{ID: command.ID, ExitCode: 1, Stderr: "hidden files were not applied over the agent workspace"}
+			}
+			return CommandResult{ID: command.ID, ExitCode: 0}
+		}},
+	}
+
+	report := harness.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir()})
+
+	if !report.OK || report.Tasks[0].Report.Status != StatusPass {
+		t.Fatalf("expected hidden-file verification to pass, got %#v", report.Tasks[0])
+	}
+}
+
+func TestHarnessRepeatUsesIndependentCleanWorkspaces(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{
+		ID:   "repeat-suite",
+		Name: "Repeat suite",
+		Tasks: []Task{{
+			ID:                     "repeat-task",
+			Name:                   "Repeat task",
+			Prompt:                 "change the target",
+			WorkspaceFixture:       "fixtures/source",
+			AllowExtraChangedFiles: true,
+			VerificationCommands:   []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+		}},
+	}
+	harness := Harness{
+		Materializer: Materializer{},
+		Agent:        CommandAgentRunner{Command: helperCommand("repeat-agent")},
+		Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+			return CommandResult{ID: command.ID, ExitCode: 0}
+		}},
+	}
+
+	report := harness.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), Repeat: 3})
+
+	if !report.OK {
+		t.Fatalf("expected repeated benchmark to pass, got %#v", report)
+	}
+	if len(report.Tasks) != 3 {
+		t.Fatalf("round count = %d, want 3", len(report.Tasks))
+	}
+	paths := map[string]bool{}
+	for index, task := range report.Tasks {
+		if task.Round != index+1 {
+			t.Fatalf("round at index %d = %d", index, task.Round)
+		}
+		paths[task.WorkspacePath] = true
+	}
+	if len(paths) != 3 {
+		t.Fatalf("workspace paths were not independent: %#v", paths)
+	}
+	if report.Summary.HitRate != 1 || report.TaskAggregates[0].HitRate != 1 || report.TaskAggregates[0].Rounds != 3 {
+		t.Fatalf("unexpected hit-rate aggregation: summary=%#v aggregates=%#v", report.Summary, report.TaskAggregates)
+	}
+}
+
+func TestHarnessRepeatReportsFractionalHitRatePerTask(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{
+		ID:   "hit-rate-suite",
+		Name: "Hit rate suite",
+		Tasks: []Task{{
+			ID:                     "hit-rate-task",
+			Name:                   "Hit rate task",
+			Prompt:                 "try the task",
+			WorkspaceFixture:       "fixtures/source",
+			AllowExtraChangedFiles: true,
+			VerificationCommands:   []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+		}},
+	}
+	verificationCalls := 0
+	harness := Harness{
+		Materializer: Materializer{},
+		Agent:        CommandAgentRunner{Command: helperCommand("noop")},
+		Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+			verificationCalls++
+			if verificationCalls == 1 {
+				return CommandResult{ID: command.ID, ExitCode: 0}
+			}
+			return CommandResult{ID: command.ID, ExitCode: 1}
+		}},
+	}
+
+	report := harness.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), Repeat: 2})
+
+	if report.Summary.TotalTasks != 2 || report.Summary.PassedTasks != 1 || report.Summary.FailedTasks != 1 {
+		t.Fatalf("unexpected summary: %#v", report.Summary)
+	}
+	if report.Summary.HitRate != 0.5 {
+		t.Fatalf("summary hit rate = %v, want 0.5", report.Summary.HitRate)
+	}
+	if len(report.TaskAggregates) != 1 {
+		t.Fatalf("task aggregates = %#v", report.TaskAggregates)
+	}
+	aggregate := report.TaskAggregates[0]
+	if aggregate.Rounds != 2 || aggregate.PassedRounds != 1 || aggregate.HitRate != 0.5 {
+		t.Fatalf("task aggregate = %#v, want 1/2 hit rate", aggregate)
+	}
+}
+
+func TestHarnessAggregatesUsageTokensCostsAndWallTime(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{
+		ID:   "metrics-suite",
+		Name: "Metrics suite",
+		Tasks: []Task{{
+			ID:                     "metrics-task",
+			Name:                   "Metrics task",
+			Prompt:                 "measure the task",
+			WorkspaceFixture:       "fixtures/source",
+			AllowExtraChangedFiles: true,
+			VerificationCommands:   []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+		}},
+	}
+	harness := Harness{
+		Materializer: Materializer{},
+		Agent:        CommandAgentRunner{Command: helperCommand("usage-agent")},
+		Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+			return CommandResult{ID: command.ID, ExitCode: 0}
+		}},
+	}
+
+	report := harness.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), Repeat: 2})
+
+	if len(report.Tasks) != 2 || !report.OK {
+		t.Fatalf("expected two passing metric rounds, got %#v", report)
+	}
+	for _, round := range report.Tasks {
+		if round.Metrics.WallTimeMs <= 0 {
+			t.Fatalf("round wall time was not measured: %#v", round.Metrics)
+		}
+		if round.Metrics.InputTokens != 150 || round.Metrics.CachedInputTokens != 35 || round.Metrics.CacheWriteTokens != 12 || round.Metrics.OutputTokens != 25 {
+			t.Fatalf("round token metrics = %#v", round.Metrics)
+		}
+		wantRoundCosts := []CostAmount{{Amount: 2, Currency: "BRL"}, {Amount: 0.25, Currency: "USD"}}
+		if !reflect.DeepEqual(round.Metrics.Costs, wantRoundCosts) {
+			t.Fatalf("round costs = %#v, want %#v", round.Metrics.Costs, wantRoundCosts)
+		}
+	}
+	metrics := report.Metrics
+	if metrics.WallTimeMs <= 0 || metrics.WallTimeMsPerRound <= 0 {
+		t.Fatalf("aggregate wall time metrics = %#v", metrics)
+	}
+	if metrics.InputTokens != 300 || metrics.CachedInputTokens != 70 || metrics.CacheWriteTokens != 24 || metrics.OutputTokens != 50 {
+		t.Fatalf("aggregate token metrics = %#v", metrics)
+	}
+	wantCosts := []CostAmount{{Amount: 4, Currency: "BRL"}, {Amount: 0.5, Currency: "USD"}}
+	if !reflect.DeepEqual(metrics.Costs, wantCosts) {
+		t.Fatalf("aggregate costs = %#v, want %#v", metrics.Costs, wantCosts)
+	}
+	wantPerRound := []CostAmount{{Amount: 2, Currency: "BRL"}, {Amount: 0.25, Currency: "USD"}}
+	if !reflect.DeepEqual(metrics.CostPerRound, wantPerRound) {
+		t.Fatalf("cost per round = %#v, want %#v", metrics.CostPerRound, wantPerRound)
+	}
+	if !reflect.DeepEqual(metrics.CostPerSolvedTask, wantPerRound) {
+		t.Fatalf("cost per solved task = %#v, want %#v", metrics.CostPerSolvedTask, wantPerRound)
+	}
+}
+
+func TestHarnessStopsStartingRoundsAtMaxCost(t *testing.T) {
+	tests := []struct {
+		name       string
+		maxCost    string
+		wantRounds int
+		wantSpent  float64
+	}{
+		{name: "exact limit", maxCost: "60BRL", wantRounds: 2, wantSpent: 60},
+		{name: "one round already in progress", maxCost: "65BRL", wantRounds: 3, wantSpent: 90},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+			suite := Suite{
+				ID:   "cost-suite",
+				Name: "Cost suite",
+				Tasks: []Task{{
+					ID:                     "cost-task",
+					Name:                   "Cost task",
+					Prompt:                 "spend budget",
+					WorkspaceFixture:       "fixtures/source",
+					AllowExtraChangedFiles: true,
+					VerificationCommands:   []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+				}},
+			}
+			harness := Harness{
+				Materializer: Materializer{},
+				Agent:        CommandAgentRunner{Command: helperCommand("cost-agent")},
+				Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+					return CommandResult{ID: command.ID, ExitCode: 0}
+				}},
+			}
+			maxCost, err := ParseCostAmount(tt.maxCost)
+			if err != nil {
+				t.Fatalf("ParseCostAmount: %v", err)
+			}
+
+			report := harness.Run(context.Background(), suitePath, suite, BenchmarkInput{
+				WorkRoot: t.TempDir(),
+				Repeat:   5,
+				MaxCost:  &maxCost,
+			})
+
+			if len(report.Tasks) != tt.wantRounds {
+				t.Fatalf("rounds = %d, want %d; report=%#v", len(report.Tasks), tt.wantRounds, report)
+			}
+			if !report.Partial || report.OK {
+				t.Fatalf("expected a partial non-OK report, got partial=%v ok=%v", report.Partial, report.OK)
+			}
+			if !strings.Contains(report.PartialReason, "cost limit reached") || !strings.Contains(report.PartialReason, "BRL") {
+				t.Fatalf("partial reason = %q", report.PartialReason)
+			}
+			costs := report.Metrics.Costs
+			if len(costs) != 1 || costs[0].Currency != "BRL" || costs[0].Amount != tt.wantSpent {
+				t.Fatalf("spent costs = %#v, want %v BRL", costs, tt.wantSpent)
+			}
+		})
+	}
+}
+
+func TestHarnessRepeatRunsRoundFirstAndAggregatesByTaskAndModel(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	tasks := []Task{}
+	for _, id := range []string{"task-a", "task-b"} {
+		tasks = append(tasks, Task{ID: id, Name: id, Prompt: "p", WorkspaceFixture: "fixtures/source", AllowExtraChangedFiles: true, VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}}})
+	}
+	suite := Suite{ID: "s", Name: "S", Tasks: tasks}
+	h := Harness{Materializer: Materializer{}, Agent: CommandAgentRunner{Command: helperCommand("usage-agent")}, Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+		return CommandResult{ID: command.ID, ExitCode: 0}
+	}}}
+	report := h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), Repeat: 2, Models: []string{"m1", "m2"}})
+	got := make([]string, 0, len(report.Tasks))
+	for _, round := range report.Tasks {
+		got = append(got, fmt.Sprintf("%d:%s:%s", round.Round, round.TaskID, round.Model))
+	}
+	want := []string{"1:task-a:m1", "1:task-a:m2", "1:task-b:m1", "1:task-b:m2", "2:task-a:m1", "2:task-a:m2", "2:task-b:m1", "2:task-b:m2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order=%v want %v", got, want)
+	}
+	if len(report.TaskAggregates) != 4 {
+		t.Fatalf("aggregates=%#v", report.TaskAggregates)
+	}
+	for _, aggregate := range report.TaskAggregates {
+		if aggregate.Model == "" || len(aggregate.Costs) == 0 || len(aggregate.CostPerSolvedRound) == 0 {
+			t.Fatalf("aggregate=%#v", aggregate)
+		}
+	}
+}
+
+func TestHarnessCostGuardRejectsQGExecWithoutStreamJSONBeforeFirstRound(t *testing.T) {
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{ID: "s", Name: "S", Tasks: []Task{{ID: "task", Name: "Task", Prompt: "p", WorkspaceFixture: "fixtures/source", AllowExtraChangedFiles: true, VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}}}}}
+	maxCost, _ := ParseCostAmount("65BRL")
+	h := Harness{Materializer: Materializer{}, Agent: CommandAgentRunner{Command: []string{"qg", "exec", "{prompt}"}}, Runner: Runner{}}
+	report := h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), MaxCost: &maxCost})
+	if len(report.Tasks) != 0 || !report.Partial || !strings.Contains(report.PartialReason, "stream-json") {
+		t.Fatalf("tasks=%d partial=%v reason=%q", len(report.Tasks), report.Partial, report.PartialReason)
+	}
+}
+
+func runCostLimitedQGExecPreflight(t *testing.T, command []string) BenchmarkReport {
+	t.Helper()
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{ID: "cost-preflight", Name: "Cost preflight", Tasks: []Task{{
+		ID: "task", Name: "Task", Prompt: "p", WorkspaceFixture: "fixtures/source", AllowExtraChangedFiles: true,
+		VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+	}}}
+	maxCost, err := ParseCostAmount("65BRL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Harness{Materializer: Materializer{}, Agent: CommandAgentRunner{Command: command}, Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+		return CommandResult{ID: command.ID, ExitCode: 0}
+	}}}
+	return h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), MaxCost: &maxCost})
+}
+
+func TestHarnessCostPreflightQGExec(t *testing.T) {
+	qgPath := buildUsageQGExecutable(t)
+	tests := []struct {
+		name       string
+		args       []string
+		wantReason string
+		accept     bool
+	}{
+		{name: "missing output format", args: []string{"--enabled-tools", "read_file", "{prompt}"}, wantReason: "stream-json"},
+		{name: "last long output format wins and rejects json", args: []string{"--output-format", "stream-json", "--output-format", "json", "--enabled-tools", "read_file", "{prompt}"}, wantReason: "stream-json"},
+		{name: "last short output format wins and rejects text", args: []string{"--output-format", "stream-json", "-o", "text", "--enabled-tools", "read_file", "{prompt}"}, wantReason: "stream-json"},
+		{name: "last inline output format wins and rejects json", args: []string{"--output-format=stream-json", "--output-format=json", "--enabled-tools", "read_file", "{prompt}"}, wantReason: "stream-json"},
+		{name: "output format after double dash is ignored", args: []string{"--enabled-tools", "read_file", "--", "--output-format", "stream-json", "{prompt}"}, wantReason: "stream-json"},
+		{name: "last output format stream json accepted", args: []string{"--output-format", "json", "-o", "stream-json", "--enabled-tools", "read_file", "{prompt}"}, accept: true},
+		{name: "output format after delimiter does not override stream json", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file", "--", "-o", "text", "{prompt}"}, accept: true},
+		{name: "missing enabled tools", args: []string{"--output-format", "stream-json", "{prompt}"}, wantReason: "--enabled-tools"},
+		{name: "empty enabled tools separate", args: []string{"--output-format", "stream-json", "--enabled-tools", "", "{prompt}"}, wantReason: "--enabled-tools"},
+		{name: "empty enabled tools inline", args: []string{"--output-format", "stream-json", "--enabled-tools=", "{prompt}"}, wantReason: "--enabled-tools"},
+		{name: "enabled tools after double dash", args: []string{"--output-format", "stream-json", "--", "--enabled-tools", "read_file", "{prompt}"}, wantReason: "--enabled-tools"},
+		{name: "forbidden task", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file,Task", "{prompt}"}, wantReason: "Task"},
+		{name: "forbidden swarm spawn", args: []string{"--output-format", "stream-json", "--enabled-tools=read_file,swarm_spawn", "{prompt}"}, wantReason: "swarm_spawn"},
+		{name: "forbidden swarm handoff", args: []string{"--output-format", "stream-json", "--enabled-tools=read_file,swarm_handoff", "{prompt}"}, wantReason: "swarm_handoff"},
+		{name: "forbidden swarm schedule", args: []string{"--output-format", "stream-json", "--enabled-tools=read_file,swarm_schedule", "{prompt}"}, wantReason: "swarm_schedule"},
+		{name: "forbidden generate image", args: []string{"--output-format", "stream-json", "--enabled-tools=read_file,generate_image", "{prompt}"}, wantReason: "generate_image"},
+		{name: "forbidden generate video", args: []string{"--output-format", "stream-json", "--enabled-tools=read_file,generate_video", "{prompt}"}, wantReason: "generate_video"},
+		{name: "forbidden task after unicode nbsp", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file,\u00a0Task", "{prompt}"}, wantReason: "Task"},
+		{name: "forbidden task after form feed", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file,\fTask", "{prompt}"}, wantReason: "Task"},
+		{name: "forbidden generate image after vertical tab", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file,\vgenerate_image", "{prompt}"}, wantReason: "generate_image"},
+		{name: "last enabled tools wins and rejects forbidden task", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file", "--enabled-tools", "Task", "{prompt}"}, wantReason: "Task"},
+		{name: "last enabled tools wins and accepts clean list", args: []string{"--output-format", "stream-json", "--enabled-tools", "Task", "--enabled-tools", "read_file", "{prompt}"}, accept: true},
+		{name: "clean enabled tools accepted", args: []string{"--output-format", "stream-json", "--enabled-tools", "read_file,edit_file,bash", "{prompt}"}, accept: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			command := append([]string{qgPath, "exec"}, tt.args...)
+			report := runCostLimitedQGExecPreflight(t, command)
+			if tt.accept {
+				if len(report.Tasks) != 1 {
+					t.Fatalf("tasks = %d, want 1; report=%#v", len(report.Tasks), report)
+				}
+				if !report.OK || report.Partial {
+					t.Fatalf("ok=%v partial=%v reason=%q report=%#v", report.OK, report.Partial, report.PartialReason, report)
+				}
+				if report.Tasks[0].Agent.ExitCode != 0 || report.Tasks[0].Agent.Error != "" {
+					t.Fatalf("agent = %#v", report.Tasks[0].Agent)
+				}
+				return
+			}
+			if !report.Partial || report.OK {
+				t.Fatalf("partial=%v ok=%v reason=%q", report.Partial, report.OK, report.PartialReason)
+			}
+			if len(report.Tasks) != 0 {
+				t.Fatalf("tasks = %d, want 0", len(report.Tasks))
+			}
+			if !strings.Contains(report.PartialReason, tt.wantReason) {
+				t.Fatalf("partial reason = %q, want substring %q", report.PartialReason, tt.wantReason)
+			}
+		})
+	}
+}
+
+func buildUsageQGExecutable(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	sourcePath := filepath.Join(root, "main.go")
+	source := "package main\n\nimport \"os\"\n\nfunc main() { _, _ = os.Stdout.WriteString(\"{\\\"schemaVersion\\\":2,\\\"type\\\":\\\"usage\\\",\\\"promptTokens\\\":10,\\\"costBrl\\\":1}\\n\") }\n"
+	if err := os.WriteFile(sourcePath, []byte(source), 0o600); err != nil {
+		t.Fatalf("write fake qg source: %v", err)
+	}
+	name := "qg"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	outputPath := filepath.Join(root, name)
+	cmd := exec.Command("go", "build", "-o", outputPath, sourcePath)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake qg: %v\n%s", err, output)
+	}
+	return outputPath
+}
+
+func TestHarnessChangedFilesExcludeHiddenOverlayButCatchForbiddenAgentWrites(t *testing.T) {
+	tests := []struct {
+		name      string
+		agentMode string
+		wantPass  bool
+		wantFiles []string
+	}{
+		{name: "clean agent hidden forbidden", agentMode: "noop", wantPass: true, wantFiles: []string{}},
+		{name: "agent writes forbidden hidden file", agentMode: "hidden-agent", wantPass: false, wantFiles: []string{"agent-visible.txt", "target.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "public"}, map[string]string{"target.txt": "hidden"})
+			suite := Suite{ID: "s", Name: "S", Tasks: []Task{{
+				ID: "task", Name: "Task", Prompt: "p", WorkspaceFixture: "fixtures/source", HiddenFiles: "hidden",
+				AllowExtraChangedFiles: true, ForbiddenChangedFiles: []string{"target.txt"},
+				VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+			}}}
+			h := Harness{Materializer: Materializer{}, Agent: CommandAgentRunner{Command: helperCommand(tt.agentMode)}, Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+				return CommandResult{ID: command.ID, ExitCode: 0}
+			}}}
+			report := h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir()})
+			gotPass := report.Tasks[0].Report.OK
+			if gotPass != tt.wantPass {
+				t.Fatalf("pass=%v report=%#v", gotPass, report.Tasks[0].Report)
+			}
+			if !reflect.DeepEqual(report.Tasks[0].Report.ChangedFiles, tt.wantFiles) {
+				t.Fatalf("changed files = %#v, want %#v", report.Tasks[0].Report.ChangedFiles, tt.wantFiles)
+			}
+		})
+	}
+}
+
+func TestHarnessCostGuardFailsClosed(t *testing.T) {
+	tests := []struct {
+		name string
+		mode string
+		want string
+	}{
+		{name: "usage without cost", mode: "usage-nocost-agent", want: "without finite non-negative BRL cost"},
+		{name: "different currency", mode: "usage-usd-agent", want: "without finite non-negative BRL cost"},
+		{name: "zero usage events", mode: "noop", want: "no usage cost in BRL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := runCostGuardBenchmark(t, tt.mode, "65BRL")
+			if !report.Partial || report.OK || !strings.Contains(report.PartialReason, tt.want) {
+				t.Fatalf("partial=%v ok=%v reason=%q", report.Partial, report.OK, report.PartialReason)
+			}
+		})
+	}
+}
+
+func TestHarnessStreamsUsageBeyondOutputCapAndCancelsAtCostLimit(t *testing.T) {
+	report := runCostGuardBenchmark(t, "big-usage-agent", "65BRL")
+	if len(report.Tasks) != 1 || !report.Tasks[0].Metrics.MetricsLost {
+		t.Fatalf("streamed usage metrics lost = %#v", report.Tasks)
+	}
+	if !report.Partial || !strings.Contains(report.PartialReason, "truncated or malformed") {
+		t.Fatalf("expected fail-closed truncation partial, got %q", report.PartialReason)
+	}
+
+	started := time.Now()
+	report = runCostGuardBenchmark(t, "live-cost-agent", "65BRL")
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("live cost cancellation took %v", time.Since(started))
+	}
+	if !report.Partial || !strings.Contains(report.PartialReason, "cost limit reached") {
+		t.Fatalf("partial=%v reason=%q", report.Partial, report.PartialReason)
+	}
+}
+
+func TestHarnessAllowsStdoutOverCapWhenStreamingUsageSucceeds(t *testing.T) {
+	report := runCostGuardBenchmarkWithCommand(t, helperCommand("many-lines-usage-agent"), "65BRL", 2)
+	if len(report.Tasks) != 2 {
+		t.Fatalf("tasks = %d, want 2; report=%#v", len(report.Tasks), report)
+	}
+	if !report.OK {
+		t.Fatalf("OK = false; report=%#v", report)
+	}
+	if report.Partial {
+		t.Fatalf("Partial = true, reason=%q", report.PartialReason)
+	}
+	if !report.Tasks[0].Agent.StdoutTruncated {
+		t.Fatalf("StdoutTruncated = false; agent=%#v", report.Tasks[0].Agent)
+	}
+	if report.Tasks[0].Metrics.MetricsLost {
+		t.Fatalf("MetricsLost = true; metrics=%#v", report.Tasks[0].Metrics)
+	}
+	if got := costAmountForCurrency(report.Metrics.Costs, "BRL"); got != 4 {
+		t.Fatalf("BRL cost = %v, want 4", got)
+	}
+
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{ID: "cost-guard", Name: "Cost guard", Tasks: []Task{{
+		ID: "task", Name: "Task", Prompt: "p", WorkspaceFixture: "fixtures/source", AllowExtraChangedFiles: true,
+		VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+	}}}
+	maxCost, err := ParseCostAmount("65BRL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Harness{Materializer: Materializer{}, Agent: AgentRunnerFunc(func(context.Context, AgentRunInput) AgentRunResult {
+		return AgentRunResult{
+			ExitCode:        0,
+			StdoutTruncated: true,
+			Stdout:          "{\"schemaVersion\":2,\"type\":\"usage\",\"promptTokens\":10,\"costBrl\":2}\n",
+		}
+	}), Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+		return CommandResult{ID: command.ID, ExitCode: 0}
+	}}}
+	fallback := h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), MaxCost: &maxCost})
+	if !fallback.Partial || fallback.OK || !strings.Contains(fallback.PartialReason, "truncated or malformed") {
+		t.Fatalf("fallback partial=%v ok=%v reason=%q", fallback.Partial, fallback.OK, fallback.PartialReason)
+	}
+}
+
+func TestHarnessCancelsLiveInRoundTwoUsingCumulativeSpend(t *testing.T) {
+	stateFile := filepath.Join(t.TempDir(), "state")
+	started := time.Now()
+	report := runCostGuardBenchmarkWithCommand(t, helperCommand("live-cost-round2-agent", stateFile), "65BRL", 3)
+	elapsed := time.Since(started)
+
+	if elapsed >= 3500*time.Millisecond {
+		t.Fatalf("live cancellation took %v", elapsed)
+	}
+	if len(report.Tasks) != 2 {
+		t.Fatalf("tasks = %d, want 2; report=%#v", len(report.Tasks), report)
+	}
+	if !report.Tasks[0].Report.OK || report.Tasks[0].Agent.Error != "" {
+		t.Fatalf("round 1 = %#v", report.Tasks[0])
+	}
+	if report.Tasks[1].Agent.Error == "" {
+		t.Fatalf("round 2 agent error is empty: %#v", report.Tasks[1].Agent)
+	}
+	if !report.Partial || report.OK {
+		t.Fatalf("partial=%v ok=%v", report.Partial, report.OK)
+	}
+	if !strings.Contains(report.PartialReason, "cost limit reached") {
+		t.Fatalf("partial reason = %q", report.PartialReason)
+	}
+	if got := costAmountForCurrency(report.Metrics.Costs, "BRL"); got != 65 {
+		t.Fatalf("BRL cost = %v, want 65", got)
+	}
+}
+
+func TestHarnessCancelsLiveOnMissingCostAndMetricsLostAndPreservesLimitReasonOnSlicedTail(t *testing.T) {
+	t.Run("live cancel on missing cost", func(t *testing.T) {
+		started := time.Now()
+		report := runCostGuardBenchmark(t, "live-nocost-agent", "65BRL")
+		if elapsed := time.Since(started); elapsed >= 3500*time.Millisecond {
+			t.Fatalf("live cancellation took %v", elapsed)
+		}
+		if len(report.Tasks) != 1 || report.Tasks[0].Agent.Error == "" {
+			t.Fatalf("tasks=%#v", report.Tasks)
+		}
+		if !report.Partial || report.OK {
+			t.Fatalf("partial=%v ok=%v", report.Partial, report.OK)
+		}
+		if !strings.Contains(report.PartialReason, "without finite non-negative BRL cost") {
+			t.Fatalf("partial reason = %q", report.PartialReason)
+		}
+	})
+	t.Run("live cancel on metrics lost", func(t *testing.T) {
+		started := time.Now()
+		report := runCostGuardBenchmark(t, "live-oversized-line-agent", "65BRL")
+		if elapsed := time.Since(started); elapsed >= 3500*time.Millisecond {
+			t.Fatalf("live cancellation took %v", elapsed)
+		}
+		if len(report.Tasks) != 1 || report.Tasks[0].Agent.Error == "" {
+			t.Fatalf("tasks=%#v", report.Tasks)
+		}
+		if !report.Partial || report.OK {
+			t.Fatalf("partial=%v ok=%v", report.Partial, report.OK)
+		}
+		if !strings.Contains(report.PartialReason, "truncated or malformed") {
+			t.Fatalf("partial reason = %q", report.PartialReason)
+		}
+	})
+	t.Run("sliced tail preserves cost limit reason", func(t *testing.T) {
+		started := time.Now()
+		report := runCostGuardBenchmark(t, "live-cost-sliced-tail-agent", "65BRL")
+		if elapsed := time.Since(started); elapsed >= 3500*time.Millisecond {
+			t.Fatalf("live cancellation took %v", elapsed)
+		}
+		if len(report.Tasks) != 1 || !report.Tasks[0].Metrics.MetricsLost {
+			t.Fatalf("tasks=%#v", report.Tasks)
+		}
+		if !report.Partial || report.OK {
+			t.Fatalf("partial=%v ok=%v", report.Partial, report.OK)
+		}
+		if !strings.Contains(report.PartialReason, "cost limit reached") {
+			t.Fatalf("partial reason = %q", report.PartialReason)
+		}
+	})
+}
+
+func TestHarnessKillsOrphanGrandchildAfterZeroExitWithoutBlockingRound(t *testing.T) {
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	markerFile := filepath.Join(t.TempDir(), "marker")
+	started := time.Now()
+	report := runCostGuardBenchmarkWithCommand(t, helperCommand("p4-orphan-agent", readyFile, markerFile), "65BRL", 1)
+
+	if !report.OK || report.Partial {
+		t.Fatalf("ok=%v partial=%v reason=%q report=%#v", report.OK, report.Partial, report.PartialReason, report)
+	}
+	if len(report.Tasks) != 1 {
+		t.Fatalf("tasks = %d, want 1", len(report.Tasks))
+	}
+	if report.Tasks[0].Report.Status != StatusPass {
+		t.Fatalf("report status = %q, want %q", report.Tasks[0].Report.Status, StatusPass)
+	}
+	if report.Tasks[0].Agent.ExitCode != 0 || report.Tasks[0].Agent.Error != "" {
+		t.Fatalf("agent = %#v", report.Tasks[0].Agent)
+	}
+	for time.Since(started) < 4100*time.Millisecond {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(markerFile); !os.IsNotExist(err) {
+		t.Fatalf("orphan grandchild survived cleanup, stat err=%v", err)
+	}
+}
+
+func runCostGuardBenchmark(t *testing.T, mode string, maxCostValue string) BenchmarkReport {
+	t.Helper()
+	return runCostGuardBenchmarkWithCommand(t, helperCommand(mode), maxCostValue, 1)
+}
+
+func runCostGuardBenchmarkWithCommand(t *testing.T, command []string, maxCostValue string, repeat int) BenchmarkReport {
+	t.Helper()
+	suitePath := writeBenchmarkLayout(t, map[string]string{"target.txt": "base"}, nil)
+	suite := Suite{ID: "cost-guard", Name: "Cost guard", Tasks: []Task{{
+		ID: "task", Name: "Task", Prompt: "p", WorkspaceFixture: "fixtures/source", AllowExtraChangedFiles: true,
+		VerificationCommands: []Command{{ID: "verify", Name: "Verify", Command: []string{"verify"}}},
+	}}}
+	maxCost, err := ParseCostAmount(maxCostValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Harness{Materializer: Materializer{}, Agent: CommandAgentRunner{Command: command}, Runner: Runner{RunCommand: func(_ context.Context, _ string, command Command) CommandResult {
+		return CommandResult{ID: command.ID, ExitCode: 0}
+	}}}
+	return h.Run(context.Background(), suitePath, suite, BenchmarkInput{WorkRoot: t.TempDir(), Repeat: repeat, MaxCost: &maxCost})
+}
+
 func TestHarnessRemovesWorkspacesByDefaultAndKeepsWhenRequested(t *testing.T) {
 	suitePath := filepath.Join("testdata", "sample_suite.json")
 	suite, err := LoadSuite(suitePath)
@@ -547,5 +1181,26 @@ func TestHarnessRemovesWorkspacesByDefaultAndKeepsWhenRequested(t *testing.T) {
 	}
 	if _, err := os.Stat(kept.Tasks[0].WorkspacePath); err != nil {
 		t.Fatalf("keep-workspaces should preserve workspace: %v", err)
+	}
+}
+
+func writeBenchmarkLayout(t *testing.T, fixtureFiles map[string]string, hiddenFiles map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeBenchmarkLayoutFiles(t, filepath.Join(root, "fixtures", "source"), fixtureFiles)
+	writeBenchmarkLayoutFiles(t, filepath.Join(root, "hidden"), hiddenFiles)
+	return filepath.Join(root, "suite.json")
+}
+
+func writeBenchmarkLayoutFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir layout file: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write layout file: %v", err)
+		}
 	}
 }

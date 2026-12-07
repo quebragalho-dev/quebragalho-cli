@@ -19,18 +19,25 @@ type Suite struct {
 }
 
 type Task struct {
-	ID                    string        `json:"id"`
-	Name                  string        `json:"name"`
-	Description           string        `json:"description,omitempty"`
-	Tags                  []string      `json:"tags,omitempty"`
-	Difficulty            string        `json:"difficulty,omitempty"`
-	Prompt                string        `json:"prompt"`
-	WorkspaceFixture      string        `json:"workspaceFixture"`
-	VerificationCommands  []Command     `json:"verificationCommands"`
-	ExpectedChangedFiles  []string      `json:"expectedChangedFiles"`
-	ForbiddenChangedFiles []string      `json:"forbiddenChangedFiles,omitempty"`
-	RequiredTraceEvents   []string      `json:"requiredTraceEvents,omitempty"`
-	ContextChecks         ContextChecks `json:"contextChecks,omitempty"`
+	ID                     string        `json:"id"`
+	Name                   string        `json:"name"`
+	Description            string        `json:"description,omitempty"`
+	Tags                   []string      `json:"tags,omitempty"`
+	Difficulty             string        `json:"difficulty,omitempty"`
+	Prompt                 string        `json:"prompt"`
+	WorkspaceFixture       string        `json:"workspaceFixture,omitempty"`
+	WorkspaceGit           *WorkspaceGit `json:"workspaceGit,omitempty"`
+	HiddenFiles            string        `json:"hiddenFiles,omitempty"`
+	VerificationCommands   []Command     `json:"verificationCommands"`
+	ExpectedChangedFiles   []string      `json:"expectedChangedFiles"`
+	ForbiddenChangedFiles  []string      `json:"forbiddenChangedFiles,omitempty"`
+	AllowExtraChangedFiles bool          `json:"allowExtraChangedFiles,omitempty"`
+	RequiredTraceEvents    []string      `json:"requiredTraceEvents,omitempty"`
+	ContextChecks          ContextChecks `json:"contextChecks,omitempty"`
+}
+
+type WorkspaceGit struct {
+	Commit string `json:"commit"`
 }
 
 type Command struct {
@@ -101,13 +108,32 @@ func (suite Suite) Validate() error {
 		if blank(task.Prompt) {
 			problems = append(problems, taskPath+" prompt is required")
 		}
-		if blank(task.WorkspaceFixture) {
-			problems = append(problems, taskPath+" workspaceFixture is required")
+		hasFixture := !blank(task.WorkspaceFixture)
+		hasGit := task.WorkspaceGit != nil
+		switch {
+		case !hasFixture && !hasGit:
+			problems = append(problems, taskPath+" one of workspaceFixture or workspaceGit is required")
+		case hasFixture && hasGit:
+			problems = append(problems, taskPath+" only one of workspaceFixture or workspaceGit is allowed")
+		}
+		if hasGit {
+			commit := strings.TrimSpace(task.WorkspaceGit.Commit)
+			if commit == "" {
+				problems = append(problems, taskPath+" workspaceGit.commit is required")
+			} else if !validGitCommitSHA(commit) {
+				problems = append(problems, taskPath+" workspaceGit.commit must be a hexadecimal commit SHA")
+			}
+		}
+		if strings.TrimSpace(task.HiddenFiles) != "" {
+			normalized, ok := normalizeEvalPath(task.HiddenFiles)
+			if !ok || normalized == "" {
+				problems = append(problems, taskPath+" hiddenFiles must be a relative suite directory path")
+			}
 		}
 		if len(task.VerificationCommands) == 0 {
 			problems = append(problems, taskPath+" verificationCommands must not be empty")
 		}
-		problems = append(problems, validateFileList(taskPath, "expectedChangedFiles", task.ExpectedChangedFiles, true)...)
+		problems = append(problems, validateFileList(taskPath, "expectedChangedFiles", task.ExpectedChangedFiles, !task.AllowExtraChangedFiles)...)
 		problems = append(problems, validateFileList(taskPath, "forbiddenChangedFiles", task.ForbiddenChangedFiles, false)...)
 		problems = append(problems, validateFileList(taskPath, "contextChecks.requiredFiles", task.ContextChecks.RequiredFiles, false)...)
 		problems = append(problems, validateFileList(taskPath, "contextChecks.forbiddenFiles", task.ContextChecks.ForbiddenFiles, false)...)
@@ -143,6 +169,12 @@ func (suite *Suite) normalize() {
 		suite.Tasks[taskIndex].RequiredTraceEvents = normalizeStrings(suite.Tasks[taskIndex].RequiredTraceEvents)
 		suite.Tasks[taskIndex].ContextChecks.RequiredFiles = normalizeFiles(suite.Tasks[taskIndex].ContextChecks.RequiredFiles)
 		suite.Tasks[taskIndex].ContextChecks.ForbiddenFiles = normalizeFiles(suite.Tasks[taskIndex].ContextChecks.ForbiddenFiles)
+		if hidden, ok := normalizeEvalPath(suite.Tasks[taskIndex].HiddenFiles); ok {
+			suite.Tasks[taskIndex].HiddenFiles = hidden
+		}
+		if suite.Tasks[taskIndex].WorkspaceGit != nil {
+			suite.Tasks[taskIndex].WorkspaceGit.Commit = strings.TrimSpace(suite.Tasks[taskIndex].WorkspaceGit.Commit)
+		}
 	}
 }
 
@@ -217,6 +249,19 @@ func normalizeEvalPath(file string) (string, bool) {
 		return "", false
 	}
 	return clean, true
+}
+
+func validGitCommitSHA(value string) bool {
+	if len(value) < 4 || len(value) > 64 {
+		return false
+	}
+	for _, char := range value {
+		if char >= '0' && char <= '9' || char >= 'a' && char <= 'f' || char >= 'A' && char <= 'F' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func blank(value string) bool {

@@ -1,6 +1,8 @@
 package agenteval
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -41,6 +43,79 @@ func TestMaterializeTaskCopiesFixtureAndInitializesGit(t *testing.T) {
 	defer cancel()
 	if output, err := exec.CommandContext(ctx, "git", "-C", workspace.Path, "status", "--porcelain").CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "" {
 		t.Fatalf("workspace baseline is dirty: err=%v output=%s", err, output)
+	}
+}
+
+func TestMaterializeTaskExtractsWorkspaceGitArchiveAtCommit(t *testing.T) {
+	repoPath, commit := writeWorkspaceGitRepo(t)
+	task := Task{ID: "git-archive-task", WorkspaceGit: &WorkspaceGit{Commit: commit}}
+
+	workspace, err := Materializer{}.MaterializeTask(context.Background(), filepath.Join(t.TempDir(), "suite.json"), task, MaterializeInput{
+		WorkRoot: t.TempDir(),
+		RepoPath: repoPath,
+	})
+	if err != nil {
+		t.Fatalf("MaterializeTask: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(workspace.Path, "src", "app.txt"))
+	if err != nil {
+		t.Fatalf("read archived file: %v", err)
+	}
+	if string(data) != "first commit" {
+		t.Fatalf("archived file content = %q, want first commit", data)
+	}
+	if _, err := os.Stat(workspace.Path + ".tar"); !os.IsNotExist(err) {
+		t.Fatalf("temporary git archive was not removed, stat err=%v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, "git", "-C", workspace.Path, "status", "--porcelain").CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "" {
+		t.Fatalf("workspace baseline is dirty: err=%v output=%s", err, output)
+	}
+}
+
+func TestCopyHiddenFilesReplacesSymlinkWithoutEscapingWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on windows")
+	}
+	root := t.TempDir()
+	hidden := filepath.Join(root, "hidden")
+	workspace := filepath.Join(root, "workspace")
+	outside := filepath.Join(root, "outside.txt")
+	for _, dir := range []string{hidden, workspace} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "target.txt"), []byte("hidden"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, "target.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyHiddenFilesDir(hidden, workspace); err != nil {
+		t.Fatalf("copyHiddenFilesDir: %v", err)
+	}
+
+	outsideData, err := os.ReadFile(outside)
+	if err != nil || string(outsideData) != "outside" {
+		t.Fatalf("outside file = %q, err=%v", outsideData, err)
+	}
+	target, err := os.Lstat(filepath.Join(workspace, "target.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Mode()&os.ModeSymlink != 0 || !target.Mode().IsRegular() {
+		t.Fatalf("hidden target mode = %v", target.Mode())
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, "target.txt"))
+	if err != nil || string(data) != "hidden" {
+		t.Fatalf("hidden target = %q, err=%v", data, err)
 	}
 }
 
@@ -240,9 +315,171 @@ func writeMaterializerFixture(t *testing.T, fixture string, files map[string]str
 	return suitePath, Task{ID: "copy-fixture", WorkspaceFixture: fixture}
 }
 
+func writeWorkspaceGitRepo(t *testing.T) (string, string) {
+	t.Helper()
+	repoPath := t.TempDir()
+	runTestGit(t, repoPath, "init")
+	runTestGit(t, repoPath, "config", "user.name", "QG Eval Test")
+	runTestGit(t, repoPath, "config", "user.email", "qg-eval-test@example.invalid")
+	writeWorkspaceGitRepoFile(t, repoPath, "src/app.txt", "first commit")
+	runTestGit(t, repoPath, "add", ".")
+	runTestGit(t, repoPath, "commit", "-m", "first")
+	first := strings.TrimSpace(string(runTestGit(t, repoPath, "rev-parse", "HEAD")))
+	writeWorkspaceGitRepoFile(t, repoPath, "src/app.txt", "second commit")
+	runTestGit(t, repoPath, "add", ".")
+	runTestGit(t, repoPath, "commit", "-m", "second")
+	return repoPath, first
+}
+
+func writeWorkspaceGitRepoFile(t *testing.T, repoPath string, name string, content string) {
+	t.Helper()
+	path := filepath.Join(repoPath, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir repo file: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write repo file: %v", err)
+	}
+}
+
+func runTestGit(t *testing.T, repoPath string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", repoPath}, args...)...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+	}
+	return output
+}
+
 func absoluteFixturePath() string {
 	if runtime.GOOS == "windows" {
 		return `C:\absolute\fixture`
 	}
 	return "/absolute/fixture"
+}
+
+func TestCleanGitArchivePathRejectsEscapesAndGitMetadata(t *testing.T) {
+	for _, name := range []string{"../x", "/etc/passwd", `C:\x`, ".git/config", ".git/hooks/x"} {
+		if _, err := cleanGitArchivePath(name); err == nil {
+			t.Fatalf("cleanGitArchivePath(%q) succeeded", name)
+		}
+	}
+}
+
+func TestExtractGitTarArchiveRejectsLinksAndGitMetadata(t *testing.T) {
+	tests := []struct {
+		name, path string
+		typeflag   byte
+	}{
+		{name: "symlink", path: "link", typeflag: tar.TypeSymlink},
+		{name: "hardlink", path: "hard", typeflag: tar.TypeLink},
+		{name: "git metadata", path: ".git/config", typeflag: tar.TypeReg},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			var buf bytes.Buffer
+			writer := tar.NewWriter(&buf)
+			if err := writer.WriteHeader(&tar.Header{Name: tt.path, Typeflag: tt.typeflag, Mode: 0o644, Size: 1, Linkname: "target"}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.typeflag == tar.TypeReg {
+				_, _ = writer.Write([]byte("x"))
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := extractGitTarArchive(&buf, workspace); err == nil {
+				t.Fatal("extractGitTarArchive succeeded")
+			}
+		})
+	}
+}
+
+func TestExtractGitTarArchivePreservesExecutableMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix file mode bits are not preserved on windows")
+	}
+	workspace := t.TempDir()
+	var buf bytes.Buffer
+	writer := tar.NewWriter(&buf)
+	content := []byte("#!/bin/sh\n")
+	if err := writer.WriteHeader(&tar.Header{Name: "bin/run.sh", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(content))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractGitTarArchive(&buf, workspace); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(workspace, "bin", "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("mode=%v", info.Mode())
+	}
+}
+
+func TestCopyHiddenFilesRejectsSymlinkInSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on windows")
+	}
+	root := t.TempDir()
+	hidden := filepath.Join(root, "hidden")
+	workspace := filepath.Join(root, "workspace")
+	for _, dir := range []string{hidden, workspace} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "outside"), filepath.Join(hidden, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyHiddenFilesDir(hidden, workspace); err == nil {
+		t.Fatal("copyHiddenFilesDir succeeded with source symlink")
+	}
+}
+
+func TestMaterializeGitArchiveRejectsInvalidCommitBeforeGit(t *testing.T) {
+	err := materializeGitArchive(context.Background(), t.TempDir(), "--upload-pack=echo x", t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "hexadecimal commit SHA") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestCopyHiddenFilesReplacesIntermediateSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on windows")
+	}
+	root := t.TempDir()
+	hidden := filepath.Join(root, "hidden")
+	workspace := filepath.Join(root, "workspace")
+	outside := filepath.Join(root, "outside")
+	for _, dir := range []string{filepath.Join(hidden, "sub"), workspace, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "sub", "test.txt"), []byte("hidden"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyHiddenFilesDir(hidden, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "test.txt")); !os.IsNotExist(err) {
+		t.Fatalf("outside write stat err=%v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, "sub", "test.txt"))
+	if err != nil || string(data) != "hidden" {
+		t.Fatalf("data=%q err=%v", data, err)
+	}
 }

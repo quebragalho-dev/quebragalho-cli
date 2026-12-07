@@ -347,7 +347,7 @@ func TestAgentEvalFailuresFromTaskReportDeduplicatesTaskLevelFailures(t *testing
 				{ID: "verify", Status: agenteval.StatusFail, Message: "boom"},
 			},
 		},
-	})
+	}, false)
 
 	if len(failures) != 2 {
 		t.Fatalf("failures = %#v, want two unique entries", failures)
@@ -468,6 +468,63 @@ func TestAgentEvalReportFromBenchmarkSurfacesTruncation(t *testing.T) {
 	}
 	if text := formatAgentEvalReport(converted); !strings.Contains(text, "note: agent output was truncated") {
 		t.Fatalf("expected truncation note in text output:\n%s", text)
+	}
+}
+
+func TestRunEvalBenchParsesRepoRepeatAndMaxCost(t *testing.T) {
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	exitCode := runWithDeps([]string{
+		"eval", "bench",
+		"--suite", "evals/context.json",
+		"--repo", "D:\\src\\quebragalho-cli",
+		"--repeat=3",
+		"--max-cost", "65brl",
+		"--agent-command", "qg", "exec", "{prompt}",
+	}, &stdout, &stderr, appDeps{
+		runAgentEval: func(_ context.Context, options agentEvalOptions) (agentEvalReport, error) {
+			if options.RepoPath != "D:\\src\\quebragalho-cli" || options.Repeat != 3 {
+				t.Fatalf("unexpected bench options: %#v", options)
+			}
+			if options.MaxCost == nil || options.MaxCost.Amount != 65 || options.MaxCost.Currency != "BRL" {
+				t.Fatalf("max cost = %#v", options.MaxCost)
+			}
+			return agentEvalReport{Suite: "quality-context", OK: true, Total: 1, Passed: 1}, nil
+		},
+	})
+
+	if exitCode != exitSuccess {
+		t.Fatalf("expected success exit %d, got %d: %s", exitSuccess, exitCode, stderr.String())
+	}
+}
+
+func TestRunEvalBenchRejectsInvalidRepeatAndMaxCost(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"eval", "bench", "--suite", "s.json", "--repeat=0"}, want: "--repeat must be a positive integer"},
+		{args: []string{"eval", "bench", "--suite", "s.json", "--repeat=many"}, want: "--repeat must be a positive integer"},
+		{args: []string{"eval", "bench", "--suite", "s.json", "--max-cost=65"}, want: "--max-cost must be an amount followed by a three-letter currency"},
+		{args: []string{"eval", "bench", "--suite", "s.json", "--max-cost=BRL"}, want: "--max-cost must be an amount followed by a three-letter currency"},
+		{args: []string{"eval", "bench", "--suite", "s.json", "--max-cost=-1BRL"}, want: "--max-cost must be an amount followed by a three-letter currency"},
+		{args: []string{"eval", "run", "--suite", "s.json", "--workspace", "w", "--repeat=2"}, want: "--repeat is only valid for eval bench"},
+		{args: []string{"eval", "run", "--suite", "s.json", "--workspace", "w", "--max-cost=1BRL"}, want: "--max-cost is only valid for eval bench"},
+		{args: []string{"eval", "run", "--suite", "s.json", "--workspace", "w", "--repo=repo"}, want: "--repo is only valid for eval bench"},
+	}
+	for _, tt := range tests {
+		var stdout bytes.Buffer
+		var stderr bytes.Buffer
+		exitCode := runWithDeps(tt.args, &stdout, &stderr, appDeps{
+			runAgentEval: func(context.Context, agentEvalOptions) (agentEvalReport, error) {
+				t.Fatal("runAgentEval should not be called for invalid bench flags")
+				return agentEvalReport{}, nil
+			},
+		})
+		if exitCode != exitUsage || !strings.Contains(stderr.String(), tt.want) {
+			t.Fatalf("args=%v exit=%d stderr=%q, want %q", tt.args, exitCode, stderr.String(), tt.want)
+		}
 	}
 }
 
@@ -642,7 +699,7 @@ func TestRunEvalHelpMentionsBenchModelFlags(t *testing.T) {
 	if stderr.Len() != 0 {
 		t.Fatalf("expected empty stderr, got %q", stderr.String())
 	}
-	for _, want := range []string{"--model <id>", "--models <ids>", "{model}"} {
+	for _, want := range []string{"--model <id>", "--models <ids>", "{model}", "--repo <path>", "--repeat <n>", "--max-cost <valor>"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected help to contain %q, got:\n%s", want, stdout.String())
 		}
@@ -908,5 +965,41 @@ func TestRunEvalRunnerErrorReturnsUsage(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "suite file not found") {
 		t.Fatalf("expected runner error, got %q", stderr.String())
+	}
+}
+
+func TestBenchmarkStatusAndBenchTextOutputSurfacePartialHitRateAndCost(t *testing.T) {
+	report := agenteval.BenchmarkReport{
+		Partial: true, PartialReason: "cost guard failed closed",
+		Summary: agenteval.BenchmarkSummary{TotalTasks: 2, PassedTasks: 1, HitRate: 0.5},
+		Metrics: agenteval.BenchmarkMetricsSummary{Costs: []agenteval.CostAmount{{Amount: 3.5, Currency: "BRL"}}},
+	}
+	if benchmarkStatus(report) != "partial" {
+		t.Fatalf("status=%q", benchmarkStatus(report))
+	}
+	text := formatAgentEvalReport(agentEvalReport{Suite: "s", Status: benchmarkStatus(report), Benchmark: &report})
+	for _, want := range []string{"status: partial", "hit-rate: 50.0%", "partial: cost guard failed closed", "cost: 3.5000 BRL"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	data, err := json.Marshal(agentEvalReport{Suite: "s", Status: benchmarkStatus(report), Benchmark: &report})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"status":"partial"`, `"hitRate":0.5`, `"partial":true`, `"currency":"BRL"`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("missing %s in JSON: %s", want, data)
+		}
+	}
+}
+
+func TestBenchmarkFailureIDsIncludeRoundWhenRepeated(t *testing.T) {
+	task := agenteval.BenchmarkTaskReport{TaskID: "task", Model: "model", Round: 2}
+	if got := benchmarkFailureTaskID(task, true); got != "model.task.round2" {
+		t.Fatalf("id=%q", got)
+	}
+	if got := benchmarkFailureTaskID(task, false); got != "model.task" {
+		t.Fatalf("id=%q", got)
 	}
 }
