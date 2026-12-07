@@ -17,6 +17,7 @@ o CLI. A versão mais nova está no topo.
 
 ### Correções
 
+- Na autocorreção (`/mega-brain`, `/selfcorrect on` e `qg exec --mode mega-brain`), estourar o tempo limite das checagens do projeto não conta mais como falha nem gasta tentativas: o qg avisa que o resultado ficou inconclusivo. Falhas de verdade continuam pedindo correção.
 - Atualizar logo depois de uma versão nova sair não mostra mais erro do npm quando o pacote ainda está sendo liberado; o qg explica para tentar de novo em alguns minutos e abre a versão atual. A publicação também espera os pacotes de plataforma e o pacote principal ficarem disponíveis antes de terminar.
 - Skills instaladas como atalho (symlink), como as do `~/.agents/skills`, agora aparecem no qg. Os atalhos das pastas pessoais podem apontar para fora da pasta de skills; os de plugins continuam confinados à pasta do plugin por segurança.
 - Instalar uma skill de um repositório git não segue mais atalhos que apontem para fora do clone, evitando copiar arquivos pessoais por acidente. Fontes locais escolhidas pelo usuário continuam podendo usar atalhos.

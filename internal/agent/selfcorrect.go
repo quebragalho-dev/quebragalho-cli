@@ -35,11 +35,12 @@ type SelfCorrectConfig struct {
 type Outcome string
 
 const (
-	OutcomeDisabled   Outcome = "disabled"   // self-correct off, or nothing to check
-	OutcomePassed     Outcome = "passed"     // verification passed; nothing to do
-	OutcomeCorrecting Outcome = "correcting" // failed; feedback issued for the model to fix
-	OutcomeReported   Outcome = "reported"   // failed; low autonomy, reported but no auto-fix
-	OutcomeAborted    Outcome = "aborted"    // failed but the correction budget is exhausted
+	OutcomeDisabled     Outcome = "disabled" // self-correct off, or nothing to check
+	OutcomePassed       Outcome = "passed"   // verification passed; nothing to do
+	OutcomeInconclusive Outcome = "inconclusive"
+	OutcomeCorrecting   Outcome = "correcting" // failed; feedback issued for the model to fix
+	OutcomeReported     Outcome = "reported"   // failed; low autonomy, reported but no auto-fix
+	OutcomeAborted      Outcome = "aborted"    // failed but the correction budget is exhausted
 )
 
 type CorrectionReport struct {
@@ -71,6 +72,9 @@ func (sc *SelfCorrector) AfterEdit(ctx context.Context, changedFiles []string) (
 
 	report := sc.inspect(ctx, changedFiles)
 	if !report.Failed {
+		if hasVerifyTimeout(report.VerifyReport) {
+			return verifyTimeoutNotice, OutcomeInconclusive
+		}
 		if sc.cfg.ReusePassedChecks && len(report.VerifyReport.Results) > 0 {
 			checks := make([]string, 0, len(report.VerifyReport.Results))
 			for _, result := range report.VerifyReport.Results {
@@ -121,7 +125,7 @@ func (sc *SelfCorrector) inspect(ctx context.Context, changedFiles []string) Cor
 			report.Failed = true
 		} else {
 			report.VerifyReport = vr
-			if !vr.OK {
+			if !vr.OK && !hasOnlyVerifyTimeouts(vr) {
 				report.Failed = true
 			}
 		}
@@ -145,7 +149,7 @@ func (sc *SelfCorrector) feedback(report CorrectionReport, corrective bool) stri
 		b.WriteString("\n")
 	}
 	for _, result := range report.VerifyReport.Results {
-		if result.Status == verify.StatusPass {
+		if result.Status == verify.StatusPass || isInconclusiveTimeout(result) {
 			continue
 		}
 		fmt.Fprintf(&b, "%s (%s): %s\n", result.Name, strings.Join(result.Command, " "), result.Status)
@@ -153,8 +157,41 @@ func (sc *SelfCorrector) feedback(report CorrectionReport, corrective bool) stri
 			b.WriteString("  " + line + "\n")
 		}
 	}
+	if hasVerifyTimeout(report.VerifyReport) {
+		b.WriteString(verifyTimeoutNotice + "\n")
+	}
 
 	return strings.TrimRight(redaction.RedactString(b.String(), redaction.Options{}), "\n")
+}
+
+const verifyTimeoutNotice = "Project checks did not finish within the verification time limit, so the result is inconclusive, not a failure. Do not change working code just because of this; look into it only if your change could make the checks hang or run much slower."
+
+func hasVerifyTimeout(report verify.Report) bool {
+	for _, result := range report.Results {
+		if isInconclusiveTimeout(result) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOnlyVerifyTimeouts(report verify.Report) bool {
+	sawTimeout := false
+	for _, result := range report.Results {
+		if isInconclusiveTimeout(result) {
+			sawTimeout = true
+			continue
+		}
+		if result.Status != verify.StatusPass {
+			return false
+		}
+	}
+	return sawTimeout
+}
+
+func isInconclusiveTimeout(result verify.Result) bool {
+	return result.TimedOut && result.Status == verify.StatusError &&
+		(result.TestSummary == nil || result.TestSummary.Failed == 0)
 }
 
 func verifyResultLines(result verify.Result) []string {

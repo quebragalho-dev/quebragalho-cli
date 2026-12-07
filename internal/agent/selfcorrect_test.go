@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/lsp"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/testrunner"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/verify"
 )
 
@@ -96,6 +97,16 @@ func failingReport(stderr string) verify.Report {
 	}
 }
 
+func timeoutResult(name string) verify.Result {
+	return verify.Result{
+		Name:     name,
+		Command:  []string{"go", "test", "./..."},
+		Status:   verify.StatusError,
+		TimedOut: true,
+		Error:    "command timed out after 1ms",
+	}
+}
+
 func newTestCorrector(checker diagnosticsChecker, verifier projectVerifier, autonomy string, maxAttempts int) *SelfCorrector {
 	return NewSelfCorrector("", checker, verifier, SelfCorrectConfig{
 		Enabled:      true,
@@ -146,6 +157,239 @@ func TestSelfCorrectAbortsAtMaxAttempts(t *testing.T) {
 	}
 	if sc.attempts != 2 {
 		t.Fatalf("correction attempts exceeded the ceiling: %d", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutAloneIsInconclusive(t *testing.T) {
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{timeoutResult("Go tests")},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 1)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeInconclusive {
+		t.Fatalf("timeout-only outcome = %s, want %s", outcome, OutcomeInconclusive)
+	}
+	if !strings.Contains(feedback, "inconclusive, not a failure") || !strings.Contains(feedback, "could make the checks hang") {
+		t.Fatalf("timeout-only feedback should be a neutral inconclusive note, got %q", feedback)
+	}
+	if strings.Contains(feedback, "Verification failed") || strings.Contains(feedback, "Fix these") {
+		t.Fatalf("timeout-only feedback must not request a correction, got %q", feedback)
+	}
+	if sc.attempts != 0 {
+		t.Fatalf("timeout-only verification consumed %d correction attempts, want 0", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutWithRealFailureStillCorrects(t *testing.T) {
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK: false,
+		Results: []verify.Result{
+			timeoutResult("Go tests"),
+			{
+				Name:    "Lint",
+				Command: []string{"make", "lint"},
+				Status:  verify.StatusError,
+				Stderr:  "real lint failure",
+			},
+		},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 2)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeCorrecting {
+		t.Fatalf("timeout plus real failure outcome = %s, want %s", outcome, OutcomeCorrecting)
+	}
+	if !strings.Contains(feedback, "real lint failure") {
+		t.Fatalf("feedback missing the real failure: %q", feedback)
+	}
+	if !strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("feedback missing the neutral timeout note: %q", feedback)
+	}
+	if strings.Contains(feedback, "command timed out") {
+		t.Fatalf("feedback must not present the timeout as a correction target: %q", feedback)
+	}
+	if sc.attempts != 1 {
+		t.Fatalf("real failure should consume one correction attempt, got %d", sc.attempts)
+	}
+}
+
+func TestSelfCorrectMultipleTimeoutsAreInconclusive(t *testing.T) {
+	completedBeforeTimeout := timeoutResult("Bun tests")
+	completedBeforeTimeout.TestSummary = &testrunner.Summary{Total: 1, Passed: 1}
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{timeoutResult("Go tests"), completedBeforeTimeout},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 2)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeInconclusive {
+		t.Fatalf("multiple timeout outcome = %s, want %s", outcome, OutcomeInconclusive)
+	}
+	if !strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("multiple timeout feedback = %q", feedback)
+	}
+	if sc.attempts != 0 {
+		t.Fatalf("multiple timeouts consumed %d correction attempts, want 0", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutWithPassAndReuseStaysInconclusive(t *testing.T) {
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK: false,
+		Results: []verify.Result{
+			{Name: "Lint", Command: []string{"make", "lint"}, Status: verify.StatusPass},
+			timeoutResult("Go tests"),
+		},
+	}}}
+	sc := NewSelfCorrector("", nil, v, SelfCorrectConfig{
+		Enabled:           true,
+		IncludeTests:      true,
+		Autonomy:          "high",
+		MaxAttempts:       2,
+		ReusePassedChecks: true,
+	})
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeInconclusive {
+		t.Fatalf("pass plus timeout with reuse outcome = %s, want %s", outcome, OutcomeInconclusive)
+	}
+	if !strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("pass plus timeout feedback = %q", feedback)
+	}
+	if strings.Contains(feedback, "Workspace checks passed") {
+		t.Fatalf("timeout must not be reported as passed workspace evidence: %q", feedback)
+	}
+	if sc.attempts != 0 {
+		t.Fatalf("pass plus timeout consumed %d correction attempts, want 0", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutWithLSPErrorStillCorrects(t *testing.T) {
+	checker := fakeChecker{byPath: map[string][]lsp.Diagnostic{
+		"main.go": {{
+			Severity: lsp.SeverityError,
+			Message:  "undefined: foo",
+			Range:    lsp.Range{Start: lsp.Position{Line: 4, Character: 1}},
+		}},
+	}}
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{timeoutResult("Go tests")},
+	}}}
+	sc := newTestCorrector(checker, v, "high", 2)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeCorrecting {
+		t.Fatalf("timeout plus LSP error outcome = %s, want %s", outcome, OutcomeCorrecting)
+	}
+	if !strings.Contains(feedback, "main.go:5:2: error: undefined: foo") {
+		t.Fatalf("feedback missing the LSP error: %q", feedback)
+	}
+	if !strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("feedback missing the neutral timeout note: %q", feedback)
+	}
+	if sc.attempts != 1 {
+		t.Fatalf("LSP failure should consume one correction attempt, got %d", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutDoesNotAbortWhenBudgetExhausted(t *testing.T) {
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{timeoutResult("Go tests")},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 1)
+	sc.attempts = 1
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeInconclusive {
+		t.Fatalf("exhausted-budget timeout outcome = %s, want %s", outcome, OutcomeInconclusive)
+	}
+	if strings.Contains(feedback, "stopping auto-correction") {
+		t.Fatalf("timeout must not use the abort notice: %q", feedback)
+	}
+	if sc.attempts != 1 {
+		t.Fatalf("timeout changed correction attempts to %d, want 1", sc.attempts)
+	}
+}
+
+func TestSelfCorrectEmptyFailedReportStillCorrects(t *testing.T) {
+	v := &fakeVerifier{reports: []verify.Report{{OK: false}}}
+	sc := newTestCorrector(nil, v, "high", 2)
+
+	_, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeCorrecting {
+		t.Fatalf("failed report without detailed results outcome = %s, want %s", outcome, OutcomeCorrecting)
+	}
+	if sc.attempts != 1 {
+		t.Fatalf("failed report without detailed results consumed %d attempts, want 1", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutWithPrintedTestFailuresIsRealFailure(t *testing.T) {
+	result := timeoutResult("Go tests")
+	result.Stderr = "--- FAIL: TestAlreadyPrinted\nFAIL\n"
+	result.TestSummary = &testrunner.Summary{
+		Total:  2,
+		Passed: 1,
+		Failed: 1,
+		Failures: []testrunner.Failure{{
+			Name:    "TestAlreadyPrinted",
+			Message: "already printed before the timeout",
+		}},
+	}
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{result},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 2)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeCorrecting {
+		t.Fatalf("timeout with printed failures outcome = %s, want %s", outcome, OutcomeCorrecting)
+	}
+	if !strings.Contains(feedback, "--- FAIL: TestAlreadyPrinted") {
+		t.Fatalf("feedback must include failures printed before the timeout: %q", feedback)
+	}
+	if strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("printed failures must not be described as inconclusive: %q", feedback)
+	}
+	if sc.attempts != 1 {
+		t.Fatalf("printed failures should consume one correction attempt, got %d", sc.attempts)
+	}
+}
+
+func TestSelfCorrectTimeoutWithFailureStatusIsRealFailure(t *testing.T) {
+	result := timeoutResult("Go tests")
+	result.Status = verify.StatusFail
+	result.Stderr = "test binary exited nonzero before the timeout"
+	v := &fakeVerifier{reports: []verify.Report{{
+		OK:      false,
+		Results: []verify.Result{result},
+	}}}
+	sc := newTestCorrector(nil, v, "high", 2)
+
+	feedback, outcome := sc.AfterEdit(context.Background(), []string{"main.go"})
+
+	if outcome != OutcomeCorrecting {
+		t.Fatalf("timeout with failure status outcome = %s, want %s", outcome, OutcomeCorrecting)
+	}
+	if !strings.Contains(feedback, "test binary exited nonzero") {
+		t.Fatalf("feedback missing the failing result: %q", feedback)
+	}
+	if strings.Contains(feedback, "inconclusive, not a failure") {
+		t.Fatalf("failure status must not be described as inconclusive: %q", feedback)
 	}
 }
 

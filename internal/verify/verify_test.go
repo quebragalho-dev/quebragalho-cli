@@ -230,6 +230,180 @@ func TestRunLoopRetriesUntilVerificationPasses(t *testing.T) {
 	}
 }
 
+func blockingVerifyHelperPlan(t *testing.T, root string) Plan {
+	t.Helper()
+	t.Setenv("QG_VERIFY_TIMEOUT_HELPER", "1")
+	return Plan{Root: root, Checks: []Check{{
+		ID:      "go.test",
+		Name:    "Go tests",
+		Command: []string{os.Args[0], "-test.run=^TestVerifyTimeoutHelperProcess$"},
+	}}}
+}
+
+func TestRunMarksCommandTimeoutWithoutChangingReportFailure(t *testing.T) {
+	root := t.TempDir()
+	plan := blockingVerifyHelperPlan(t, root)
+
+	report := Run(context.Background(), plan, RunOptions{TimeoutMS: 20})
+
+	if report.OK {
+		t.Fatalf("timeout report.OK = true, want false so explicit verification keeps failing")
+	}
+	if report.Summary.Total != 1 || report.Summary.Errors != 1 || report.Summary.Failed != 0 {
+		t.Fatalf("unexpected timeout summary: %#v", report.Summary)
+	}
+	if len(report.Results) != 1 {
+		t.Fatalf("expected one result, got %#v", report.Results)
+	}
+	result := report.Results[0]
+	if result.Status != StatusError || !result.TimedOut {
+		t.Fatalf("timeout result status = %s timedOut=%v, want error/true", result.Status, result.TimedOut)
+	}
+	if !strings.Contains(result.Error, "command timed out") {
+		t.Fatalf("timeout result should retain the timeout error, got %q", result.Error)
+	}
+	snapshot := SnapshotFromReport(report)
+	if len(snapshot.Results) != 1 || !snapshot.Results[0].TimedOut {
+		t.Fatalf("snapshot did not preserve the structured timeout marker: %#v", snapshot.Results)
+	}
+	if len(snapshot.Events) < 2 || !snapshot.Events[1].TimedOut {
+		t.Fatalf("check event did not preserve the structured timeout marker: %#v", snapshot.Events)
+	}
+}
+
+func TestCommandTimedOutRequiresRunErrorAndOwnDeadline(t *testing.T) {
+	runErr := errors.New("process killed")
+	if !commandTimedOut(runErr, nil, context.DeadlineExceeded) {
+		t.Fatal("an errored command killed by its own deadline should be a check timeout")
+	}
+	if commandTimedOut(nil, nil, context.DeadlineExceeded) {
+		t.Fatal("a command that finished successfully must not become a check timeout")
+	}
+	if commandTimedOut(runErr, nil, context.Canceled) {
+		t.Fatal("context cancellation must not become a check timeout")
+	}
+	if commandTimedOut(runErr, context.DeadlineExceeded, context.DeadlineExceeded) {
+		t.Fatal("the parent context deadline must not become a check timeout")
+	}
+}
+
+type controlledDeadlineContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c *controlledDeadlineContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *controlledDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *controlledDeadlineContext) expire() {
+	close(c.done)
+}
+
+func TestRunDoesNotMarkParentCancellationAsCheckTimeout(t *testing.T) {
+	root := t.TempDir()
+	plan := blockingVerifyHelperPlan(t, root)
+	ready := filepath.Join(t.TempDir(), "helper-ready")
+	t.Setenv("QG_VERIFY_TIMEOUT_READY", ready)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reports := make(chan Report, 1)
+	go func() {
+		reports <- Run(ctx, plan, RunOptions{TimeoutMS: 5000})
+	}()
+
+	waitForVerifyHelperReady(t, ready, cancel)
+	cancel()
+	report := awaitVerifyReport(t, reports)
+
+	assertResultHasNoCheckTimeout(t, report)
+}
+
+func TestRunDoesNotMarkParentDeadlineAsCheckTimeout(t *testing.T) {
+	root := t.TempDir()
+	plan := blockingVerifyHelperPlan(t, root)
+	ready := filepath.Join(t.TempDir(), "helper-ready")
+	t.Setenv("QG_VERIFY_TIMEOUT_READY", ready)
+	ctx := &controlledDeadlineContext{Context: context.Background(), done: make(chan struct{})}
+	reports := make(chan Report, 1)
+	go func() {
+		reports <- Run(ctx, plan, RunOptions{TimeoutMS: 5000})
+	}()
+
+	waitForVerifyHelperReady(t, ready, ctx.expire)
+	ctx.expire()
+	report := awaitVerifyReport(t, reports)
+
+	assertResultHasNoCheckTimeout(t, report)
+}
+
+func waitForVerifyHelperReady(t *testing.T, path string, stop func()) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			stop()
+			t.Fatalf("verify helper never became ready at %s", path)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func awaitVerifyReport(t *testing.T, reports <-chan Report) Report {
+	t.Helper()
+	select {
+	case report := <-reports:
+		return report
+	case <-time.After(5 * time.Second):
+		t.Fatal("verification did not stop after the parent context ended")
+		return Report{}
+	}
+}
+
+func assertResultHasNoCheckTimeout(t *testing.T, report Report) {
+	t.Helper()
+	if len(report.Results) != 1 {
+		t.Fatalf("expected one result, got %#v", report.Results)
+	}
+	result := report.Results[0]
+	if result.TimedOut {
+		t.Fatalf("parent context result was marked as a check timeout: %#v", result)
+	}
+	if strings.Contains(result.Error, "command timed out") {
+		t.Fatalf("parent context result kept the check timeout error: %q", result.Error)
+	}
+}
+
+func TestVerifyTimeoutHelperProcess(t *testing.T) {
+	if os.Getenv("QG_VERIFY_TIMEOUT_HELPER") != "1" {
+		t.Skip("helper process for verify timeout tests")
+	}
+	if ready := os.Getenv("QG_VERIFY_TIMEOUT_READY"); ready != "" {
+		if err := os.WriteFile(ready, []byte("ready"), 0o600); err != nil {
+			t.Fatalf("write readiness file: %v", err)
+		}
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create blocking pipe: %v", err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	_, _ = reader.Read(make([]byte, 1))
+}
+
 func TestRunFiltersChecksByID(t *testing.T) {
 	root := t.TempDir()
 	plan := Plan{Root: root, Checks: []Check{

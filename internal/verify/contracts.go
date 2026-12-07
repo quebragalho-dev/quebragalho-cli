@@ -37,6 +37,7 @@ type ResultSnapshot struct {
 	Kind          testrunner.Kind      `json:"kind,omitempty"`
 	Framework     testrunner.Framework `json:"framework,omitempty"`
 	Status        Status               `json:"status"`
+	TimedOut      bool                 `json:"timedOut,omitempty"`
 	ExitCode      int                  `json:"exitCode"`
 	Stdout        string               `json:"stdout,omitempty"`
 	Stderr        string               `json:"stderr,omitempty"`
@@ -59,6 +60,7 @@ type Event struct {
 	Kind          testrunner.Kind      `json:"kind,omitempty"`
 	Framework     testrunner.Framework `json:"framework,omitempty"`
 	Status        Status               `json:"status,omitempty"`
+	TimedOut      bool                 `json:"timedOut,omitempty"`
 	ExitCode      int                  `json:"exitCode,omitempty"`
 	OK            bool                 `json:"ok,omitempty"`
 	Summary       Summary              `json:"summary,omitempty"`
@@ -96,6 +98,7 @@ func SnapshotFromResult(result Result) ResultSnapshot {
 		Kind:          result.Kind,
 		Framework:     result.Framework,
 		Status:        result.Status,
+		TimedOut:      result.TimedOut,
 		ExitCode:      result.ExitCode,
 		Stdout:        redact(result.Stdout),
 		Stderr:        redact(result.Stderr),
@@ -131,6 +134,7 @@ func EventsFromReport(report Report) []Event {
 			Kind:          result.Kind,
 			Framework:     result.Framework,
 			Status:        result.Status,
+			TimedOut:      result.TimedOut,
 			ExitCode:      result.ExitCode,
 			StartedAt:     redact(result.StartedAt),
 			EndedAt:       redact(result.EndedAt),

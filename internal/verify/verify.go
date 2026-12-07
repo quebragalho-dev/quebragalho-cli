@@ -3,6 +3,7 @@ package verify
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -50,6 +51,7 @@ type Result struct {
 	Kind          testrunner.Kind      `json:"kind,omitempty"`
 	Framework     testrunner.Framework `json:"framework,omitempty"`
 	Status        Status               `json:"status"`
+	TimedOut      bool                 `json:"timedOut,omitempty"`
 	ExitCode      int                  `json:"exitCode"`
 	Stdout        string               `json:"stdout,omitempty"`
 	Stderr        string               `json:"stderr,omitempty"`
@@ -93,6 +95,7 @@ type CommandResult struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
+	TimedOut bool
 }
 
 type Runner func(context.Context, string, []string, time.Duration) (CommandResult, error)
@@ -169,6 +172,7 @@ func Run(ctx context.Context, plan Plan, options RunOptions) Report {
 		result.Stdout = redaction.RedactString(commandResult.Stdout, redaction.Options{})
 		result.Stderr = redaction.RedactString(commandResult.Stderr, redaction.Options{})
 		result.ExitCode = commandResult.ExitCode
+		result.TimedOut = commandResult.TimedOut
 		if shouldParseTestSummary(check) {
 			result.TestSummary = testrunner.ParseSummary(testrunner.Check{
 				ID:        check.ID,
@@ -304,7 +308,8 @@ func defaultRunner(ctx context.Context, dir string, command []string, timeout ti
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	runErr := cmd.Run()
+	err := runErr
 	exitCode := 0
 	if err != nil {
 		exitCode = -1
@@ -313,11 +318,12 @@ func defaultRunner(ctx context.Context, dir string, command []string, timeout ti
 			err = nil
 		}
 	}
-	if commandCtx.Err() == context.DeadlineExceeded {
+	if commandTimedOut(runErr, ctx.Err(), commandCtx.Err()) {
 		return CommandResult{
 			ExitCode: -1,
 			Stdout:   stdout.String(),
 			Stderr:   stderr.String(),
+			TimedOut: true,
 		}, fmt.Errorf("command timed out after %dms", timeout.Milliseconds())
 	}
 	return CommandResult{
@@ -325,6 +331,10 @@ func defaultRunner(ctx context.Context, dir string, command []string, timeout ti
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
 	}, err
+}
+
+func commandTimedOut(runErr, parentErr, commandErr error) bool {
+	return runErr != nil && parentErr == nil && errors.Is(commandErr, context.DeadlineExceeded)
 }
 
 func resolveRoot(root string) (string, error) {
