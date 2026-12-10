@@ -24,8 +24,8 @@
     "test": "node --experimental-strip-types --test test/*.test.ts"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "typescript": "^5.6.0"
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   },
   "repository": {
     "type": "git",
