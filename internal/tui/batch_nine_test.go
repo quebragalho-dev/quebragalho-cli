@@ -5,7 +5,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"reflect"
-	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,20 +34,24 @@ func TestBatchNineContextStatusSimple(t *testing.T) {
 	}
 }
 
-func TestBatchNineProviderNotDiscoverable(t *testing.T) {
-	assertNotContains(t, formatGroupedCommandHelp(), "/provider")
-	for _, name := range listCommandNames() {
-		if strings.HasPrefix(name, "/provider") {
-			t.Errorf("provider in command names: %s", name)
+func TestBatchNineProviderCommandsDiscoverable(t *testing.T) {
+	help := formatGroupedCommandHelp()
+	assertContains(t, help, "/connect (/login, /conectar)")
+	assertContains(t, help, "/providers (/provider)")
+	names := listCommandNames()
+	for _, want := range []string{"/connect", "/login", "/conectar", "/providers", "/provider"} {
+		if !stringSliceContains(names, want) {
+			t.Errorf("command names miss %s", want)
 		}
 	}
-	for _, suggestion := range matchCommandSuggestions("/pro") {
-		if strings.HasPrefix(suggestion.Name, "/provider") {
-			t.Errorf("provider suggested: %+v", suggestion)
+	for token, want := range map[string]string{"/pro": "/providers", "/log": "/connect", "/con": "/connect"} {
+		found := false
+		for _, suggestion := range matchCommandSuggestions(token) {
+			found = found || suggestion.Name == want
 		}
-	}
-	if _, ok := leaderCommandByKey['p']; ok {
-		t.Error("provider leader shortcut remains")
+		if !found {
+			t.Errorf("%s should suggest %s", token, want)
+		}
 	}
 }
 
@@ -99,24 +102,29 @@ func TestBatchNineDoctorFixGuidesLogin(t *testing.T) {
 	assertContains(t, transcriptText(next.transcript), "qg login")
 }
 
-func TestBatchNineModelPickerDoesNotOfferOtherProviders(t *testing.T) {
+func TestBatchNineModelPickerOffersConnectedProviders(t *testing.T) {
 	m := batchThreeLiveModel(t)
 	m.modelPickerLiveByProvider = nil
 	m.providerProfile.Name = "qg"
 	m.savedProviders = []config.ProviderProfile{m.providerProfile, {Name: "legacy", Model: "foreign-model", APIKey: "fixture"}}
-	m.recentModels = []config.RecentModelEntry{{Provider: "legacy", Model: "foreign-model"}}
+	m.recentModels = []config.RecentModelEntry{{Provider: "legacy", Model: "foreign-model"}, {Provider: "gone", Model: "gone-model"}}
 	p := m.newModelPicker()
 	if p == nil {
-		t.Fatal("expected QG model picker")
+		t.Fatal("expected model picker")
 	}
+	offered := false
 	for _, item := range p.items {
-		if item.OwnerProvider == "legacy" || item.Value == "foreign-model" {
-			t.Errorf("legacy provider offered: %+v", item)
+		offered = offered || (item.OwnerProvider == "legacy" && item.Value == "foreign-model")
+		if item.Value == "gone-model" {
+			t.Errorf("recent model of a disconnected provider offered: %+v", item)
 		}
+	}
+	if !offered {
+		t.Fatalf("connected provider model missing from picker: %#v", p.items)
 	}
 }
 
-func TestBatchNinePanelModelChoiceRejectsOtherProvider(t *testing.T) {
+func TestBatchNinePanelModelChoiceSwitchesToOtherProvider(t *testing.T) {
 	for _, key := range []struct {
 		name string
 		msg  tea.KeyPressMsg
@@ -133,8 +141,9 @@ func TestBatchNinePanelModelChoiceRejectsOtherProvider(t *testing.T) {
 				{Name: "qg", CatalogID: "qg", Model: "muse-spark-1.3-contributor", APIKey: "fixture"},
 				{Name: "legacy", Model: "foreign-model", APIKey: "fixture"},
 			}
-			m.newProvider = func(config.ProviderProfile) (qgruntime.Provider, error) {
-				t.Error("provider factory must not run for another provider row")
+			var built []config.ProviderProfile
+			m.newProvider = func(profile config.ProviderProfile) (qgruntime.Provider, error) {
+				built = append(built, profile)
 				return &fakeProvider{}, nil
 			}
 			m.picker = &commandPicker{kind: pickerModel, title: "Escolher modelo", panel: true, items: []pickerItem{{Value: "foreign-model", OwnerProvider: "legacy"}}}
@@ -143,12 +152,14 @@ func TestBatchNinePanelModelChoiceRejectsOtherProvider(t *testing.T) {
 				t.Fatal("panel key not handled")
 			}
 			next := updated
-			if next.providerName != "qg" || next.modelName != m.modelName {
-				t.Fatalf("another-provider row changed session to %s/%s", next.providerName, next.modelName)
+			if next.providerName != "legacy" || next.modelName != "foreign-model" {
+				t.Fatalf("another-provider row switched session to %s/%s, want legacy/foreign-model", next.providerName, next.modelName)
 			}
-			assertContains(t, next.transientNotice.text, "qg login")
-			if next.picker == nil {
-				t.Fatal("refusal must keep the picker open")
+			if len(built) != 1 || built[0].Name != "legacy" || built[0].Model != "foreign-model" {
+				t.Fatalf("provider factory built %#v, want the legacy profile with foreign-model", built)
+			}
+			if next.picker != nil {
+				t.Fatal("a successful switch must close the picker")
 			}
 		})
 	}
@@ -158,7 +169,7 @@ func TestBatchNineStaleModelChoiceCannotActivateProvider(t *testing.T) {
 	for _, title := range []string{"Choose a model", "Escolher modelo"} {
 		t.Run(title, func(t *testing.T) {
 			m := batchThreeLiveModel(t)
-			m.savedProviders = []config.ProviderProfile{{Name: "legacy", CatalogID: "qg", Model: "foreign-model", APIKey: "fixture"}}
+			m.savedProviders = nil
 			m.newProvider = func(config.ProviderProfile) (qgruntime.Provider, error) {
 				t.Error("provider factory called")
 				return &fakeProvider{}, nil
@@ -169,7 +180,7 @@ func TestBatchNineStaleModelChoiceCannotActivateProvider(t *testing.T) {
 			if cmd != nil || next.providerName != m.providerName || next.modelName != m.modelName {
 				t.Error("stale choice changed provider/model")
 			}
-			assertContains(t, transcriptText(next.transcript)+next.transientNotice.text, "qg login")
+			assertContains(t, transcriptText(next.transcript)+next.transientNotice.text, "não está conectado")
 		})
 	}
 }

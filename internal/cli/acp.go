@@ -12,7 +12,6 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/execution"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/mcp"
-	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 )
 
@@ -43,12 +42,10 @@ func runACP(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) int
 
 	conn := acp.NewOwnedConn(deps.stdin, stdout)
 	acp.NewAgent(conn, acp.Deps{
-		ResolveConfig: deps.resolveConfig,
-		DiscoverModels: func(ctx context.Context, profile config.ProviderProfile) ([]providermodeldiscovery.Model, error) {
-			return defaultDiscoverProviderModels(ctx, discoveryCredentialProfile(profile))
-		},
-		NewProvider: deps.newProvider,
-		RunAgent:    agent.Run,
+		ResolveConfig:  deps.resolveConfig,
+		DiscoverModels: deps.discoverProviderModels,
+		NewProvider:    deps.newProvider,
+		RunAgent:       agent.Run,
 		BuildWorkspace: func(ctx context.Context, workspaceRoot string, resolved config.ResolvedConfig, mode agent.PermissionMode) (*acp.Workspace, error) {
 			return buildACPWorkspace(ctx, workspaceRoot, resolved, mode, deps)
 		},

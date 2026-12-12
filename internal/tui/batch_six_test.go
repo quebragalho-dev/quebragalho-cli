@@ -163,7 +163,7 @@ func TestBatchSixPanelsWidthsAndLiveRefresh(t *testing.T) {
 	m = batchSixOpen(m, "/model")
 	m = batchSixKey(m, tea.KeyRight, "")
 	before := m.picker.effort
-	m = m.applyModelPickerModelsDiscovered(modelPickerModelsDiscoveredMsg{providerID: "qg", models: m.modelPickerLiveByProvider["qg"]})
+	m = m.applyModelPickerModelsDiscovered(modelPickerModelsDiscoveredMsg{profile: "qg", models: m.modelPickerLiveByProvider["qg"]})
 	if m.picker.effort != before {
 		t.Fatal("discovery lost effort draft")
 	}

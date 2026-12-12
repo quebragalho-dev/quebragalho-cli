@@ -9,17 +9,34 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const loginTimeout = 5 * time.Minute
 
+const (
+	loopbackBindHost    = "127.0.0.1"
+	defaultCallbackPath = "/callback"
+	maxLoopbackPort     = 65535
+)
+
+type listenFunc func(network, address string) (net.Listener, error)
+
 func LoginLoopback(ctx context.Context, client *http.Client, cfg Config, open func(authURL string) error, now func() time.Time) (Token, error) {
+	return loginLoopback(ctx, client, cfg, open, now, net.Listen)
+}
+
+func loginLoopback(ctx context.Context, client *http.Client, cfg Config, open func(authURL string) error, now func() time.Time, listen listenFunc) (Token, error) {
 	if trimmed(cfg.ClientID) == "" {
 		return Token{}, errors.New("oauth: no client_id configured")
 	}
 	if err := ValidateEndpointURL(cfg.TokenEndpoint); err != nil {
+		return Token{}, err
+	}
+	callbackPath, err := cfg.Redirect.callbackPath()
+	if err != nil {
 		return Token{}, err
 	}
 	if now == nil {
@@ -33,12 +50,16 @@ func LoginLoopback(ctx context.Context, client *http.Client, cfg Config, open fu
 	if err != nil {
 		return Token{}, err
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	bindAddress := net.JoinHostPort(cfg.Redirect.bindHost(), strconv.Itoa(cfg.Redirect.Port))
+	listener, err := listen("tcp", bindAddress)
 	if err != nil {
+		if cfg.Redirect.Port > 0 {
+			return Token{}, fmt.Errorf("oauth: start loopback listener on %s (close any other login using this port and retry): %w", bindAddress, err)
+		}
 		return Token{}, fmt.Errorf("oauth: start loopback listener: %w", err)
 	}
 	defer func() { _ = listener.Close() }()
-	redirectURI := "http://" + listener.Addr().String() + "/callback"
+	redirectURI := cfg.Redirect.uri(listener.Addr(), callbackPath)
 	authURL, err := BuildAuthorizationURL(cfg, pkce, state, redirectURI, nil)
 	if err != nil {
 		return Token{}, err
@@ -52,7 +73,7 @@ func LoginLoopback(ctx context.Context, client *http.Client, cfg Config, open fu
 	server := &http.Server{
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || r.URL.Path != "/callback" {
+			if r.Method != http.MethodGet || r.URL.Path != callbackPath {
 				http.NotFound(w, r)
 				return
 			}
@@ -92,6 +113,42 @@ func LoginLoopback(ctx context.Context, client *http.Client, cfg Config, open fu
 	case <-ctx.Done():
 		return Token{}, ctx.Err()
 	}
+}
+
+func (r LoopbackRedirect) callbackPath() (string, error) {
+	if host := trimmed(r.Host); host != "" && !isLoopbackHost(host) {
+		return "", fmt.Errorf("oauth: loopback redirect host %q is not a loopback address", host)
+	}
+	if r.Port < 0 || r.Port > maxLoopbackPort {
+		return "", fmt.Errorf("oauth: loopback redirect port %d is out of range", r.Port)
+	}
+	path := trimmed(r.Path)
+	if path == "" {
+		return defaultCallbackPath, nil
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return path, nil
+}
+
+func (r LoopbackRedirect) bindHost() string {
+	if ip := net.ParseIP(trimmed(r.Host)); ip != nil {
+		return ip.String()
+	}
+	return loopbackBindHost
+}
+
+func (r LoopbackRedirect) uri(addr net.Addr, callbackPath string) string {
+	host := loopbackBindHost
+	if configured := trimmed(r.Host); configured != "" {
+		host = configured
+	}
+	_, port, _ := net.SplitHostPort(addr.String())
+	if r.Port > 0 {
+		port = strconv.Itoa(r.Port)
+	}
+	return "http://" + net.JoinHostPort(host, port) + callbackPath
 }
 
 func parseLoopbackCallback(query url.Values, state string) (string, error) {
@@ -135,11 +192,24 @@ func (m *Manager) Login(ctx context.Context, name string, open func(authURL stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	token, err := LoginLoopback(ctx, m.client, cfg, open, m.now)
+	token, err := loginLoopback(ctx, m.client, cfg, open, m.now, m.listen)
 	if err != nil {
 		return Token{}, err
 	}
 	token.Binding = &Binding{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, TokenEndpoint: cfg.TokenEndpoint}
+	return token, nil
+}
+
+func (m *Manager) LoginBound(ctx context.Context, name, baseURL string, open func(authURL string) error) (Token, error) {
+	baseURL = trimmed(baseURL)
+	if err := ValidateEndpointURL(baseURL); err != nil {
+		return Token{}, fmt.Errorf("oauth: invalid base URL for login binding: %w", err)
+	}
+	token, err := m.Login(ctx, name, open)
+	if err != nil {
+		return Token{}, err
+	}
+	token.Binding.BaseURL = baseURL
 	return token, nil
 }
 

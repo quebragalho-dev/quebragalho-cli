@@ -1245,7 +1245,7 @@ func slashHelpRenderedRow(c commandDefinition) string {
 }
 
 var slashHelpBaseCuts = map[int][]string{
-	50:  {"/model", "/stt-model", "/voice", "/plan", "/permissions", "/stop", "/attach", "/sandbox-setup", "/skills", "/usage", "/context", "/image", "/add-dir", "/new", "/btw", "/search", "/resume", "/rename", "/spec", "/init", "/compact", "/autocompact", "/transcript", "/rewind", "/effort", "/style", "/selfcorrect", "/mega-brain", "/edit", "/export", "/loop", "/goal", "/doctor", "/logout", "/config", "/theme", "/statusline"},
+	50:  {"/model", "/stt-model", "/voice", "/plan", "/permissions", "/stop", "/attach", "/sandbox-setup", "/skills", "/usage", "/context", "/image", "/add-dir", "/new", "/btw", "/search", "/resume", "/rename", "/spec", "/init", "/compact", "/autocompact", "/transcript", "/rewind", "/effort", "/connect", "/providers", "/style", "/selfcorrect", "/mega-brain", "/edit", "/export", "/loop", "/goal", "/doctor", "/logout", "/config", "/theme", "/statusline"},
 	80:  {"/voice", "/plan", "/attach", "/skills", "/image", "/add-dir", "/btw", "/search", "/compact", "/rewind", "/effort", "/style", "/selfcorrect", "/loop", "/goal", "/doctor", "/config", "/theme", "/statusline"},
 	120: {"/image", "/add-dir", "/selfcorrect", "/loop", "/goal", "/statusline"},
 }

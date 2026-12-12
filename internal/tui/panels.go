@@ -171,13 +171,16 @@ func (m model) liveQGModelPicker() *commandPicker {
 		return nil
 	}
 	items, selected = orderLivePaletteItems(m, items)
+	items = append(items, m.secondaryModelPickerItems()...)
 	return &commandPicker{kind: pickerModel, title: "Escolher modelo", items: items, allItems: append([]pickerItem{}, items...), selected: selected, panel: true}
 }
 
 func orderLivePaletteItems(m model, items []pickerItem) ([]pickerItem, int) {
 	recent := map[string]bool{}
 	for _, pair := range m.recentModelPairsForPicker() {
-		recent[strings.TrimSpace(pair.Model)] = true
+		if strings.EqualFold(strings.TrimSpace(pair.Provider), strings.TrimSpace(m.providerName)) {
+			recent[strings.TrimSpace(pair.Model)] = true
+		}
 	}
 	var favorites, recents, catalog []pickerItem
 	for _, item := range items {
@@ -313,7 +316,8 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 			if preselect == "" {
 				preselect = m.effortDisplay()
 			}
-			m.picker = m.newEffortPickerFor(item.Value, preselect, p)
+			m.picker = m.ownerPreview(item.OwnerProvider).newEffortPickerFor(item.Value, preselect, p)
+			m.picker.effortOwner = strings.TrimSpace(item.OwnerProvider)
 		}
 		return m, nil, true
 	}
@@ -327,12 +331,8 @@ func (m model) handlePanelKey(key tea.KeyPressMsg) (model, tea.Cmd, bool) {
 			delta = -1
 		}
 		if item, ok := p.current(); ok {
-			preview := m
+			preview := m.ownerPreview(item.OwnerProvider)
 			preview.modelName = item.Value
-			if owner, ok := m.savedProviderByName(item.OwnerProvider); ok {
-				preview.providerProfile = owner
-				preview.providerName = owner.Name
-			}
 			efforts := preview.newEffortPicker()
 			value := p.effort
 			if value == "" {
@@ -367,18 +367,20 @@ func (m model) applyPanelChoice(persist bool) (model, tea.Cmd) {
 	var err error
 	detail := ""
 	if p.kind == pickerModel {
-		if owner := strings.TrimSpace(item.OwnerProvider); owner != "" && !strings.EqualFold(owner, strings.TrimSpace(m.providerName)) {
-			return m.showTransientNoticeInline(qgLoginGuidance(), transientNoticeWarning), nil
-		}
-		preview := m
+		owner := strings.TrimSpace(item.OwnerProvider)
+		crossProfile := owner != "" && !m.isActiveProfileName(owner)
+		preview := m.ownerPreview(owner)
 		preview.modelName = item.Value
 		if p.effort != "" && p.effort != "auto" && !reasoningEffortAllowed(preview.panelReasoningEfforts(), modelregistry.ReasoningEffort(p.effort)) {
 			return m.showTransientNoticeInline("Nível indisponível para o modelo selecionado", transientNoticeWarning), nil
 		}
 		var switched bool
-		m, detail, switched, err = m.handleModelCommandScope(item.Value, persist)
+		m, detail, switched, err = m.switchPickerModel(owner, item.Value, persist)
 		if !switched {
 			return m.showTransientNoticeInline(detail, transientNoticeWarning), nil
+		}
+		if crossProfile {
+			cmd = m.activeProviderDiscoveryCmd()
 		}
 		if m.modelName != item.Value {
 			return m.showTransientNoticeInline(detail, transientNoticeWarning), cmd
@@ -388,11 +390,15 @@ func (m model) applyPanelChoice(persist bool) (model, tea.Cmd) {
 		} else {
 			m = m.loadPanelEffort()
 		}
-	} else if target := strings.TrimSpace(p.effortModel); target != "" && !strings.EqualFold(target, strings.TrimSpace(m.modelName)) {
+	} else if target := strings.TrimSpace(p.effortModel); target != "" && (!strings.EqualFold(target, strings.TrimSpace(m.modelName)) || (p.effortOwner != "" && !m.isActiveProfileName(p.effortOwner))) {
 		var switched bool
-		m, detail, switched, err = m.applyModelEffortSwitch(target, item.Value, persist)
+		crossProfile := p.effortOwner != "" && !m.isActiveProfileName(p.effortOwner)
+		m, detail, switched, err = m.applyModelEffortSwitch(p.effortOwner, target, item.Value, persist)
 		if !switched {
 			return m.showTransientNoticeInline(detail, transientNoticeWarning), nil
+		}
+		if crossProfile {
+			cmd = m.activeProviderDiscoveryCmd()
 		}
 	} else {
 		m, _ = m.handleEffortCommand(item.Value)
@@ -425,8 +431,26 @@ func (m model) applyPanelChoice(persist bool) (model, tea.Cmd) {
 	return m.showTransientNoticeInline(notice, tone), cmd
 }
 
-func (m model) applyModelEffortSwitch(target, effort string, persist bool) (model, string, bool, error) {
-	m, detail, switched, err := m.handleModelCommandScope(target, persist)
+func (m model) ownerPreview(owner string) model {
+	if owner = strings.TrimSpace(owner); owner == "" || m.isActiveProfileName(owner) {
+		return m
+	}
+	if profile, ok := m.savedProviderByName(owner); ok {
+		m.providerProfile = profile
+		m.providerName = profile.Name
+	}
+	return m
+}
+
+func (m model) switchPickerModel(owner, modelID string, persist bool) (model, string, bool, error) {
+	if owner = strings.TrimSpace(owner); owner != "" && !m.isActiveProfileName(owner) {
+		return m.switchSavedProviderScope(owner, modelID, persist)
+	}
+	return m.switchActiveModelScope(modelID, persist)
+}
+
+func (m model) applyModelEffortSwitch(owner, target, effort string, persist bool) (model, string, bool, error) {
+	m, detail, switched, err := m.switchPickerModel(owner, target, persist)
 	if !switched {
 		return m, detail, false, err
 	}

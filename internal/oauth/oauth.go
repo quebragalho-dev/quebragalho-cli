@@ -74,6 +74,13 @@ type Config struct {
 	IssuerURL                   string
 
 	ExtraAuthParams map[string]string
+	Redirect        LoopbackRedirect
+}
+
+type LoopbackRedirect struct {
+	Host string
+	Port int
+	Path string
 }
 
 var (

@@ -58,6 +58,29 @@ func TestInteractiveSetupOpensWhenOnlyOtherProviderUsable(t *testing.T) {
 	}
 }
 
+func TestInteractiveSetupSkipsWhenConnectedProviderUsable(t *testing.T) {
+	withAuthStore(t)
+	cfg := `{"activeProvider":"openai","providers":[{"name":"openai","catalogID":"openai","model":"gpt-5","apiKeyStored":true,"authMethod":"api-key"}]}`
+	if resolveSetupGate(t, cfg, nil) {
+		t.Fatal("a provider connected with providers connect must open the TUI without the QG login")
+	}
+}
+
+func TestInteractiveSetupSwitchesKeylessQGToConnectedProvider(t *testing.T) {
+	resolved := config.ResolvedConfig{
+		ActiveProvider: "qg",
+		Provider:       config.ProviderProfile{Name: "qg", CatalogID: "qg", ProviderKind: config.ProviderKindOpenAICompatible},
+		Providers: []config.ProviderProfile{
+			{Name: "qg", CatalogID: "qg", ProviderKind: config.ProviderKindOpenAICompatible},
+			{Name: "openai", CatalogID: "openai", Model: "gpt-5", APIKeyStored: true, AuthMethod: config.AuthMethodAPIKey},
+		},
+	}
+	got, onboarding := resolveInteractiveSetup(resolved)
+	if onboarding || got.Provider.Name != "openai" || got.ActiveProvider != "openai" {
+		t.Fatalf("got provider=%q active=%q onboarding=%v, want openai/openai/false", got.Provider.Name, got.ActiveProvider, onboarding)
+	}
+}
+
 func TestInteractiveSetupSkipsWithQGEnvKey(t *testing.T) {
 	withAuthStore(t)
 	cfg := `{"activeProvider":"qg","providers":[{"name":"qg","catalogId":"qg"}]}`

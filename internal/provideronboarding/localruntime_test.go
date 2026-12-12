@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-func TestLocalRuntimeCandidatesEmptyForSingleProviderCatalog(t *testing.T) {
+func TestLocalRuntimeCandidatesEmptyWithoutLocalCatalogProviders(t *testing.T) {
 	if candidates := LocalRuntimeCandidates(); len(candidates) != 0 {
-		t.Fatalf("LocalRuntimeCandidates() = %#v, want none for the single-provider catalog", candidates)
+		t.Fatalf("LocalRuntimeCandidates() = %#v, want none: the catalog has no local runtimes", candidates)
 	}
 }
 

@@ -163,6 +163,9 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case mouseWheelUp(msg):
 		m.clearMouseSelection()
 		m = m.clearHover()
+		if m.providerPanel != nil {
+			return m.moveProviderPanel(-1), nil
+		}
 		if m.mcpAddWizard != nil {
 			m.mcpAddWizard.move(-1)
 			return m, nil
@@ -190,6 +193,9 @@ func (m model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	case mouseWheelDown(msg):
 		m.clearMouseSelection()
 		m = m.clearHover()
+		if m.providerPanel != nil {
+			return m.moveProviderPanel(1), nil
+		}
 		if m.mcpAddWizard != nil {
 			m.mcpAddWizard.move(1)
 			return m, nil
@@ -231,7 +237,7 @@ func (m model) wantsMouseCapture() bool {
 	if m.mouseReleased {
 		return false
 	}
-	return m.altScreen && (m.setupWantsMouseCapture() || m.chatWantsMouseCapture() || m.mcpAddWizard != nil || m.mcpManager != nil || m.picker != nil || m.terminalAttach != nil || m.suggestionsActive())
+	return m.altScreen && (m.setupWantsMouseCapture() || m.chatWantsMouseCapture() || m.mcpAddWizard != nil || m.mcpManager != nil || m.providerPanel != nil || m.picker != nil || m.terminalAttach != nil || m.suggestionsActive())
 }
 
 func (m model) setupWantsMouseCapture() bool {

@@ -38,27 +38,33 @@ type Model struct {
 	Source                 string
 }
 
+const (
+	anthropicVersion     = "2023-06-01"
+	anthropicModelsLimit = "1000"
+	googleModelsPageSize = "1000"
+)
+
 type Options struct {
-	HTTPClient *http.Client
-	UserAgent  string
+	HTTPClient    *http.Client
+	UserAgent     string
+	OAuthResolver providerio.TokenResolver
 }
 
 func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, profile config.ProviderProfile, options Options) ([]Model, error) {
+	if catalogOAuthProfile(provider, profile) {
+		return modelsFromCatalog(providermodelcatalog.OAuthModels(provider)), nil
+	}
 	var liveErr error
 	if modelDiscoveryAllowed(profile) && (!provider.RequiresAuth ||
-		discoveryHasCredential(profile)) {
+		discoveryHasCredential(profile) || options.OAuthResolver != nil) {
 		var liveModels []Model
 		liveModels, liveErr = Discover(ctx, profile, options)
 		if liveErr == nil {
 			usable := make([]Model, 0, len(liveModels))
 			for _, model := range liveModels {
-				if model.ID == "" || providermodelcatalog.IsKnownNonCodingModelID(model.ID) {
-					continue
+				if liveModelUsable(provider, model) {
+					usable = append(usable, model)
 				}
-				if model.APIModel != nil && !model.APIModel.ConversationUsable() {
-					continue
-				}
-				usable = append(usable, model)
 			}
 			if len(usable) > 0 {
 				return usable, nil
@@ -74,17 +80,75 @@ func DiscoverCatalog(ctx context.Context, provider providercatalog.Descriptor, p
 	return nil, fmt.Errorf("no provider models discovered")
 }
 
+func liveModelUsable(provider providercatalog.Descriptor, model Model) bool {
+	if model.ID == "" || providermodelcatalog.IsKnownNonCodingModelID(model.ID) {
+		return false
+	}
+	if provider.ID == providercatalog.QGID {
+		return model.APIModel == nil || model.APIModel.ConversationUsable()
+	}
+	if model.APIModel != nil && (model.APIModel.IsImageModel() || model.APIModel.IsVideoModel()) {
+		return false
+	}
+	if provider.ID == "" || provider.CustomBaseURL || provider.Local {
+		return true
+	}
+	return model.ToolCall || model.Reasoning || providermodelcatalog.LooksLikeCodingModelID(model.ID)
+}
+
+func catalogOAuthProfile(provider providercatalog.Descriptor, profile config.ProviderProfile) bool {
+	if provider.OAuth == nil {
+		return false
+	}
+	return !provider.APIKey || profile.UsesOAuth() || config.ProviderKindForTransport(provider.OAuth.Transport) == discoveryProviderKind(profile)
+}
+
 func discoveryHasCredential(profile config.ProviderProfile) bool {
 	return strings.TrimSpace(profile.APIKey) != "" || strings.TrimSpace(profile.AuthHeaderValue) != ""
 }
 
 func Discover(ctx context.Context, profile config.ProviderProfile, options Options) ([]Model, error) {
+	if models, ok := staticOAuthModels(profile); ok {
+		return models, nil
+	}
 	switch discoveryProviderKind(profile) {
 	case config.ProviderKindOpenAI, config.ProviderKindOpenAICompatible:
 		return discoverOpenAIModels(ctx, profile, options)
+	case config.ProviderKindAnthropic, config.ProviderKindAnthropicCompat:
+		return discoverAnthropicModels(ctx, profile, options)
+	case config.ProviderKindGoogle:
+		return discoverGoogleModels(ctx, profile, options)
 	default:
-		return nil, fmt.Errorf("qg: single provider only supports OpenAI-compatible discovery (got %q)", discoveryProviderKind(profile))
+		return nil, fmt.Errorf("provider %s does not expose model discovery", displayProviderName(profile))
 	}
+}
+
+func staticOAuthModels(profile config.ProviderProfile) ([]Model, bool) {
+	kind := discoveryProviderKind(profile)
+	if !profile.UsesOAuth() && kind != config.ProviderKindOpenAICodex && kind != config.ProviderKindGoogleCodeAssist {
+		return nil, false
+	}
+	descriptor, ok := providercatalog.Get(profile.CatalogID)
+	if !ok || descriptor.OAuth == nil {
+		descriptor, ok = oauthDescriptorForKind(kind)
+	}
+	if !ok {
+		return nil, false
+	}
+	models := modelsFromCatalog(providermodelcatalog.OAuthModels(descriptor))
+	return models, len(models) > 0
+}
+
+func oauthDescriptorForKind(kind config.ProviderKind) (providercatalog.Descriptor, bool) {
+	if kind == "" {
+		return providercatalog.Descriptor{}, false
+	}
+	for _, descriptor := range providercatalog.All() {
+		if descriptor.OAuth != nil && config.ProviderKindForTransport(descriptor.OAuth.Transport) == kind {
+			return descriptor, true
+		}
+	}
+	return providercatalog.Descriptor{}, false
 }
 
 func discoverOpenAIModels(ctx context.Context, profile config.ProviderProfile, options Options) ([]Model, error) {
@@ -100,20 +164,51 @@ func discoverOpenAIModels(ctx context.Context, profile config.ProviderProfile, o
 		AuthScheme:        profile.AuthScheme,
 		AuthHeaderValue:   profile.AuthHeaderValue,
 		CustomHeaders:     providerio.CopyHeaders(profile.CustomHeaders),
-	}, nil)
+	}, nil, parseModelsResponse)
 }
 
-func fetchProviderModels(ctx context.Context, endpoint string, profile config.ProviderProfile, options Options, auth providerio.AuthHeaders, configure func(*http.Request)) ([]Model, error) {
+func discoverAnthropicModels(ctx context.Context, profile config.ProviderProfile, options Options) ([]Model, error) {
+	endpoint, err := versionedModelsEndpoint(profile.BaseURL, "v1", "limit", anthropicModelsLimit)
+	if err != nil {
+		return nil, err
+	}
+	return fetchProviderModels(ctx, endpoint, profile, options, providerio.AuthHeaders{
+		APIKey:            profile.APIKey,
+		DefaultAuthHeader: "x-api-key",
+		AuthHeader:        profile.AuthHeader,
+		AuthScheme:        profile.AuthScheme,
+		AuthHeaderValue:   profile.AuthHeaderValue,
+		CustomHeaders:     providerio.CopyHeaders(profile.CustomHeaders),
+	}, func(request *http.Request) {
+		request.Header.Set("anthropic-version", anthropicVersion)
+	}, parseAnthropicModelsResponse)
+}
+
+func discoverGoogleModels(ctx context.Context, profile config.ProviderProfile, options Options) ([]Model, error) {
+	endpoint, err := versionedModelsEndpoint(profile.BaseURL, "v1beta", "pageSize", googleModelsPageSize)
+	if err != nil {
+		return nil, err
+	}
+	return fetchProviderModels(ctx, endpoint, profile, options, providerio.AuthHeaders{
+		APIKey:            profile.APIKey,
+		DefaultAuthHeader: "x-goog-api-key",
+		AuthHeader:        profile.AuthHeader,
+		AuthScheme:        profile.AuthScheme,
+		AuthHeaderValue:   profile.AuthHeaderValue,
+		CustomHeaders:     providerio.CopyHeaders(profile.CustomHeaders),
+	}, nil, parseGoogleModelsResponse)
+}
+
+func fetchProviderModels(ctx context.Context, endpoint string, profile config.ProviderProfile, options Options, auth providerio.AuthHeaders, configure func(*http.Request), parse func([]byte) ([]Model, error)) ([]Model, error) {
 	client := options.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	response, err := providerio.SendWithRetry(ctx, client, http.MethodGet, endpoint, nil, func(request *http.Request) {
+	response, err := providerio.SendWithAuthRetry(ctx, client, http.MethodGet, endpoint, nil, auth, options.OAuthResolver, func(request *http.Request) {
 		request.Header.Set("Accept", "application/json")
 		if configure != nil {
 			configure(request)
 		}
-		providerio.ApplyAuthHeaders(request, auth)
 	}, 1)
 	if err != nil {
 		return nil, redactDiscoveryError(err, profile)
@@ -128,7 +223,7 @@ func fetchProviderModels(ctx context.Context, endpoint string, profile config.Pr
 		return nil, redactDiscoveryError(fmt.Errorf("models endpoint returned %s: %s", response.Status, strings.TrimSpace(string(body))), profile)
 	}
 
-	models, err := parseModelsResponse(body)
+	models, err := parse(body)
 	if err != nil {
 		return nil, redactDiscoveryError(err, profile)
 	}
@@ -137,7 +232,7 @@ func fetchProviderModels(ctx context.Context, endpoint string, profile config.Pr
 
 func modelDiscoveryAllowed(profile config.ProviderProfile) bool {
 	switch discoveryProviderKind(profile) {
-	case config.ProviderKindOpenAI, config.ProviderKindOpenAICompatible:
+	case config.ProviderKindOpenAI, config.ProviderKindOpenAICompatible, config.ProviderKindAnthropic, config.ProviderKindAnthropicCompat, config.ProviderKindGoogle:
 		return true
 	default:
 		return false
@@ -153,18 +248,123 @@ func discoveryProviderKind(profile config.ProviderProfile) config.ProviderKind {
 }
 
 func modelsEndpoint(baseURL string) (string, error) {
-	baseURL = strings.TrimSpace(baseURL)
-	if baseURL == "" {
-		return "", fmt.Errorf("provider base URL is required for model discovery")
-	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("invalid provider base URL %q", baseURL)
+	parsed, err := parseDiscoveryBaseURL(baseURL)
+	if err != nil {
+		return "", err
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/models"
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	return parsed.String(), nil
+}
+
+func versionedModelsEndpoint(baseURL string, version string, pageParam string, pageSize string) (string, error) {
+	parsed, err := parseDiscoveryBaseURL(baseURL)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimRight(parsed.Path, "/")
+	if !versionPathSegment(path[strings.LastIndex(path, "/")+1:]) {
+		path += "/" + version
+	}
+	parsed.Path = path + "/models"
+	parsed.RawQuery = url.Values{pageParam: {pageSize}}.Encode()
+	parsed.Fragment = ""
+	return parsed.String(), nil
+}
+
+func versionPathSegment(segment string) bool {
+	segment = strings.ToLower(segment)
+	return len(segment) > 1 && segment[0] == 'v' && segment[1] >= '0' && segment[1] <= '9'
+}
+
+func parseDiscoveryBaseURL(baseURL string) (*url.URL, error) {
+	baseURL = strings.TrimSpace(baseURL)
+	if baseURL == "" {
+		return nil, fmt.Errorf("provider base URL is required for model discovery")
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, fmt.Errorf("invalid provider base URL %q", baseURL)
+	}
+	return parsed, nil
+}
+
+func parseAnthropicModelsResponse(body []byte) ([]Model, error) {
+	var payload struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode models response: %w", err)
+	}
+	models := make([]Model, 0, len(payload.Data))
+	seen := map[string]bool{}
+	for _, item := range payload.Data {
+		id := strings.TrimSpace(item.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		models = append(models, Model{ID: id, Description: strings.TrimSpace(item.DisplayName), Source: "live"})
+	}
+	return sortedLiveModels(models)
+}
+
+func parseGoogleModelsResponse(body []byte) ([]Model, error) {
+	var payload struct {
+		Models []struct {
+			Name                       string   `json:"name"`
+			DisplayName                string   `json:"displayName"`
+			InputTokenLimit            int      `json:"inputTokenLimit"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			Thinking                   bool     `json:"thinking"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode models response: %w", err)
+	}
+	models := make([]Model, 0, len(payload.Models))
+	seen := map[string]bool{}
+	for _, item := range payload.Models {
+		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+		if id == "" || seen[id] {
+			continue
+		}
+		if len(item.SupportedGenerationMethods) > 0 && !discoveryContainsFold(item.SupportedGenerationMethods, "generateContent") {
+			continue
+		}
+		seen[id] = true
+		models = append(models, Model{
+			ID:            id,
+			Description:   strings.TrimSpace(item.DisplayName),
+			ContextWindow: item.InputTokenLimit,
+			Reasoning:     item.Thinking,
+			Source:        "live",
+		})
+	}
+	return sortedLiveModels(models)
+}
+
+func sortedLiveModels(models []Model) ([]Model, error) {
+	if len(models) == 0 {
+		return nil, fmt.Errorf("models endpoint returned no model ids")
+	}
+	sort.SliceStable(models, func(i, j int) bool {
+		return models[i].ID < models[j].ID
+	})
+	return models, nil
+}
+
+func displayProviderName(profile config.ProviderProfile) string {
+	for _, value := range []string{profile.Name, profile.CatalogID, string(profile.ProviderKind), profile.Provider} {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return "provider"
 }
 
 type modelsResponseItem struct {

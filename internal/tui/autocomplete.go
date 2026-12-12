@@ -100,7 +100,7 @@ func (m *model) recomputeSuggestions() {
 	}
 	m.suggestionsAreFiles = false
 
-	if !commandSuggestionsOpen(value) || parseCommand(value).kind == commandProvider {
+	if !commandSuggestionsOpen(value) {
 		m.suggestions = nil
 		m.suggestionIdx = 0
 		m.commandPaletteOpen = false

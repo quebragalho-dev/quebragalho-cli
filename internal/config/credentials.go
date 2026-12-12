@@ -165,6 +165,9 @@ func (profile ProviderProfile) MissingCredentialEnv() (string, bool) {
 	if profile.HasConfiguredCredential() {
 		return "", false
 	}
+	if profile.UsesOAuth() {
+		return "", true
+	}
 	if catalogID := strings.TrimSpace(profile.CatalogID); catalogID != "" {
 		descriptor, err := providercatalog.Require(catalogID)
 		if err != nil {
@@ -206,6 +209,15 @@ func (profile ProviderProfile) normalizedProviderKind() ProviderKind {
 }
 
 func (profile ProviderProfile) OAuthLoginCandidates() []string {
+	switch profile.authMethod() {
+	case AuthMethodOAuth:
+		if name := strings.TrimSpace(profile.Name); name != "" {
+			return []string{name}
+		}
+		return nil
+	case AuthMethodAPIKey:
+		return nil
+	}
 	if profile.HasConfiguredCredential() {
 		return nil
 	}

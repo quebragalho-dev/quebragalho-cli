@@ -1,15 +1,12 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
-
-	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/provideronboarding"
 )
 
@@ -41,7 +38,7 @@ func runProvidersModels(args []string, stdout io.Writer, stderr io.Writer, deps 
 
 	ctx, stop := signalContext()
 	defer stop()
-	models, err := deps.discoverProviderModels(ctx, discoveryCredentialProfile(profile))
+	models, err := deps.discoverProviderModels(ctx, profile)
 	if err != nil {
 		return writeAppError(stderr, err.Error(), exitProvider)
 	}
@@ -114,12 +111,6 @@ func discoveryCredentialProfile(profile config.ProviderProfile) config.ProviderP
 		authed = config.ApplyStoredAPIKey(authed, store)
 	}
 	return authed
-}
-
-func defaultDiscoverProviderModels(ctx context.Context, profile config.ProviderProfile) ([]providermodeldiscovery.Model, error) {
-	return providermodeldiscovery.Discover(ctx, profile, providermodeldiscovery.Options{
-		UserAgent: userAgent(),
-	})
 }
 
 func parseProviderModelsArgs(args []string) (providerModelsOptions, bool, error) {

@@ -21,6 +21,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/plugins"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
@@ -448,7 +449,12 @@ func (b *tuiRuntimeBundle) run() int {
 			return providers.DefaultTurnSessions(profile, provider, providers.Options{})
 		},
 		ProbeProviderHealth: b.deps.probeProviderHealth,
-		UserAgent:           userAgent(),
+		DiscoverProviderModels: func(ctx context.Context, profile config.ProviderProfile) ([]providermodeldiscovery.Model, error) {
+			return discoverProviderModelsWithCredentials(ctx, profile, b.deps, true)
+		},
+		Connector:   newProviderConnector(b.deps),
+		OpenBrowser: b.deps.openBrowser,
+		UserAgent:   userAgent(),
 		PrepareRunCompletionWarning: func() {
 			b.scratchBaseline = scratchFileSnapshot(b.workspaceRoot)
 		},

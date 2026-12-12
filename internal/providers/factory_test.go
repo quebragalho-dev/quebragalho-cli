@@ -274,17 +274,69 @@ func TestParseThinkTagsForProfileUsesConservativeDefaultsAndOverride(t *testing.
 	}
 }
 
-func TestNewRejectsMismatchedOfficialProviderAndKnownModel(t *testing.T) {
+func TestNewQGDefaultsToQuebragalhoEndpoint(t *testing.T) {
+	transport := &captureTransport{responseBody: "data: [DONE]\n\n"}
+	provider, err := New(config.ProviderProfile{
+		Name:         "qg",
+		ProviderKind: config.ProviderKindOpenAICompatible,
+		APIKey:       "sk-qg",
+		Model:        "muse-spark-1.3-contributor",
+	}, Options{HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	stream, err := provider.StreamCompletion(context.Background(), qgruntime.CompletionRequest{
+		Messages: []qgruntime.Message{{Role: qgruntime.MessageRoleUser, Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("StreamCompletion() error = %v", err)
+	}
+	for range stream {
+	}
+	want := "https://api.quebragalho.dev/v1/chat/completions"
+	if transport.request == nil || transport.request.URL.String() != want {
+		t.Fatalf("request = %v, want %q", transport.request, want)
+	}
+}
+
+func TestNewChecksQGModelOwnershipOnlyOnQGEndpoint(t *testing.T) {
 	_, err := New(config.ProviderProfile{
+		Name:         "qg",
+		ProviderKind: config.ProviderKindOpenAI,
+		BaseURL:      config.QGBaseURL,
+		Model:        "muse-spark-1.3-contributor",
+	}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "belongs to qg, not openai") {
+		t.Fatalf("error = %v, want model/provider mismatch on the QG endpoint", err)
+	}
+	_, err = New(config.ProviderProfile{
+		Name:         "qg",
+		CatalogID:    "qg",
+		ProviderKind: config.ProviderKindAnthropic,
+		Model:        "muse-spark-1.3-contributor",
+	}, Options{})
+	if err == nil || !strings.Contains(err.Error(), "belongs to qg, not anthropic") {
+		t.Fatalf("error = %v, want model/provider mismatch for the QG catalog", err)
+	}
+
+	metadata, err := ResolveRuntimeMetadata(config.ProviderProfile{
 		Name:         "openai",
 		ProviderKind: config.ProviderKindOpenAI,
 		Model:        "muse-spark-1.3-contributor",
 	}, Options{})
-	if err == nil {
-		t.Fatal("New() error = nil, want provider/model mismatch")
+	if err != nil {
+		t.Fatalf("ResolveRuntimeMetadata() error = %v, want other providers to pass QG ids through", err)
 	}
-	if !strings.Contains(err.Error(), "belongs to qg, not openai") {
-		t.Fatalf("error = %q, want model/provider mismatch", err.Error())
+	if metadata.ProviderKind != config.ProviderKindOpenAI || metadata.APIModel != "muse-spark-1.3-contributor" {
+		t.Fatalf("metadata = %#v, want openai with the model id unchanged", metadata)
+	}
+	caps, err := resolveCapabilities(config.ProviderProfile{
+		Name:         "openai",
+		ProviderKind: config.ProviderKindOpenAI,
+		Model:        "muse-spark-1.3-contributor",
+	}, Options{})
+	if err != nil || caps.ContextWindow != 0 || caps.SupportsVision {
+		t.Fatalf("caps = %#v, err = %v, want no QG registry capabilities outside the QG gateway", caps, err)
 	}
 }
 
@@ -297,8 +349,8 @@ func TestNewRejectsUnsupportedProviderKind(t *testing.T) {
 	if err == nil {
 		t.Fatal("New() error = nil, want unsupported kind error")
 	}
-	if !strings.Contains(err.Error(), "single provider") {
-		t.Fatalf("error = %q, want single-provider rejection", err.Error())
+	if !strings.Contains(err.Error(), `unsupported provider kind "bedrock"`) {
+		t.Fatalf("error = %q, want unsupported kind rejection", err.Error())
 	}
 }
 

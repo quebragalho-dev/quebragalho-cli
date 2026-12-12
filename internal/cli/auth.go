@@ -15,7 +15,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 )
 
-var authLoginRemovedMessage = "Login via OAuth não é suportado: rode `qg login` para salvar uma chave de API (" + humanKeyEnvHint() + " também valem no ambiente), depois rode `qg setup qg` (veja `qg setup --help`)"
+var authLoginRemovedMessage = "`qg auth login` não existe: para entrar com a conta (ChatGPT, Google) ou conectar outro provedor, rode `qg providers connect <provedor>`; para o Quebra Galho, rode `qg login` para salvar uma chave de API (" + humanKeyEnvHint() + " também valem no ambiente), depois rode `qg setup qg` (veja `qg setup --help`)"
 
 func runAuth(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) int {
 	if len(args) == 0 {
@@ -131,25 +131,42 @@ func validateAuthFlags(sub string, a authArgs) error {
 	return nil
 }
 
-func newAuthManager(deps appDeps) (*oauth.Manager, error) {
+func oauthStorageSetting() (string, error) {
 	storage := strings.ToLower(strings.TrimSpace(os.Getenv("QG_OAUTH_STORAGE")))
 	switch storage {
 	case "", "file", "encrypted-file", "keyring":
+		return storage, nil
 	default:
-		return nil, fmt.Errorf("QG_OAUTH_STORAGE inválido: %q (valores aceitos: file, encrypted-file, keyring)", storage)
+		return "", fmt.Errorf("QG_OAUTH_STORAGE inválido: %q (valores aceitos: file, encrypted-file, keyring)", storage)
 	}
-	store, err := oauth.NewStore(oauth.StoreOptions{
-		Now:     deps.now,
-		Storage: storage,
-	})
+}
+
+func newAuthStore(deps appDeps) (*oauth.Store, error) {
+	storage, err := oauthStorageSetting()
 	if err != nil {
 		return nil, err
 	}
-	return oauth.NewManager(oauth.ManagerOptions{
-		Store:      store,
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
-		Now:        deps.now,
+	return oauth.NewStore(oauth.StoreOptions{
+		Now:     deps.now,
+		Storage: storage,
 	})
+}
+
+func newOAuthManager(deps appDeps, store *oauth.Store, allowPresets bool) (*oauth.Manager, error) {
+	return oauth.NewManager(oauth.ManagerOptions{
+		Store:        store,
+		HTTPClient:   &http.Client{Timeout: 30 * time.Second},
+		AllowPresets: allowPresets,
+		Now:          deps.now,
+	})
+}
+
+func newAuthManager(deps appDeps) (*oauth.Manager, error) {
+	store, err := newAuthStore(deps)
+	if err != nil {
+		return nil, err
+	}
+	return newOAuthManager(deps, store, false)
 }
 
 func runAuthLogout(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) int {

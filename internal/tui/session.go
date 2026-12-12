@@ -455,7 +455,7 @@ func (m model) restoreSnapshotModel(targetModelID string) (model, string, bool) 
 	if err != nil {
 		return m, "modelo " + targetModelID + " indisponível (" + err.Error() + "), mantido " + displayValue(m.modelName, "atual"), false
 	}
-	target, ok := m.resolveModelSwitchTarget(registry, targetModelID)
+	target, ok := m.resolveActiveModelSwitchTarget(registry, targetModelID)
 	if !ok {
 		return m, "modelo QG desconhecido " + strconv.Quote(targetModelID) + ", mantido " + displayValue(m.modelName, "atual"), false
 	}
@@ -468,10 +468,7 @@ func (m model) restoreSnapshotModel(targetModelID string) (model, string, bool) 
 	if m.newProvider == nil {
 		return m, "provedor não pode ser reconstruído nesta sessão, mantido " + displayValue(m.modelName, "atual"), false
 	}
-	nextProfile := m.providerProfile
-	if provider, ok := m.activeProviderDescriptor(); ok {
-		nextProfile = m.normalizeProfileForProvider(provider)
-	}
+	nextProfile := m.switchableActiveProfile()
 	nextProfile.Model = target.modelID
 	nextProfile = m.profileWithCredential(nextProfile)
 	metadata, err := providers.ResolveRuntimeMetadata(nextProfile, providers.Options{})
@@ -531,7 +528,7 @@ func (m model) restoreSnapshotProvider(recorded string) (model, string, bool) {
 		return fail("o perfil do provedor não está salvo no config.json")
 	}
 	profile := *stored
-	if descriptor, ok := m.descriptorForProfile(profile); ok {
+	if descriptor, ok := m.descriptorForProfile(profile); ok && !profile.UsesOAuth() {
 		if strings.TrimSpace(profile.BaseURL) == "" {
 			profile.BaseURL = descriptor.DefaultBaseURL
 		}

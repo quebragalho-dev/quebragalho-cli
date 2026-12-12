@@ -87,16 +87,7 @@ func (m model) handleEffortCommand(args string) (model, string) {
 }
 
 func (m model) discoveredModelsForActiveProvider() []providermodeldiscovery.Model {
-	for _, key := range []string{m.providerProfile.CatalogID, m.providerProfile.Name, m.providerName} {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
-		}
-		if models := m.modelPickerLiveByProvider[key]; len(models) > 0 {
-			return models
-		}
-	}
-	return nil
+	return m.liveModelsForProfile(m.providerProfile, m.providerName)
 }
 
 func (m model) effortStatusCard(value string, detail string) string {

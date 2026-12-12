@@ -19,6 +19,31 @@ func IsKnownNonCodingModelID(id string) bool {
 	return false
 }
 
+func LooksLikeCodingModelID(id string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(id))
+	if normalized == "" || IsKnownNonCodingModelID(normalized) {
+		return false
+	}
+	for _, prefix := range []string{"o1", "o3", "o4", "o5"} {
+		if normalized == prefix || strings.HasPrefix(normalized, prefix+"-") {
+			return true
+		}
+	}
+	for _, term := range []string{
+		"gpt", "claude", "sonnet", "opus", "haiku", "gemini", "gemma",
+		"llama", "qwen", "deepseek", "kimi", "moonshot", "minimax",
+		"mistral", "codestral", "devstral", "magistral", "ministral",
+		"grok", "glm", "command", "nemotron", "mixtral", "coder",
+		"code", "chat", "instruct", "reasoner", "reasoning", "mimo",
+		"hy3", "tencent", "maverick", "scout",
+	} {
+		if strings.Contains(normalized, term) {
+			return true
+		}
+	}
+	return false
+}
+
 func IsSTTModel(model Model) bool {
 	audioIn := containsFold(model.InputModalities, "audio")
 	audioOut := containsFold(model.OutputModalities, "audio")

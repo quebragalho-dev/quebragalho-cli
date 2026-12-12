@@ -7,8 +7,25 @@ import (
 )
 
 func (m model) dispatchProviderCommand(command parsedCommand) (tea.Model, tea.Cmd) {
-	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: qgLoginGuidance()})
-	return m, nil
+	if m.connector == nil {
+		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Provedores\nO gerenciamento de provedores não está disponível nesta sessão. " + m.providerSetupGuidance()})
+		return m, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(command.text)) {
+	case "status":
+		return m, m.providerStatusTextCmd()
+	case "add", "connect", "conectar", "login":
+		return m.openProviderConnect("")
+	}
+	return m.openProviderManager()
+}
+
+func (m model) dispatchConnectCommand(command parsedCommand) (tea.Model, tea.Cmd) {
+	if m.connector == nil {
+		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: "Conectar provedor\nA conexão de provedores não está disponível nesta sessão. " + m.providerSetupGuidance()})
+		return m, nil
+	}
+	return m.openProviderConnect(command.text)
 }
 
 func (m model) dispatchModelCommand(command parsedCommand) (tea.Model, tea.Cmd) {
@@ -27,8 +44,12 @@ func (m model) dispatchModelCommand(command parsedCommand) (tea.Model, tea.Cmd) 
 	var persistErr error
 	m, text, persistErr = m.handleModelCommand(command.text)
 	if m.providerName != previousProvider || m.modelName != previousModel {
+		var cmd tea.Cmd
+		if m.providerName != previousProvider {
+			cmd = m.activeProviderDiscoveryCmd()
+		}
 		notice, tone := m.modelAppliedNoticeFor(persistErr)
-		return m.showTransientNoticeInline(notice, tone), nil
+		return m.showTransientNoticeInline(notice, tone), cmd
 	}
 	m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: text})
 	return m, nil

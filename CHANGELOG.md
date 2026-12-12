@@ -3,6 +3,22 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Novidades
+
+- Conecte vários provedores ao mesmo tempo e troque de modelo quando quiser: `qg providers connect <provedor>` no terminal ou `/connect` no TUI. Os modelos de todos os provedores conectados aparecem juntos no `/model`, e `/providers` mostra os provedores conectados.
+- Login com a assinatura do ChatGPT (`qg providers connect chatgpt`) e com a conta Google para o Gemini (`qg providers connect google --oauth`). Antes do login o qg avisa que esse acesso pode violar os termos do provedor e que a conta pode ser bloqueada, e pede confirmação; sem terminal interativo é preciso passar `--accept-risk`. O token fica criptografado e é renovado sozinho.
+- Provedores sem login com a conta explicam o motivo e seguem com a chave de API. É o caso do Claude, porque a Anthropic bloqueia o uso da assinatura fora dos apps dela, e do xAI.
+- Chave de API para OpenAI, Anthropic, Google, OpenRouter, xAI, Groq, DeepSeek, Mistral e qualquer endpoint compatível com OpenAI (`qg providers connect custom --base-url <url>`): a chave é pedida sem aparecer na tela, validada no provedor e guardada só no cofre de credenciais. Se o cofre não estiver disponível, nada é salvo.
+- `qg providers list` mostra o tipo de login (conta ou chave de API) e o estado de cada provedor (conectado, expirado, desconectado ou erro de vínculo), e `qg providers disconnect <perfil>` apaga o login e a chave mantendo o perfil.
+
+### Mudanças
+
+- Logins OAuth, inclusive os feitos com `qg login --oauth`, agora são renovados no próprio pedido quando vencem, também no meio de uma sessão longa; se o provedor recusar o token, o qg renova uma vez e repete o pedido.
+- `qg doctor` não acusa mais como inválido o modelo de outros provedores só por ele não estar no registro do Quebra Galho: modelos conhecidos do provedor passam, e os demais geram um aviso.
+- `qg providers connect` não precisa de `QG_OAUTH_ALLOW_PRESETS`: o login com a conta usa o cliente do provedor depois que você aceita o aviso de risco. A variável continua valendo só para `qg login --oauth`.
+
 ## 0.0.27 — 2026-12-11
 
 ### Novidades

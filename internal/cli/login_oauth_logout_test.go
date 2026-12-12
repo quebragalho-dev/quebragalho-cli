@@ -173,7 +173,7 @@ func TestLoginOAuthOverExistingKeyProfileUsesTheToken(t *testing.T) {
 	if _, err := wrapped.newProvider(resolved.Provider); err != nil {
 		t.Fatalf("newProvider: %v", err)
 	}
-	if len(capture.built) != 1 || capture.built[0].APIKey != "at-1" {
+	if len(capture.built) != 1 || capture.built[0].credential(t) != "at-1" {
 		t.Fatalf("built profile key = %+v, want the OAuth token and not the earlier key", capture.built)
 	}
 }
@@ -288,7 +288,7 @@ func TestProvidersRenameMovesTheOAuthLogin(t *testing.T) {
 	if _, err := wrapped.newProvider(resolved.Provider); err != nil {
 		t.Fatalf("newProvider: %v", err)
 	}
-	if resolved.Provider.Name != "prod" || len(capture.built) != 1 || capture.built[0].APIKey != "at-live" {
+	if resolved.Provider.Name != "prod" || len(capture.built) != 1 || capture.built[0].credential(t) != "at-live" {
 		t.Fatalf("renamed profile %q built as %+v, want it to keep authenticating with the OAuth token", resolved.Provider.Name, capture.built)
 	}
 }

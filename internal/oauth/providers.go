@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -50,6 +51,8 @@ func (r *Registry) ResolveConfig(name string, env map[string]string) (Config, Fl
 		DeviceAuthorizationEndpoint: firstNonEmpty(strings.TrimSpace(envstr.Value(env, envKey(name, "DEVICE_URL"))), preset.DeviceAuthorizationEndpoint),
 		IssuerURL:                   firstNonEmpty(strings.TrimSpace(envstr.Value(env, envKey(name, "ISSUER_URL"))), preset.IssuerURL),
 		Scopes:                      scopesOrPreset(envstr.Value(env, envKey(name, "SCOPES")), preset.Scopes),
+		ExtraAuthParams:             maps.Clone(preset.ExtraAuthParams),
+		Redirect:                    preset.Redirect,
 	}
 	if cfg.ClientID == "" {
 		hint := ""

@@ -44,6 +44,8 @@ type Options struct {
 	// on top for any endpoint.
 	DisablePromptCacheKey bool
 	SessionHeader         string
+	OAuthResolver         providerio.TokenResolver
+	AuthHint              string
 }
 
 type Provider struct {
@@ -63,6 +65,8 @@ type Provider struct {
 	setRequestExtra       func(*http.Request)
 	disablePromptCacheKey bool
 	sessionHeader         providerio.SessionHeader
+	oauthResolver         providerio.TokenResolver
+	authHint              string
 }
 
 func New(options Options) (*Provider, error) {
@@ -109,6 +113,8 @@ func New(options Options) (*Provider, error) {
 		setRequestExtra:       options.SetRequestExtra,
 		disablePromptCacheKey: options.DisablePromptCacheKey,
 		sessionHeader:         providerio.NewSessionHeader(options.SessionHeader),
+		oauthResolver:         options.OAuthResolver,
+		authHint:              options.AuthHint,
 	}, nil
 }
 
@@ -146,7 +152,7 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 		AuthHeaderValue:   provider.authHeaderValue,
 		CustomHeaders:     provider.customHeaders,
 	}
-	response, err := providerio.SendWithRetry(streamCtx, provider.httpClient, http.MethodPost, endpoint, body,
+	response, err := providerio.SendWithAuthRetry(streamCtx, provider.httpClient, http.MethodPost, endpoint, body, auth, provider.oauthResolver,
 		func(request *http.Request) {
 			provider.sessionHeader.Apply(request, sessionID)
 			request.Header.Set("Content-Type", "application/json")
@@ -156,18 +162,17 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 			if provider.setRequestExtra != nil {
 				provider.setRequestExtra(request)
 			}
-			providerio.ApplyAuthHeaders(request, auth)
 		}, 0)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + ctxErr.Error())})
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + ctxErr.Error())})
 			return
 		}
 		if humanized, ok := providerio.UpstreamUnreachable(err.Error()); ok {
-			sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized)})
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized)})
 			return
 		}
-		sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + err.Error())})
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + err.Error())})
 		return
 	}
 	defer func() {
@@ -188,7 +193,7 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 		if emit, _ := state.transition(streamEvError, ""); emit {
 			state.flushBufferedContent(events)
 			state.closeBufferedOpen(events)
-			sendEvent(ctx, events, qgruntime.StreamEvent{
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 				Type:  qgruntime.StreamEventError,
 				Error: provider.redact("provider stream error: " + providerio.StreamTimeoutMessage(err, provider.streamIdleTimeout)),
 			})
@@ -210,7 +215,7 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 				if errors.Is(err, io.ErrUnexpectedEOF) {
 					message = "upstream closed the stream without a terminator ([DONE]): " + message
 				}
-				sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + message)})
+				providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + message)})
 			}
 			return
 		}
@@ -219,14 +224,14 @@ func (provider *Provider) stream(ctx context.Context, body []byte, sessionID str
 		if emit, _ := state.transition(streamEvError, ""); emit {
 			state.flushBufferedContent(events)
 			state.closeBufferedOpen(events)
-			sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + ctxErr.Error())})
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact("provider stream error: " + ctxErr.Error())})
 		}
 		return
 	}
 	if emit, _ := state.transition(streamEvCleanEnd, ""); emit {
 		state.flushContent(ctx, events)
 		state.closeOpen(ctx, events)
-		sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventDone, FinishReason: state.finishReason})
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventDone, FinishReason: state.finishReason})
 	}
 }
 
@@ -245,7 +250,7 @@ func (provider *Provider) emitPayload(ctx context.Context, data string, state *t
 		if emit, _ := state.transition(streamEvError, ""); emit {
 			state.flushContent(ctx, events)
 			state.closeOpen(ctx, events)
-			sendEvent(ctx, events, qgruntime.StreamEvent{
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 				Type:  qgruntime.StreamEventError,
 				Error: provider.redact("provider stream error: malformed JSON: " + err.Error()),
 			})
@@ -274,7 +279,7 @@ func (provider *Provider) emitPayload(ctx context.Context, data string, state *t
 		if emit {
 			state.flushContent(ctx, events)
 			state.closeOpen(ctx, events)
-			sendEvent(ctx, events, qgruntime.StreamEvent{
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 				Type:  qgruntime.StreamEventError,
 				Error: provider.classifiedError(statusCode, chunk.Error.Message),
 			})
@@ -293,7 +298,7 @@ func (provider *Provider) emitChunk(
 ) {
 	for _, choice := range chunk.Choices {
 		if reasoning := choice.Delta.reasoningText(); reasoning != "" {
-			sendEvent(ctx, events, qgruntime.StreamEvent{
+			providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 				Type:    qgruntime.StreamEventReasoning,
 				Content: reasoning,
 			})
@@ -318,7 +323,7 @@ func (provider *Provider) emitChunk(
 		if !state.callStarted.IsZero() {
 			elapsed = time.Since(state.callStarted)
 		}
-		sendEvent(ctx, events, qgruntime.StreamEvent{
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 			Type: qgruntime.StreamEventUsage,
 			Usage: qgruntime.Usage{
 				ModelID: provider.model, Elapsed: elapsed,
@@ -363,7 +368,7 @@ func (provider *Provider) emitHTTPError(ctx context.Context, response *http.Resp
 		message = response.Status
 	}
 	if humanized, ok := providerio.UpstreamUnreachable(message); ok {
-		sendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized), Err: &providerio.StatusError{
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{Type: qgruntime.StreamEventError, Error: provider.redact(humanized), Err: &providerio.StatusError{
 			StatusCode: response.StatusCode,
 			RetryAfter: providerio.RetryAfter(response),
 			Message:    provider.redact(humanized),
@@ -375,7 +380,7 @@ func (provider *Provider) emitHTTPError(ctx context.Context, response *http.Resp
 		RetryAfter: providerio.RetryAfter(response),
 		Message:    provider.classifiedError(response.StatusCode, message),
 	}
-	sendEvent(ctx, events, qgruntime.StreamEvent{
+	providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 		Type:  qgruntime.StreamEventError,
 		Error: statusErr.Message,
 		Err:   statusErr,
@@ -383,24 +388,15 @@ func (provider *Provider) emitHTTPError(ctx context.Context, response *http.Resp
 }
 
 func (provider *Provider) classifiedError(statusCode int, message string) string {
-	return providerio.ClassifiedError(statusCode, message, provider.apiKey, provider.authHeaderValue)
+	authHint := provider.authHint
+	if provider.oauthResolver != nil {
+		authHint = providerio.OAuthAuthHint
+	}
+	return providerio.ClassifiedErrorWithAuthHint(statusCode, message, authHint, provider.apiKey, provider.authHeaderValue)
 }
 
 func (provider *Provider) redact(message string) string {
 	return providerio.Redact(message, provider.apiKey, provider.authHeaderValue)
-}
-
-func sendEvent(ctx context.Context, events chan<- qgruntime.StreamEvent, event qgruntime.StreamEvent) {
-	select {
-	case <-ctx.Done():
-		if event.Type == qgruntime.StreamEventError {
-			select {
-			case events <- event:
-			default:
-			}
-		}
-	case events <- event:
-	}
 }
 
 func sendBufferedEvent(events chan<- qgruntime.StreamEvent, event qgruntime.StreamEvent) {

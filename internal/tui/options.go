@@ -12,6 +12,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/mediajobs"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/peermsg"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providerconnect"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providerhealth"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodeldiscovery"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
@@ -56,6 +57,8 @@ type Options struct {
 	NewTurnSessionProvider      func(config.ProviderProfile, qgruntime.Provider) qgruntime.TurnSessionProvider
 	ProbeProviderHealth         func(context.Context, providerhealth.Options) providerhealth.Result
 	DiscoverProviderModels      func(context.Context, config.ProviderProfile) ([]providermodeldiscovery.Model, error)
+	Connector                   providerconnect.Connector
+	OpenBrowser                 func(ctx context.Context, url string) error
 	RuntimeMessageSink          func(tea.Msg)
 	PrepareRunCompletionWarning func()
 	RunCompletionWarning        func() string

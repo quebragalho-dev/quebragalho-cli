@@ -72,9 +72,10 @@ func TestRunReportFailsInvalidModelAndMissingProvider(t *testing.T) {
 		Now:     fixedDoctorClock("2026-06-04T15:30:00Z"),
 		Runtime: "go",
 		Provider: config.ProviderProfile{
-			Name:         "openai",
+			Name:         "gateway",
 			ProviderKind: config.ProviderKindOpenAI,
-			BaseURL:      config.OpenAIBaseURL,
+			BaseURL:      "https://api.quebragalho.dev/v1",
+			APIKey:       "sk-test",
 			Model:        "not-a-qg-model",
 		},
 	})
@@ -155,45 +156,41 @@ func TestProviderModelMissingModelFails(t *testing.T) {
 	}
 }
 
-func TestProviderModelBuiltInUnknownModelFails(t *testing.T) {
-	report := Run(Options{
-		Now:     fixedDoctorClock("2026-06-04T15:45:00Z"),
-		Runtime: "go",
-		Provider: config.ProviderProfile{
-			Name:         "openai",
-			ProviderKind: config.ProviderKindOpenAI,
-			BaseURL:      config.OpenAIBaseURL,
-			Model:        "vendor/new-dynamic-model",
-		},
-	})
-
-	if report.OK {
-		t.Fatalf("built-in provider unknown model should fail: %#v", report)
+func TestProviderModelOtherProvidersAreNotCheckedAgainstTheQGRegistry(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile config.ProviderProfile
+		status  Status
+	}{
+		{"listed catalog model", config.ProviderProfile{Name: "openai", CatalogID: "openai", ProviderKind: config.ProviderKindOpenAI, BaseURL: config.OpenAIBaseURL, APIKey: "sk-test", Model: "gpt-4.1"}, StatusPass},
+		{"listed account model", config.ProviderProfile{Name: "chatgpt", CatalogID: "chatgpt", AuthMethod: config.AuthMethodOAuth, Model: "gpt-5.5"}, StatusPass},
+		{"unknown model", config.ProviderProfile{Name: "openai", ProviderKind: config.ProviderKindOpenAI, BaseURL: config.OpenAIBaseURL, APIKey: "sk-test", Model: "vendor/new-dynamic-model"}, StatusWarn},
+		{"qg model on another provider", config.ProviderProfile{Name: "openai", ProviderKind: config.ProviderKindOpenAI, BaseURL: config.OpenAIBaseURL, APIKey: "sk-test", Model: "muse-spark-1.3-contributor"}, StatusWarn},
 	}
-	check := report.Check("provider.model")
-	if check == nil || check.Status != StatusFail || !strings.Contains(check.Message, "unknown QG model") {
-		t.Fatalf("expected built-in unknown model failure: %#v", report.Checks)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			check := providerModelCheck(tc.profile)
+			if check.Status != tc.status {
+				t.Fatalf("provider.model = %#v, want %s", check, tc.status)
+			}
+			if tc.status == StatusWarn && !strings.Contains(check.Message, "runtime will pass it through") {
+				t.Fatalf("pass-through warning should explain the model is sent as-is, got %q", check.Message)
+			}
+		})
 	}
 }
 
-func TestProviderModelRegisteredProviderMismatchFails(t *testing.T) {
-	report := Run(Options{
-		Now:     fixedDoctorClock("2026-06-04T15:45:00Z"),
-		Runtime: "go",
-		Provider: config.ProviderProfile{
-			Name:         "openai",
-			ProviderKind: config.ProviderKindOpenAI,
-			BaseURL:      config.OpenAIBaseURL,
-			Model:        "muse-spark-1.3-contributor",
-		},
-	})
-
-	if report.OK {
-		t.Fatalf("registered provider mismatch should fail: %#v", report)
+func TestProviderConfigCheckPointsAccountLoginsAtConnect(t *testing.T) {
+	t.Setenv("QG_OAUTH_STORAGE", "file")
+	t.Setenv("QG_OAUTH_TOKENS_PATH", filepath.Join(t.TempDir(), "oauth-tokens.json"))
+	profile := config.ProviderProfile{Name: "work-chatgpt", CatalogID: "chatgpt", AuthMethod: config.AuthMethodOAuth, Model: "gpt-5.5"}
+	check := providerConfigCheck(profile)
+	if check.Status != StatusFail || !strings.Contains(check.Message, "qg providers connect chatgpt --name work-chatgpt") {
+		t.Fatalf("provider.config = %#v, want a reconnect hint for the account login", check)
 	}
-	check := report.Check("provider.model")
-	if check == nil || check.Status != StatusFail || !strings.Contains(check.Message, "not available for provider") {
-		t.Fatalf("expected registered provider mismatch failure: %#v", report.Checks)
+	keyless := providerConfigCheck(config.ProviderProfile{Name: "anthropic", CatalogID: "anthropic", ProviderKind: config.ProviderKindAnthropic, APIKeyEnv: "ANTHROPIC_API_KEY", Model: "claude-sonnet-4-5"})
+	if keyless.Status != StatusFail || !strings.Contains(keyless.Message, "qg providers connect anthropic") || !strings.Contains(keyless.Message, "ANTHROPIC_API_KEY") {
+		t.Fatalf("provider.config = %#v, want the connect command and the env var for a catalog provider", keyless)
 	}
 }
 

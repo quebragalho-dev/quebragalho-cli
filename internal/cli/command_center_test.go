@@ -899,7 +899,7 @@ func TestProvidersListMarksOAuthLoginProviders(t *testing.T) {
 		t.Fatalf("chatgpt must be marked oauth-login and keyless: %+v", byName["chatgpt"])
 	}
 
-	rendered := formatProviderSummaries("list", summary.Providers)
+	rendered := formatProviderSummaries("list", providerListEntries(summary.Providers, nil))
 	if !strings.Contains(rendered, "oauth login") {
 		t.Fatalf("list should render the oauth login state, got:\n%s", rendered)
 	}

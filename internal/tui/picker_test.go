@@ -96,8 +96,8 @@ func TestModelPickerShowsLoadingUntilDiscoveryCompletes(t *testing.T) {
 	}
 
 	updated, _ = m.Update(modelPickerModelsDiscoveredMsg{
-		providerID: "qg",
-		models:     []providermodeldiscovery.Model{{ID: "live-cloud-a", Description: "Live Cloud A"}},
+		profile: "qg",
+		models:  []providermodeldiscovery.Model{{ID: "live-cloud-a", Description: "Live Cloud A"}},
 	})
 	m = updated.(model)
 	loaded := plainRender(t, m.pickerOverlay(100))
@@ -167,7 +167,7 @@ func TestModelPickerKeepsUnknownWhenDiscoveryFails(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected opening the model picker to start discovery")
 	}
-	updated, _ = m.Update(modelPickerModelsDiscoveredMsg{providerID: "qg", models: nil, err: errors.New("offline")})
+	updated, _ = m.Update(modelPickerModelsDiscoveredMsg{profile: "qg", models: nil, err: errors.New("offline")})
 	m = updated.(model)
 	view := plainRender(t, m.pickerOverlay(100))
 	assertNotContains(t, view, "Checking available models...")

@@ -207,5 +207,8 @@ func PostToken(ctx context.Context, client *http.Client, tokenEndpoint string, f
 	if trimmed(parsed.IDToken) != "" {
 		token.IDToken = parsed.IDToken
 	}
+	if account := chatGPTAccountID(token.IDToken); account != "" {
+		token.Account = account
+	}
 	return token, nil
 }

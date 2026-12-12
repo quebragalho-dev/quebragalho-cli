@@ -150,6 +150,14 @@ func TestMissingCredentialActionSkipsLocalAndCredentialedProfiles(t *testing.T) 
 				APIKeyStored: true,
 			},
 		},
+		{
+			name: "account login instead of an api key",
+			profile: config.ProviderProfile{
+				Name:       "gemini-conta",
+				CatalogID:  "google",
+				AuthMethod: config.AuthMethodOAuth,
+			},
+		},
 	}
 
 	for _, tt := range tests {

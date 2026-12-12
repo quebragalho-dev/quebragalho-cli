@@ -180,7 +180,7 @@ func (m model) terminalAttachCanOpen() bool {
 
 func (m model) noBlockingModalExceptAttach() bool {
 	return m.promptPhase() == PromptNone &&
-		m.mcpAddWizard == nil && m.mcpManager == nil && m.picker == nil &&
+		m.mcpAddWizard == nil && m.mcpManager == nil && m.picker == nil && m.providerPanel == nil &&
 		m.sttKeyPrompt == nil && m.autoCompactPrompt == nil && m.renamePrompt == nil
 }
 

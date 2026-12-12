@@ -85,7 +85,7 @@ func chipCoveringImage(chips []attachmentChip, index int) (attachmentChip, bool)
 func (m model) attachmentClickBlocked() bool {
 	return !m.altScreen || m.height <= 0 || m.composerMouseSelectionBlocked() ||
 		m.pendingPermission != nil || m.pendingAskUser != nil || m.pendingSpecReview != nil ||
-		m.sttKeyPrompt != nil || m.autoCompactPrompt != nil || m.terminalAttach != nil ||
+		m.sttKeyPrompt != nil || m.providerPanel != nil || m.autoCompactPrompt != nil || m.terminalAttach != nil ||
 		m.helpOverlay || m.leaderHelpOverlay
 }
 

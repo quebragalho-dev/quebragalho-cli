@@ -20,6 +20,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providermodelcatalog"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 	zsearch "github.com/quebragalho-dev/quebragalho-cli/internal/search"
 )
 
@@ -58,7 +59,7 @@ func (m model) startDoctorFixCommand() (model, tea.Cmd) {
 	report := doctor.Run(m.doctorOptions(false))
 	if doctorReportNeedsProviderSetup(report) {
 		m.clearSuggestions()
-		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: qgLoginGuidance()})
+		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendSystem, text: m.providerSetupGuidance()})
 		return m, nil
 	}
 	if doctorReportCanProbeConnectivity(report) {
@@ -123,8 +124,11 @@ func doctorUsageText(status commandStatus, message string) string {
 	})
 }
 
-func qgLoginGuidance() string {
-	return "Este CLI usa exclusivamente o Quebra Galho. Execute qg login no terminal ou configure QG_API_KEY ou QUEBRAGALHO_API_KEY."
+func (m model) providerSetupGuidance() string {
+	if m.connector == nil {
+		return "Para usar o Quebra Galho, execute qg login no terminal ou configure QG_API_KEY ou QUEBRAGALHO_API_KEY."
+	}
+	return "Conecte um provedor com /connect (conta ou chave de API) e gerencie os conectados em /providers. Para o Quebra Galho, você também pode executar qg login no terminal ou configurar QG_API_KEY ou QUEBRAGALHO_API_KEY."
 }
 
 func doctorFixPlanText(report doctor.Report) string {
@@ -383,6 +387,14 @@ func (m model) handleModelCommand(args string) (model, string, error) {
 }
 
 func (m model) handleModelCommandScope(args string, persist bool) (model, string, bool, error) {
+	return m.modelSwitchScope(args, persist, true)
+}
+
+func (m model) switchActiveModelScope(modelID string, persist bool) (model, string, bool, error) {
+	return m.modelSwitchScope(modelID, persist, false)
+}
+
+func (m model) modelSwitchScope(args string, persist bool, profilePrefix bool) (model, string, bool, error) {
 	args = strings.TrimSpace(args)
 	switch strings.ToLower(args) {
 	case "":
@@ -398,12 +410,22 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	if err != nil {
 		return m, "Modelo\nFalha ao carregar o catálogo de modelos: " + err.Error(), false, nil
 	}
-	target, ok := m.resolveModelSwitchTarget(registry, args)
+	resolve := m.resolveActiveModelSwitchTarget
+	if profilePrefix {
+		resolve = m.resolveModelSwitchTarget
+	}
+	target, ok := resolve(registry, args)
 	if !ok {
 		return m, "Modelo\nmodelo QG desconhecido " + strconv.Quote(args), false, nil
 	}
+	if target.unknown {
+		return m, "Modelo\nmodelo desconhecido para " + target.profile + ": " + strconv.Quote(target.modelID) + "; veja os modelos disponíveis em /model", false, nil
+	}
 	if target.entry != nil && !target.entry.ConversationUsable() {
 		return m, "Modelo\n" + target.modelID + " não é um modelo de conversa (tipo " + target.entry.Type.DisplayName() + "); escolha um modelo da lista do /model", false, nil
+	}
+	if target.profile != "" && !m.isActiveProfileName(target.profile) {
+		return m.switchSavedProviderScope(target.profile, target.modelID, persist)
 	}
 	if !config.HasProviderProfile(m.providerProfile) {
 		return m, "Modelo\nNenhum perfil de provedor disponível para trocar de modelo.", false, nil
@@ -415,10 +437,7 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	previousProviderName := m.providerName
 	previousModel := m.modelName
 
-	nextProfile := m.providerProfile
-	if provider, ok := m.activeProviderDescriptor(); ok {
-		nextProfile = m.normalizeProfileForProvider(provider)
-	}
+	nextProfile := m.switchableActiveProfile()
 	nextProfile.Model = target.modelID
 	nextProfile = m.profileWithCredential(nextProfile)
 	metadata, err := providers.ResolveRuntimeMetadata(nextProfile, providers.Options{})
@@ -489,10 +508,121 @@ func (m model) handleModelCommandScope(args string, persist bool) (model, string
 	return m, strings.Join(lines, "\n"), true, persistErr
 }
 
+func (m model) switchableActiveProfile() config.ProviderProfile {
+	if m.providerProfile.UsesOAuth() {
+		return m.providerProfile
+	}
+	if provider, ok := m.activeProviderDescriptor(); ok {
+		return m.normalizeProfileForProvider(provider)
+	}
+	return m.providerProfile
+}
+
+func (m model) switchSavedProviderScope(name string, modelID string, persist bool) (model, string, bool, error) {
+	name = strings.TrimSpace(name)
+	if m.pending {
+		return m, "Modelo\nNão é possível trocar de provedor com uma execução em andamento.", false, nil
+	}
+	target, ok := m.savedProviderByName(name)
+	if !ok || (m.activeProviderDisconnected && m.isActiveProfileName(name)) {
+		return m, "Modelo\nO provedor " + strconv.Quote(name) + " não está conectado. Use /connect para conectá-lo.", false, nil
+	}
+	if m.newProvider == nil {
+		return m, "Modelo\nProvedor não pode ser reconstruído nesta sessão.", false, nil
+	}
+	modelID = firstNonEmptyString(modelID, target.Model)
+	if modelID == "" {
+		return m, "Modelo\nEscolha um modelo para " + target.Name + " com /model " + target.Name + "/<modelo>.", false, nil
+	}
+	previousProviderName := m.providerName
+	previousModel := m.modelName
+	target.Model = modelID
+	target = m.profileWithCredential(target)
+	secrets := redaction.Options{ExtraSecretValues: []string{target.APIKey, target.AuthHeaderValue}}
+	metadata, err := providers.ResolveRuntimeMetadata(target, providers.Options{})
+	if err != nil {
+		return m, "Modelo\n" + redaction.RedactString(err.Error(), secrets), false, nil
+	}
+	window := discoveredContextWindow(m.liveModelsForProfile(target), modelID)
+	if window == 0 {
+		window = m.modelContextWindow(modelID)
+	}
+	if guarded, text, requested := m.requestCompactionBeforeModelSwitch(modelSwitchCompactionRequest{
+		TargetModel:         modelID,
+		TargetProvider:      string(metadata.ProviderKind),
+		TargetContextWindow: modelregistry.AgentContextWindow(window),
+	}, "Modelo"); requested {
+		return guarded, text, false, nil
+	}
+	nextProvider, err := m.newProvider(target)
+	if err != nil {
+		return m, "Modelo\n" + redaction.RedactString(err.Error(), secrets), false, nil
+	}
+	m, err = m.applySwitchedProvider(target, metadata, nextProvider, modelID)
+	if err != nil {
+		return m, "Modelo\n" + err.Error(), false, nil
+	}
+	var persisted bool
+	var persistErr error
+	if persist {
+		persisted, persistErr = m.persistActiveProvider(target)
+	}
+	recent := []config.RecentModelEntry{
+		{Provider: previousProviderName, Model: previousModel},
+		{Provider: m.providerName, Model: modelID},
+	}
+	if !persist || errors.Is(persistErr, config.ErrLockUnavailable) {
+		m, _ = m.updateRecentModels(recent...)
+	} else {
+		m = m.recordRecentModels(recent...)
+	}
+	efforts, known := m.discoveredReasoningEfforts()
+	if !known {
+		if registry, registryErr := modelregistry.DefaultRegistry(); registryErr == nil {
+			if entry, ok := registry.Resolve(modelID); ok {
+				efforts, known = entry.ReasoningEfforts, true
+			}
+		}
+	}
+	var resetEffort bool
+	m, resetEffort = m.reconcileEffortForModelSwitch(efforts, known)
+	summary := modelID + " · " + m.providerName
+	if resetEffort {
+		summary += " · nível automático (redefinido)"
+	}
+	if persisted {
+		summary += " · salvo"
+	} else if persistErr != nil {
+		summary += " · não salvo (" + persistErr.Error() + ")"
+	}
+	lines := []string{"Modelo", summary}
+	if warn := m.visionDropWarning(); warn != "" {
+		lines = append(lines, warn)
+	}
+	return m, strings.Join(lines, "\n"), true, persistErr
+}
+
+func (m model) persistActiveProvider(profile config.ProviderProfile) (bool, error) {
+	path := strings.TrimSpace(m.userConfigPath)
+	name := strings.TrimSpace(profile.Name)
+	if path == "" || name == "" {
+		return false, nil
+	}
+	persisted, err := config.ProviderPersisted(path, name)
+	if err != nil || !persisted {
+		return false, err
+	}
+	if _, err := config.SetActiveProvider(path, name); err != nil {
+		return false, err
+	}
+	return m.persistSelectedModel(profile)
+}
+
 func (m model) applySwitchedProvider(nextProfile config.ProviderProfile, metadata providers.RuntimeMetadata, nextProvider qgruntime.Provider, modelID string) (model, error) {
 	if nextProvider == nil {
 		return m, errors.New("provedor não pode ser reconstruído nesta sessão")
 	}
+	m.activeProviderDisconnected = false
 	m.providerProfile = nextProfile
 	m.provider = nextProvider
 	m.providerName = displayValue(nextProfile.Name, string(metadata.ProviderKind))
@@ -504,6 +634,9 @@ func (m model) applySwitchedProvider(nextProfile config.ProviderProfile, metadat
 }
 
 func (m model) profileWithCredential(profile config.ProviderProfile) config.ProviderProfile {
+	if profile.UsesOAuth() {
+		return profile
+	}
 	if strings.TrimSpace(profile.APIKey) == "" {
 		if store, err := m.providerKeyStore(); err == nil {
 			profile = config.ApplyStoredAPIKey(profile, store)
@@ -570,9 +703,71 @@ type modelSwitchTarget struct {
 	entry            *modelregistry.ModelEntry
 	notice           string
 	reasoningEfforts []modelregistry.ReasoningEffort
+	profile          string
+	unknown          bool
 }
 
 func (m model) resolveModelSwitchTarget(registry modelregistry.Registry, args string) (modelSwitchTarget, bool) {
+	if target, ok := m.resolveProfileModelSwitchTarget(registry, args); ok {
+		return target, true
+	}
+	return m.resolveActiveModelSwitchTarget(registry, args)
+}
+
+func (m model) resolveProfileModelSwitchTarget(registry modelregistry.Registry, args string) (modelSwitchTarget, bool) {
+	prefix, rest, found := strings.Cut(strings.TrimSpace(args), "/")
+	prefix = strings.TrimSpace(prefix)
+	rest = strings.TrimSpace(rest)
+	if !found || prefix == "" || rest == "" {
+		return modelSwitchTarget{}, false
+	}
+	profile, ok := m.savedProviderByName(prefix)
+	if !ok {
+		return modelSwitchTarget{}, false
+	}
+	if m.isActiveProfileName(profile.Name) {
+		target, ok := m.resolveActiveModelSwitchTarget(registry, rest)
+		if !ok {
+			return modelSwitchTarget{}, false
+		}
+		target.profile = profile.Name
+		return target, true
+	}
+	if providercatalog.NormalizeID(profile.CatalogID) == providercatalog.QGID {
+		if entry, notice, ok := registry.ResolveWithFallback(rest); ok {
+			return modelSwitchTarget{modelID: entry.ID, entry: &entry, notice: notice, reasoningEfforts: entry.ReasoningEfforts, profile: profile.Name}, true
+		}
+	}
+	modelID, known := m.profileModelID(profile, rest)
+	return modelSwitchTarget{modelID: modelID, profile: profile.Name, unknown: !known}, true
+}
+
+func (m model) profileModelID(profile config.ProviderProfile, requested string) (string, bool) {
+	live := m.liveModelsForProfile(profile)
+	for _, model := range live {
+		if strings.EqualFold(strings.TrimSpace(model.ID), requested) {
+			return strings.TrimSpace(model.ID), true
+		}
+	}
+	candidates := []string{profile.Model}
+	if descriptor, ok := m.descriptorForProfile(profile); ok {
+		if descriptor.OAuth != nil && profile.UsesOAuth() {
+			candidates = append(candidates, descriptor.OAuth.Models...)
+		} else {
+			for _, model := range providermodelcatalog.Models(descriptor) {
+				candidates = append(candidates, model.ID)
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if candidate = strings.TrimSpace(candidate); candidate != "" && strings.EqualFold(candidate, requested) {
+			return candidate, true
+		}
+	}
+	return requested, len(live) == 0
+}
+
+func (m model) resolveActiveModelSwitchTarget(registry modelregistry.Registry, args string) (modelSwitchTarget, bool) {
 	entry, notice, ok := registry.ResolveWithFallback(args)
 	if ok {
 		return modelSwitchTarget{
@@ -582,22 +777,28 @@ func (m model) resolveModelSwitchTarget(registry modelregistry.Registry, args st
 			reasoningEfforts: entry.ReasoningEfforts,
 		}, true
 	}
-	if provider, ok := m.activeProviderDescriptor(); ok {
-		for _, candidate := range providerModelSwitchCandidates(provider.ID, args) {
-			for _, model := range m.modelPickerLiveByProvider[provider.ID] {
-				if strings.EqualFold(model.ID, candidate) {
-					return modelSwitchTarget{modelID: model.ID}, true
-				}
-			}
-			for _, model := range providermodelcatalog.Models(provider) {
-				if strings.EqualFold(model.ID, candidate) {
-					return modelSwitchTarget{modelID: model.ID}, true
-				}
+	provider, hasDescriptor := m.activeProviderDescriptor()
+	providerID := m.providerProfile.CatalogID
+	if hasDescriptor {
+		providerID = provider.ID
+	}
+	for _, candidate := range providerModelSwitchCandidates(providerID, args) {
+		for _, model := range m.discoveredModelsForActiveProvider() {
+			if strings.EqualFold(model.ID, candidate) {
+				return modelSwitchTarget{modelID: model.ID}, true
 			}
 		}
-		if genericProviderCatalogID(provider.ID) && strings.TrimSpace(args) != "" {
-			return modelSwitchTarget{modelID: strings.TrimSpace(args)}, true
+		if !hasDescriptor {
+			continue
 		}
+		for _, model := range providermodelcatalog.Models(provider) {
+			if strings.EqualFold(model.ID, candidate) {
+				return modelSwitchTarget{modelID: model.ID}, true
+			}
+		}
+	}
+	if genericProviderCatalogID(providerID) && strings.TrimSpace(args) != "" {
+		return modelSwitchTarget{modelID: strings.TrimSpace(args)}, true
 	}
 	return modelSwitchTarget{}, false
 }

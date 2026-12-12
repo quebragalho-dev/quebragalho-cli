@@ -91,7 +91,7 @@ func TestSetupMissingCredentialEnv(t *testing.T) {
 	}
 }
 
-func TestSetupProviderOptionsUseRuntimeSupportedCatalog(t *testing.T) {
+func TestSetupProviderOptionsOfferOnlyCatalogKeyProviders(t *testing.T) {
 	options := setupProviderOptions()
 	got := make([]string, 0, len(options))
 	for _, option := range options {
@@ -100,15 +100,15 @@ func TestSetupProviderOptionsUseRuntimeSupportedCatalog(t *testing.T) {
 
 	want := make([]string, 0)
 	for _, descriptor := range providercatalog.All() {
-		if providercatalog.RuntimeSupported(descriptor) {
+		if providercatalog.RuntimeSupported(descriptor) && descriptor.APIKey && !descriptor.CustomBaseURL {
 			want = append(want, descriptor.ID)
 		}
 	}
 
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("setupProviderOptions IDs = %#v, want runtime-supported catalog IDs %#v", got, want)
+		t.Fatalf("setupProviderOptions IDs = %#v, want the runtime-supported key providers with a fixed endpoint %#v", got, want)
 	}
-	for _, excluded := range []string{"bedrock", "vertex"} {
+	for _, excluded := range []string{"bedrock", "vertex", "chatgpt", "custom"} {
 		for _, id := range got {
 			if id == excluded {
 				t.Fatalf("setupProviderOptions included unsupported provider %q in %#v", excluded, got)

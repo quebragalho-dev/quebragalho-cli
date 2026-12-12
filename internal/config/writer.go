@@ -82,14 +82,16 @@ func upsertProviderLocked(path string, profile ProviderProfile, setActive bool) 
 	}
 
 	mergeProvider(&cfg, profile)
-	if profile.APIKeyStored {
-		for index := range cfg.Providers {
-			if cfg.Providers[index].Name == profile.Name {
-				cfg.Providers[index].APIKeyStored = true
-				cfg.Providers[index].APIKey = ""
-				break
-			}
+	for index := range cfg.Providers {
+		if cfg.Providers[index].Name != profile.Name {
+			continue
 		}
+		cfg.Providers[index].AuthMethod = profile.AuthMethod
+		if profile.APIKeyStored {
+			cfg.Providers[index].APIKeyStored = true
+			cfg.Providers[index].APIKey = ""
+		}
+		break
 	}
 	if setActive || strings.TrimSpace(cfg.ActiveProvider) == "" {
 		cfg.ActiveProvider = profile.Name
@@ -99,6 +101,38 @@ func upsertProviderLocked(path string, profile ProviderProfile, setActive bool) 
 		return FileConfig{}, err
 	}
 	return cfg, nil
+}
+
+func ReplaceProvider(path string, profile ProviderProfile, setActive bool) (FileConfig, error) {
+	profile.Name = strings.TrimSpace(profile.Name)
+	return updateConfigFileLocked(path, func() error {
+		if profile.Name == "" {
+			return fmt.Errorf("provider name is required")
+		}
+		return nil
+	}, func(cfg *FileConfig) error {
+		providers := make([]ProviderProfile, 0, len(cfg.Providers)+1)
+		placed := false
+		for _, existing := range cfg.Providers {
+			if !strings.EqualFold(strings.TrimSpace(existing.Name), profile.Name) {
+				providers = append(providers, existing)
+				continue
+			}
+			if !placed {
+				providers = append(providers, profile)
+				placed = true
+			}
+		}
+		if !placed {
+			providers = append(providers, profile)
+		}
+		cfg.Providers = providers
+		active := strings.TrimSpace(cfg.ActiveProvider)
+		if setActive || active == "" || strings.EqualFold(active, profile.Name) {
+			cfg.ActiveProvider = profile.Name
+		}
+		return nil
+	}, false)
 }
 
 func SetActiveProvider(path string, name string) (FileConfig, error) {

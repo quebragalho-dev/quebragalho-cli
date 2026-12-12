@@ -437,6 +437,9 @@ func validateProviderRuntimeReady(profile config.ProviderProfile) error {
 	if providerHasOAuthLogin(profile, oauthLoggedInProviders()) {
 		return nil
 	}
+	if profile.UsesOAuth() {
+		return oauthNotConnectedError(profile)
+	}
 	if envVar, missing := profile.MissingCredentialEnv(); missing {
 		if envVar != "" {
 			return fmt.Errorf("o provedor %s precisa de chave de API; defina %s", profile.Name, providercatalog.DisplayKeyEnv(envVar))

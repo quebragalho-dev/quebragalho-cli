@@ -34,24 +34,34 @@ func (m model) modelListText() string {
 		}
 		modelLines = append(modelLines, fmt.Sprintf("%s %s (%s) - %s", marker, model.ID, model.Provider, model.DisplayName))
 	}
-	return renderCommandOutput(commandOutput{
-		Title:  "Modelos",
-		Status: commandStatusOK,
-		Sections: []commandSection{
-			{
-				Title: "Ativo",
-				Lines: []string{
-					"Modelo ativo: " + displayValue(m.modelName, "nenhum"),
-					"provedor: " + displayValue(m.providerName, "nenhum"),
-					"nível: " + effortDisplayLabel(m.effortDisplay()),
-				},
-			},
-			{
-				Title: "Modelos disponíveis:",
-				Lines: modelLines,
+	sections := []commandSection{
+		{
+			Title: "Ativo",
+			Lines: []string{
+				"Modelo ativo: " + displayValue(m.modelName, "nenhum"),
+				"provedor: " + displayValue(m.providerName, "nenhum"),
+				"nível: " + effortDisplayLabel(m.effortDisplay()),
 			},
 		},
-		Hints: []string{"use /model <id> para trocar o modelo desta sessão"},
+		{
+			Title: "Modelos disponíveis:",
+			Lines: modelLines,
+		},
+	}
+	hints := []string{"use /model <id> para trocar o modelo desta sessão"}
+	otherLines := []string{}
+	for _, item := range m.secondaryModelPickerItems() {
+		otherLines = append(otherLines, "  "+item.OwnerProvider+"/"+item.Value+" - "+item.Group)
+	}
+	if len(otherLines) > 0 {
+		sections = append(sections, commandSection{Title: "Outros provedores conectados:", Lines: otherLines})
+		hints = append(hints, "use /model <provedor>/<id> para trocar de provedor")
+	}
+	return renderCommandOutput(commandOutput{
+		Title:    "Modelos",
+		Status:   commandStatusOK,
+		Sections: sections,
+		Hints:    hints,
 	})
 }
 
@@ -63,10 +73,8 @@ func (m model) modelContextWindow(modelName string) int {
 	if entry, ok := m.modelCatalog.Resolve(trimmed); ok && entry.ContextLimits.ContextWindow > 0 {
 		return entry.ContextLimits.ContextWindow
 	}
-	if descriptor, ok := m.activeProviderDescriptor(); ok {
-		if window := discoveredContextWindow(m.modelPickerLiveByProvider[descriptor.ID], trimmed); window > 0 {
-			return window
-		}
+	if window := discoveredContextWindow(m.discoveredModelsForActiveProvider(), trimmed); window > 0 {
+		return window
 	}
 	for _, models := range m.modelPickerLiveByProvider {
 		if window := discoveredContextWindow(models, trimmed); window > 0 {

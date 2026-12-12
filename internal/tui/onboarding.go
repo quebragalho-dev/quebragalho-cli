@@ -377,8 +377,8 @@ func (m model) completeSetup() (tea.Model, tea.Cmd) {
 	updated, _ := m.exitSetupToChat()
 	m = updated.(model)
 	var warm tea.Cmd
-	if descriptor, ok := m.activeProviderDescriptor(); ok {
-		warm = m.modelPickerProviderDiscoveryCmd(descriptor, m.providerProfile)
+	if _, ok := m.activeProviderDescriptor(); ok {
+		warm = m.modelPickerProfileDiscoveryCmd(m.providerProfile, m.activeProfileKey())
 	}
 	return m, warm
 }

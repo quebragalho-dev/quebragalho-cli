@@ -6,6 +6,7 @@ import (
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 )
 
@@ -162,12 +163,17 @@ func TestProviderCatalogSnapshotsExposeStableDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshots) != 1 {
-		t.Fatalf("expected a single QG catalog descriptor, got %#v", snapshots)
+	if len(snapshots) != len(providercatalog.All()) {
+		t.Fatalf("expected one snapshot per catalog descriptor, got %#v", snapshots)
+	}
+	for _, snapshot := range snapshots[1:] {
+		if snapshot.Recommended {
+			t.Fatalf("expected only the QG provider recommended, got %#v", snapshot)
+		}
 	}
 	qg := snapshots[0]
 	if !qg.Recommended {
-		t.Fatalf("expected the QG provider recommended, got %#v", qg)
+		t.Fatalf("expected the QG provider recommended and listed first, got %#v", qg)
 	}
 	if qg.ID != "qg" ||
 		qg.Name != "Quebra Galho" ||
@@ -190,8 +196,8 @@ func TestProviderCatalogSnapshotsFilterByTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshots) != 1 {
-		t.Fatalf("expected the QG catalog descriptor, got %#v", snapshots)
+	if len(snapshots) == 0 || snapshots[0].ID != "qg" {
+		t.Fatalf("expected the QG catalog descriptor first, got %#v", snapshots)
 	}
 	for _, snapshot := range snapshots {
 		if snapshot.Transport != "openai-compatible" {

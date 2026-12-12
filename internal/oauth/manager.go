@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ type Manager struct {
 	env          map[string]string
 	now          func() time.Time
 	buffer       time.Duration
+	listen       listenFunc
 	refreshMu    sync.Mutex
 	refreshLocks map[string]*sync.Mutex
 }
@@ -63,7 +65,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 	return &Manager{
 		store: opts.Store, registry: registry, client: client,
-		env: env, now: now, buffer: buffer,
+		env: env, now: now, buffer: buffer, listen: net.Listen,
 	}, nil
 }
 
@@ -71,7 +73,7 @@ func (m *Manager) resolveEndpoints(ctx context.Context, cfg Config) (Config, err
 	if trimmed(cfg.IssuerURL) == "" {
 		return cfg, nil
 	}
-	if cfg.AuthorizationEndpoint != "" && cfg.TokenEndpoint != "" && cfg.DeviceAuthorizationEndpoint != "" {
+	if cfg.AuthorizationEndpoint != "" && cfg.TokenEndpoint != "" {
 		return cfg, nil
 	}
 	if meta, err := m.discover(ctx, cfg.IssuerURL); err == nil {
@@ -115,28 +117,54 @@ func (m *Manager) GetFresh(ctx context.Context, key string) (string, error) {
 }
 
 func (m *Manager) GetFreshFor(ctx context.Context, key, baseURL string) (string, error) {
-	token, err := m.loadToken(key)
+	token, err := m.loadBoundToken(key, baseURL)
 	if err != nil {
 		return "", err
 	}
+	return m.freshAccess(ctx, key, token)
+}
+
+func (m *Manager) RefreshFor(ctx context.Context, key, baseURL string) (string, error) {
+	token, err := m.loadBoundToken(key, baseURL)
+	if err != nil {
+		return "", err
+	}
+	return m.refreshAndSave(ctx, key, token)
+}
+
+func (m *Manager) BoundResolver(key, baseURL string) func(ctx context.Context, forceRefresh bool) (header string, value string, ok bool, err error) {
+	return func(ctx context.Context, forceRefresh bool) (string, string, bool, error) {
+		access := m.GetFreshFor
+		if forceRefresh {
+			access = m.RefreshFor
+		}
+		token, err := access(ctx, key, baseURL)
+		if err != nil {
+			return "", "", false, err
+		}
+		return "Authorization", "Bearer " + token, true, nil
+	}
+}
+
+func (m *Manager) loadBoundToken(key, baseURL string) (Token, error) {
+	token, err := m.loadToken(key)
+	if err != nil {
+		return Token{}, err
+	}
 	if token.Binding == nil || trimmed(token.Binding.BaseURL) == "" {
-		return "", fmt.Errorf("%w for %q", ErrNoBinding, key)
+		return Token{}, fmt.Errorf("%w for %q", ErrNoBinding, key)
 	}
 	if !token.Binding.Allows(baseURL) {
-		return "", &BindingMismatchError{Bound: token.Binding.BaseURL}
+		return Token{}, &BindingMismatchError{Bound: token.Binding.BaseURL}
 	}
-	return m.freshAccess(ctx, key, token)
+	return token, nil
 }
 
 func (m *Manager) freshAccess(ctx context.Context, key string, token Token) (string, error) {
 	if !token.NeedsRefresh(m.now(), m.buffer) {
 		return token.AccessToken, nil
 	}
-	cfg, err := m.resolveConfigForToken(ctx, key, token)
-	if err != nil {
-		return "", err
-	}
-	return m.refreshAndSave(ctx, key, cfg, token)
+	return m.refreshAndSave(ctx, key, token)
 }
 
 func (m *Manager) Handle401(ctx context.Context, key string) (string, error) {
@@ -144,28 +172,65 @@ func (m *Manager) Handle401(ctx context.Context, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cfg, err := m.resolveConfigForToken(ctx, key, token)
-	if err != nil {
-		return "", err
-	}
-	return m.refreshAndSave(ctx, key, cfg, token)
+	return m.refreshAndSave(ctx, key, token)
 }
 
-func (m *Manager) refreshAndSave(ctx context.Context, key string, cfg Config, current Token) (string, error) {
+func (m *Manager) refreshAndSave(ctx context.Context, key string, current Token) (string, error) {
 	lock := m.keyLock(key)
 	lock.Lock()
 	defer lock.Unlock()
-	if reloaded, err := m.loadToken(key); err == nil && reloaded.AccessToken != current.AccessToken {
-		return reloaded.AccessToken, nil
-	}
-	refreshed, err := Refresh(ctx, m.client, cfg, current, m.now)
+	unlock, err := m.store.lockRefresh(ctx)
 	if err != nil {
 		return "", err
 	}
-	if err := m.store.Save(key, refreshed); err != nil {
+	defer unlock()
+	stored, err := m.loadToken(key)
+	if err != nil {
 		return "", err
 	}
-	return refreshed.AccessToken, nil
+	if !sameGrant(stored, current) {
+		if err := keepsBinding(key, current, stored); err != nil {
+			return "", err
+		}
+		if !stored.NeedsRefresh(m.now(), m.buffer) {
+			return stored.AccessToken, nil
+		}
+	}
+	cfg, err := m.resolveConfigForToken(ctx, key, stored)
+	if err != nil {
+		return "", err
+	}
+	refreshed, err := Refresh(ctx, m.client, cfg, stored, m.now)
+	if err != nil {
+		return "", err
+	}
+	saved, err := m.store.swap(key, stored, refreshed)
+	if err != nil {
+		return "", err
+	}
+	if !sameGrant(saved, refreshed) {
+		if err := keepsBinding(key, current, saved); err != nil {
+			return "", err
+		}
+	}
+	return saved.AccessToken, nil
+}
+
+func sameGrant(a, b Token) bool {
+	return a.AccessToken == b.AccessToken && a.RefreshToken == b.RefreshToken
+}
+
+func keepsBinding(key string, current, stored Token) error {
+	if current.Binding == nil || trimmed(current.Binding.BaseURL) == "" {
+		return nil
+	}
+	if stored.Binding == nil || trimmed(stored.Binding.BaseURL) == "" {
+		return fmt.Errorf("%w for %q", ErrNoBinding, key)
+	}
+	if !stored.Binding.Allows(current.Binding.BaseURL) {
+		return &BindingMismatchError{Bound: stored.Binding.BaseURL}
+	}
+	return nil
 }
 
 func (m *Manager) keyLock(key string) *sync.Mutex {

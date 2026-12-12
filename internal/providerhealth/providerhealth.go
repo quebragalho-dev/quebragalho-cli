@@ -45,12 +45,13 @@ const (
 const defaultTimeout = 5 * time.Second
 
 type Options struct {
-	Profile      config.ProviderProfile
-	Connectivity bool
-	HTTPClient   *http.Client
-	Resolver     Resolver
-	Timeout      time.Duration
-	UserAgent    string
+	Profile       config.ProviderProfile
+	Connectivity  bool
+	HTTPClient    *http.Client
+	Resolver      Resolver
+	Timeout       time.Duration
+	UserAgent     string
+	OAuthResolver providerio.TokenResolver
 }
 
 type Resolver interface {
@@ -206,21 +207,61 @@ func Probe(ctx context.Context, options Options) Result {
 		"providerKind": metadata.ProviderKind,
 	}, profile))
 
-	if credentialRequired(profile, metadata.ProviderKind) && !hasCredential(profile) {
+	oauthConfigured := false
+	if options.OAuthResolver != nil {
+		var resolveErr error
+		profile, oauthConfigured, resolveErr = profileWithOAuthCredential(ctx, profile, options.OAuthResolver, false)
+		if resolveErr != nil {
+			result.add(check("provider.auth", "Provider auth", StatusFail, CategoryAuth, "Provider OAuth credential could not be resolved: "+resolveErr.Error(), map[string]any{
+				"oauthLogin": true,
+			}, profile))
+			return result.finalize()
+		}
+	}
+	if credentialRequired(profile, metadata.ProviderKind) && !hasCredential(profile) && !oauthConfigured {
 		result.add(check("provider.auth", "Provider auth", StatusFail, CategoryAuth, fmt.Sprintf("Provider %s requires API credentials.", providerName(profile)), credentialDetails(profile), profile))
 		return result.finalize()
 	}
-	if hasCredential(profile) {
+	switch {
+	case oauthConfigured:
+		result.add(check("provider.auth", "Provider auth", StatusPass, CategoryAuth, fmt.Sprintf("Provider %s has OAuth credentials configured.", providerName(profile)), map[string]any{
+			"oauthLogin": true,
+		}, profile))
+	case hasCredential(profile):
 		result.add(check("provider.auth", "Provider auth", StatusPass, CategoryAuth, fmt.Sprintf("Provider %s has credentials configured.", providerName(profile)), credentialDetails(profile), profile))
-	} else {
+	default:
 		result.add(check("provider.auth", "Provider auth", StatusPass, CategoryAuth, fmt.Sprintf("Provider %s does not require API credentials.", providerName(profile)), credentialDetails(profile), profile))
 	}
 
 	if !options.Connectivity {
 		return result.finalize()
 	}
+	if subscriptionKind(metadata.ProviderKind) {
+		result.add(check("provider.connectivity", "Provider connectivity", StatusPass, CategoryConnectivity, fmt.Sprintf("Provider %s account login resolved; the subscription endpoint is not probed.", providerName(profile)), map[string]any{
+			"oauthLogin": true,
+		}, profile))
+		return result.finalize()
+	}
 	result.add(connectivityCheck(ctx, profile, metadata.ProviderKind, options))
 	return result.finalize()
+}
+
+func subscriptionKind(kind config.ProviderKind) bool {
+	return kind == config.ProviderKindOpenAICodex || kind == config.ProviderKindGoogleCodeAssist
+}
+
+func profileWithOAuthCredential(ctx context.Context, profile config.ProviderProfile, resolver providerio.TokenResolver, forceRefresh bool) (config.ProviderProfile, bool, error) {
+	header, value, ok, err := resolver(ctx, forceRefresh)
+	if err != nil || !ok {
+		return profile, false, err
+	}
+	if strings.TrimSpace(header) == "" {
+		header = "Authorization"
+	}
+	profile.AuthHeader = header
+	profile.AuthScheme = ""
+	profile.AuthHeaderValue = value
+	return profile, true, nil
 }
 
 func (result *Result) add(check Check) {
@@ -284,6 +325,26 @@ func connectivityCheck(ctx context.Context, profile config.ProviderProfile, kind
 	response, err := client.Do(request)
 	if err != nil {
 		return classifyTransportError(err, profile)
+	}
+	if response.StatusCode == http.StatusUnauthorized && options.OAuthResolver != nil {
+		_ = response.Body.Close()
+		refreshed, ok, refreshErr := profileWithOAuthCredential(requestCtx, profile, options.OAuthResolver, true)
+		if refreshErr != nil {
+			return check("provider.connectivity", "Provider connectivity", StatusFail, CategoryAuth, "Provider OAuth credential refresh failed: "+refreshErr.Error(), map[string]any{
+				"statusCode": http.StatusUnauthorized,
+			}, profile)
+		}
+		if ok {
+			profile = refreshed
+		}
+		request, _, err = healthRequest(requestCtx, profile, kind, options)
+		if err != nil {
+			return check("provider.connectivity", "Provider connectivity", StatusFail, CategoryConfig, err.Error(), nil, profile)
+		}
+		response, err = client.Do(request)
+		if err != nil {
+			return classifyTransportError(err, profile)
+		}
 	}
 	defer func(body io.ReadCloser) {
 		_ = body.Close()
@@ -729,7 +790,7 @@ func credentialRequired(profile config.ProviderProfile, providerKind config.Prov
 		}
 	}
 	switch providerKind {
-	case config.ProviderKindOpenAI, config.ProviderKindAnthropic, config.ProviderKindGoogle:
+	case config.ProviderKindOpenAI, config.ProviderKindAnthropic, config.ProviderKindGoogle, config.ProviderKindOpenAICodex, config.ProviderKindGoogleCodeAssist:
 		return true
 	default:
 		return false

@@ -89,6 +89,9 @@ func (m model) configAutoCompactValue() string {
 }
 
 func (m model) configAPIKeyValue() string {
+	if m.providerProfile.UsesOAuth() {
+		return "conta (OAuth)"
+	}
 	set := strings.TrimSpace(m.providerProfile.APIKey) != "" || m.providerProfile.APIKeyStored
 	return apiKeyState(set)
 }

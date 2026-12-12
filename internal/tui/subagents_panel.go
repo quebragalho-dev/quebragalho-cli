@@ -275,7 +275,7 @@ func subagentTickCmd() tea.Cmd {
 }
 
 func (m model) subagentsCompactHit(msg tea.MouseMsg) bool {
-	if m.height <= 0 || m.setup.visible || m.mcpAddWizard != nil || m.mcpManager != nil ||
+	if m.height <= 0 || m.setup.visible || m.mcpAddWizard != nil || m.mcpManager != nil || m.providerPanel != nil ||
 		m.picker != nil || m.renamePrompt != nil || m.terminalAttach != nil || m.suggestionsActive() {
 		return false
 	}

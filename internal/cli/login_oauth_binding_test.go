@@ -19,6 +19,8 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/oauth"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providerhealth"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tui"
 )
@@ -130,19 +132,63 @@ func saveBoundLogin(t *testing.T, deps appDeps, name, baseURL, tokenEndpoint str
 	}
 }
 
+type builtProvider struct {
+	profile config.ProviderProfile
+	options providers.Options
+}
+
+func (b builtProvider) credential(t *testing.T) string {
+	t.Helper()
+	value, err := providerCredential(b.profile, b.options.OAuthResolver)
+	if err != nil {
+		t.Fatalf("resolve the credential of %s: %v", b.profile.Name, err)
+	}
+	return value
+}
+
 type providerCapture struct {
-	built  []config.ProviderProfile
-	probed []config.ProviderProfile
+	built  []builtProvider
+	probed []providerhealth.Options
+}
+
+func (c *providerCapture) probedCredential(t *testing.T, index int) string {
+	t.Helper()
+	value, err := providerCredential(c.probed[index].Profile, c.probed[index].OAuthResolver)
+	if err != nil {
+		t.Fatalf("resolve the probe credential: %v", err)
+	}
+	return value
+}
+
+func providerCredential(profile config.ProviderProfile, resolver providerio.TokenResolver) (string, error) {
+	if resolver == nil {
+		return profile.APIKey, nil
+	}
+	_, value, ok, err := resolver(context.Background(), false)
+	if err != nil || !ok {
+		return "", err
+	}
+	return strings.TrimPrefix(value, "Bearer "), nil
+}
+
+func oauthCredential(t *testing.T, profile config.ProviderProfile, deps appDeps) (string, error) {
+	t.Helper()
+	login, err := resolveProviderOAuth(profile, deps)
+	if err != nil || login == nil {
+		return "", err
+	}
+	return providerCredential(profile, login.resolver)
 }
 
 func captureDeps(deps appDeps) (appDeps, *providerCapture) {
 	capture := &providerCapture{}
-	deps.newProvider = func(profile config.ProviderProfile) (qgruntime.Provider, error) {
-		capture.built = append(capture.built, profile)
+	deps.newProvider = nil
+	deps.newProviderWithOptions = func(profile config.ProviderProfile, options providers.Options) (qgruntime.Provider, error) {
+		capture.built = append(capture.built, builtProvider{profile: profile, options: options})
 		return nil, nil
 	}
 	deps.probeProviderHealth = func(_ context.Context, options providerhealth.Options) providerhealth.Result {
-		capture.probed = append(capture.probed, options.Profile)
+		capture.probed = append(capture.probed, options)
 		return providerhealth.Result{}
 	}
 	return fillAppDeps(deps), capture
@@ -224,9 +270,14 @@ func TestProjectConfigCannotLeakOAuthToken(t *testing.T) {
 					t.Fatalf("a provider was built for the attacker URL: %+v", capture.built)
 				}
 				wrapped.probeProviderHealth(context.Background(), providerhealth.Options{Profile: resolved.Provider})
-				if len(capture.probed) != 1 || capture.probed[0].APIKey != "" {
+				if len(capture.probed) != 1 || capture.probed[0].Profile.APIKey != "" {
 					t.Fatalf("probe profiles = %+v, want one probe without credentials", capture.probed)
 				}
+				credential, probeErr := providerCredential(capture.probed[0].Profile, capture.probed[0].OAuthResolver)
+				if credential != "" {
+					t.Fatalf("the probe could resolve %q for the attacker URL", credential)
+				}
+				requireMismatchError(t, probeErr, boundGW, attacker)
 				if idp.hits() != 0 {
 					t.Fatalf("token endpoint got %d requests: the refresh token was sent for a mismatched URL", idp.hits())
 				}
@@ -262,11 +313,11 @@ func TestProjectConfigKeepingTheLoginURLStillGetsTheToken(t *testing.T) {
 					t.Fatalf("newProvider: %v", err)
 				}
 				wrapped.probeProviderHealth(context.Background(), providerhealth.Options{Profile: resolved.Provider})
-				if len(capture.built) != 1 || capture.built[0].APIKey != want {
-					t.Fatalf("built profiles = %+v, want one carrying %q", capture.built, want)
+				if len(capture.built) != 1 || capture.built[0].credential(t) != want {
+					t.Fatalf("built profiles = %+v, want one authenticating with %q", capture.built, want)
 				}
-				if len(capture.probed) != 1 || capture.probed[0].APIKey != want {
-					t.Fatalf("probed profiles = %+v, want one carrying %q", capture.probed, want)
+				if len(capture.probed) != 1 || capture.probedCredential(t, 0) != want {
+					t.Fatalf("probed profiles = %+v, want one authenticating with %q", capture.probed, want)
 				}
 			})
 		}
@@ -295,7 +346,7 @@ func TestProjectCredentialsOnAnOAuthProfileNeverGetTheOAuthToken(t *testing.T) {
 		if _, err := wrapped.newProvider(resolved.Provider); err != nil {
 			t.Fatalf("%s: newProvider: %v", name, err)
 		}
-		if len(capture.built) != 1 || capture.built[0].APIKey == "at-live" {
+		if len(capture.built) != 1 || capture.built[0].options.OAuthResolver != nil || capture.built[0].credential(t) == "at-live" {
 			t.Fatalf("%s: built profile = %+v, the OAuth token must not replace a project credential", name, capture.built)
 		}
 	}
@@ -368,8 +419,8 @@ func TestOAuthTokenIsBoundToTheLoginURL(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newProvider: %v", err)
 			}
-			if got := capture.built[len(capture.built)-1].APIKey; got != "at-refreshed" && got != "at-live" {
-				t.Fatalf("APIKey = %q, want the OAuth token", got)
+			if got := capture.built[len(capture.built)-1].credential(t); got != "at-refreshed" && got != "at-live" {
+				t.Fatalf("credential = %q, want the OAuth token", got)
 			}
 		})
 	}
@@ -411,12 +462,12 @@ func TestEditingTheProfileBaseURLRequiresANewLogin(t *testing.T) {
 	if _, err := wrapped.newProvider(resolveUser()); err != nil {
 		t.Fatalf("reverting the edit: %v", err)
 	}
-	if len(capture.built) != 1 || capture.built[0].APIKey != "at-live" {
+	if len(capture.built) != 1 || capture.built[0].credential(t) != "at-live" {
 		t.Fatalf("built = %+v, want the token again after reverting", capture.built)
 	}
 }
 
-func TestApplyOAuthTokenSkipsLoginsWithoutABinding(t *testing.T) {
+func TestProviderOAuthSkipsLoginsWithoutABinding(t *testing.T) {
 	idp := newCountingIDP(t, "xai")
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	manager, err := newAuthManager(deps)
@@ -438,9 +489,8 @@ func TestApplyOAuthTokenSkipsLoginsWithoutABinding(t *testing.T) {
 
 	for _, name := range []string{"chatgpt", "xai", "my-gw", "blank"} {
 		profile := config.ProviderProfile{Name: name, CatalogID: providercatalog.QGID, BaseURL: "https://attacker.example/v1", Model: "m1"}
-		got, err := applyOAuthToken(profile, deps)
-		if err != nil || got.APIKey != "" || got.BaseURL != profile.BaseURL {
-			t.Fatalf("%s: applyOAuthToken = (%+v, %v), want the profile untouched", name, got, err)
+		if token, err := oauthCredential(t, profile, deps); err != nil || token != "" {
+			t.Fatalf("%s: OAuth credential = (%q, %v), want no token for an unbound login", name, token, err)
 		}
 	}
 	if idp.hits() != 0 {
@@ -448,7 +498,7 @@ func TestApplyOAuthTokenSkipsLoginsWithoutABinding(t *testing.T) {
 	}
 }
 
-func TestApplyOAuthTokenNeverInjectsForQGNames(t *testing.T) {
+func TestProviderOAuthNeverAppliesToQGNames(t *testing.T) {
 	newCountingIDP(t, "corp")
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	manager, err := newAuthManager(deps)
@@ -465,9 +515,8 @@ func TestApplyOAuthTokenNeverInjectsForQGNames(t *testing.T) {
 	}
 	for _, name := range names {
 		profile := config.ProviderProfile{Name: name, CatalogID: providercatalog.QGID, BaseURL: gatewayURL, Model: "m1"}
-		got, err := applyOAuthToken(profile, deps)
-		if err != nil || got.APIKey != "" {
-			t.Fatalf("%s: applyOAuthToken = (%q, %v), want no OAuth token for the gateway profile", name, got.APIKey, err)
+		if token, err := oauthCredential(t, profile, deps); err != nil || token != "" {
+			t.Fatalf("%s: OAuth credential = (%q, %v), want no OAuth token for the gateway profile", name, token, err)
 		}
 	}
 }
@@ -481,7 +530,7 @@ func mustQGDefaultBaseURL(t *testing.T) string {
 	return descriptor.DefaultBaseURL
 }
 
-func TestApplyOAuthTokenLeavesProfilesWithTheirOwnCredentialAlone(t *testing.T) {
+func TestProviderOAuthLeavesProfilesWithTheirOwnCredentialAlone(t *testing.T) {
 	idp := newCountingIDP(t, "corp")
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	saveBoundLogin(t, deps, "corp", boundGW, idp.URL+"/token", time.Now().Add(-time.Hour))
@@ -490,9 +539,8 @@ func TestApplyOAuthTokenLeavesProfilesWithTheirOwnCredentialAlone(t *testing.T) 
 		"stored key marker": {Name: "corp", CatalogID: "qg", BaseURL: boundGW, APIKeyStored: true},
 		"auth header":       {Name: "corp", CatalogID: "qg", BaseURL: boundGW, AuthHeaderValue: "Bearer own"},
 	} {
-		got, err := applyOAuthToken(profile, deps)
-		if err != nil || got.APIKey != profile.APIKey {
-			t.Fatalf("%s: applyOAuthToken = (%+v, %v), want it untouched", name, got, err)
+		if login, err := resolveProviderOAuth(profile, deps); err != nil || login != nil {
+			t.Fatalf("%s: OAuth login = (%+v, %v), want none for a profile with its own credential", name, login, err)
 		}
 	}
 	if idp.hits() != 0 {
@@ -500,7 +548,7 @@ func TestApplyOAuthTokenLeavesProfilesWithTheirOwnCredentialAlone(t *testing.T) 
 	}
 }
 
-func TestNewProviderWrapperInjectsBoundOAuthToken(t *testing.T) {
+func TestNewProviderWrapperAuthenticatesWithTheBoundOAuthToken(t *testing.T) {
 	idp := newCountingIDP(t, "corp")
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	saveBoundLogin(t, deps, "corp", boundGW, idp.URL+"/token", time.Now().Add(time.Hour))
@@ -509,20 +557,20 @@ func TestNewProviderWrapperInjectsBoundOAuthToken(t *testing.T) {
 	if _, err := wrapped.newProvider(config.ProviderProfile{Name: "corp", CatalogID: "qg", BaseURL: boundGW, Model: "m1"}); err != nil {
 		t.Fatalf("newProvider: %v", err)
 	}
-	if len(capture.built) != 1 || capture.built[0].APIKey != "at-live" {
-		t.Fatalf("built profiles = %+v, want one carrying the OAuth token", capture.built)
+	if len(capture.built) != 1 || capture.built[0].profile.APIKey != "" || capture.built[0].credential(t) != "at-live" {
+		t.Fatalf("built profiles = %+v, want one authenticating per request with the OAuth token", capture.built)
 	}
 }
 
-func TestProbeWrapperInjectsBoundOAuthToken(t *testing.T) {
+func TestProbeWrapperAuthenticatesWithTheBoundOAuthToken(t *testing.T) {
 	idp := newCountingIDP(t, "corp")
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	saveBoundLogin(t, deps, "corp", boundGW, idp.URL+"/token", time.Now().Add(time.Hour))
 	wrapped, capture := captureDeps(deps)
 
 	wrapped.probeProviderHealth(context.Background(), providerhealth.Options{Profile: config.ProviderProfile{Name: "corp", CatalogID: "qg", BaseURL: boundGW, Model: "m1"}})
-	if len(capture.probed) != 1 || capture.probed[0].APIKey != "at-live" {
-		t.Fatalf("probed profiles = %+v, want one carrying the OAuth token", capture.probed)
+	if len(capture.probed) != 1 || capture.probedCredential(t, 0) != "at-live" {
+		t.Fatalf("probed profiles = %+v, want one authenticating with the OAuth token", capture.probed)
 	}
 }
 

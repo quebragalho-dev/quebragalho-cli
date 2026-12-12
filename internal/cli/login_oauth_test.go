@@ -177,7 +177,7 @@ func TestLoginOAuthArgValidation(t *testing.T) {
 	}
 }
 
-func TestApplyOAuthTokenInjectsFreshTokenForKeylessProfile(t *testing.T) {
+func TestProviderOAuthResolvesFreshTokenForKeylessProfile(t *testing.T) {
 	oauthTestEnv(t)
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	deps.now = time.Now
@@ -189,13 +189,13 @@ func TestApplyOAuthTokenInjectsFreshTokenForKeylessProfile(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	got, err := applyOAuthToken(config.ProviderProfile{Name: "my-gw", CatalogID: "qg", BaseURL: "https://gw.example.com/v1"}, deps)
-	if err != nil || got.APIKey != "at-live" {
-		t.Fatalf("applyOAuthToken = (%q, %v), want at-live", got.APIKey, err)
+	token, err := oauthCredential(t, config.ProviderProfile{Name: "my-gw", CatalogID: "qg", BaseURL: "https://gw.example.com/v1"}, deps)
+	if err != nil || token != "at-live" {
+		t.Fatalf("OAuth credential = (%q, %v), want at-live", token, err)
 	}
 }
 
-func TestApplyOAuthTokenLeavesOtherProfilesAlone(t *testing.T) {
+func TestProviderOAuthLeavesOtherProfilesAlone(t *testing.T) {
 	oauthTestEnv(t)
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	deps.now = time.Now
@@ -208,16 +208,16 @@ func TestApplyOAuthTokenLeavesOtherProfilesAlone(t *testing.T) {
 	}
 
 	withKey := config.ProviderProfile{Name: "my-gw", CatalogID: "qg", APIKey: "explicit"}
-	if got, err := applyOAuthToken(withKey, deps); err != nil || got.APIKey != "explicit" {
-		t.Fatalf("a profile with its own key = (%q, %v), want it untouched", got.APIKey, err)
+	if login, err := resolveProviderOAuth(withKey, deps); err != nil || login != nil {
+		t.Fatalf("a profile with its own key = (%+v, %v), want no OAuth login", login, err)
 	}
 	noLogin := config.ProviderProfile{Name: "never-logged-in", CatalogID: "qg"}
-	if got, err := applyOAuthToken(noLogin, deps); err != nil || got.APIKey != "" {
-		t.Fatalf("a profile without a login = (%q, %v), want it untouched", got.APIKey, err)
+	if login, err := resolveProviderOAuth(noLogin, deps); err != nil || login != nil {
+		t.Fatalf("a profile without a login = (%+v, %v), want no OAuth login", login, err)
 	}
 }
 
-func TestApplyOAuthTokenExpiredWithFailedRefreshAsksForRelogin(t *testing.T) {
+func TestProviderOAuthExpiredWithFailedRefreshAsksForRelogin(t *testing.T) {
 	idp := oauthTestEnv(t)
 	idp.Close()
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
@@ -230,12 +230,12 @@ func TestApplyOAuthTokenExpiredWithFailedRefreshAsksForRelogin(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	got, err := applyOAuthToken(config.ProviderProfile{Name: "my-gw", CatalogID: "qg", BaseURL: "https://gw.example.com/v1"}, deps)
+	token, err := oauthCredential(t, config.ProviderProfile{Name: "my-gw", CatalogID: "qg", BaseURL: "https://gw.example.com/v1"}, deps)
 	if err == nil || !strings.Contains(err.Error(), "qg login --oauth my-gw") {
 		t.Fatalf("err = %v, want a relogin hint", err)
 	}
-	if got.APIKey != "" || strings.Contains(err.Error(), "at-old") {
-		t.Fatalf("expired token leaked (key=%q, err=%v)", got.APIKey, err)
+	if token != "" || strings.Contains(err.Error(), "at-old") {
+		t.Fatalf("expired token leaked (token=%q, err=%v)", token, err)
 	}
 }
 

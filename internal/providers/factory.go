@@ -8,6 +8,9 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/anthropic"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/codeassist"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/gemini"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/openai"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
@@ -17,6 +20,8 @@ type Options struct {
 	UserAgent     string
 	HTTPClient    *http.Client
 	ModelRegistry *modelregistry.Registry
+	OAuthResolver providerio.TokenResolver
+	OAuthAccount  string
 }
 
 const QGConversationIDHeader = "X-QG-Conversation-ID"
@@ -26,24 +31,85 @@ func New(profile config.ProviderProfile, options Options) (qgruntime.Provider, e
 	if err != nil {
 		return nil, err
 	}
-	if resolved.providerKind != config.ProviderKindOpenAI && resolved.providerKind != config.ProviderKindOpenAICompatible {
-		return nil, fmt.Errorf("qg: single provider only supports %q (got %q)", config.ProviderKindOpenAICompatible, resolved.providerKind)
+	switch resolved.providerKind {
+	case config.ProviderKindOpenAI, config.ProviderKindOpenAICompatible:
+		return openai.New(openai.Options{
+			APIKey:                profile.APIKey,
+			BaseURL:               resolved.baseURL,
+			Model:                 resolved.apiModel,
+			AuthHeader:            profile.AuthHeader,
+			AuthScheme:            profile.AuthScheme,
+			AuthHeaderValue:       profile.AuthHeaderValue,
+			CustomHeaders:         providerio.CopyHeaders(profile.CustomHeaders),
+			MaxTokens:             resolved.maxOutputTokens,
+			HTTPClient:            options.HTTPClient,
+			UserAgent:             options.UserAgent,
+			ParseThinkTags:        parseThinkTagsForProfile(profile, resolved),
+			DisablePromptCacheKey: resolved.providerKind == config.ProviderKindOpenAICompatible && !isQGEndpoint(resolved.baseURL),
+			SessionHeader:         conversationHeader(resolved.baseURL),
+			OAuthResolver:         options.OAuthResolver,
+			AuthHint:              resolved.authHint(),
+		})
+	case config.ProviderKindAnthropic, config.ProviderKindAnthropicCompat:
+		return anthropic.New(anthropic.Options{
+			APIKey:          profile.APIKey,
+			BaseURL:         resolved.baseURL,
+			Model:           resolved.apiModel,
+			AuthHeader:      profile.AuthHeader,
+			AuthScheme:      profile.AuthScheme,
+			AuthHeaderValue: profile.AuthHeaderValue,
+			CustomHeaders:   providerio.CopyHeaders(profile.CustomHeaders),
+			MaxTokens:       resolved.maxOutputTokens,
+			HTTPClient:      options.HTTPClient,
+			UserAgent:       options.UserAgent,
+			OAuthResolver:   options.OAuthResolver,
+			SessionHeader:   conversationHeader(resolved.baseURL),
+			AuthHint:        resolved.authHint(),
+		})
+	case config.ProviderKindGoogle:
+		return gemini.New(gemini.Options{
+			APIKey:          profile.APIKey,
+			BaseURL:         resolved.baseURL,
+			Model:           resolved.apiModel,
+			AuthHeader:      profile.AuthHeader,
+			AuthScheme:      profile.AuthScheme,
+			AuthHeaderValue: profile.AuthHeaderValue,
+			CustomHeaders:   providerio.CopyHeaders(profile.CustomHeaders),
+			MaxTokens:       resolved.maxOutputTokens,
+			HTTPClient:      options.HTTPClient,
+			UserAgent:       options.UserAgent,
+			OAuthResolver:   options.OAuthResolver,
+			AuthHint:        resolved.authHint(),
+		})
+	case config.ProviderKindOpenAICodex:
+		return openai.NewCodexProvider(openai.CodexOptions{
+			Options: openai.Options{
+				APIKey:          profile.APIKey,
+				BaseURL:         resolved.baseURL,
+				Model:           resolved.apiModel,
+				AuthHeader:      profile.AuthHeader,
+				AuthScheme:      profile.AuthScheme,
+				AuthHeaderValue: profile.AuthHeaderValue,
+				CustomHeaders:   providerio.CopyHeaders(profile.CustomHeaders),
+				HTTPClient:      options.HTTPClient,
+				UserAgent:       options.UserAgent,
+				OAuthResolver:   options.OAuthResolver,
+			},
+			AccountID: options.OAuthAccount,
+		})
+	case config.ProviderKindGoogleCodeAssist:
+		return codeassist.New(codeassist.Options{
+			BaseURL:       resolved.baseURL,
+			Model:         resolved.apiModel,
+			MaxTokens:     resolved.maxOutputTokens,
+			CustomHeaders: providerio.CopyHeaders(profile.CustomHeaders),
+			HTTPClient:    options.HTTPClient,
+			UserAgent:     options.UserAgent,
+			OAuthResolver: options.OAuthResolver,
+		})
+	default:
+		return nil, fmt.Errorf("unsupported provider kind %q", resolved.providerKind)
 	}
-	return openai.New(openai.Options{
-		APIKey:                profile.APIKey,
-		BaseURL:               resolved.baseURL,
-		Model:                 resolved.apiModel,
-		AuthHeader:            profile.AuthHeader,
-		AuthScheme:            profile.AuthScheme,
-		AuthHeaderValue:       profile.AuthHeaderValue,
-		CustomHeaders:         providerio.CopyHeaders(profile.CustomHeaders),
-		MaxTokens:             resolved.maxOutputTokens,
-		HTTPClient:            options.HTTPClient,
-		UserAgent:             options.UserAgent,
-		ParseThinkTags:        parseThinkTagsForProfile(profile, resolved),
-		DisablePromptCacheKey: resolved.providerKind == config.ProviderKindOpenAICompatible && !isQGEndpoint(resolved.baseURL),
-		SessionHeader:         conversationHeader(resolved.baseURL),
-	})
 }
 
 func isQGEndpoint(baseURL string) bool {
@@ -69,6 +135,9 @@ func resolveCapabilities(profile config.ProviderProfile, options Options) (qgrun
 	caps := qgruntime.ProviderCapabilities{
 		Model:           resolved.apiModel,
 		MaxOutputTokens: resolved.maxOutputTokens,
+	}
+	if !resolved.qg {
+		return caps, nil
 	}
 	registry, err := defaultRegistry(options.ModelRegistry)
 	if err != nil {
@@ -126,6 +195,14 @@ type resolvedProfile struct {
 	apiModel        string
 	baseURL         string
 	maxOutputTokens int
+	qg              bool
+}
+
+func (resolved resolvedProfile) authHint() string {
+	if resolved.qg {
+		return ""
+	}
+	return providerio.APIKeyAuthHint
 }
 
 type RuntimeMetadata struct {
@@ -149,44 +226,64 @@ func resolveProfile(profile config.ProviderProfile, options Options) (resolvedPr
 	if model == "" {
 		return resolvedProfile{}, fmt.Errorf("provider %s requires model", profile.Name)
 	}
+	descriptor, hasDescriptor := providercatalog.Get(profile.CatalogID)
+	var oauthMethod *providercatalog.OAuthMethod
+	if hasDescriptor && profile.UsesOAuth() {
+		oauthMethod = descriptor.OAuth
+	}
+
 	providerKind, explicitProvider := explicitProviderKind(profile)
-	registry, err := defaultRegistry(options.ModelRegistry)
-	if err != nil {
-		return resolvedProfile{}, err
+	if !explicitProvider {
+		switch {
+		case oauthMethod != nil:
+			providerKind = config.ProviderKindForTransport(oauthMethod.Transport)
+		case hasDescriptor:
+			providerKind = config.ProviderKindForTransport(descriptor.Transport)
+		}
+		explicitProvider = providerKind != ""
 	}
 
 	baseURL := strings.TrimSpace(profile.BaseURL)
-	if baseURL == "" {
-		if descriptor, ok := providercatalog.Get(profile.CatalogID); ok {
-			baseURL = strings.TrimSpace(descriptor.DefaultBaseURL)
-		}
+	if baseURL == "" && oauthMethod != nil {
+		baseURL = strings.TrimSpace(oauthMethod.BaseURL)
+	}
+	if baseURL == "" && hasDescriptor {
+		baseURL = strings.TrimSpace(descriptor.DefaultBaseURL)
 	}
 	if baseURL == "" {
-		baseURL = config.QGBaseURL
+		baseURL = defaultBaseURL(providerKind)
 	}
 
-	if entry, ok := registry.Get(model); ok {
-		modelProvider := configKind(entry.Provider)
-		if !explicitProvider {
-			providerKind = modelProvider
+	qg := (hasDescriptor && descriptor.ID == providercatalog.QGID) || isQGEndpoint(baseURL)
+	if qg {
+		registry, err := defaultRegistry(options.ModelRegistry)
+		if err != nil {
+			return resolvedProfile{}, err
 		}
-		if providerKind == config.ProviderKindOpenAICompatible {
-			if !entry.AllowsProvider(modelregistry.ProviderOpenAICompatible) {
-				return resolvedProfile{}, fmt.Errorf("qg model %s belongs to %s, not %s", entry.ID, entry.Provider, modelregistry.ProviderOpenAICompatible)
+		if entry, ok := registry.Get(model); ok {
+			modelProvider := configKind(entry.Provider)
+			if !explicitProvider {
+				providerKind = modelProvider
 			}
-		} else if providerKind == config.ProviderKindAnthropicCompat {
-			if !entry.AllowsProvider(modelregistry.ProviderAnthropic) {
+			if providerKind == config.ProviderKindOpenAICompatible {
+				if !entry.AllowsProvider(modelregistry.ProviderOpenAICompatible) {
+					return resolvedProfile{}, fmt.Errorf("qg model %s belongs to %s, not %s", entry.ID, entry.Provider, modelregistry.ProviderOpenAICompatible)
+				}
+			} else if providerKind == config.ProviderKindAnthropicCompat {
+				if !entry.AllowsProvider(modelregistry.ProviderAnthropic) {
+					return resolvedProfile{}, fmt.Errorf("qg model %s belongs to %s, not %s", entry.ID, entry.Provider, providerKind)
+				}
+			} else if providerKind != modelProvider {
 				return resolvedProfile{}, fmt.Errorf("qg model %s belongs to %s, not %s", entry.ID, entry.Provider, providerKind)
 			}
-		} else if providerKind != modelProvider {
-			return resolvedProfile{}, fmt.Errorf("qg model %s belongs to %s, not %s", entry.ID, entry.Provider, providerKind)
+			return resolvedProfile{
+				providerKind:    providerKind,
+				apiModel:        entry.APIModel,
+				baseURL:         baseURL,
+				maxOutputTokens: entry.ContextLimits.MaxOutputTokens,
+				qg:              true,
+			}, nil
 		}
-		return resolvedProfile{
-			providerKind:    providerKind,
-			apiModel:        entry.APIModel,
-			baseURL:         baseURL,
-			maxOutputTokens: entry.ContextLimits.MaxOutputTokens,
-		}, nil
 	}
 
 	if providerKind == "" {
@@ -196,7 +293,25 @@ func resolveProfile(profile config.ProviderProfile, options Options) (resolvedPr
 		providerKind: providerKind,
 		apiModel:     model,
 		baseURL:      baseURL,
+		qg:           qg,
 	}, nil
+}
+
+func defaultBaseURL(kind config.ProviderKind) string {
+	switch kind {
+	case config.ProviderKindOpenAI:
+		return config.OpenAIBaseURL
+	case config.ProviderKindAnthropic, config.ProviderKindAnthropicCompat:
+		return config.AnthropicBaseURL
+	case config.ProviderKindGoogle:
+		return config.GoogleBaseURL
+	case config.ProviderKindOpenAICodex:
+		return providercatalog.ChatGPTCodexBaseURL
+	case config.ProviderKindGoogleCodeAssist:
+		return providercatalog.GoogleCodeAssistBaseURL
+	default:
+		return config.QGBaseURL
+	}
 }
 
 func explicitProviderKind(profile config.ProviderProfile) (config.ProviderKind, bool) {

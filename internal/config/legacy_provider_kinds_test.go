@@ -142,7 +142,7 @@ func TestLegacyOpenAIKindWithCustomBaseURLPromotesToCompat(t *testing.T) {
 }
 
 func TestLegacyEmptyTransportKindDefault(t *testing.T) {
-	if got := providerKindForCatalogTransport(""); got != "" {
-		t.Fatalf("providerKindForCatalogTransport(\"\") = %q, want empty", got)
+	if got := ProviderKindForTransport(""); got != "" {
+		t.Fatalf("ProviderKindForTransport(\"\") = %q, want empty", got)
 	}
 }

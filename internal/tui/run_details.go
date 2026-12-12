@@ -12,7 +12,7 @@ func (m model) runDetailsAvailable() bool {
 func (m model) runDetailsAllowed() bool {
 	return m.altScreen && m.height > 0 && m.width >= runDetailsMinWidth && !m.subchat.active && !m.transcriptEmpty() &&
 		!m.setup.visible && m.mcpAddWizard == nil &&
-		m.mcpManager == nil && m.picker == nil && m.renamePrompt == nil && !m.suggestionsActive()
+		m.mcpManager == nil && m.picker == nil && m.providerPanel == nil && m.renamePrompt == nil && !m.suggestionsActive()
 }
 
 func (m model) runDetailsOverlay(width int) string {

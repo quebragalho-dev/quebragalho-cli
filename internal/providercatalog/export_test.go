@@ -20,12 +20,17 @@ func ListByTransport(transport Transport) []Descriptor {
 }
 
 func ValidAPIFormat(format APIFormat) bool {
-	return format == APIFormatOpenAIChatCompletions
+	switch format {
+	case APIFormatOpenAIChatCompletions, APIFormatOpenAIResponses, APIFormatAnthropicMessages, APIFormatGoogleGenerateContent:
+		return true
+	default:
+		return false
+	}
 }
 
 func ValidTransport(transport Transport) bool {
 	switch Transport(NormalizeID(string(transport))) {
-	case TransportOpenAI, TransportOpenAICompatible:
+	case TransportOpenAI, TransportOpenAICompatible, TransportAnthropic, TransportGoogle, TransportOpenAICodex, TransportGoogleCodeAssist:
 		return true
 	default:
 		return false

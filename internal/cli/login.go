@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/oauth"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/providercatalog"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providerconnect"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/redaction"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tui"
@@ -153,20 +153,7 @@ func runLoginOAuth(parsed loginArgs, stdout io.Writer, stderr io.Writer, deps ap
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	open := func(authURL string) error {
-		if _, err := fmt.Fprintf(stdout, "Autorize o acesso em:\n  %s\n\nAguardando aprovação…\n", authURL); err != nil {
-			return err
-		}
-		if !parsed.noBrowser && deps.openBrowser != nil {
-			openCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if err := deps.openBrowser(openCtx, authURL); err != nil {
-				_, _ = fmt.Fprintf(stderr, "não foi possível abrir o navegador (%v); abra o link acima manualmente\n", err)
-			}
-		}
-		return nil
-	}
-	token, err := manager.Login(ctx, parsed.oauth, open)
+	token, err := manager.Login(ctx, parsed.oauth, oauthLinkOpener(ctx, stdout, stderr, deps, parsed.noBrowser))
 	if err != nil {
 		msg := redaction.ErrorMessage(err, redaction.Options{})
 		return writeAppError(stderr, "Não foi possível concluir o login OAuth. Detalhe: "+msg, exitProvider)
@@ -196,33 +183,6 @@ func runLoginOAuth(parsed loginArgs, stdout io.Writer, stderr io.Writer, deps ap
 		return exitCrash
 	}
 	return exitSuccess
-}
-
-func applyOAuthToken(profile config.ProviderProfile, deps appDeps) (config.ProviderProfile, error) {
-	name := strings.TrimSpace(profile.Name)
-	if name == "" || isQGGatewayName(name) || len(profile.OAuthLoginCandidates()) == 0 || !oauthLoggedInProviders()[strings.ToLower(name)] {
-		return profile, nil
-	}
-	manager, err := newAuthManager(deps)
-	if err != nil {
-		return profile, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	login := strings.ToLower(name)
-	token, err := manager.GetFreshFor(ctx, oauth.ProviderKey(name), profile.BaseURL)
-	var mismatch *oauth.BindingMismatchError
-	switch {
-	case err == nil:
-		profile.APIKey = token
-		return profile, nil
-	case errors.Is(err, oauth.ErrNoBinding), errors.Is(err, oauth.ErrNoToken):
-		return profile, nil
-	case errors.As(err, &mismatch):
-		return profile, fmt.Errorf("o login OAuth de %q só vale para %q, mas o perfil aponta para %q; o token não foi enviado. Rode `qg login --oauth %s --base-url <url>` de novo, corrija o baseURL do perfil ou remova o login com `qg auth logout %s`", login, mismatch.Bound, profile.BaseURL, login, login)
-	default:
-		return profile, fmt.Errorf("o login OAuth de %s expirou ou não pôde ser renovado; rode `qg login --oauth %s --base-url <url>` de novo. Detalhe: %s", login, login, redaction.ErrorMessage(err, redaction.Options{}))
-	}
 }
 
 func dropProfileKey(configPath, name string) error {
@@ -437,22 +397,25 @@ func (a loginArgs) validateEndpoint() error {
 	if oauth.ValidateProviderName(a.name) != nil {
 		return execUsageError{fmt.Sprintf("invalid %s %q: use letters, digits, '.', '_' or '-' (max 64)", label, a.name)}
 	}
-	u, err := neturl.Parse(a.baseURL)
-	switch {
-	case err != nil:
-		return execUsageError{"invalid --base-url: not a valid URL (expected e.g. https://gateway.example.com/v1)"}
-	case u.User != nil:
-		return execUsageError{"--base-url must not embed credentials (user:password@); use the prompt or --api-key-stdin"}
-	case u.Hostname() == "":
-		return execUsageError{"--base-url needs a host, e.g. https://gateway.example.com/v1"}
-	case u.RawQuery != "" || u.Fragment != "":
-		return execUsageError{"--base-url must not contain a query string or fragment"}
-	case u.Scheme == "https":
-		return nil
-	case u.Scheme == "http" && baseURLIsLoopback(a.baseURL):
-		return nil
+	var problem *providerconnect.BaseURLError
+	if errors.As(providerconnect.ValidateBaseURL(a.baseURL), &problem) {
+		return execUsageError{loginBaseURLMessage(problem.Problem)}
+	}
+	return nil
+}
+
+func loginBaseURLMessage(problem providerconnect.BaseURLProblem) string {
+	switch problem {
+	case providerconnect.BaseURLMalformed:
+		return "invalid --base-url: not a valid URL (expected e.g. https://gateway.example.com/v1)"
+	case providerconnect.BaseURLCredentials:
+		return "--base-url must not embed credentials (user:password@); use the prompt or --api-key-stdin"
+	case providerconnect.BaseURLNoHost:
+		return "--base-url needs a host, e.g. https://gateway.example.com/v1"
+	case providerconnect.BaseURLQuery:
+		return "--base-url must not contain a query string or fragment"
 	default:
-		return execUsageError{"--base-url must use https (http is accepted only for localhost and private-network hosts)"}
+		return "--base-url must use https (http is accepted only for localhost and private-network hosts)"
 	}
 }
 
@@ -519,10 +482,12 @@ chave: o provedor OAuth <perfil> vem das variáveis QG_OAUTH_<PERFIL>_CLIENT_ID,
 _AUTHORIZE_URL e _TOKEN_URL (ou _ISSUER_URL), e opcionalmente _CLIENT_SECRET
 e _SCOPES; "-" e "." no nome viram "_". O token é validado em GET
 <url>/models, guardado criptografado junto com o client_id e a URL do token, e
-renovado ao abrir o provedor sem precisar das variáveis QG_OAUTH_*. O token só
-é usado na URL passada em --base-url (mude a URL e faça login de novo);
+renovado quando vence, a cada pedido, sem precisar das variáveis QG_OAUTH_*. O
+token só é usado na URL passada em --base-url (mude a URL e faça login de novo);
 `+"`qg auth logout <perfil>`"+` remove o login. Só o fluxo loopback é suportado;
---no-browser só imprime o link de autorização.
+--no-browser só imprime o link de autorização. Para entrar com a assinatura do
+ChatGPT ou com a conta Google, ou para conectar outros provedores com chave de
+API, use `+"`qg providers connect`"+` (veja `+"`qg providers --help`"+`).
 
 Precedência da chave em runtime: uma chave inline no perfil (ou uma chave
 passada só ao qg exec com --api-key-stdin) vale mais que QG_API_KEY (ou

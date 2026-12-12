@@ -11,6 +11,7 @@ import (
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/modelregistry"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providerconnect"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgcommands"
 )
@@ -71,6 +72,12 @@ func runProviders(args []string, stdout io.Writer, stderr io.Writer, deps appDep
 	if command == "add" {
 		return runProvidersAdd(args, stdout, stderr, deps)
 	}
+	if command == "connect" {
+		return runProvidersConnect(args, stdout, stderr, deps)
+	}
+	if command == "disconnect" {
+		return runProvidersDisconnect(args, stdout, stderr, deps)
+	}
 	if command == "check" {
 		return runProvidersCheck(args, stdout, stderr, deps)
 	}
@@ -127,15 +134,20 @@ func runProviders(args []string, stdout io.Writer, stderr io.Writer, deps appDep
 		return exitCode
 	}
 	summary := summarizeConfig(resolved)
-	providers := summary.Providers
+	statuses, err := newProviderConnector(deps).ProfileStatuses(resolved.Providers, resolved.ActiveProvider)
+	if err != nil {
+		return writeAppError(stderr, err.Error(), exitCrash)
+	}
+	providers := providerListEntries(summary.Providers, statuses)
 	if command == "current" {
-		providers = []providerSummary{}
-		for _, provider := range summary.Providers {
+		current := []providerListEntry{}
+		for _, provider := range providers {
 			if provider.Active {
-				providers = append(providers, provider)
+				current = append(current, provider)
 				break
 			}
 		}
+		providers = current
 	}
 	if options.json {
 		if command == "current" {
@@ -157,6 +169,31 @@ func runProviders(args []string, stdout io.Writer, stderr io.Writer, deps appDep
 		return exitCrash
 	}
 	return exitSuccess
+}
+
+type providerListEntry struct {
+	providerSummary
+	Method string `json:"method,omitempty"`
+	State  string `json:"state,omitempty"`
+	Detail string `json:"stateDetail,omitempty"`
+}
+
+func providerListEntries(providers []providerSummary, statuses []providerconnect.ProviderStatus) []providerListEntry {
+	byName := make(map[string]providerconnect.ProviderStatus, len(statuses))
+	for _, status := range statuses {
+		byName[strings.ToLower(status.Name)] = status
+	}
+	entries := make([]providerListEntry, 0, len(providers))
+	for _, provider := range providers {
+		entry := providerListEntry{providerSummary: provider}
+		if status, ok := byName[strings.ToLower(strings.TrimSpace(provider.Name))]; ok {
+			entry.Method = string(status.Method)
+			entry.State = string(status.State)
+			entry.Detail = status.Detail
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func runModels(args []string, stdout io.Writer, stderr io.Writer, deps appDeps) int {
@@ -329,7 +366,7 @@ func formatConfigSummary(summary configSummary) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatProviderSummaries(command string, providers []providerSummary) string {
+func formatProviderSummaries(command string, providers []providerListEntry) string {
 	title := "Providers"
 	if command == "current" {
 		title = "Provider"
@@ -347,16 +384,48 @@ func formatProviderSummaries(command string, providers []providerSummary) string
 				"model: "+displayCLIValue(provider.Model, "none"),
 				"api model: "+displayCLIValue(provider.APIModel, "unknown"),
 				"base url: "+displayCLIValue(provider.BaseURL, "default"),
-				"api key: "+providerCredentialState(provider),
+				"api key: "+providerCredentialState(provider.providerSummary),
 			)
+			if provider.Method != "" {
+				lines = append(lines, "login: "+providerMethodLabel(provider.Method), "estado: "+providerStateLabel(provider.State, provider.Detail))
+			}
 			if provider.Message != "" {
 				lines = append(lines, "status: "+provider.Status+" - "+provider.Message)
 			}
 			continue
 		}
-		lines = append(lines, "  "+formatProviderLine(provider))
+		line := "  " + formatProviderLine(provider.providerSummary)
+		if provider.Method != "" {
+			line += " | login: " + providerMethodLabel(provider.Method) + " | estado: " + providerStateLabel(provider.State, provider.Detail)
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func providerMethodLabel(method string) string {
+	if method == string(providerconnect.MethodOAuth) {
+		return "conta (OAuth)"
+	}
+	return "chave de API"
+}
+
+func providerStateLabel(state string, detail string) string {
+	label := state
+	switch providerconnect.State(state) {
+	case providerconnect.StateConnected:
+		label = "conectado"
+	case providerconnect.StateExpired:
+		label = "expirado"
+	case providerconnect.StateMissing:
+		label = "desconectado"
+	case providerconnect.StateBindingError:
+		label = "erro de vínculo"
+	}
+	if detail = strings.TrimSpace(detail); detail != "" {
+		label += " (" + detail + ")"
+	}
+	return label
 }
 
 func formatProviderLine(provider providerSummary) string {
@@ -607,6 +676,8 @@ func writeProvidersHelp(w io.Writer) error {
   qg providers current [flags]
   qg providers list [flags]
   qg providers catalog [flags]
+  qg providers connect <catalog-id> [flags]
+  qg providers disconnect <name> [--json]
   qg providers add <catalog-id> [flags]
   qg providers check [name] [flags]
   qg providers use <name> [flags]
@@ -617,7 +688,23 @@ func writeProvidersHelp(w io.Writer) error {
   qg providers models [name] [flags]
 
 Inspeciona perfis de provedor e descritores do catálogo sem imprimir
-segredos.
+segredos. List mostra, para cada perfil, o login (conta ou chave de API) e o
+estado (conectado, expirado, desconectado ou erro de vínculo).
+
+Connect conecta um provedor do catálogo e o deixa ativo; vários provedores
+ficam conectados ao mesmo tempo e você troca de modelo com /model. Com
+--oauth (ou quando o provedor só tem login com a conta, como chatgpt) o
+login usa a sua conta ou assinatura: antes, o qg mostra um aviso de risco
+(pode violar os termos do provedor e há risco de a conta ser bloqueada) e
+pede confirmação; sem terminal interativo, --accept-risk é obrigatório. O
+token fica criptografado e é renovado sozinho. Quando o provedor não tem
+login com a conta (Anthropic/Claude, xAI…), o qg explica o motivo e usa a
+chave de API. A chave é validada no provedor, nunca aparece na tela e só é
+guardada no cofre de credenciais: se o cofre não estiver disponível, nada é
+salvo.
+Disconnect apaga o login e a chave guardados do perfil; o perfil continua
+salvo e pode ser conectado de novo.
+
 Detect sonda runtimes locais em execução (Ollama, LM Studio) e mostra
 comandos de adoção mais os próximos passos por provedor.
 Models sonda o endpoint de listagem de modelos do provedor (ex.
@@ -629,6 +716,15 @@ Opções:
       --json                    Imprime o resumo em JSON
       --connectivity            Sonda o endpoint do provedor no providers check
       --transport <transport>   Filtra descritores do catálogo por transporte
+
+Opções do connect:
+      --oauth                   Entra com a conta/assinatura do provedor
+      --accept-risk             Aceita o aviso de risco do login com a conta
+      --no-browser              Só mostra o link de autorização
+      --api-key-stdin           Lê a chave de API da entrada padrão
+      --base-url <url>          URL do endpoint (provedor custom)
+      --name <name>             Nome do perfil (padrão: o id do catálogo)
+      --model <model>           Modelo padrão do perfil
 
 Opções do add:
       --name <name>             Nome do perfil de provedor salvo

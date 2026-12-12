@@ -68,6 +68,7 @@ type commandPicker struct {
 	panel          bool
 	resume         *commandPicker
 	effortModel    string
+	effortOwner    string
 	header         string
 	voiceFirstUse  bool
 	keepsFlagModel bool
@@ -207,15 +208,8 @@ func (m model) newModelPicker() *commandPicker {
 		recent = append(recent, m.modelPickerRecentItem(registry, pair.Provider, pair.Model))
 	}
 	catalog := []pickerItem{}
-	seenGroup := map[string]bool{}
-	for _, profile := range m.modelPickerProviders() {
-		descriptor, hasDescriptor := m.descriptorForProfile(profile)
-		group := modelPickerProviderGroup(profile, descriptor, hasDescriptor)
-		if seenGroup[group] {
-			continue
-		}
-		seenGroup[group] = true
-		catalog = append(catalog, m.savedProviderModelPickerItems(profile, activeProvider, activeModel)...)
+	for _, source := range m.modelPickerProviders() {
+		catalog = append(catalog, m.savedProviderModelPickerItems(source, activeModel)...)
 	}
 	if len(catalog) == 0 {
 		for _, entry := range registry.List(modelregistry.ListOptions{}) {
@@ -255,27 +249,102 @@ func (m model) newSkillPicker() *commandPicker {
 	return &commandPicker{kind: pickerSkill, title: "pick a skill · ⏎ fills /name — add your request", items: items, allItems: append([]pickerItem{}, items...), selected: 0}
 }
 
-func (m model) modelPickerProviders() []config.ProviderProfile {
-	if config.HasProviderProfile(m.providerProfile) {
-		return []config.ProviderProfile{m.providerProfile}
+type modelPickerSource struct {
+	profile config.ProviderProfile
+	key     string
+	group   string
+	active  bool
+}
+
+func (m model) modelPickerProviders() []modelPickerSource {
+	sources := []modelPickerSource{}
+	seen := map[string]bool{}
+	if config.HasProviderProfile(m.providerProfile) && !m.activeProviderDisconnected {
+		key := m.activeProfileKey()
+		seen[strings.ToLower(key)] = true
+		sources = append(sources, modelPickerSource{profile: m.providerProfile, key: key, active: true})
+	}
+	for _, profile := range m.savedProviders {
+		name := strings.TrimSpace(profile.Name)
+		if name == "" || seen[strings.ToLower(name)] {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
+		sources = append(sources, modelPickerSource{profile: profile, key: name})
+	}
+	counts := map[string]int{}
+	for index := range sources {
+		descriptor, hasDescriptor := m.descriptorForProfile(sources[index].profile)
+		sources[index].group = modelPickerProviderGroup(sources[index].profile, descriptor, hasDescriptor)
+		counts[strings.ToLower(sources[index].group)]++
+	}
+	for index := range sources {
+		name := strings.TrimSpace(sources[index].profile.Name)
+		if counts[strings.ToLower(sources[index].group)] > 1 && name != "" && !strings.EqualFold(name, sources[index].group) {
+			sources[index].group += " · " + name
+		}
+	}
+	return sources
+}
+
+func (m model) activeProfileKey() string {
+	return firstNonEmptyString(m.providerProfile.Name, m.providerName, m.providerProfile.CatalogID)
+}
+
+func (m model) isActiveProfileName(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	return strings.EqualFold(name, strings.TrimSpace(m.providerName)) || strings.EqualFold(name, strings.TrimSpace(m.providerProfile.Name))
+}
+
+func (m model) liveModelsForProfile(profile config.ProviderProfile, aliases ...string) []providermodeldiscovery.Model {
+	for _, key := range append([]string{profile.Name}, aliases...) {
+		if models := m.modelPickerLiveByProvider[strings.TrimSpace(key)]; strings.TrimSpace(key) != "" && len(models) > 0 {
+			return models
+		}
+	}
+	catalogID := strings.TrimSpace(profile.CatalogID)
+	if models := m.modelPickerLiveByProvider[catalogID]; catalogID != "" && len(models) > 0 && !genericProviderCatalogID(catalogID) {
+		return models
 	}
 	return nil
 }
 
-func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, activeProvider, activeModel string) []pickerItem {
-	providerName := strings.TrimSpace(profile.Name)
-	isActive := providerName != "" && strings.EqualFold(providerName, activeProvider)
+func (m model) secondaryModelPickerItems() []pickerItem {
+	activeModel := strings.TrimSpace(m.modelName)
+	items := []pickerItem{}
+	for _, source := range m.modelPickerProviders() {
+		if source.active {
+			continue
+		}
+		for _, item := range m.savedProviderModelPickerItems(source, activeModel) {
+			item.Favorite = m.favoriteModels[item.Value]
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func (m model) savedProviderModelPickerItems(source modelPickerSource, activeModel string) []pickerItem {
+	profile := source.profile
 	descriptor, hasDescriptor := m.descriptorForProfile(profile)
-	group := modelPickerProviderGroup(profile, descriptor, hasDescriptor)
+	group := source.group
+	live := m.liveModelsForProfile(profile, source.key)
 
 	var raw []pickerItem
 	switch {
-	case hasDescriptor && len(m.modelPickerLiveByProvider[descriptor.ID]) > 0:
-		for _, model := range m.modelPickerLiveByProvider[descriptor.ID] {
+	case len(live) > 0:
+		for _, model := range live {
 			if strings.TrimSpace(model.ID) == "" {
 				continue
 			}
 			raw = append(raw, discoveredModelPickerItem(descriptor, model, group))
+		}
+	case hasDescriptor && descriptor.OAuth != nil && profile.UsesOAuth():
+		for _, model := range providermodelcatalog.OAuthModels(descriptor) {
+			raw = append(raw, providerModelPickerItem(descriptor, model, group))
 		}
 	case hasDescriptor && descriptor.Local:
 	case hasDescriptor:
@@ -291,13 +360,14 @@ func (m model) savedProviderModelPickerItems(profile config.ProviderProfile, act
 		}
 	}
 
+	owner := strings.TrimSpace(profile.Name)
 	out := make([]pickerItem, 0, len(raw))
 	for _, item := range raw {
-		if isActive && item.Value == activeModel {
+		if source.active && item.Value == activeModel {
 			continue
 		}
 		item.Group = group
-		item.OwnerProvider = providerName
+		item.OwnerProvider = owner
 		out = append(out, item)
 	}
 	return out
@@ -309,6 +379,9 @@ func (m model) descriptorForProfile(profile config.ProviderProfile) (providercat
 	}
 	if descriptor, ok := providerDescriptorByBaseURL(profile.BaseURL); ok {
 		return descriptor, true
+	}
+	if strings.TrimSpace(profile.CatalogID) != "" || strings.TrimSpace(profile.BaseURL) != "" {
+		return providercatalog.Descriptor{}, false
 	}
 	for _, candidate := range []string{profile.Name, profile.Provider, string(profile.ProviderKind)} {
 		if descriptor, ok := providercatalog.Get(candidate); ok {
@@ -329,28 +402,31 @@ func modelPickerProviderGroup(profile config.ProviderProfile, descriptor provide
 }
 
 func (m model) openModelPicker() (model, tea.Cmd) {
-	picker := m.newModelPicker()
+	picker := m.currentModelPicker()
 	if picker == nil {
 		return m, nil
-	}
-	if m.providerProfile.CatalogID == "qg" && len(m.discoveredModelsForActiveProvider()) == 0 {
-		picker = &commandPicker{kind: pickerModel, title: "Escolher modelo", panel: true}
 	}
 	m.picker = picker
 	m.clearModelPickerLoadState()
 	return m, m.modelPickerDiscoveryCmds()
 }
 
+func (m model) currentModelPicker() *commandPicker {
+	picker := m.newModelPicker()
+	if picker == nil {
+		return nil
+	}
+	if m.providerProfile.CatalogID == "qg" && !m.activeProviderDisconnected && len(m.discoveredModelsForActiveProvider()) == 0 {
+		others := m.secondaryModelPickerItems()
+		return &commandPicker{kind: pickerModel, title: "Escolher modelo", items: others, allItems: append([]pickerItem{}, others...), panel: true}
+	}
+	return picker
+}
+
 func (m model) modelPickerDiscoveryCmds() tea.Cmd {
 	cmds := []tea.Cmd{}
-	seen := map[string]bool{}
-	for _, profile := range m.modelPickerProviders() {
-		descriptor, ok := m.descriptorForProfile(profile)
-		if !ok || seen[descriptor.ID] {
-			continue
-		}
-		seen[descriptor.ID] = true
-		if cmd := m.modelPickerProviderDiscoveryCmd(descriptor, profile); cmd != nil {
+	for _, source := range m.modelPickerProviders() {
+		if cmd := m.modelPickerProfileDiscoveryCmd(source.profile, source.key); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 	}
@@ -360,28 +436,44 @@ func (m model) modelPickerDiscoveryCmds() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m model) modelPickerProviderDiscoveryCmd(descriptor providercatalog.Descriptor, profile config.ProviderProfile) tea.Cmd {
-	authed := profile
-	if store, err := m.providerKeyStore(); err == nil {
-		authed = config.ApplyStoredAPIKey(authed, store)
+func (m model) activeProviderDiscoveryCmd() tea.Cmd {
+	if !config.HasProviderProfile(m.providerProfile) || len(m.discoveredModelsForActiveProvider()) > 0 {
+		return nil
 	}
-	key := strings.TrimSpace(authed.APIKey)
-	if key == "" && strings.TrimSpace(authed.APIKeyEnv) != "" {
-		key = strings.TrimSpace(os.Getenv(authed.APIKeyEnv))
+	return m.modelPickerProfileDiscoveryCmd(m.providerProfile, m.activeProfileKey())
+}
+
+func (m model) modelPickerProfileDiscoveryCmd(profile config.ProviderProfile, key string) tea.Cmd {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
 	}
 	discover := m.discoverProviderModels
+	discoveryProfile := profile
 	if discover == nil {
+		descriptor, ok := m.descriptorForProfile(profile)
+		if !ok {
+			return nil
+		}
+		authed := m.profileWithCredential(profile)
+		discoveryProfile = authed
+		if !authed.UsesOAuth() {
+			discoveryProfile = providerWizardDiscoveryProfile(descriptor, strings.TrimSpace(authed.APIKey), authed.BaseURL)
+		}
 		discoveryOptions := m.modelPickerDiscoveryOptions(authed)
 		discover = func(ctx context.Context, p config.ProviderProfile) ([]providermodeldiscovery.Model, error) {
 			return providermodeldiscovery.DiscoverCatalog(ctx, descriptor, p, discoveryOptions)
 		}
 	}
-	providerID := descriptor.ID
+	parent := m.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(m.ctx, 8*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		defer cancel()
-		models, err := discover(ctx, providerWizardDiscoveryProfile(descriptor, key, authed.BaseURL))
-		return modelPickerModelsDiscoveredMsg{providerID: providerID, models: models, err: err}
+		models, err := discover(ctx, discoveryProfile)
+		return modelPickerModelsDiscoveredMsg{profile: key, models: models, err: err}
 	}
 }
 
@@ -455,9 +547,11 @@ func (m model) assembleModelPickerItems(recent []pickerItem, catalog []pickerIte
 
 func (m model) recentModelPairsForPicker() []config.RecentModelEntry {
 	pairs := make([]config.RecentModelEntry, 0, len(m.recentModels)+1)
-	pairs = append(pairs, config.RecentModelEntry{Provider: m.providerName, Model: m.modelName})
+	if !m.activeProviderDisconnected {
+		pairs = append(pairs, config.RecentModelEntry{Provider: m.providerName, Model: m.modelName})
+	}
 	for _, pair := range m.recentModels {
-		if strings.EqualFold(strings.TrimSpace(pair.Provider), strings.TrimSpace(m.providerName)) {
+		if m.recentProviderConnected(pair.Provider) {
 			pairs = append(pairs, pair)
 		}
 	}
@@ -465,6 +559,19 @@ func (m model) recentModelPairsForPicker() []config.RecentModelEntry {
 		pairs[index] = m.canonicalRecentModelPair(pairs[index])
 	}
 	return config.NormalizeRecentModels(pairs)
+}
+
+func (m model) recentProviderConnected(provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if strings.EqualFold(provider, strings.TrimSpace(m.providerName)) {
+		return !m.activeProviderDisconnected
+	}
+	for _, profile := range m.savedProviders {
+		if strings.EqualFold(strings.TrimSpace(profile.Name), provider) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m model) canonicalRecentModelPair(pair config.RecentModelEntry) config.RecentModelEntry {
@@ -661,22 +768,27 @@ func normalizeProviderBaseURL(baseURL string) string {
 }
 
 func genericProviderCatalogID(id string) bool {
-	return strings.HasPrefix(strings.TrimSpace(id), "custom-")
+	if strings.TrimSpace(id) == "" {
+		return false
+	}
+	descriptor, ok := providercatalog.Get(id)
+	return ok && descriptor.CustomBaseURL
 }
 
 type modelPickerModelsDiscoveredMsg struct {
-	providerID string
-	models     []providermodeldiscovery.Model
-	err        error
+	profile string
+	models  []providermodeldiscovery.Model
+	err     error
 }
 
 func (m model) normalizeProfileForProvider(provider providercatalog.Descriptor) config.ProviderProfile {
 	profile := m.providerProfile
-	normalizeIdentity := profileMatchesProviderBaseURL(profile, provider) ||
+	canonicalEndpoint := strings.TrimSpace(profile.BaseURL) == "" || profileMatchesProviderBaseURL(profile, provider)
+	normalizeIdentity := canonicalEndpoint && (profileMatchesProviderBaseURL(profile, provider) ||
 		genericProviderCatalogID(profile.Name) ||
 		genericProviderCatalogID(profile.CatalogID) ||
 		strings.TrimSpace(profile.Name) == "" ||
-		strings.TrimSpace(profile.CatalogID) == ""
+		strings.TrimSpace(profile.CatalogID) == "")
 	if normalizeIdentity {
 		if strings.TrimSpace(profile.Name) == "" || genericProviderCatalogID(profile.Name) {
 			profile.Name = provider.ID
@@ -691,6 +803,9 @@ func (m model) normalizeProfileForProvider(provider providercatalog.Descriptor) 
 	}
 	if strings.TrimSpace(profile.APIFormat) == "" {
 		profile.APIFormat = providerWizardAPIFormat(provider)
+	}
+	if !canonicalEndpoint {
+		return profile
 	}
 	if len(provider.AuthEnvVars) > 0 && (strings.TrimSpace(profile.APIKeyEnv) == "" || normalizeIdentity) {
 		profile.APIKeyEnv = provider.AuthEnvVars[0]
@@ -715,22 +830,19 @@ func (m model) applyModelPickerModelsDiscovered(msg modelPickerModelsDiscoveredM
 	if m.modelPickerLiveByProvider == nil {
 		m.modelPickerLiveByProvider = map[string][]providermodeldiscovery.Model{}
 	}
-	m.modelPickerLiveByProvider[msg.providerID] = append([]providermodeldiscovery.Model{}, msg.models...)
+	m.modelPickerLiveByProvider[msg.profile] = append([]providermodeldiscovery.Model{}, msg.models...)
 	if m.picker != nil && m.picker.kind == pickerModel {
-		selectedValue := ""
+		selected, _ := m.picker.current()
 		query := m.picker.query
 		effort := m.picker.effort
 		searching := m.picker.searching
-		if item, ok := m.picker.current(); ok {
-			selectedValue = item.Value
-		}
-		m.picker = m.newModelPicker()
+		m.picker = m.rebuiltModelPicker()
 		if m.picker != nil {
 			m.picker.query = query
 			m.picker.effort = effort
 			m.picker.searching = searching
 			m.picker.applyQuery()
-			m.selectPickerValue(selectedValue)
+			m.selectPickerItem(selected)
 		}
 	}
 	return m
@@ -755,13 +867,22 @@ func (m model) toggleModelFavorite() model {
 	if err := m.persistFavoriteModels(); err != nil {
 		m.transcript = reduceTranscript(m.transcript, transcriptAction{kind: actionAppendError, text: "favorite save error: " + err.Error()})
 	}
-	selectedValue := item.Value
 	query := m.picker.query
-	m.picker = m.newModelPicker()
+	m.picker = m.rebuiltModelPicker()
+	if m.picker == nil {
+		return m
+	}
 	m.picker.query = query
 	m.picker.applyQuery()
-	m.selectPickerValue(selectedValue)
+	m.selectPickerItem(item)
 	return m
+}
+
+func (m model) rebuiltModelPicker() *commandPicker {
+	if m.picker != nil && m.picker.panel {
+		return m.currentModelPicker()
+	}
+	return m.newModelPicker()
 }
 
 func (m model) persistFavoriteModels() error {
@@ -836,6 +957,19 @@ func favoriteModelValues(favorites map[string]bool) []string {
 	}
 	sort.Strings(values)
 	return values
+}
+
+func (m *model) selectPickerItem(target pickerItem) {
+	if m.picker == nil || target.Value == "" {
+		return
+	}
+	for index, item := range m.picker.items {
+		if item.Value == target.Value && strings.EqualFold(item.OwnerProvider, target.OwnerProvider) {
+			m.picker.selected = index
+			return
+		}
+	}
+	m.selectPickerValue(target.Value)
 }
 
 func (m *model) selectPickerValue(value string) {

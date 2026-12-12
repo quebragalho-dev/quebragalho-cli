@@ -263,13 +263,13 @@ func TestDiscoverOpenAICompatibleModelsHandlesBaseURLWithoutVersion(t *testing.T
 	}
 }
 
-func TestDiscoverOpenAICompatibleModelsRejectsUnsupportedProviders(t *testing.T) {
+func TestDiscoverRejectsUnsupportedProviderKinds(t *testing.T) {
 	_, err := Discover(context.Background(), config.ProviderProfile{
-		Name:         "google",
-		ProviderKind: config.ProviderKindGoogle,
-		BaseURL:      "https://generativelanguage.googleapis.com",
+		Name:         "bedrock",
+		ProviderKind: "bedrock",
+		BaseURL:      "https://bedrock.example.com",
 	}, Options{})
-	if err == nil || !strings.Contains(err.Error(), "single provider") {
+	if err == nil || !strings.Contains(err.Error(), "does not expose model discovery") {
 		t.Fatalf("Discover error = %v, want unsupported provider message", err)
 	}
 }

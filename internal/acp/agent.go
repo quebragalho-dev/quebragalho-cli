@@ -621,8 +621,8 @@ func (a *Agent) resolveModelChoices(ctx context.Context, cwd string) (string, []
 		options = append(options, SessionConfigOptionValue{Value: id, Name: id, Description: description})
 	}
 	add(selected, "")
-	_, knownProvider := providercatalog.Get(resolved.Provider.CatalogID)
-	restrictModels := knownProvider
+	descriptor, knownProvider := providercatalog.Get(resolved.Provider.CatalogID)
+	restrictModels := knownProvider && descriptor.ID == providercatalog.QGID
 	if a.deps.DiscoverModels != nil {
 		discovered, discoverErr := a.deps.DiscoverModels(ctx, resolved.Provider)
 		if ctx.Err() != nil {

@@ -49,6 +49,8 @@ var completionRoot = completionNode{
 		{names: []string{"whoami"}},
 		{names: []string{"providers"}, children: []completionNode{
 			{names: []string{"current"}}, {names: []string{"list"}}, {names: []string{"catalog"}},
+			{names: []string{"connect"}, flags: []string{"--oauth", "--accept-risk", "--no-browser", "--api-key-stdin", "--base-url", "--name", "--model", "-h", "--help"}},
+			{names: []string{"disconnect"}, flags: []string{"--json", "-h", "--help"}},
 			{names: []string{"add"}}, {names: []string{"check"}}, {names: []string{"use"}},
 			{names: []string{"remove", "rm"}}, {names: []string{"rename"}}, {names: []string{"setup"}},
 			{names: []string{"detect"}}, {names: []string{"models"}},

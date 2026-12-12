@@ -91,22 +91,26 @@ func TestOAuthLoginDefaultStorageIsEncrypted(t *testing.T) {
 	}
 }
 
-func TestApplyOAuthTokenSkipsWhenTheStoreIsUnusable(t *testing.T) {
+func TestProviderOAuthSkipsWhenTheStoreIsUnusable(t *testing.T) {
 	deps, _ := loginTestDeps(t, strings.NewReader(""))
 	profile := config.ProviderProfile{Name: "ollama", CatalogID: "ollama", BaseURL: "http://127.0.0.1:11434/v1", Model: "m"}
 
 	t.Setenv("QG_OAUTH_TOKENS_PATH", filepath.Join(t.TempDir(), "oauth-tokens.json"))
 	t.Setenv("QG_OAUTH_STORAGE", "bogus")
-	if got, err := applyOAuthToken(profile, deps); err != nil || got.APIKey != "" {
-		t.Fatalf("invalid storage: applyOAuthToken = (%+v, %v), want the keyless profile untouched", got, err)
+	if login, err := resolveProviderOAuth(profile, deps); err != nil || login != nil {
+		t.Fatalf("invalid storage: OAuth login = (%+v, %v), want the keyless profile left alone", login, err)
 	}
 
 	t.Setenv("QG_OAUTH_STORAGE", "file")
 	if err := os.WriteFile(os.Getenv("QG_OAUTH_TOKENS_PATH"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := applyOAuthToken(profile, deps); err != nil || got.APIKey != "" {
-		t.Fatalf("corrupt store: applyOAuthToken = (%+v, %v), want the keyless profile untouched", got, err)
+	if login, err := resolveProviderOAuth(profile, deps); err != nil || login != nil {
+		t.Fatalf("corrupt store: OAuth login = (%+v, %v), want the keyless profile left alone", login, err)
+	}
+	account := config.ProviderProfile{Name: "chatgpt", CatalogID: "chatgpt", Model: "gpt-5.5", AuthMethod: config.AuthMethodOAuth}
+	if _, err := resolveProviderOAuth(account, deps); err == nil || !strings.Contains(err.Error(), "chatgpt") {
+		t.Fatalf("corrupt store with an account-login profile: err = %v, want a clear error instead of an unauthenticated provider", err)
 	}
 }
 

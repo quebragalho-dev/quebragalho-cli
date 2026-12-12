@@ -71,6 +71,9 @@ func CheckCommand(name string, connectivity bool) string {
 }
 
 func MissingCredentialAction(profile config.ProviderProfile) (Action, bool) {
+	if profile.UsesOAuth() {
+		return Action{}, false
+	}
 	advice := credentialAdviceForProfile(profile)
 	if !advice.requiresAuth || profile.HasConfiguredCredential() {
 		return Action{}, false

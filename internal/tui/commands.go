@@ -20,6 +20,7 @@ const (
 	commandAttach
 	commandSandboxSetup
 	commandProvider
+	commandConnect
 	commandModel
 	commandContext
 	commandUsage
@@ -312,6 +313,22 @@ var commandDefinitions = []commandDefinition{
 		kind:        commandEffort,
 	},
 	{
+		name:        "/connect",
+		aliases:     []string{"/login", "/conectar"},
+		usage:       "/connect",
+		group:       commandGroupModel,
+		description: "Conecta provedor (conta ou chave de API).",
+		kind:        commandConnect,
+	},
+	{
+		name:        "/providers",
+		aliases:     []string{"/provider"},
+		usage:       "/providers",
+		group:       commandGroupModel,
+		description: "Lista, troca e desconecta provedores.",
+		kind:        commandProvider,
+	},
+	{
 		name:        "/style",
 		usage:       "/style [list|balanced|concise|explanatory|review]",
 		group:       commandGroupSession,
@@ -448,9 +465,6 @@ func parseCommand(input string) parsedCommand {
 
 	if strings.HasPrefix(trimmed, "/") {
 		name, args := splitCommand(trimmed)
-		if name == "/provider" || name == "/providers" {
-			return parsedCommand{kind: commandProvider, name: name, text: args}
-		}
 		command, ok := resolveCommand(name)
 		if ok {
 			return parsedCommand{kind: command.kind, name: command.name, text: args}

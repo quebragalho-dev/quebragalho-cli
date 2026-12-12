@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quebragalho-dev/quebragalho-cli/internal/providers/providerio"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
 
@@ -141,13 +142,13 @@ type thinkTagSplitter struct {
 
 func (state *toolState) emitContent(ctx context.Context, events chan<- qgruntime.StreamEvent, content string) {
 	state.emitContentWith(content, func(event qgruntime.StreamEvent) {
-		sendEvent(ctx, events, event)
+		providerio.SendEvent(ctx, events, event)
 	})
 }
 
 func (state *toolState) flushContent(ctx context.Context, events chan<- qgruntime.StreamEvent) {
 	state.flushContentWith(func(event qgruntime.StreamEvent) {
-		sendEvent(ctx, events, event)
+		providerio.SendEvent(ctx, events, event)
 	})
 }
 
@@ -279,14 +280,14 @@ func (state *toolState) applyDelta(
 
 	if !call.started {
 		call.started = true
-		sendEvent(ctx, events, qgruntime.StreamEvent{
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 			Type:       qgruntime.StreamEventToolCallStart,
 			ToolCallID: call.id,
 			ToolName:   call.name,
 		})
 	}
 	if call.arguments != "" {
-		sendEvent(ctx, events, qgruntime.StreamEvent{
+		providerio.SendEvent(ctx, events, qgruntime.StreamEvent{
 			Type:              qgruntime.StreamEventToolCallDelta,
 			ToolCallID:        call.id,
 			ArgumentsFragment: call.arguments,
@@ -297,7 +298,7 @@ func (state *toolState) applyDelta(
 
 func (state *toolState) closeOpen(ctx context.Context, events chan<- qgruntime.StreamEvent) {
 	state.closeOpenWith(func(event qgruntime.StreamEvent) {
-		sendEvent(ctx, events, event)
+		providerio.SendEvent(ctx, events, event)
 	})
 }
 
