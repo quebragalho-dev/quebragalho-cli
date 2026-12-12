@@ -3,6 +3,17 @@
 O que mudou em cada versão do qg, contado em português simples para quem usa
 o CLI. A versão mais nova está no topo.
 
+## Não lançado
+
+### Novidades
+
+- Colar um texto grande no campo de mensagem mostra um item compacto, como `[texto colado: 1.200 linhas]` (ou `[texto colado: 5.000 caracteres]` para uma linha só), e o envio leva o texto inteiro. Backspace logo depois do item, ou Delete logo antes, remove a colagem toda. O item continua compacto ao voltar a mensagem com ↑ ou ao editar uma mensagem da fila.
+- O tamanho que conta como "grande" é configurável: `preferences.pasteCollapse.lines` e `preferences.pasteCollapse.chars` no `config.json`, ou as variáveis `QG_PASTE_COLLAPSE_LINES` e `QG_PASTE_COLLAPSE_CHARS`. Vale o que for atingido primeiro.
+
+### Mudanças
+
+- Por padrão, uma colagem só vira item compacto a partir de 10 linhas ou 1.000 caracteres (antes eram 3 linhas na largura da tela ou 220 caracteres); textos menores entram direto no campo.
+
 ## 0.0.27 — 2026-12-11
 
 ### Novidades

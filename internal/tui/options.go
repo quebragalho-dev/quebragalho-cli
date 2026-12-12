@@ -48,6 +48,7 @@ type Options struct {
 	LocalControl                config.LocalControlConfig
 	CompactionModel             string
 	AutoCompactLimit            int
+	PasteCollapse               config.PasteCollapse
 	StatusLine                  config.StatusLineConfig
 	StatusLineWarning           string
 	SandboxWarning              string

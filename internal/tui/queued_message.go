@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 )
@@ -162,10 +163,13 @@ func (m model) queueMessage(text string) model {
 }
 
 func (m model) returnTextsToComposer(text string) model {
+	previews := m.historyPastes[text]
 	if draft := m.composerValue(); strings.TrimSpace(draft) != "" {
+		draftPreviews := m.pastePreviewsFor(draft)
+		previews = append(append([]composerPastePreview(nil), previews...), shiftComposerPastePreviews(draftPreviews, utf8.RuneCountInString(text)+1)...)
 		text += "\n" + draft
 	}
-	m.setComposerState(composerState{text: text, cursor: len([]rune(text))})
+	m = m.restoreComposerText(text, previews)
 	m.recomputeSuggestions()
 	return m
 }

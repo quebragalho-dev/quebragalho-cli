@@ -7,8 +7,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/imageinput"
 )
+
+func threeLinePasteOptions() Options {
+	return Options{PasteCollapse: config.PasteCollapse{Lines: 3}}
+}
 
 func TestComposerInsertNewlineAtCursor(t *testing.T) {
 	state := composerState{text: "helloworld", cursor: 5}
@@ -185,12 +190,13 @@ func TestClipboardImageProbeSilentWithoutImage(t *testing.T) {
 }
 
 func TestPastedMultilineComposerContentRendersAsPreview(t *testing.T) {
-	paste := strings.Join([]string{
+	lines := []string{
 		"Create a book library dashboard page with the Bootstrap theme.",
 		"Include cards, search, filters, and progress bars.",
 		"Make the grid responsive across desktop and mobile.",
 		"Keep the sidebar readable.",
-	}, "\n")
+	}
+	paste := strings.Join(append(append(append([]string(nil), lines...), lines...), lines...), "\n")
 	m := newModel(context.Background(), Options{})
 
 	updated, _ := m.Update(testPaste(paste))
@@ -200,18 +206,16 @@ func TestPastedMultilineComposerContentRendersAsPreview(t *testing.T) {
 		t.Fatalf("composer value should preserve full paste = %q, want %q", got, paste)
 	}
 	view := plainRender(t, next.composerBox(96))
-	for _, want := range []string{"[Create a book library dashboard page", "4 linhas"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("composer preview missing %q in:\n%s", want, view)
-		}
+	if !strings.Contains(view, "[texto colado: 12 linhas]") {
+		t.Fatalf("composer preview missing the paste item in:\n%s", view)
 	}
 	if strings.Contains(view, "Include cards") || strings.Contains(view, "Keep the sidebar") {
 		t.Fatalf("composer preview should not render full pasted content:\n%s", view)
 	}
 }
 
-func TestPastedLongSingleLineComposerContentRendersWrappedLineCount(t *testing.T) {
-	paste := strings.TrimSpace(strings.Repeat("word ", 37))
+func TestPastedLongSingleLineComposerContentRendersCharCount(t *testing.T) {
+	paste := strings.Repeat("a", 1200)
 	m := newModel(context.Background(), Options{})
 	m.width = 44
 
@@ -222,21 +226,17 @@ func TestPastedLongSingleLineComposerContentRendersWrappedLineCount(t *testing.T
 		t.Fatalf("composer value should preserve full paste = %q, want %q", got, paste)
 	}
 	view := plainRender(t, next.composerBox(44))
-	for _, want := range []string{"[word word word", "5 linhas"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("composer preview missing %q in:\n%s", want, view)
-		}
+	if !strings.Contains(view, "[texto colado: 1.200 caracteres]") {
+		t.Fatalf("composer preview missing the character count in:\n%s", view)
 	}
-	for _, unwanted := range []string{"1 line", "chars"} {
-		if strings.Contains(view, unwanted) {
-			t.Fatalf("composer preview should use wrapped line count, found %q in:\n%s", unwanted, view)
-		}
+	if strings.Contains(view, "aaaaaaaaaa") {
+		t.Fatalf("composer preview should not render the pasted line:\n%s", view)
 	}
 }
 
 func TestBackspaceAfterPastedPreviewDeletesWholePaste(t *testing.T) {
 	paste := "first line\nsecond line\nthird line"
-	m := newModel(context.Background(), Options{})
+	m := newModel(context.Background(), threeLinePasteOptions())
 	updated, _ := m.Update(testPaste(paste))
 	next := updated.(model)
 
@@ -252,7 +252,7 @@ func TestBackspaceAfterPastedPreviewDeletesWholePaste(t *testing.T) {
 
 func TestAltBackspaceAfterPastedPreviewDoesNotLeakPaste(t *testing.T) {
 	paste := "first line\nsecond line\nthird line"
-	m := newModel(context.Background(), Options{})
+	m := newModel(context.Background(), threeLinePasteOptions())
 	m.input.SetValue("prefix ")
 	m.input.CursorEnd()
 
@@ -272,7 +272,7 @@ func TestAltBackspaceAfterPastedPreviewDoesNotLeakPaste(t *testing.T) {
 
 func TestBackspaceAfterTypedTextKeepsPastedPreviewCollapsed(t *testing.T) {
 	paste := "first line\nsecond line\nthird line"
-	m := newModel(context.Background(), Options{})
+	m := newModel(context.Background(), threeLinePasteOptions())
 
 	updated, _ := m.Update(testPaste(paste))
 	next := updated.(model)
@@ -285,10 +285,8 @@ func TestBackspaceAfterTypedTextKeepsPastedPreviewCollapsed(t *testing.T) {
 		t.Fatalf("composer value after deleting typed suffix = %q, want original paste", got)
 	}
 	view := plainRender(t, next.composerBox(96))
-	for _, want := range []string{"[first line", "3 linhas"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("composer preview missing %q after deleting typed suffix:\n%s", want, view)
-		}
+	if !strings.Contains(view, "[texto colado: 3 linhas]") {
+		t.Fatalf("composer preview missing the paste item after deleting typed suffix:\n%s", view)
 	}
 	if strings.Contains(view, "second line") || strings.Contains(view, "third line") {
 		t.Fatalf("backspace after typed suffix should keep paste collapsed:\n%s", view)
@@ -307,7 +305,7 @@ func TestPastingTwiceKeepsBothComposerPreviews(t *testing.T) {
 		"Log line three",
 		"Log line four",
 	}, "\n")
-	m := newModel(context.Background(), Options{})
+	m := newModel(context.Background(), threeLinePasteOptions())
 
 	updated, _ := m.Update(testPaste(firstPaste))
 	next := updated.(model)
@@ -320,7 +318,7 @@ func TestPastingTwiceKeepsBothComposerPreviews(t *testing.T) {
 		t.Fatalf("composer value should preserve both pastes = %q", got)
 	}
 	view := plainRender(t, next.composerBox(120))
-	for _, want := range []string{"[Create a dashboard.", "3 linhas", "[Log line one", "4 linhas, colagem 2"} {
+	for _, want := range []string{"[texto colado: 3 linhas]", "[texto colado #2: 4 linhas]"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("composer preview missing %q in:\n%s", want, view)
 		}

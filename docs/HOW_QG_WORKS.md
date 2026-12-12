@@ -163,6 +163,13 @@ with callbacks like `OnText`, `OnToolCall`, `OnToolResult`, `OnPermission`,
 `OnAskUser`, and `OnUsage`. Those callbacks convert runtime events into visible
 transcript rows and session events.
 
+A paste that reaches `preferences.pasteCollapse.lines` lines (default 10) or
+`preferences.pasteCollapse.chars` characters (default 1000) shows in the
+composer as a compact `[texto colado: N linhas]` item; the composer keeps the
+full text, so submit, queueing and history all carry it. Backspace right after
+the item (or Delete right before it) removes the whole paste. The transcript
+shows the sent message in full.
+
 ### Headless exec (`qg exec`)
 
 ```mermaid

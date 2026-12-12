@@ -253,6 +253,7 @@ func mergeConfig(dst *FileConfig, src FileConfig) {
 	if src.Preferences.AutoCompactLimit != 0 {
 		dst.Preferences.AutoCompactLimit = NormalizeAutoCompactLimit(src.Preferences.AutoCompactLimit)
 	}
+	dst.Preferences.PasteCollapse = dst.Preferences.PasteCollapse.merge(src.Preferences.PasteCollapse)
 	mergeLocalControlConfig(&dst.LocalControl, src.LocalControl)
 	mergeKeyBindings(&dst.KeyBindings, src.KeyBindings)
 	mergeSTTConfig(&dst.STT, src.STT)
@@ -543,6 +544,10 @@ func applyEnv(cfg *FileConfig, env map[string]string) {
 			cfg.maxTurnsSet = true
 		}
 	}
+	cfg.Preferences.PasteCollapse = cfg.Preferences.PasteCollapse.merge(PasteCollapse{
+		Lines: positiveEnvInt(env, PasteCollapseLinesEnv),
+		Chars: positiveEnvInt(env, PasteCollapseCharsEnv),
+	})
 
 	applyProviderEnv(cfg, ProviderKindOpenAI, envProfile{
 		Name:    string(ProviderKindOpenAI),

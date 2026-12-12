@@ -90,6 +90,7 @@ type PreferencesConfig struct {
 	Recaps           *bool              `json:"recaps,omitempty"`
 	CompactionModel  string             `json:"compactionModel,omitempty"`
 	AutoCompactLimit int                `json:"autoCompactLimit,omitempty"`
+	PasteCollapse    PasteCollapse      `json:"pasteCollapse,omitzero"`
 }
 
 type RecentModelEntry struct {

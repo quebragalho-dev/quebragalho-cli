@@ -423,6 +423,7 @@ func (b *tuiRuntimeBundle) run() int {
 		LocalControl:          b.resolved.LocalControl,
 		CompactionModel:       b.resolved.Preferences.CompactionModel,
 		AutoCompactLimit:      b.resolved.Preferences.AutoCompactLimit,
+		PasteCollapse:         b.resolved.Preferences.PasteCollapse,
 		StatusLine:            b.resolved.StatusLine,
 		StatusLineWarning: func() string {
 			var notes []string

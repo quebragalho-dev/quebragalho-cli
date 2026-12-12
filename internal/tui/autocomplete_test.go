@@ -629,7 +629,7 @@ func TestEnterOnFileSuggestionClosesFilePalette(t *testing.T) {
 func TestFileSuggestionCompletionKeepsPastePreviewCollapsed(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, root, "docs/guide.md")
-	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 20)
+	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 90)
 	m := newModel(context.Background(), Options{Cwd: root})
 	m.width = 44
 
@@ -653,7 +653,7 @@ func TestFileSuggestionCompletionKeepsPastePreviewCollapsed(t *testing.T) {
 		t.Fatalf("composer value after file completion = %q", got)
 	}
 	view := plainRender(t, m.composerBox(96))
-	for _, want := range []string{"[Create a book library dashboard page", "linhas", "@docs/guide.md"} {
+	for _, want := range []string{"[texto colado: ", "caracteres]", "@docs/guide.md"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("file completion view missing %q:\n%s", want, view)
 		}
@@ -666,7 +666,7 @@ func TestFileSuggestionCompletionKeepsPastePreviewCollapsed(t *testing.T) {
 func TestFileSuggestionDismissKeepsPastePreviewCollapsed(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, root, "docs/guide.md")
-	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 20)
+	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 90)
 	m := newModel(context.Background(), Options{Cwd: root})
 	m.width = 44
 
@@ -690,7 +690,7 @@ func TestFileSuggestionDismissKeepsPastePreviewCollapsed(t *testing.T) {
 		t.Fatal("file suggestion dismiss should close the file palette")
 	}
 	view := plainRender(t, m.composerBox(96))
-	for _, want := range []string{"[Create a book library dashboard page", "linhas"} {
+	for _, want := range []string{"[texto colado: ", "caracteres]"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("file dismiss view missing %q:\n%s", want, view)
 		}
@@ -703,7 +703,7 @@ func TestFileSuggestionDismissKeepsPastePreviewCollapsed(t *testing.T) {
 func TestBackspaceAfterCompletedFileSuggestionKeepsPastePreviewCollapsed(t *testing.T) {
 	root := t.TempDir()
 	mustWriteFile(t, root, "docs/guide.md")
-	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 20)
+	paste := "Create a book library dashboard page with the Bootstrap theme. " + strings.Repeat("SECRET_TAIL ", 90)
 	m := newModel(context.Background(), Options{Cwd: root})
 	m.width = 44
 
@@ -726,7 +726,7 @@ func TestBackspaceAfterCompletedFileSuggestionKeepsPastePreviewCollapsed(t *test
 		t.Fatalf("composer value after deleting completed file mention = %q", got)
 	}
 	view := plainRender(t, m.composerBox(96))
-	for _, want := range []string{"[Create a book library dashboard page", "linhas"} {
+	for _, want := range []string{"[texto colado: ", "caracteres]"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("backspace after file completion view missing %q:\n%s", want, view)
 		}

@@ -131,6 +131,7 @@ func (m model) handleBTWCommand(question string) (model, tea.Cmd) {
 	side.inputHistory = nil
 	side.historyIdx = 0
 	side.historyDraft = ""
+	side.historyPastes = nil
 	if question == "" {
 		side.pendingImages = nil
 		side.pendingImageLabels = nil
