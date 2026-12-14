@@ -260,8 +260,9 @@ func ModelSnapshotFromEntry(model modelregistry.ModelEntry) ModelSnapshot {
 	for _, capability := range model.Capabilities {
 		capabilities = append(capabilities, string(capability))
 	}
-	efforts := make([]string, 0, len(model.ReasoningEfforts))
-	for _, effort := range model.ReasoningEfforts {
+	offered := modelregistry.OfferedReasoningEfforts(model)
+	efforts := make([]string, 0, len(offered))
+	for _, effort := range offered {
 		efforts = append(efforts, string(effort))
 	}
 	return ModelSnapshot{

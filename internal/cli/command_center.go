@@ -522,6 +522,14 @@ func liveModelSnapshot(info qgaccount.ModelInfo) modelSummary {
 		Status:       string(modelregistry.ModelStatusActive),
 		Capabilities: liveSnapshotCapabilities(info.Capabilities),
 	}
+	for _, effort := range modelregistry.OfferedReasoningEfforts(modelregistry.ModelEntry{
+		ID:           info.ID,
+		APIModel:     info.ID,
+		Provider:     modelregistry.ProviderQG,
+		Capabilities: liveCapabilityKinds(snapshot.Capabilities),
+	}) {
+		snapshot.ReasoningEfforts = append(snapshot.ReasoningEfforts, string(effort))
+	}
 	if info.ContextLength != nil && *info.ContextLength > 0 {
 		snapshot.ContextWindow = int(*info.ContextLength)
 	}
@@ -550,6 +558,14 @@ func liveSnapshotCapabilities(caps qgaccount.ModelCapabilities) []string {
 		names = append(names, string(modelregistry.ModelCapabilityReasoning))
 	}
 	return names
+}
+
+func liveCapabilityKinds(names []string) modelregistry.ModelCapabilities {
+	kinds := make(modelregistry.ModelCapabilities, 0, len(names))
+	for _, name := range names {
+		kinds = append(kinds, modelregistry.ModelCapability(name))
+	}
+	return kinds
 }
 
 func qgLiveByIndex(models []qgaccount.ModelInfo) map[string]qgaccount.ModelInfo {

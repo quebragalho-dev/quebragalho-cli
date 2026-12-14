@@ -2,6 +2,7 @@ package modelregistry
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -54,6 +55,22 @@ func EffectiveReasoningEffort(model ModelEntry, requested ReasoningEffort) Reaso
 		return efforts[0]
 	}
 	return ReasoningEffortNone
+}
+
+// DefaultQGReasoningEfforts are the levels QG offers for a reasoning model
+// when neither the registry entry nor its name lists any.
+var DefaultQGReasoningEfforts = []ReasoningEffort{ReasoningEffortLow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax}
+
+// OfferedReasoningEfforts is the effort list a picker should show for model:
+// its own levels, then the name rule, then the QG default for reasoning models.
+func OfferedReasoningEfforts(model ModelEntry) []ReasoningEffort {
+	if efforts := effectiveReasoningEfforts(model); len(efforts) > 0 {
+		return append([]ReasoningEffort{}, efforts...)
+	}
+	if model.Provider == ProviderQG && slices.Contains(model.Capabilities, ModelCapabilityReasoning) {
+		return append([]ReasoningEffort{}, DefaultQGReasoningEfforts...)
+	}
+	return nil
 }
 
 func effectiveReasoningEfforts(model ModelEntry) []ReasoningEffort {
