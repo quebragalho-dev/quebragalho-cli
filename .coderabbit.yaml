@@ -33,6 +33,8 @@ reviews:
     enabled: true
     drafts: false
     auto_incremental_review: true
+    # Pausa as revisões automáticas depois de 2 pushes revisados; retome com `@coderabbitai review`.
+    auto_pause_after_reviewed_commits: 2
     # No plano open source o limite de reviews por hora é baixo: não gasta com bots e releases.
     ignore_usernames:
       - dependabot[bot]
@@ -76,6 +78,11 @@ reviews:
       instructions: |
         Código que lida com credenciais e chaves. Verifique: segredos nunca em logs, mensagens de erro, traces ou arquivos sem permissão restrita;
         redaction aplicada antes de qualquer saída; comparação de tokens em tempo constante quando aplicável; fallback inseguro para arquivo em claro.
+    - path: "internal/{update,providerconnect,acpclient,providers/acpagent}/**"
+      instructions: |
+        Código que baixa e troca o binário do qg ou que roda programas externos (clientes oficiais via ACP).
+        Verifique: o comando executado vem só de dados embutidos (nunca de config, ambiente ou resposta do agente),
+        downloads validados (HTTPS, checksum/assinatura), troca do binário atômica e segura no Windows, e processos filhos sempre encerrados.
     - path: "internal/tui/**"
       instructions: |
         Interface de terminal. Verifique estados de carregamento/erro, atalhos de teclado que conflitam entre terminais/SOs,
@@ -114,9 +121,9 @@ reviews:
       mode: "off"
 
   tools:
+    # golangci-lint já roda no CI; aqui só repetiria os mesmos avisos.
     golangci-lint:
-      enabled: true
-      config_file: .golangci.yml
+      enabled: false
     gitleaks:
       enabled: true
     shellcheck:
@@ -125,8 +132,9 @@ reviews:
       enabled: true
     zizmor:
       enabled: true
+    # Só aponta estilo de Markdown, que pedimos para não comentar.
     markdownlint:
-      enabled: true
+      enabled: false
     # LanguageTool gera muitos falsos positivos em texto misto pt-BR/inglês técnico.
     languagetool:
       enabled: false
