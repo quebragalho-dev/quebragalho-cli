@@ -33,7 +33,8 @@ reviews:
     enabled: true
     drafts: false
     auto_incremental_review: true
-    # Pausa as revisões automáticas depois de 2 pushes revisados; retome com `@coderabbitai review`.
+    # Pausa as revisões automáticas depois de 2 pushes revisados: `@coderabbitai resume` retoma,
+    # `@coderabbitai review` pede uma revisão avulsa sem tirar a pausa.
     auto_pause_after_reviewed_commits: 2
     # No plano open source o limite de reviews por hora é baixo: não gasta com bots e releases.
     ignore_usernames:
