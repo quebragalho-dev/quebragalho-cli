@@ -1,6 +1,6 @@
 name: Feature request
 description: Request a feature or behavior change in QG
-labels: ["enhancement"]
+labels: ["type: feature", "status: needs triage"]
 body:
   - type: textarea
     id: problem

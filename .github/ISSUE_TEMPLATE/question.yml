@@ -1,6 +1,6 @@
 name: Question or setup help
 description: Ask a question or get help setting up QG
-labels: ["question"]
+labels: ["type: question", "status: needs triage"]
 body:
   - type: markdown
     attributes:
