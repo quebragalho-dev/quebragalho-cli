@@ -1,0 +1,146 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Configuração do CodeRabbit para o quebragalho-cli.
+# Referência: https://docs.coderabbit.ai/reference/configuration
+
+language: pt-BR
+tone_instructions: >-
+  Escreva sempre em português do Brasil, de forma direta e cordial. Aponte o problema, o
+  impacto e a correção sugerida. Comunidade aberta: explique o porquê para quem está
+  chegando agora.
+
+reviews:
+  # "chill" mantém o foco em bugs e riscos reais e evita comentários de estilo.
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  # Coloca o resumo no comentário do CodeRabbit em vez de editar a descrição do PR.
+  high_level_summary_in_walkthrough: true
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: true
+  auto_apply_labels: false
+  suggested_reviewers: true
+  poem: false
+  in_progress_fortune: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    # No plano open source o limite de reviews por hora é baixo: não gasta com bots e releases.
+    ignore_usernames:
+      - dependabot[bot]
+      - renovate[bot]
+    ignore_title_keywords:
+      - WIP
+      - "[skip review]"
+      - chore(release)
+
+  path_filters:
+    - "!**/testdata/**"
+    - "!go.sum"
+    - "!package-lock.json"
+    - "!**/package-lock.json"
+
+  path_instructions:
+    - path: "**/*.go"
+      instructions: |
+        Projeto Go que roda em Linux, macOS e Windows. Priorize:
+        - Erros: nunca ignorar erro retornado; embrulhar com contexto (`fmt.Errorf("...: %w", err)`) e não vazar segredos na mensagem.
+        - Concorrência: a suíte roda com `-race`. Procure data races, goroutines sem condição de saída, canais que podem travar, uso de `context.Context` sem cancelamento e `sync` mal usado.
+        - Portabilidade: caminhos com `filepath`, quebras de linha, permissões de arquivo e comportamento de processos/sinais que mudam no Windows.
+        - Recursos: arquivos, processos filhos, conexões e timers sempre fechados/parados (inclusive em caminhos de erro).
+        - Escopo: o PR deve tratar de um assunto só (ver CONTRIBUTING.md). Sinalize refactors ou mudanças paralelas sem relação com o título.
+        Não comente formatação: `gofmt`, `go vet` e `golangci-lint` já cobrem isso no CI.
+    - path: "**/*_test.go"
+      instructions: |
+        Verifique se os testes provam o comportamento novo (e falhariam sem a mudança).
+        Evite `time.Sleep` para sincronizar, dependência de ordem entre testes, rede real e estado global sem limpeza.
+        Prefira testes de tabela e `t.TempDir()`/`t.Cleanup()`. Testes precisam passar com `-race` nos três sistemas.
+    - path: "internal/{sandbox,pathjail,privatedir,workspacetrust,permissionjudge,execution}/**"
+      instructions: |
+        Código de isolamento e permissões: trate como crítico para segurança.
+        Procure escapes de caminho (symlinks, `..`, caminhos absolutos, TOCTOU), execução de comandos sem a checagem de permissão,
+        falhas que liberam acesso em vez de negar (deve falhar fechado) e diferenças de comportamento entre Linux, macOS e Windows.
+    - path: "cmd/{qg-linux-sandbox,qg-seccomp,qg-windows-sandbox-setup,qg-windows-command-runner}/**"
+      instructions: |
+        Binários do sandbox. Qualquer afrouxamento de regra (seccomp, namespaces, ACLs, tokens do Windows) precisa ser justificado no PR.
+        Falhas devem negar acesso por padrão.
+    - path: "internal/{credstore,keyring,secrets,securefile,oauth,redaction,qgaccount}/**"
+      instructions: |
+        Código que lida com credenciais e chaves. Verifique: segredos nunca em logs, mensagens de erro, traces ou arquivos sem permissão restrita;
+        redaction aplicada antes de qualquer saída; comparação de tokens em tempo constante quando aplicável; fallback inseguro para arquivo em claro.
+    - path: "internal/tui/**"
+      instructions: |
+        Interface de terminal. Verifique estados de carregamento/erro, atalhos de teclado que conflitam entre terminais/SOs,
+        textos visíveis claros e consistentes, e se o PR com mudança visual traz print ou vídeo (pedido no CONTRIBUTING.md).
+    - path: "sdk/typescript/**"
+      instructions: |
+        SDK público em TypeScript. Atenção a mudanças incompatíveis na API exportada, tipos `any` desnecessários,
+        promessas não tratadas e paridade de comportamento com o SDK Python.
+    - path: "sdk/python/**"
+      instructions: |
+        SDK público em Python (mínimo suportado: Python 3.9). Não use sintaxe ou APIs mais novas que 3.9.
+        Atenção a mudanças incompatíveis na API pública e paridade com o SDK TypeScript.
+    - path: ".github/workflows/**"
+      instructions: |
+        Verifique `permissions` mínimas, actions de terceiros fixadas por SHA, injeção de expressões `${{ }}` em `run:`
+        (principalmente dados de PR/issue), uso de `pull_request_target` e segredos expostos a forks.
+    - path: "{scripts/**,Makefile,action.yml}"
+      instructions: |
+        Scripts e automação de build/release. Verifique tratamento de erro (`set -euo pipefail` em shell), quoting de variáveis,
+        portabilidade entre macOS e Linux e se os comandos de validação do AGENTS.md continuam funcionando.
+    - path: "**/*.md"
+      instructions: |
+        Documentação em português do Brasil. Verifique se o texto bate com o comportamento do código no PR,
+        comandos e caminhos corretos e links quebrados. Não sugira mudanças puramente de estilo.
+
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: >-
+        Seguir Conventional Commits: `tipo(escopo): descrição`, com tipo em feat, fix, docs, chore, refactor, test, perf,
+        build ou ci. Exemplo: `fix(tui): connect the provider commands to the provider service`.
+    description:
+      mode: warning
+    # Docstrings não são exigidas neste projeto.
+    docstrings:
+      mode: "off"
+
+  tools:
+    golangci-lint:
+      enabled: true
+      config_file: .golangci.yml
+    gitleaks:
+      enabled: true
+    shellcheck:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    markdownlint:
+      enabled: true
+    # LanguageTool gera muitos falsos positivos em texto misto pt-BR/inglês técnico.
+    languagetool:
+      enabled: false
+
+chat:
+  auto_reply: true
+  art: false
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - AGENTS.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+  learnings:
+    scope: auto
