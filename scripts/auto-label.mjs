@@ -381,7 +381,12 @@ async function askJev(state, questions) {
       return null;
     }
     if (res.ok) {
-      return res.json();
+      try {
+        return await res.json();
+      } catch {
+        process.stdout.write("::warning::Jev response could not be read\n");
+        return null;
+      }
     }
     const text = await res.text().catch(() => "");
     if ((res.status === 429 || res.status === 529 || res.status >= 500) && attempt < waits.length) {
@@ -434,7 +439,8 @@ async function decideForTarget(target) {
     if (!hasType) {
       typeLabel = parsed.label;
       typeSource = parsed.label ? "title:" + target.title.split(":")[0] : null;
-      if (!typeLabel) {
+      const filesTruncated = target.files.length >= 300;
+      if (!typeLabel && !filesTruncated) {
         if (isDocsOnly(target.files)) {
           typeLabel = "type: docs";
           typeSource = "docs-only";
@@ -530,6 +536,7 @@ async function buildTarget(repo, data, tolerantFiles) {
     body: (data.body || "").slice(0, BODY_LIMIT),
     labels: labelNames(data.labels),
     author: data.user?.login || "",
+    isBot: data.user?.type === "Bot",
     files: [],
   };
   if (kind === "pull request") {
@@ -588,7 +595,7 @@ async function main() {
       const data = await ghGet("/repos/" + repo + "/issues/" + number);
       targets = [await buildTarget(repo, data, false)];
     } else {
-      const items = await ghGetPaged("/repos/" + repo + "/issues?state=open", 300);
+      const items = await ghGetPaged("/repos/" + repo + "/issues?state=open", 1000);
       for (const item of items) {
         if (item.user?.type === "Bot") {
           continue;
@@ -608,6 +615,10 @@ async function main() {
   const lines = [];
   for (const target of targets) {
     try {
+      if (target.isBot) {
+        lines.push("- #" + target.number + " (" + target.kind + "): skipped, bot author");
+        continue;
+      }
       const { chosen, notes } = await decideForTarget(target);
       const toApply = [...new Set(chosen)].filter(
         (l) => ALLOWED.has(l) && !target.labels.includes(l)
