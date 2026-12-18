@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -594,7 +593,7 @@ func (m model) usagePanelOverlay(width int) string {
 				percent := float64(used) / float64(window) * 100
 				value := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.1f", percent), "0"), ".")
 				pctText := value
-				if i18n.Language() != i18n.EN {
+				if i18n.Language() == i18n.PTBR {
 					pctText = strings.ReplaceAll(value, ".", ",")
 				}
 				lines = append(lines, i18n.T("tui.final.usage.windowUse", pctText, formatUsageTokens(used), formatUsageTokens(window)))
@@ -610,7 +609,7 @@ func (m model) usagePanelOverlay(width int) string {
 				lines = append(lines, i18n.T("tui.final.usage.unavailable", result.err.Error()))
 			} else {
 				u := result.usage
-				count := func(n int64) string { return qgaccount.GroupThousands(strconv.FormatInt(n, 10)) }
+				count := func(n int64) string { return i18n.FormatInt(n) }
 				lines = append(lines, i18n.T("tui.final.usage.period", u.From, u.To), i18n.T("tui.final.usage.scope", u.Scope), "")
 				for _, row := range [][2]string{{i18n.T("tui.final.usage.rowCalls"), count(u.Requests)}, {i18n.T("tui.final.usage.rowInput"), count(u.InputTokens)}, {i18n.T("tui.final.usage.rowOutput"), count(u.OutputTokens)}, {i18n.T("tui.final.usage.rowCache"), count(u.CachedInputTokens)}, {i18n.T("tui.final.usage.rowTotal"), count(u.Total())}} {
 					lines = append(lines, fmt.Sprintf("%-24s%s", row[0], row[1]))

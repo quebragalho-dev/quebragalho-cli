@@ -11,7 +11,6 @@ import (
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/errhint"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/i18n"
-	"github.com/quebragalho-dev/quebragalho-cli/internal/qgaccount"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/qgruntime"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/sessions"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
@@ -163,8 +162,8 @@ func parseGoalObjective(input string) (string, int, error) {
 	if count := utf8.RuneCountInString(input); count > sessions.GoalObjectiveMaxLength {
 		return "", 0, fmt.Errorf(
 			"%s", i18n.T(i18n.KeyTUIGoalObjectiveTooLong,
-				qgaccount.GroupThousands(strconv.Itoa(count)),
-				qgaccount.GroupThousands(strconv.Itoa(sessions.GoalObjectiveMaxLength))),
+				i18n.FormatInt(int64(count)),
+				i18n.FormatInt(int64(sessions.GoalObjectiveMaxLength))),
 		)
 	}
 	return input, budget, nil

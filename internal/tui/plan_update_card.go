@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/quebragalho-dev/quebragalho-cli/internal/i18n"
 )
 
@@ -81,7 +83,9 @@ func renderPlanUpdateCard(detail string, width int) (string, bool) {
 
 func renderPlanUpdateItem(item planUpdateItem, prefix string, width int) []string {
 	marker, style := planUpdateItemStyle(item.status)
-	contentWidth := maxInt(1, width-len([]rune(prefix))-len([]rune(marker)))
+	prefixWidth := lipgloss.Width(prefix)
+	markerWidth := lipgloss.Width(marker)
+	contentWidth := maxInt(1, width-prefixWidth-markerWidth)
 	wrapped := wrapPlainText(item.content, contentWidth)
 	if len(wrapped) == 0 {
 		wrapped = []string{i18n.T("tui.plan.update.unnamed")}
@@ -89,13 +93,13 @@ func renderPlanUpdateItem(item planUpdateItem, prefix string, width int) []strin
 
 	lines := make([]string, 0, len(wrapped)+1)
 	lines = append(lines, prefix+style.Render(marker+wrapped[0]))
-	continuation := strings.Repeat(" ", len([]rune(prefix))+len([]rune(marker)))
+	continuation := strings.Repeat(" ", prefixWidth+markerWidth)
 	for _, line := range wrapped[1:] {
 		lines = append(lines, continuation+style.Render(line))
 	}
 	if note := strings.TrimSpace(item.notes); note != "" {
-		notePrefix := strings.Repeat(" ", len([]rune(prefix))) + "  "
-		noteWidth := maxInt(1, width-len([]rune(notePrefix)))
+		notePrefix := strings.Repeat(" ", prefixWidth) + "  "
+		noteWidth := maxInt(1, width-lipgloss.Width(notePrefix))
 		for _, line := range wrapPlainText(note, noteWidth) {
 			lines = append(lines, notePrefix+qgTheme.faint.Italic(true).Render(line))
 		}

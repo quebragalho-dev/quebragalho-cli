@@ -429,10 +429,7 @@ func formatCacheCount(n int) string {
 }
 
 func cacheDecimalSep() string {
-	if i18n.Language() == i18n.EN {
-		return "."
-	}
-	return ","
+	return i18n.DecimalSep()
 }
 
 func trimZeroTenths(value float64) string {

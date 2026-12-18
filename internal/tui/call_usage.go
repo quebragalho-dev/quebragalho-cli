@@ -174,7 +174,7 @@ func (m model) statusReadout(left string, width int) string {
 		budget := width - lipgloss.Width(left) - lipgloss.Width(right) - 12
 		take := minInt(24, budget-2)
 		if showCache {
-			take = minInt(24, len([]rune(strings.TrimSpace(m.gitBranch))))
+			take = minInt(24, lipgloss.Width(strings.TrimSpace(m.gitBranch)))
 		}
 		if take >= 5 || (showCache && take > 0) {
 			left += qgTheme.line.Render(" │ ") + qgTheme.muted.Render(" "+truncateDisplayWidth(strings.TrimSpace(m.gitBranch), take))
@@ -316,7 +316,10 @@ func (m model) liveEstimateRate() string {
 }
 
 func formatUsageTokens(n int) string {
-	return strings.ReplaceAll(formatTokenCount(n), ",", ".")
+	if n < 0 {
+		n = -n
+	}
+	return i18n.FormatInt(int64(n))
 }
 
 func (msg agentResponseMsg) usageReceiptAt(index int) transcriptRow {

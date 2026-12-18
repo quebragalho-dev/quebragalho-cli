@@ -295,11 +295,18 @@ func (m model) syncBrowserControlTools() {
 }
 
 func normalizeLanguageSetting(value string) string {
+	v := strings.ToLower(strings.TrimSpace(value))
 	switch {
-	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "pt"):
+	case strings.HasPrefix(v, "pt"):
 		return "pt"
-	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "en"):
+	case strings.HasPrefix(v, "en"):
 		return "en"
+	case strings.HasPrefix(v, "ja"):
+		return "ja"
+	case strings.HasPrefix(v, "ko"):
+		return "ko"
+	case strings.HasPrefix(v, "zh"):
+		return "zh-CN"
 	default:
 		return "auto"
 	}
@@ -311,16 +318,30 @@ func nextLanguageSetting(current string) string {
 		return "pt"
 	case "pt":
 		return "en"
+	case "en":
+		return "ja"
+	case "ja":
+		return "ko"
+	case "ko":
+		return "zh-CN"
 	default:
 		return "auto"
 	}
 }
 
 func languageDisplayName(lang i18n.Lang) string {
-	if lang == i18n.EN {
+	switch lang {
+	case i18n.EN:
 		return "English"
+	case i18n.JA:
+		return "日本語"
+	case i18n.KO:
+		return "한국어"
+	case i18n.ZHCN:
+		return "简体中文"
+	default:
+		return "Português"
 	}
-	return "Português"
 }
 
 func (m model) configLanguageValue() string {
@@ -329,6 +350,12 @@ func (m model) configLanguageValue() string {
 		return "Português"
 	case "en":
 		return "English"
+	case "ja":
+		return "日本語"
+	case "ko":
+		return "한국어"
+	case "zh-CN":
+		return "简体中文"
 	default:
 		return i18n.T("tui.config.language.auto", languageDisplayName(m.detectedLanguage))
 	}

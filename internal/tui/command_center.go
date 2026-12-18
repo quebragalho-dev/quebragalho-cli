@@ -356,7 +356,7 @@ func formatDayMonthPT(t time.Time) string {
 	if m < 1 || m > 12 {
 		return t.Format("2006-01-02")
 	}
-	if i18n.Language() == i18n.EN {
+	if i18n.Language() != i18n.PTBR {
 		return fmt.Sprintf("%s %d", months[m-1], t.Day())
 	}
 	return fmt.Sprintf("%d %s", t.Day(), months[m-1])

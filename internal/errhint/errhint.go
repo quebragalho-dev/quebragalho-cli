@@ -74,7 +74,7 @@ func TUIHint(err error) string {
 }
 
 func keyEnvHintHuman() string {
-	if i18n.Language() == i18n.EN {
+	if i18n.Language() != i18n.PTBR {
 		return providercatalog.KeyEnvHint
 	}
 	return strings.Replace(providercatalog.KeyEnvHint, "(or ", "(ou ", 1)

@@ -281,7 +281,7 @@ func quotaResetText(t time.Time) string {
 		return i18n.T("tui.final.quota.resetWeekday", quotaWeekday(local), hm)
 	}
 	date := local.Format("02/01")
-	if i18n.Language() == i18n.EN {
+	if i18n.Language() != i18n.PTBR {
 		date = local.Format("01/02")
 	}
 	return i18n.T("tui.final.quota.resetDate", date, hm)

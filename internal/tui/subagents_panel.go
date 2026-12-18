@@ -384,13 +384,18 @@ func (m model) renderSubchatPanelFooter(width int) (string, bool) {
 
 func subchatReadonlyBox(width int) string {
 	text := i18n.T("tui.subagents.readonlyBox")
-	inner := maxInt(len([]rune(text))+2, 20)
+	textWidth := lipgloss.Width(text)
+	inner := maxInt(textWidth+2, 20)
 	if inner > maxInt(0, width-2) {
 		inner = maxInt(0, width-2)
 	}
+	if textWidth > inner {
+		text = truncateDisplayWidth(text, inner)
+		textWidth = lipgloss.Width(text)
+	}
 	bar := strings.Repeat("┄", inner)
-	pad := maxInt(0, (inner-len([]rune(text)))/2)
-	line := "┆" + strings.Repeat(" ", pad) + text + strings.Repeat(" ", maxInt(0, inner-pad-len([]rune(text)))) + "┆"
+	pad := maxInt(0, (inner-textWidth)/2)
+	line := "┆" + strings.Repeat(" ", pad) + text + strings.Repeat(" ", maxInt(0, inner-pad-textWidth)) + "┆"
 	return qgTheme.faint.Render(bar + "\n" + line + "\n" + bar)
 }
 
@@ -589,10 +594,7 @@ func formatPanelTokens(n int64) string {
 }
 
 func panelDecimalSep() string {
-	if i18n.Language() == i18n.EN {
-		return "."
-	}
-	return ","
+	return i18n.DecimalSep()
 }
 
 func formatPanelCostBRL(cost float64) string {

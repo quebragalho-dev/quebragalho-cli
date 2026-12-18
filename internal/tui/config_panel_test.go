@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/agent"
+	"github.com/quebragalho-dev/quebragalho-cli/internal/i18n"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/localcontrol"
 	"github.com/quebragalho-dev/quebragalho-cli/internal/tools"
 )
@@ -472,6 +473,51 @@ func TestConfigUnknownArgSuggestsPanel(t *testing.T) {
 	for _, want := range []string{"Ajuste desconhecido", "uso: recaps on|off", "/config"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("unknown arg card missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestConfigLanguageOptionsCJK(t *testing.T) {
+	cur := "auto"
+	wantCycle := []string{"pt", "en", "ja", "ko", "zh-CN", "auto"}
+	for _, want := range wantCycle {
+		cur = nextLanguageSetting(cur)
+		if cur != want {
+			t.Fatalf("nextLanguageSetting cycle got %q, want %q", cur, want)
+		}
+	}
+
+	m := configPanelTestModel()
+	cases := []struct {
+		setting  string
+		detected i18n.Lang
+		want     string
+	}{
+		{setting: "ja", want: "日本語"},
+		{setting: "ko", want: "한국어"},
+		{setting: "zh-CN", want: "简体中文"},
+		{setting: "zh_CN.UTF-8", want: "简体中文"},
+		{setting: "auto", detected: i18n.JA, want: "Automático (日本語)"},
+		{setting: "auto", detected: i18n.KO, want: "Automático (한국어)"},
+		{setting: "auto", detected: i18n.ZHCN, want: "Automático (简体中文)"},
+	}
+	for _, tc := range cases {
+		m.language = tc.setting
+		m.detectedLanguage = tc.detected
+		if got := m.configLanguageValue(); got != tc.want {
+			t.Errorf("configLanguageValue(setting=%q, detected=%q) = %q, want %q", tc.setting, tc.detected, got, tc.want)
+		}
+	}
+
+	prev := i18n.Language()
+	defer i18n.SetLanguage(prev)
+	for _, lang := range []i18n.Lang{i18n.JA, i18n.KO, i18n.ZHCN} {
+		i18n.SetLanguage(lang)
+		if got := cacheDecimalSep(); got != "." {
+			t.Errorf("cacheDecimalSep() in %s = %q, want %q", lang, got, ".")
+		}
+		if got := panelDecimalSep(); got != "." {
+			t.Errorf("panelDecimalSep() in %s = %q, want %q", lang, got, ".")
 		}
 	}
 }

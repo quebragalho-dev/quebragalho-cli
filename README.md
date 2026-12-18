@@ -2,6 +2,10 @@
   <img src="docs/assets/quebragalho-git.png" alt="Quebra-Galho" width="900">
 </p>
 
+<p align="center">
+  <strong>Português</strong> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
 # Quebra-Galho
 
 **Democratizando o acesso à IA.**

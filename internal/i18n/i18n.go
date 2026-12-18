@@ -3,6 +3,7 @@ package i18n
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -12,6 +13,9 @@ type Lang string
 const (
 	PTBR Lang = "pt-BR"
 	EN   Lang = "en"
+	JA   Lang = "ja"
+	KO   Lang = "ko"
+	ZHCN Lang = "zh-CN"
 )
 
 type Key string
@@ -25,6 +29,9 @@ func init() {
 var catalogs = map[Lang]map[Key]string{
 	PTBR: {},
 	EN:   {},
+	JA:   {},
+	KO:   {},
+	ZHCN: {},
 }
 
 func Language() Lang {
@@ -50,20 +57,22 @@ func langFromValue(value string) (Lang, bool) {
 	if code == "" {
 		return "", false
 	}
-	if code == "pt" {
-		return PTBR, true
-	}
-	return EN, true
+	return langFromCode(code), true
 }
 
 func langFromCode(code string) Lang {
-	if code == "pt" {
+	switch code {
+	case "", "pt":
 		return PTBR
+	case "ja":
+		return JA
+	case "ko":
+		return KO
+	case "zh":
+		return ZHCN
+	default:
+		return EN
 	}
-	if code == "" {
-		return PTBR
-	}
-	return EN
 }
 
 func T(key Key, args ...any) string {
@@ -97,4 +106,42 @@ func Resolve(configured string, getenv func(string) string) Lang {
 		return langFromCode(code)
 	}
 	return PTBR
+}
+
+func ThousandsSep() string {
+	if Language() == PTBR {
+		return "."
+	}
+	return ","
+}
+
+func DecimalSep() string {
+	if Language() == PTBR {
+		return ","
+	}
+	return "."
+}
+
+func GroupThousands(digits string) string {
+	if len(digits) <= 3 {
+		return digits
+	}
+	sep := ThousandsSep()
+	var out strings.Builder
+	out.Grow(len(digits) + (len(digits)-1)/3)
+	for i := range len(digits) {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out.WriteString(sep)
+		}
+		out.WriteByte(digits[i])
+	}
+	return out.String()
+}
+
+func FormatInt(value int64) string {
+	digits := strconv.FormatInt(value, 10)
+	if strings.HasPrefix(digits, "-") {
+		return "-" + GroupThousands(digits[1:])
+	}
+	return GroupThousands(digits)
 }

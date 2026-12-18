@@ -1,6 +1,6 @@
 # Telemetria da TUI
 
-A statusline mostra velocidade de geração, contexto, nível de effort, branch e diretório. O recibo de cada chamada mostra o modelo, o total de tokens e o custo. Os totais usam separador de milhar pt-BR, como `12.635 tok`. `/usage` mantém o detalhamento por chamada e conta.
+A statusline mostra velocidade de geração, contexto, nível de effort, branch e diretório. O recibo de cada chamada mostra o modelo, o total de tokens e o custo. Os totais usam o separador de milhar do idioma ativo: pt-BR usa ponto (`12.635 tok`) e os demais idiomas (en, ja, ko, zh-CN) usam vírgula (`12,635 tok`). `/usage` mantém o detalhamento por chamada e conta.
 
 ## Contexto
 

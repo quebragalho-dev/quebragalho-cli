@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 
 	"github.com/quebragalho-dev/quebragalho-cli/internal/config"
@@ -172,11 +171,5 @@ func parseAccountJSONArgs(args []string, command string) (bool, bool, error) {
 }
 
 func formatCount(value int64) string {
-	digits := strconv.FormatInt(value, 10)
-	sign := ""
-	if strings.HasPrefix(digits, "-") {
-		sign = "-"
-		digits = digits[1:]
-	}
-	return sign + qgaccount.GroupThousands(digits)
+	return i18n.FormatInt(value)
 }

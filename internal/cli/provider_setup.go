@@ -215,7 +215,7 @@ func humanKeyEnvHint() string {
 }
 
 func providerCheckNextActionsHuman(profile config.ProviderProfile, connectivity bool, health providerhealth.Result) []string {
-	if i18n.Language() == i18n.EN {
+	if i18n.Language() != i18n.PTBR {
 		return providerCheckNextActions(profile, connectivity, health)
 	}
 	name := providerCheckName(profile)

@@ -113,7 +113,7 @@ func keybindingKeyColumnWidth(groups []keybindingGroup) int {
 	widest := 0
 	for _, group := range groups {
 		for _, binding := range group.bindings {
-			if n := len([]rune(binding.keys)); n > widest {
+			if n := lipgloss.Width(binding.keys); n > widest {
 				widest = n
 			}
 		}
@@ -123,7 +123,7 @@ func keybindingKeyColumnWidth(groups []keybindingGroup) int {
 
 func formatKeybindingLine(binding keybinding, keyColumn int, innerWidth int) string {
 	keys := binding.keys
-	pad := keyColumn - len([]rune(keys))
+	pad := keyColumn - lipgloss.Width(keys)
 	if pad < 0 {
 		pad = 0
 	}
@@ -132,7 +132,7 @@ func formatKeybindingLine(binding keybinding, keyColumn int, innerWidth int) str
 	if descBudget < 4 {
 		descBudget = 4
 	}
-	desc := qgTheme.muted.Render(truncateRunes(binding.desc, descBudget))
+	desc := qgTheme.muted.Render(truncateDisplayWidth(binding.desc, descBudget))
 	return "  " + keyCell + "  " + desc
 }
 

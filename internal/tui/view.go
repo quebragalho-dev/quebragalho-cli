@@ -347,7 +347,7 @@ func (m model) appendStatusWorkspace(left, right string, reserveAvail int) strin
 	if right != "" {
 		sepWidth = lipgloss.Width(qgTheme.line.Render(" │ "))
 	}
-	take := minInt(len([]rune(shortenPath(cwd))), reserveAvail-3-sepWidth)
+	take := minInt(lipgloss.Width(shortenPath(cwd)), reserveAvail-3-sepWidth)
 	if take < 4 {
 		return left
 	}
@@ -1312,15 +1312,8 @@ func looksLikeDiff(text string) bool {
 }
 
 func truncateRunes(text string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	if limit == 1 {
-		return "…"
-	}
-	return string(runes[:limit-1]) + "…"
+	// Despite the name, every caller passes a display-cell budget, so truncate
+	// by terminal width: CJK runes occupy two cells each. For pure ASCII input
+	// this behaves exactly like the old rune-count cut.
+	return truncateDisplayWidth(text, limit)
 }

@@ -19,7 +19,7 @@ import (
 
 func authLoginRemovedText() string {
 	hint := humanKeyEnvHint()
-	if i18n.Resolve(helpUserLanguage(), os.Getenv) == i18n.EN {
+	if i18n.Resolve(helpUserLanguage(), os.Getenv) != i18n.PTBR {
 		hint = providercatalog.KeyEnvHint
 	}
 	return helpText(i18n.CLIErrorAuthLoginRemoved, hint)
